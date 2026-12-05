@@ -4,7 +4,7 @@
 
 `setup.sh` unconditionally ran submodule scripts for both `web-deploy-env` (Docker host setup, infrastructure templates) and `agent-dev-env` (Ollama, devcontainer, agent skills). On a deployment-only host, the agent setup was unnecessary and could fail (e.g., no GPU, missing `BRAVE_API_KEY`).
 
-Additionally, the Dockerfile's `dev-base` stage defaulted to `agent-dev-env` as its base image — a layer that adds tools (opencode-ai, Playwright deps, git, curl) which are irrelevant for `npm install && npm run build`. This forced a dependency on the agent image even for production builds.
+Additionally, the Dockerfile's `dev-base` stage defaulted to `agent-dev-env` as its base image — a layer that adds tools (@opencode/cli, Playwright deps, git, curl) which are irrelevant for `npm install && npm run build`. This forced a dependency on the agent image even for production builds.
 
 ## Design Decisions
 

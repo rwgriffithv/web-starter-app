@@ -56,7 +56,7 @@ web-deploy-base         (prod base — lean, no dev deps)
     │
     ├── agent-dev-env/.devcontainer/base/Dockerfile
     │   (inherits web-deploy-base, adds: git, curl, sqlite3,
-    │    Playwright deps, opencode-ai, chromium)
+    │    Playwright deps, @opencode/cli, chromium)
     │   ▼
     │   agent-dev-env image    (dev base — full toolchain)
     │       │

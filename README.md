@@ -5,7 +5,7 @@ A production-ready Next.js starter application demonstrating the integration of 
 - **[`agent-dev-env`](agent-dev-env/)** — Agentic development environment (Dev Container, skills, shared rules)
 - **[`web-deploy-env`](web-deploy-env/)** — Deployment infrastructure (Docker, Caddy, Cloudflare Tunnel, SQLite)
 
-Designed to be forked. The starter gives you a working Next.js 14 app with admin dashboard, SQLite database, authentication, and a complete Docker-based deployment pipeline out of the box.
+Designed to be forked. The starter gives you a working Next.js 16 app with admin dashboard, SQLite database, authentication, and a complete Docker-based deployment pipeline out of the box.
 
 ---
 
@@ -13,7 +13,7 @@ Designed to be forked. The starter gives you a working Next.js 14 app with admin
 
 | Layer | Technology | Provided By |
 |---|---|---|
-| **Application** | Next.js 14 (App Router), TypeScript strict | Parent project |
+| **Application** | Next.js 16 (App Router), TypeScript strict | Parent project |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Cookie-based demo session (shared `ADMIN_PASSWORD`) | Parent project |
 | **Development** | Dev Container, Playwright, Vitest, agent skills | `agent-dev-env` |
@@ -108,7 +108,7 @@ npm run test:e2e   # Playwright headless E2E tests
 
 ### Application
 
-A standard Next.js 14 App Router project with a public site and an admin dashboard. Authentication uses a minimal cookie-based session with a shared `ADMIN_PASSWORD` env var — intentionally simple for demo purposes. See [docs/features/authentication.md](docs/features/authentication.md) for details and swap recommendations.
+A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication uses a minimal cookie-based session with a shared `ADMIN_PASSWORD` env var — intentionally simple for demo purposes. See [docs/features/authentication.md](docs/features/authentication.md) for details and swap recommendations.
 
 ### Deployment
 
@@ -150,6 +150,41 @@ This starter is designed to be forked. To make it your own:
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
 See the deployment checklist in [web-deploy-env/README.md](web-deploy-env/README.md#deployment-checklist).
+
+---
+
+## Maintenance
+
+### Dependency Updates
+
+- **Security advisories:** apply immediately. Run `npm audit --omit=dev` and patch the affected chain.
+- **Patch/minor:** refresh monthly. Run `npm outdated`, update compatible versions, then verify.
+- **Majors:** evaluate quarterly (or when required by a security fix) and upgrade one package at a time.
+- After any update, run the full verification matrix: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npm audit --omit=dev`, and `npm run test:e2e` when UI behavior is affected.
+- When shell scripts change, also run `shellcheck -x` on them (provided by the devcontainer; enforced in the toolkit CI).
+
+### Submodule Updates
+
+`agent-dev-env` and `web-deploy-env` are the source of truth for their own work:
+
+```bash
+git submodule update --remote agent-dev-env web-deploy-env
+./agent-dev-env/scripts/setup-host.sh      # host only
+./web-deploy-env/scripts/setup-host.sh     # host only
+./agent-dev-env/scripts/bootstrap.sh
+./web-deploy-env/scripts/bootstrap.sh
+```
+
+Review each submodule's `TODO.md` for outstanding items. Before committing pointer bumps, prune completed tasks from those `TODO.md` files, commit the submodule changes upstream first, then `git add agent-dev-env web-deploy-env` and record the new SHAs. The authoritative task tracking for submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
+
+### Deploy Smoke Checklist
+
+Reference: [web-deploy-env/docs/deploy-script.md](web-deploy-env/docs/deploy-script.md) and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.md).
+
+1. `./deploy.sh` completes and both `webapp` and `caddy` report healthy.
+2. `curl` the internal `/api/health` returns OK; public `/healthz` returns 404.
+3. The public site loads over the Cloudflare tunnel with expected security headers.
+4. Run `./backup.sh` and confirm the checksum/restore drill still passes.
 
 ---
 

@@ -112,7 +112,7 @@ The devcontainer:
 
 - Inherits from the `web-deploy-base` image (Node.js 22, system libs)
 - Installs additional packages: Playwright, SQLite CLI, browser dependencies
-- Installs OpenCode CLI globally (`opencode-ai`)
+- Installs OpenCode CLI globally (`@opencode/cli`, OpenCode v2)
 - Runs `configure.sh` on creation to install OpenCode config and verify Ollama connectivity
 
 The `configure.sh` script validates:
