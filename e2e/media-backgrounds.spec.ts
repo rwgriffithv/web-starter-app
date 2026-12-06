@@ -6,7 +6,7 @@ import { test, expect, type Page } from "@playwright/test";
 const ADMIN_USERNAME =
   process.env.MEDIA_E2E_ADMIN_USERNAME || process.env.ADMIN_USERNAME || "admin";
 const ADMIN_PASSWORD =
-  process.env.MEDIA_E2E_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || "admin";
+  process.env.MEDIA_E2E_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || "admin-password";
 const HOME_IMAGE = path.resolve("test-assets/home-background.png");
 
 async function login(page: Page): Promise<void> {
@@ -24,7 +24,7 @@ test.describe.configure({ mode: "serial" });
 test.describe("media backgrounds", () => {
   test("admin uploads a public home background and an anonymous visitor sees it", async ({ page, browser }) => {
     await login(page);
-    await page.goto("/admin/settings");
+    await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     const homeSection = page.locator("div", { hasText: "Home Page Background" }).last();
     await homeSection.locator("input[type=file]").setInputFiles(HOME_IMAGE);
@@ -37,7 +37,7 @@ test.describe("media backgrounds", () => {
     await expect(background).toHaveCSS("background-image", /\/media\/public\//);
     await visitor.close();
 
-    await page.goto("/admin/settings");
+    await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: "Remove home background" }).click();
     const homeAfter = page.locator("div", { hasText: "Home Page Background" }).last();
@@ -46,7 +46,7 @@ test.describe("media backgrounds", () => {
 
   test("admin uploads a private admin background served through a signed URL", async ({ page, browser }) => {
     await login(page);
-    await page.goto("/admin/settings");
+    await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     const adminSection = page.locator("div", { hasText: "Admin Background" }).last();
     await adminSection.locator("input[type=file]").setInputFiles(HOME_IMAGE);
@@ -58,7 +58,7 @@ test.describe("media backgrounds", () => {
     await expect(background).toHaveCSS("background-image", /\/media\/private\/.*exp=\d+&sig=/);
 
     const stored = await page.evaluate(async () => {
-      const response = await fetch("/admin/settings");
+      const response = await fetch("/admin/media");
       return response.text();
     });
     const signed = stored.match(/\/media\/private\/[^")\s]+/)?.[0] ?? "";
@@ -72,7 +72,7 @@ test.describe("media backgrounds", () => {
     await expect(visitor).toHaveURL("/login");
     await visitor.close();
 
-    await page.goto("/admin/settings");
+    await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: "Remove admin background" }).click();
     const adminAfter = page.locator("div", { hasText: "Admin Background" }).last();
