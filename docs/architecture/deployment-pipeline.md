@@ -37,7 +37,7 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 | Step | Details |
 |---|---|---|
 | Build `local/web-deploy-base:latest` | Base production image from `Dockerfile.base` (Node.js 22-slim + system libs) |
-| Create data directories | Ensures the app SQLite and media storage roots exist (backups are created by `backup.sh`) |
+| Create data directories | Ensures the app SQLite, media, and auth storage roots exist (backups are created by `backup.sh`) |
 | Symlink `Dockerfile` | Points to `web-deploy-env/templates/Dockerfile` |
 | Symlink `.dockerignore` | Points to `web-deploy-env/templates/.dockerignore` |
 | Symlink `docker-compose.yml` | Points to `web-deploy-env/templates/docker-compose.yml` |
@@ -71,20 +71,16 @@ Playwright's Chromium is not baked into any image; `configure.sh` installs it fr
 
 Development, compilation, and verification happen inside the devcontainer. The image provides Node.js 22, SQLite CLI, ShellCheck, Google Chrome, and OpenCode; the project's installed dev dependencies provide TypeScript and Playwright.
 
-### Seed Database
+### First-Boot Initialization
 
-Tables are auto-created on first database connection. To insert demo data:
+Tables are auto-created on first database connection, and the essential first admin is created by the webapp at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, using `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env.app` (no password configured → no admin is created and a warning is logged). The env-configured admin's role and password are enforced on every boot. Compose orders webapp start after a healthy auth service; startup retries cover transient unavailability. This is initialization, identical in dev and production — there is no seeding step in `setup.sh` or `deploy.sh`.
 
-```bash
-npm run db:seed   # npx tsx scripts/db-seed.ts
-```
-
-The seed script is idempotent — it skips insertion if users already exist.
+Directory creation for all three services remains `bootstrap.sh`'s job.
 
 ### Development Server
 
 ```bash
-npm run dev        # starts Next.js (3000) and the media server (8081) with HMR
+npm run dev        # starts Next.js (3000), the media server (8081), and the auth server (8082) with HMR
 ```
 
 The dev server supports:
@@ -120,8 +116,8 @@ This catches type errors that the Next.js build might not surface (e.g., in `.ts
 Verify the database schema and seed data:
 
 ```bash
-sqlite3 data/dev.db ".tables"          # Should show: page_views  site_config  users
-sqlite3 data/dev.db "SELECT * FROM users;"  # Should show the demo users
+sqlite3 data/app/sqlite/dev.db ".tables"          # Should show: site_config  user_roles  verified_identities
+sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"  # Should show the demo accounts
 ```
 
 ---
@@ -173,6 +169,7 @@ docker compose ps
 # NAME                STATUS
 # web-starter-webapp  Up 2 minutes (healthy)
 # web-starter-media   Up 2 minutes (healthy)
+# web-starter-auth    Up 2 minutes (healthy)
 # web-starter-caddy   Up 2 minutes (healthy)
 # web-starter-tunnel  Up 2 minutes
 ```
@@ -217,11 +214,11 @@ docker compose build --build-arg IMAGE_REGISTRY=ghcr.io/myorg
 
 ### Service Stack
 
-The stack runs four services (`webapp`, `media`, `caddy`, `tunnel`). `web-deploy-env/README.md` owns the service table, image versions, networks, and container hardening.
+The stack runs five services (`webapp`, `media`, `auth`, `caddy`, `tunnel`). `web-deploy-env/README.md` owns the service table, image versions, networks, and container hardening.
 
 ### Network Isolation
 
-`web-deploy-env/README.md` owns the service topology and network isolation: the tunnel is frontend-only, `webapp` and `media` sit on the internal backend network, and Caddy bridges both.
+`web-deploy-env/README.md` owns the service topology and network isolation: the tunnel is frontend-only, `webapp`, `media`, and `auth` sit on the internal backend network, and Caddy bridges both.
 
 ### Traffic Flow
 
@@ -261,7 +258,6 @@ Schedule it on the host (for example via cron) as part of normal operations.
 - [ ] `.env` file configured with `DOMAIN` and `TUNNEL_TOKEN`
 - [ ] Application builds in devcontainer (`npm run build`)
 - [ ] Type check passes (`npm run typecheck`)
-- [ ] Demo data seeded (`npm run db:seed`, optional)
 - [ ] Deploy from host (`./deploy.sh`)
 - [ ] Verify health endpoint
 - [ ] Verify domain resolves and TLS works

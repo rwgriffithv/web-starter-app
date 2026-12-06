@@ -11,15 +11,17 @@ web-starter-app/
 ├── .opencode/              # OpenCode agent runtime config and skills
 ├── agent-dev-env/          # Git submodule: agentic development toolkit
 ├── web-deploy-env/         # Git submodule: deployment infrastructure (Docker, Caddy, cloudflared)
-├── data/                   # Persistent storage: SQLite DB (gitignored)
-├── media/                  # Media service storage: originals, derivatives, media.db (gitignored)
+├── data/                   # Persistent service data (gitignored)
+│   ├── app/                # Webapp storage: SQLite DB
+│   ├── media/              # Media service storage: originals, derivatives, media.db
+│   └── auth/               # Auth service storage: auth.db
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── public/                 # Static assets served by Next.js
 ├── scripts/                # Utility scripts (database seed, dev runner)
 ├── src/                    # Application source code (Next.js App Router)
 │   ├── app/                # Pages, layouts, API routes
 │   ├── components/         # Reusable UI components
-│   ├── lib/                # Shared utilities (db, auth, media client, backgrounds, site config)
+│   ├── lib/                # Shared utilities (db/roles, auth, auth client, media client, backgrounds, site config)
 │   └── test/               # Vitest setup
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
@@ -49,12 +51,11 @@ web-starter-app/
 | `src/app/` | Next.js App Router pages and API routes (`layout.tsx`, `page.tsx`, `route.ts`) |
 | `src/components/` | Reusable client/server components with colocated `*.test.tsx` unit tests |
 | `src/lib/` | Server-only utilities (`db.ts`, `auth.ts`) with colocated unit tests |
-| `scripts/` | Utility scripts: database seed (`db-seed.ts`) and the dev runner (`dev.mjs`) |
+| `scripts/` | Utility scripts: the dev runner (`dev.mjs`) |
 | `docs/architecture/` | ADRs and design records for architectural decisions |
 | `docs/features/` | Feature specifications (auth, admin, health, error handling) |
 | `e2e/` | Playwright E2E specs (`*.spec.ts`) |
-| `data/` | SQLite databases (gitignored) |
-| `media/` | Media service storage root: originals, derivatives, `db/media.db` (gitignored) |
+| `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db`) |
 | `backups/` | Backup archives written by `backup.sh` (gitignored) |
 
 ## Symlink Map

@@ -1,6 +1,6 @@
 # Admin Dashboard
 
-- **Date:** 2026-06-29
+- **Date:** 2026-06-29 (updated 2026-12-06)
 - **Scope:** Admin panel routes, sidebar layout, and page descriptions
 
 ## Overview
@@ -12,7 +12,7 @@ The admin dashboard is a set of protected routes under `/admin`. Access is contr
 The admin layout (`src/app/admin/layout.tsx`) provides:
 
 - **Guard** — Calls `isAdmin()`; redirects to `/login` if not authenticated
-- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Settings
+- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Auth, Media, Settings
 - **Back to Site** — Link to return to the public site
 
 ```
@@ -24,7 +24,9 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
 │  │          │  │                      │ │
 │  │  ►Dashboard│  │  [Stats Cards]       │ │
 │  │  Users   │  │                      │ │
-│  │  Settings│  │  Recent Users Table  │ │
+│  │  Auth    │  │  Recent Users Table  │ │
+│  │  Media   │  │                      │ │
+│  │  Settings│  │                      │ │
 │  │          │  │                      │ │
 │  │  ← Site  │  │                      │ │
 │  └──────────┘  └──────────────────────┘ │
@@ -41,9 +43,9 @@ The main dashboard page (`src/app/admin/page.tsx`) renders:
 
 | Metric | Query |
 |---|---|
-| Total Users | `SELECT COUNT(*) FROM users` |
-| Admins | `SELECT COUNT(*) FROM users WHERE role = 'admin'` |
-| Recent Signups | Count of last 5 users |
+| Total Users | Auth service stats (`GET /auth/api/v1/stats`) |
+| Admins | Count of `user_roles` rows with role `admin` |
+| Recent Signups | Count of last 5 users from the auth service |
 
 **Recent Users Table** — The 5 most recently created users, showing:
 
@@ -51,33 +53,43 @@ The main dashboard page (`src/app/admin/page.tsx`) renders:
 |---|---|
 | Username | `user.username` |
 | Name | `user.name` |
-| Role | Badge with admin/user styling |
+| Role | Badge with admin/guest styling |
 | Joined | Formatted date from `user.created_at` |
 
-All data is fetched in the Server Component with direct SQL queries.
+Identities and stats are fetched from the auth service over HTTP in the Server Component; roles are read from the local `user_roles` table.
 
 ### `/admin/users` — User Management
 
-Full user list (`src/app/admin/users/page.tsx`) with all users ordered by creation date (descending). Shows the same columns as the dashboard table plus a monospace `ID` column.
+Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) ordered by creation date (descending), plus a create-user form (username, name, password; role defaults to `guest`) and per-row Ban/Unban, Verification link, and Remove actions. Mutations are Server Actions (`actions.ts`) that re-check `isAdmin()`; the account is created/deleted/banned in the auth service and the app role is written/removed in `user_roles`. Removing your own account or the last admin is refused, and bans are always timed (1 hour/24 hours/7 days/30 days). A `verified` badge marks identities that confirmed a one-time verification link (see [authentication.md](authentication.md)).
 
-### `/admin/settings` — Application Settings
+### `/admin/auth` — Auth Runtime Settings
 
-An editable settings page (`src/app/admin/settings/page.tsx`) with Server Actions for:
+Editable auth policy (`src/app/admin/auth/page.tsx`) backed by the auth service settings API: token lifetimes, password minimum length, rate limits, and audit retention. The form groups the service-defined settings by area (token lifetimes, password policy, rate limits, audit) and re-checks `isAdmin()` before saving; already-issued tokens keep their minted lifetimes.
 
-- **Application Name** — stored in `site_config` (`site_name`), falling back to `config.siteName` (`APP_NAME`)
+### `/admin/media` — Media
+
+Media configuration (`src/app/admin/media/page.tsx`) with Server Actions for:
+
 - **Home Page Background** — public image/video uploaded to the media service
 - **Admin Background** — private image/video, served through signed URLs
 - **Media Server Limits** — per-IP rate limits, upload size, quota, and transform capacity from the media service
 
-Read-only details are also shown for the database path and build stack.
+### `/admin/settings` — General Settings
+
+General configuration (`src/app/admin/settings/page.tsx`):
+
+- **Application Name** — stored in `site_config` (`site_name`), falling back to `config.siteName` (`APP_NAME`)
+- Read-only details for the database path and build stack
 
 ## Component Architecture
 
 ```
 admin/layout.tsx          ← Server Component (guard + sidebar)
   ├── admin/page.tsx      ← Server Component (stats + recent users)
-  ├── admin/users/page.tsx ← Server Component (full user list)
-  └── admin/settings/page.tsx ← Server Component (settings + client forms)
+  ├── admin/users/page.tsx ← Server Component (user list + actions)
+  ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
+  ├── admin/media/page.tsx ← Server Component (media settings + client forms)
+  └── admin/settings/page.tsx ← Server Component (general settings + client form)
 ```
 
 All admin pages are Server Components. The settings page renders leaf Client Components (`BackgroundUploader`, `settings-forms.tsx`) for its interactive forms; data fetching and mutations stay on the server.
@@ -96,7 +108,6 @@ The admin panel uses CSS custom properties scoped to the `.admin-layout` and `.a
 
 | Feature | Approach |
 |---|---|
-| User CRUD | Form + Server Action for create/update/delete |
-| Pagination | SQL `LIMIT/OFFSET` with page params |
-| Search | `WHERE username LIKE ? OR name LIKE ?` |
+| Search | The auth list API supports `q`/`username`; wire a search form to it |
 | Chart visualizations | Client Component with chart library |
+| Session management | The auth service exposes session list/revoke endpoints; see `docs/features/authentication.md` |

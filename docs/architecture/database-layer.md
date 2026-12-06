@@ -36,53 +36,52 @@ export function getDb(): Database.Database {
 The database location is determined by the `DATABASE_URL` environment variable:
 
 ```
-DATABASE_URL=file:/app/data/sqlite/prod.db    # Production (Docker)
-DATABASE_URL=file:./data/dev.db         # Development (optional)
-Falls back to:          data/dev.db     # Default
+DATABASE_URL=file:/app/data/app/sqlite/prod.db    # Production (Docker)
+DATABASE_URL=file:./data/app/sqlite/dev.db         # Development (optional)
+Falls back to:          data/app/sqlite/dev.db     # Default
 ```
 
 The path is derived by stripping the `file:` prefix from `DATABASE_URL`. This supports both absolute paths (Docker volumes) and relative paths (local development).
 
 ## Schema
 
-### `users` Table
+### `user_roles` Table
+
+Accounts, passwords, and sessions live in the auth service (`web-deploy-env/auth-server/`). This app stores only its own role assignments, keyed by the auth identity `sub`:
 
 ```sql
-CREATE TABLE IF NOT EXISTS users (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  username   TEXT    NOT NULL UNIQUE,
-  name       TEXT    NOT NULL,
-  role       TEXT    NOT NULL DEFAULT 'user'
-                     CHECK(role IN ('admin', 'user')),
-  password   TEXT    NOT NULL DEFAULT '',
-  created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+CREATE TABLE IF NOT EXISTS user_roles (
+  auth_sub   TEXT PRIMARY KEY,
+  role       TEXT NOT NULL DEFAULT 'guest' CHECK(role IN ('admin', 'guest')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 ) STRICT;
 ```
 
 | Column | Type | Constraints |
 |---|---|---|
-| `id` | INTEGER | Primary key, auto-increment |
-| `username` | TEXT | Not null, unique |
-| `name` | TEXT | Not null |
-| `role` | TEXT | Not null, default 'user', constrained to 'admin' or 'user' |
-| `password` | TEXT | Not null, default empty; scrypt hash (`salt:hash`) |
+| `auth_sub` | TEXT | Primary key (the auth service identity `sub`) |
+| `role` | TEXT | Not null, default 'guest', constrained to 'admin' or 'guest' |
 | `created_at` | TEXT | Not null, default current datetime |
 
-### `page_views` Table
+A missing row means the default `guest` role; `admin` is the only privileged role. See [auth-server.md](auth-server.md) for the identity/roles boundary.
+
+### `verified_identities` Table
+
+App-owned record that an auth identity proved control of a one-time token (the `/verify` demo):
 
 ```sql
-CREATE TABLE IF NOT EXISTS page_views (
-  id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  path      TEXT    NOT NULL,
-  viewed_at TEXT    NOT NULL DEFAULT (datetime('now'))
+CREATE TABLE IF NOT EXISTS verified_identities (
+  auth_sub    TEXT PRIMARY KEY,
+  verified_at TEXT NOT NULL DEFAULT (datetime('now'))
 ) STRICT;
 ```
 
 | Column | Type | Constraints |
 |---|---|---|
-| `id` | INTEGER | Primary key, auto-increment |
-| `path` | TEXT | Not null |
-| `viewed_at` | TEXT | Not null, default current datetime |
+| `auth_sub` | TEXT | Primary key (the auth service identity `sub`) |
+| `verified_at` | TEXT | Not null, default current datetime |
+
+Written by `markIdentityVerified()` (an upsert, because the token confirm is at-most-once) and read by `getVerifiedIdentities()` for the admin badge. Removing an account also deletes its row.
 
 ### `site_config` Table
 
@@ -100,23 +99,10 @@ Key/value storage for editable site settings (site name, background references).
 Defined in `src/lib/db.ts`:
 
 ```typescript
-interface User {
-  id: number;
-  username: string;
-  name: string;
-  role: "admin" | "user";
-  password: string;
-  createdAt: string;
-}
-
-interface PageView {
-  id: number;
-  path: string;
-  viewed_at: string;
-}
+export type AppRole = "admin" | "guest";
 ```
 
-Rows are mapped to domain objects in one place (`toUser()`), and callers use the repository functions (`getUserById`, `getUserByUsername`, `listUsers`, `listRecentUsers`, `countUsers`, `countAdmins`) instead of writing their own queries. The `role` field uses a union type (`"admin" | "user"`) which mirrors the SQL `CHECK` constraint.
+Rows are mapped to domain objects in one place (`getUserRole()` maps a `user_roles` row to `AppRole`, defaulting to `guest`), and callers use the repository functions (`getUserRole`, `setUserRole`, `deleteUserRole`, `getAllUserRoles`, `countAdminRoles`) instead of writing their own queries. The `AppRole` union mirrors the SQL `CHECK` constraint.
 
 ## Access Rules
 
@@ -135,38 +121,30 @@ Database access is **server-only**. Client Components must go through Server Act
 
 ```typescript
 // ✅ Safe — parameterized
-const user = db.prepare("SELECT * FROM users WHERE username = ?").get(username);
+const row = db.prepare("SELECT role FROM user_roles WHERE auth_sub = ?").get(sub);
 
 // ❌ Never — string concatenation
-const user = db.prepare(`SELECT * FROM users WHERE username = '${username}'`).get();
+const row = db.prepare(`SELECT role FROM user_roles WHERE auth_sub = '${sub}'`).get();
 ```
 
 ### Typed results
 
 ```typescript
-const user = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as User | undefined;
-const users = db.prepare("SELECT * FROM users ORDER BY created_at DESC").all() as User[];
-const count = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+const row = db.prepare("SELECT role FROM user_roles WHERE auth_sub = ?").get(sub) as
+  | { role: AppRole }
+  | undefined;
+const roles = db.prepare("SELECT auth_sub, role FROM user_roles").all() as {
+  auth_sub: string;
+  role: AppRole;
+}[];
+const count = db.prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 'admin'").get() as {
+  count: number;
+};
 ```
 
 ## Seeding
 
-Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Use the seed script to insert demo data:
-
-| Script | Command | Purpose |
-|---|---|---|
-| `scripts/db-seed.ts` | `npm run db:seed` | Inserts demo data (skips if users exist) |
-
-The seed script also creates tables if they don't exist, so it can be run standalone.
-
-### Demo Data
-
-| Username | Name | Role |
-|---|---|---|
-| `admin` (or `ADMIN_USERNAME`) | Admin User | admin |
-| `alice` | Alice Johnson | user |
-| `bob` | Bob Smith | user |
-| `charlie` | Charlie Brown | user |
+Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. The first admin is created by the webapp at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, and the env-configured admin's role and password are enforced on every boot. There is no demo seed script: additional accounts are created from `/admin/users` or the auth management API.
 
 ## Data Directory
 
@@ -174,10 +152,12 @@ The `data/` directory contains:
 
 | Path | Purpose | Git |
 |---|---|---|
-| `data/dev.db` | Development database | Ignored |
-| `data/dev.db-wal` | WAL file | Ignored |
-| `data/dev.db-shm` | Shared memory file | Ignored |
+| `data/app/sqlite/dev.db` | App database (roles, verified identities, site config) | Ignored |
+| `data/app/sqlite/dev.db-wal` | WAL file | Ignored |
+| `data/app/sqlite/dev.db-shm` | Shared memory file | Ignored |
+| `data/media/` | Media service storage (files + `db/media.db`) | Ignored |
+| `data/auth/` | Auth service storage (`db/auth.db`) | Ignored |
 
 Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, default `./backups`), outside the data root, and are gitignored.
 
-In production (Docker), the app data root is mounted at `/app/data` inside the container (`${HOST_APP_DATA_DIR}:/app/data`), and the SQLite files persist on the host under `${HOST_APP_DATA_DIR}/sqlite`. Media lives separately under `${HOST_MEDIA_DATA_DIR}` and is owned by the media service. Host paths and their defaults are documented in `web-deploy-env/README.md`.
+In production (Docker), each service mounts only its own directory: the app data root at `/app/data/app` (`${HOST_APP_DATA_DIR}:/app/data/app`), media at `/app/data/media`, and auth at `/app/data/auth`. Host paths and their defaults are documented in `web-deploy-env/README.md`.

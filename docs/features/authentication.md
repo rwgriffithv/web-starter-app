@@ -1,140 +1,92 @@
 # Authentication
 
-- **Date:** 2026-06-30 (updated 2026-12-06)
-- **Scope:** Login flow, session management, and access control
+- **Date:** 2026-06-30 (rewritten 2026-12-06)
+- **Scope:** Login flow, session tokens, and access control — via the shared auth service
 
-## Design Decision: Minimal Auth
+## Design Decision: Shared Auth Server, App-Owned Roles
 
-Authentication uses a **cookie-based session** with an HMAC-SHA256 signed JSON payload. This is intentionally minimal — the project's primary purpose is to demonstrate a production-ready **deployment stack** (Docker + Caddy + Cloudflare Tunnel + SQLite), not auth patterns.
+Authentication is provided by the **auth service** in `web-deploy-env/auth-server/` (see [docs/architecture/auth-server.md](../architecture/auth-server.md) and `web-deploy-env/docs/auth-server.md` for the service itself). This app does not store passwords or sign session cookies.
 
-**Why not Auth.js (NextAuth)?**
+The boundary is deliberate:
 
-| Factor | Decision |
+| Owner | Responsibility |
 |---|---|
-| Scope | The starter exists to demo the deploy pipeline, not auth. Auth is incidental. |
-| Vendor lock-in | A small amount of custom code vs vendor-specific schemas and adapter config. Keeps the parent free to pick any auth library. |
-| Complexity | Auth.js adds OAuth config, callback routes, a database adapter, provider keys — all noise for a demo deployment. |
-| Replaceability | The current auth is trivial to swap. The docs link to production alternatives. |
+| **Auth server** | Accounts, password verification, login, token issuance/rotation/revocation — see [web-deploy-env/docs/auth-server.md](../../web-deploy-env/docs/auth-server.md) |
+| **This app** | Role definitions, `user_roles(auth_sub, role)` assignments, every permission check (`isAdmin()`, upload limits, …), and the browser session cookies |
 
-**Important:** This is a demo auth implementation. For production, swap to Auth.js, Lucia, or signed JWTs via `jose`.
+The auth server answers *"who is calling?"*; this app answers *"what may they do here?"*.
 
 ## How Authentication Works
 
-Auth has two parts — **credentials** (per-user password hashes) and a **signed session**.
+### Session cookies (this app)
 
-### Credentials
+On login the auth service returns a token pair; this app stores it as two cookies:
 
-- The `users` table stores `username`, `name`, `role`, and a scrypt password hash (`salt:hash`, produced by `hashPassword()` in `src/lib/auth.ts`).
-- Login looks the user up by `username` and verifies the password with `verifyPassword()` (scrypt + `timingSafeEqual`).
-- There is no shared login password. Every user has their own hash.
-- `ADMIN_USERNAME` / `ADMIN_PASSWORD` are optional and only used to seed the first admin when the database has no admin user (`seedDefaults()` in `src/lib/db.ts`). They are not needed for sessions. Changing them later does not change an existing user's password.
-- If the database has no admin and these variables are unset, no admin can sign in until one is created (run `npm run db:seed` or set the seed variables and restart); the server logs a warning once.
-- `npm run db:seed` inserts demo users with hashed passwords; the admin uses `ADMIN_PASSWORD`, and `alice` / `bob` / `charlie` use their username as the password.
-- `SESSION_SECRET` signs the session cookie and is required at runtime.
+- `session` — the access token, read on every request.
+- `refresh_token` — the refresh token, used only to rotate the pair.
 
-### The User Database: `db-seed`
+Both are `httpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, with `Max-Age` derived from the token expiry. `getCurrentUser()` validates the access token against the auth service (`GET /auth/api/v1/me`) on every resolution, so revocation takes effect immediately; there is no app-side signing secret (`SESSION_SECRET` no longer exists). `refreshSession()` rotates the pair from Server Actions/route handlers (RSC cannot write cookies), and `destroySession()` revokes the refresh family and clears both cookies.
 
-Tables are auto-created by the app on first connection. `npm run db:seed` (running `scripts/db-seed.ts`) inserts users into the SQLite `users` table:
+Token formats, TTLs, rate limits, and password policy are the auth server's; its documentation is the source of truth.
 
-| Username | Name | Role | Password |
-|---|---|---|---|
-| `admin` (or `ADMIN_USERNAME`) | Admin User | admin | `ADMIN_PASSWORD` (default `admin`) |
-| `alice` | Alice Johnson | user | `alice` |
-| `bob` | Bob Smith | user | `bob` |
-| `charlie` | Charlie Brown | user | `charlie` |
+### Roles (this app)
 
-## Implementation
-
-### Session Creation (`src/lib/auth.ts`)
-
-```typescript
-function createSession(user: User): string {
-  const session = { userId: user.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS };
-  return signSession(JSON.stringify(session)); // payload.hmac
-}
-```
-
-### Session Parsing
-
-`verifySession()` splits the cookie at the last dot, recomputes the HMAC-SHA256 with `SESSION_SECRET`, compares it with `timingSafeEqual`, then rejects the session when `exp` is missing or in the past.
-
-On each request, the cookie is verified and the user id is loaded from the database. A missing, malformed, expired, or tampered cookie yields `null` and the user is treated as unauthenticated. The 8-hour TTL is enforced by the payload, not only by the cookie's `maxAge`.
-
-### Guard Functions
-
-| Function | Returns | Purpose |
-|---|---|---|
-| `getCurrentUser()` | `User \| null` | Fetch full user row from DB for the session |
-| `isAdmin()` | `boolean` | Check the database role of the signed-in user |
+- `user_roles(auth_sub, role)` in the app database is the only role store. Roles are `admin` (privileged) and `guest` (the default); a missing row means `guest`.
+- **First admin (enforced at startup):** at server startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`), if the auth service has no accounts, the webapp creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` and grants it the `admin` role (retrying while auth starts; compose also gates webapp start on auth health). If the env username already exists, its `admin` role and password are enforced **on every boot** via the auth service's idempotent admin reset (a mismatched password is reset to the env value, which revokes the old sessions; a matching one changes nothing) — the deployment administrator owns those env vars, so demoting that account or changing its password does not stick. No password configured → no creation, one warning. This is initialization, identical in dev and production.
+- `getCurrentUser()` returns the auth identity plus this app's role; `isAdmin()` checks `role === "admin"`.
+- **Verification demo (generic account token):** on `/admin/users` an admin can mint a one-time verification link per user (auth purpose `verify`, 1 hour). `/verify?token=…` renders a confirm form; submitting it posts the token server-side to the auth service's generic confirm endpoint, which consumes it once and returns the identity; the app then upserts `verified_identities` (shown as a `verified` badge). The effect is an upsert because the token is at-most-once. The token travels in the URL (browser history) by design of link-based flows; the 1-hour TTL and single use bound the exposure.
+- Admin pages read identities from the auth service (management API) and join them with `user_roles` for badges/counts.
+- **User management (`/admin/users`, admin role only):** admins can create accounts (username, name, password; role defaults to `guest`, selectable `admin`), remove accounts, and ban/unban them. Server Actions re-check `isAdmin()` on every call; removing your own account or the last admin is refused. Everyone else gets the default `guest` role — they can sign in but never reach `/admin`. The listing is paginated (20/page via `?page=`), and bans are timed only (1 hour/24 hours/7 days/30 days): the account and its refresh chain survive, sign-in answers "This account is banned…", and a ban lifts on its own when it expires. The create form's password minimum comes from `GET /auth/api/v1/config`. Two small routes expose session operations to client code: `POST /api/auth/refresh` (rotate cookies) and `GET /api/auth/session` (probe returning `{authenticated, username, isAdmin}`). Other service capabilities (password reset, sessions, restore/purge, audit) are documented in the auth-server doc for apps to build on.
 
 ## Login Flow
 
-```
-User visits /login
+```text
+User submits username + password (LoginForm)
   │
-  ├─ Already has valid session? → redirect /admin
-  │
-  └─ Shows LoginForm (Client Component)
-       │
-       User submits username + password
-       │
-        Server Action: login()
-          ├─ Query: SELECT * FROM users WHERE username = ?
-          ├─ verifyPassword(password, user.password) → scrypt + timingSafeEqual
-          │     (failure) → return { error: "Invalid username or password." }
-          │
-          └─ Set cookie: session=<signed payload>
-               └─ redirect /admin
+  Server Action: login()  (src/app/login/actions.ts)
+    ├─ authClient.login(identifier, password)  →  POST auth:8082/auth/api/v1/login
+    │     ├─ 401 → "Invalid username or password."
+    │     ├─ 403 → "This account is disabled."
+    │     └─ 429 → "Too many sign-in attempts…"
+    ├─ setSessionCookies(pair)  →  session + refresh_token cookies
+    └─ redirect /admin
+
+AdminLayout: isAdmin() → getCurrentUser() (/me + user_roles) → redirect /login if not admin
+Logout: destroySession() → auth logout (revoke refresh family) + clear cookies → /login
 ```
 
 ### Files Involved
 
 | File | Role |
 |---|---|
-| `src/app/login/page.tsx` | Login page — checks session, redirects if authenticated |
-| `src/app/login/login-form.tsx` | Client form using `useActionState` from `react` |
-| `src/app/login/actions.ts` | Server Action — validates credentials, sets cookie |
-| `src/lib/auth.ts` | Password hashing and session read/create utilities |
+| `src/lib/auth-client.ts` | Server-only typed client for the auth service (login, refresh, logout, identity, management reads, config discovery) |
+| `src/lib/auth.ts` | Cookie handling, `getCurrentUser()`/`isAdmin()`, session refresh/revocation |
+| `src/lib/db.ts` (`user_roles`) | App-owned role assignments |
+| `src/app/login/actions.ts` | Server Action — calls the auth service, sets cookies |
+| `src/app/admin/users/` (`actions.ts`, `user-forms.tsx`, `pagination.ts`) | Admin-only create/remove Server Actions, client forms, list pagination helpers |
+| `src/app/admin/auth/` (`actions.ts`, `auth-settings-form.tsx`, `page.tsx`) | Admin runtime auth-settings page (TTLs, password minimum, rate limits) backed by the auth settings API |
+| `src/app/api/auth/refresh/route.ts` | `POST` — rotate session cookies on demand (client-triggerable) |
+| `src/app/api/auth/session/route.ts` | `GET` — introspection session probe (`{authenticated, username, isAdmin}`) |
+| `src/app/verify/` (`page.tsx`, `verify-form.tsx`, `actions.ts`) | Public one-time verification link page and its confirm Server Action |
+| `web-deploy-env/auth-server/` | Accounts, passwords, tokens (submodule) |
 
-### Demo Credentials
+### Admin Credentials
 
-| Field | Value |
-|---|---|
-| Username | `admin` (or `ADMIN_USERNAME`) |
-| Password | `ADMIN_PASSWORD` env var (defaults to `"admin"`) |
+The admin account is configured by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` (the dev runner defaults the password to `admin-password` when the file does not set it) and is enforced at startup. There are no demo guest accounts; create additional accounts from `/admin/users` or via the auth management API.
 
 ## Access Control
 
-Admin routes are protected at the layout level in `src/app/admin/layout.tsx`:
+Admin routes are protected at the layout level in `src/app/admin/layout.tsx` via `isAdmin()`, which resolves the identity through the auth service and the role from `user_roles`. This is a server-side redirect: unauthorised requests never receive admin content.
 
-```typescript
-export default function AdminLayout({ children }) {
-  if (!isAdmin()) redirect("/login");
-  return <div className="admin-layout">...</div>;
-}
-```
+## Known Limits & Design Boundaries
 
-This is a **server-side redirect** — the client never receives admin page content if unauthorised. The redirect runs before any page component renders.
-
-## Session Cookie Attributes
-
-| Attribute | Value |
-|---|---|
-| Name | `session` |
-| HTTP-only | `true` |
-| Secure | `true` |
-| SameSite | `Lax` |
-| Path | `/` |
-| Max-Age | 28800 (8 hours) |
-
-## Security Considerations
-
-| Issue | Current State | Recommendation |
+| Issue | Current state | Recommendation |
 |---|---|---|
-| Password model | Per-user scrypt hashes | Keep, or move to Argon2/bcrypt via a library |
-| Session signing | HMAC-SHA256 with `SESSION_SECRET`, server-enforced `exp` | Rotate the secret to invalidate sessions; consider a server-side session store |
-| CSRF protection | None (Server Actions are same-origin by default) | Add CSRF token for state-changing operations |
-| Brute force | No rate limiting on login | Add exponential backoff or CAPTCHA |
-| Session invalidation | Cookie cleared by `destroySession()` / logout | Server-side revocation if sessions must be invalidated remotely |
+| MFA / passkeys | **Deliberately not chosen for now** — future support is an option if a deployment needs it, not a promise (see the auth-server doc): more advanced features needing enrollment/recovery UX and (for passkeys) platform authenticator + mobile-app support, disproportionate for this framework today | Revisit only with explicit direction; the login→token-issuance seam is where a second factor would slot in |
+| Access-token refresh in RSC | `getCurrentUser()` validates the access token only; an expired access token with a valid refresh token requires re-login from server-rendered pages (refresh rotation rewrites cookies, which RSC cannot do) | Use `refreshSession()` from Server Actions/route handlers; or a route handler dedicated to refresh |
+| CSRF | None beyond Server Actions' same-origin default + `SameSite=Lax` cookies | Add tokens for any new cookie-authenticated API routes |
+| Account lifecycle | Accounts are managed via the auth management API / admin UI; no public sign-up | Keep it that way unless the product needs self-service registration |
 
-For a production-grade auth solution, consider [Auth.js](https://authjs.dev), [Lucia](https://lucia-auth.com), or signed JWTs via `jose`. The current implementation is designed to be swapped without changing the rest of the application.
+## Breaking Change Note
+
+Accounts and sessions from the previous in-app auth (`prod.db.users`, `SESSION_SECRET`) do not carry over. Per `migration-standards.md`, no migration or compatibility shim runs in the app/bootstrap/container lifecycle: recreate accounts through the auth management API (or the admin UI) and everyone signs in again.

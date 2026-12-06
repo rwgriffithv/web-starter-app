@@ -7,15 +7,15 @@ A production-ready Next.js starter web application with admin dashboard, SQLite 
 - **Framework**: Next.js App Router — server-first by default
 - **Language**: TypeScript (strict mode), no `any` allowed
 - **Database**: SQLite via better-sqlite3 (WAL mode), server-only access
-- **Auth**: Cookie-based session (HMAC-signed JSON, 8-hour TTL)
+- **Auth**: Shared auth service (`web-deploy-env/auth-server/`, backend-only) issues access/refresh tokens; this app owns roles (`user_roles`) and permission checks
 - **Deployment**: Multi-stage Docker → Caddy reverse proxy → Cloudflare Tunnel
 
 ## Directory Structure
 - `src/app/` — App Router pages and API routes
 - `src/lib/` — Shared utilities (db, auth)
 - `src/components/` — Reusable UI components
-- `scripts/` — Utility scripts (e.g. database seeding)
-- `data/` — SQLite database (gitignored)
+- `scripts/` — Utility scripts (dev runner)
+- `data/` — Service data roots, gitignored (`app/`, `media/`, `auth/`; layout owned by web-deploy-env docs)
 - `Dockerfile` — Symlinked from web-deploy-env template (multi-stage build)
 - `.dockerignore` — Symlinked from web-deploy-env template (reduces build context)
 
@@ -31,7 +31,7 @@ Project rules live in `rules/`; read the relevant one for the task. Shared rules
 ## Testing
 - **Unit tests:** Vitest with testing-library + jsdom, files colocated as `*.test.ts(x)`
 - **E2E tests:** Playwright with Chromium, files in `e2e/`, auto-starts dev server
-- **MCP integration:** Playwright MCP for browser automation, SQLite MCP connected to `data/dev.db`
+- **MCP integration:** Playwright MCP for browser automation, SQLite MCP connected to `data/app/sqlite/dev.db`
 
 ## Key Commands
 - `npm run dev` — Start dev server
@@ -42,7 +42,6 @@ Project rules live in `rules/`; read the relevant one for the task. Shared rules
 - `npm run test:e2e:ui` — Run E2E tests with Playwright UI mode
 - `npm run typecheck` — Standalone TypeScript check
 - `npm run lint` — ESLint
-- `npm run db:seed` — Seed with demo data
 - `./deploy.sh` — Docker deployment
 - `./down.sh` — Stop and tear down services
 - `./backup.sh` — Database backup

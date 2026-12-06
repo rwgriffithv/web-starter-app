@@ -21,7 +21,7 @@ The app-level decision is that `web-starter-app` consumes the service over HTTP 
 ## Blueprint
 
 - `web-deploy-env/media-server/` — service source, tests, Dockerfile.
-- `web-deploy-env/templates/docker-compose.yml` — `media` service (`HOST_MEDIA_DATA_DIR` mounted at `/app/media`), backend network.
+- `web-deploy-env/templates/docker-compose.yml` — `media` service (`HOST_MEDIA_DATA_DIR` mounted at `/app/data/media`), backend network.
 - `web-deploy-env/templates/Caddyfile` — `/media/public/*`, `/media/private/*`, `/media/uploads*`; `/media/api/*` blocked.
 - `web-deploy-env/scripts/backup.sh` — consistent backup of every SQLite DB.
 - `src/lib/media-client.ts` — typed server-side client.
@@ -43,7 +43,7 @@ Threat ranking: memory/CPU exhaustion from image transforms > disk growth > rate
 
 ### Phase 1 — Application hardening (done)
 
-- [x] Per-IP fixed-window limits per route class (public/private/upload/api), keyed on `CF-Connecting-IP` behind the trusted proxy network (no `X-Forwarded-For` spoofing).
+- [x] Per-IP fixed-window limits per route class (public/private/upload/api), keyed on the client IP resolved per [`web-deploy-env/docs/client-ip.md`](../../web-deploy-env/docs/client-ip.md) (no `X-Forwarded-For` spoofing).
 - [x] Transform semaphore with bounded queue; excess requests return 503 instead of exhausting memory.
 - [x] Node HTTP timeouts (`requestTimeout`, `headersTimeout`, `keepAliveTimeout`).
 - [x] Runtime-configurable settings stored in SQLite (rate limits, upload cap, quota, TTL, transform capacity, retention).
@@ -66,5 +66,5 @@ Threat ranking: memory/CPU exhaustion from image transforms > disk growth > rate
 
 ### Admin control
 
-All tunable limits are editable from **Admin → Settings** in the web app (via `PATCH /media/api/v1/settings`) or through the authenticated media API. Environment variables only seed defaults on first boot.
+All tunable limits are editable from **Admin → Media** in the web app (via `PATCH /media/api/v1/settings`) or through the authenticated media API. Environment variables only seed defaults on first boot.
 

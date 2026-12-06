@@ -16,7 +16,7 @@ This separation means improvements to infrastructure or agent tooling propagate 
 
 ## System Architecture
 
-The application is the `webapp` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media` service, with a Cloudflare Tunnel as the only ingress.
+The application is the `webapp` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media` and `auth` services, with a Cloudflare Tunnel as the only ingress.
 
 Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture.
 
@@ -27,7 +27,7 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 | Data fetching | Server Components | Eliminates client-server waterfall, reduces bundle size |
 | Mutations | Server Actions | Type-safe, colocated with routes, no API boilerplate |
 | Database | SQLite via better-sqlite3 | Zero-config, file-based, no external server process |
-| Auth | HMAC-signed cookie session | Minimal demo auth; production should replace with OAuth/SAML |
+| Auth | Shared auth service issues access/refresh tokens; app owns roles | Auth answers identity, the app answers permissions (see [auth-server.md](auth-server.md)) |
 | Deployment | Multi-stage Docker | Dev dependencies stripped for lean production images |
 | TLS | Cloudflare edge | The tunnel is outbound-only; Caddy serves HTTP behind it (see `web-deploy-env` docs) |
 
@@ -85,13 +85,9 @@ From inside the devcontainer:
 npm run dev
 ```
 
-This starts Next.js on port 3000, plus the media server on port 8081 when its dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
+This starts Next.js on port 3000, plus the media server on port 8081 and the auth server on port 8082 when their dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
 
-Before first launch, seed the database with demo data:
-
-```bash
-npm run db:seed   # Creates tables if needed, then inserts demo data (skips if already populated)
-```
+The first admin is created automatically at webapp startup from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.app`) when the auth service has no accounts, and is enforced on every boot.
 
 ### 4. Run Tests
 
@@ -146,7 +142,6 @@ Host Machine                         Devcontainer (Docker)
 Open in VS Code → Reopen in Devcontainer
                                         │
                                         ▼
-                                    npm run db:seed
                                     npm run test
                                     npm run dev        ← iterate
                                     npm run build      ← verify
@@ -165,10 +160,15 @@ Host: ./deploy.sh (production deploy)
 | `/features` | Static | Full feature listing |
 | `/about` | Static | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
+| `/verify` | Dynamic | One-time verification link (generic account-token demo) |
 | `/admin` | Dynamic | Admin dashboard (protected) |
 | `/admin/users` | Dynamic | User management (protected) |
-| `/admin/settings` | Dynamic | App, background, and media limit configuration (protected) |
+| `/admin/auth` | Dynamic | Runtime auth policy settings (protected) |
+| `/admin/media` | Dynamic | Backgrounds and media server limits (protected) |
+| `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
+| `/api/auth/refresh` | Dynamic | Rotate the session's access/refresh cookies |
+| `/api/auth/session` | Dynamic | Introspection-based session probe |
 | `/api/media/upload-grant` | Dynamic | Mint a tus upload grant (authenticated users) |
 | `/api/admin/media/upload` | Dynamic | Admin background uploads |
 | `404` | Static | Custom not-found page |

@@ -6,7 +6,7 @@
 
 ## What the admin can do
 
-Admin → Settings (`/admin/settings`) exposes three media controls:
+Admin → Media (`/admin/media`) exposes three media controls:
 
 | Control | Behavior |
 |---|---|
@@ -52,12 +52,13 @@ The page reads the effective settings with a server-side call. If the media serv
 ## Local development
 
 ```bash
-npm run dev        # starts Next.js and the media server together
+npm run dev        # starts Next.js, the media server, and the auth server together
 npm run dev:app    # Next.js only
 npm run media:dev  # media server only
+npm run auth:dev   # auth server only
 ```
 
-`scripts/dev.mjs` loads `.env` + `.env.app` for Next.js and `.env` + `.env.media` for the media server (falling back to dev tokens when they are absent). In development, `next.config.mjs` rewrites `/media/*` to `MEDIA_SERVICE_URL`, so media URLs resolve without Caddy.
+`scripts/dev.mjs` loads `.env` + `.env.app` for Next.js, `.env` + `.env.media` for the media server, and `.env` + `.env.auth` for the auth server (falling back to dev tokens when they are absent). In development, `next.config.mjs` rewrites `/media/*` to `MEDIA_SERVICE_URL`, so media URLs resolve without Caddy.
 
 ## Failure behavior
 

@@ -15,7 +15,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 |---|---|---|
 | **Application** | Next.js 16 (App Router), TypeScript strict | Parent project |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
-| **Auth** | Cookie-based demo session (per-user scrypt passwords, signed 8-hour session) | Parent project |
+| **Auth** | Shared auth service (accounts, password login, access/refresh tokens); app owns roles | `web-deploy-env` + parent client |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
@@ -37,8 +37,10 @@ web-starter-app/
 ├── scripts/                  # Utility scripts (e.g. database seeding)
 ├── docs/                     # Architecture and feature documentation
 ├── e2e/                      # Playwright end-to-end tests
-├── data/                     # Persistent storage (SQLite)
-├── media/                    # Media service storage (gitignored)
+├── data/                     # Persistent service data (gitignored)
+│   ├── app/                  # Webapp data (SQLite)
+│   ├── media/                # Media service storage
+│   └── auth/                 # Auth service storage
 ├── backups/                  # Backup archives (gitignored)
 │
 ├── .dockerignore             # Symlink → web-deploy-env/templates/
@@ -71,10 +73,8 @@ git submodule update --init --recursive
 ./web-deploy-env/scripts/bootstrap.sh
 
 # 3. Open in VS Code → Reopen in Dev Container
-# 4. Inside the devcontainer, seed the database:
-npm run db:seed
-
-# 5. Start developing
+# 4. Start developing (the first admin is created at webapp startup
+#    from .env.app credentials)
 npm run dev
 ```
 
@@ -90,7 +90,7 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media server when its dependencies are installed (`npm run dev:app` starts only Next.js). E2E tests expect a seeded admin (`npm run db:seed`) and run against the dev server Playwright starts.
+`npm run dev` also starts the shared media and auth servers when their dependencies are installed (`npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the first admin is recreated from `.env.app`).
 
 ### Key Commands
 
@@ -102,7 +102,6 @@ npm run test:e2e   # Playwright headless E2E tests
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
 | `npm run lint` | ESLint |
-| `npm run db:seed` | Insert demo data |
 | `./deploy.sh` | Build and deploy via Docker |
 | `./down.sh` | Stop all services |
 | `./backup.sh` | Backup database |
@@ -113,11 +112,11 @@ npm run test:e2e   # Playwright headless E2E tests
 
 ### Application
 
-A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication uses per-user scrypt password hashes and a minimal cookie-based session signed with `SESSION_SECRET` — intentionally simple for demo purposes. See [docs/features/authentication.md](docs/features/authentication.md) for details and swap recommendations.
+A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication is delegated to the shared auth service (`web-deploy-env/auth-server/`): per-user scrypt passwords, login rate limits, and access/refresh tokens with immediate revocation. This app stores only the identity `sub` plus its own role assignments (`user_roles`). See [docs/features/authentication.md](docs/features/authentication.md) and [web-deploy-env/docs/auth-server.md](web-deploy-env/docs/auth-server.md).
 
 ### Deployment
 
-The app runs as one of four Docker services (`webapp`, `media`, `caddy`, `tunnel`) managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+The app runs as one of five Docker services (`webapp`, `media`, `auth`, `caddy`, `tunnel`) managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
 ---
 
@@ -127,7 +126,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Set your domain** — Add `DOMAIN` and `TUNNEL_TOKEN` to `.env`.
-3. **Secure auth** — Replace the demo auth with Auth.js, Lucia, or signed JWTs.
+3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); swap the demo seed passwords and consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
@@ -163,7 +162,7 @@ Review each submodule's `TODO.md` for outstanding items. Before committing point
 
 Reference: [web-deploy-env/docs/deploy-script.md](web-deploy-env/docs/deploy-script.md) and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.md).
 
-1. `./deploy.sh` completes and both `webapp` and `caddy` report healthy.
+1. `./deploy.sh` completes and the services (including `webapp`, `media`, `auth`, and `caddy`) report healthy.
 2. `curl` the internal `/api/health` returns OK; public `/healthz` returns 404.
 3. The public site loads over the Cloudflare tunnel with expected security headers.
 4. Run `./backup.sh` and confirm the checksum/restore drill still passes.

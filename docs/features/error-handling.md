@@ -40,10 +40,17 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /about               →  About page
 /features            →  Features page
 /login               →  Login page
+/verify              →  One-time verification page
 /admin               →  Admin dashboard
 /admin/users         →  User management
-/admin/settings      →  Settings
+/admin/auth          →  Auth runtime settings
+/admin/media         →  Media backgrounds and limits
+/admin/settings      →  General settings
 /api/health          →  Health check
+/api/auth/refresh    →  Rotate session cookies
+/api/auth/session    →  Session probe
+/api/media/upload-grant   →  Upload grant
+/api/admin/media/upload   →  Admin background upload
 /anything-else       →  404
 ```
 
@@ -122,12 +129,17 @@ interface ActionResponse<T = undefined> {
 }
 ```
 
-This pattern is used in the login action (`src/app/login/actions.ts`):
+The login action (`src/app/login/actions.ts`) returns `{ error }` for service rejections instead of throwing, for example:
 
 ```typescript
-if (!user || !verifyPassword(password, user.password)) {
-  return { error: "Invalid username or password." };
+try {
+  pair = await authLogin(username, password);
+} catch (error) {
+  if (error instanceof AuthServiceError && error.status === 401) {
+    return { error: "Invalid username or password." };
+  }
+  return { error: "Sign-in is unavailable right now. Please try again later." };
 }
 ```
 
-The error is displayed inline in the form via the Client Component's `useActionState` state.
+See [authentication.md](authentication.md) for the flow; the error is displayed inline in the form via the Client Component's `useActionState` state.
