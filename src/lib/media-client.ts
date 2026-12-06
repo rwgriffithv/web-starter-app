@@ -102,10 +102,6 @@ export function signMediaUrl(hash: string, file: string, ttl?: number): Promise<
   });
 }
 
-export function getMediaMetadata(hash: string): Promise<MediaMetadata> {
-  return mediaFetch<MediaMetadata>(`/media/api/v1/media/${hash}`);
-}
-
 export function listMedia(options: { limit?: number; offset?: number; kind?: MediaKind; visibility?: MediaVisibility } = {}): Promise<MediaList> {
   const params = new URLSearchParams();
   if (options.limit !== undefined) params.set("limit", String(options.limit));

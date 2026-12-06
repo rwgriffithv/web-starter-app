@@ -1,4 +1,11 @@
+import fs from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
+
+// Mirror scripts/dev.mjs: the webapp loads .env.app, and startup enforces the
+// env admin credentials, so the tests must use the same values.
+if (fs.existsSync(".env.app")) {
+  process.loadEnvFile(".env.app");
+}
 
 export default defineConfig({
   testDir: "./e2e",

@@ -1,13 +1,12 @@
 import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
-import { hashPassword } from "./password";
 import { DDL } from "./schema";
 
-const DB_PATH = process.env.DATABASE_URL?.replace(/^file:/, "") || path.join(process.cwd(), "data", "dev.db");
+const DB_PATH =
+  process.env.DATABASE_URL?.replace(/^file:/, "") || path.join(process.cwd(), "data", "app", "sqlite", "dev.db");
 
 let db: Database.Database | null = null;
-let warnedMissingAdminSeed = false;
 
 export function getDb(): Database.Database {
   if (!db) {
@@ -19,95 +18,89 @@ export function getDb(): Database.Database {
     db.pragma("busy_timeout = 5000");
 
     db.exec(DDL);
-
-    seedDefaults(db);
   }
   return db;
 }
 
-function seedDefaults(database: Database.Database): void {
-  const existingAdmin = database.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'").get() as { count: number };
+/**
+ * App-owned roles. Identities live in the auth service; this app only stores
+ * which role (if any) an auth `sub` holds *here*. A missing row means the
+ * default role, `guest`; `admin` is the only privileged role.
+ */
+export type AppRole = "admin" | "guest";
 
-  if (existingAdmin.count === 0) {
-    const adminUsername = process.env.ADMIN_USERNAME;
-    const adminPassword = process.env.ADMIN_PASSWORD;
-    if (!adminUsername || !adminPassword) {
-      if (!warnedMissingAdminSeed) {
-        warnedMissingAdminSeed = true;
-        console.warn(
-          "[db] No admin user exists and ADMIN_USERNAME/ADMIN_PASSWORD are unset; " +
-          "no admin can sign in until one is created (run `npm run db:seed` or set the seed variables).",
-        );
-      }
-      return;
-    }
-    database.prepare(
-      "INSERT INTO users (username, name, role, password) VALUES (?, ?, ?, ?)"
-    ).run(adminUsername, "Admin", "admin", hashPassword(adminPassword));
-  }
+interface RoleRow {
+  auth_sub: string;
+  role: AppRole;
 }
 
-export interface User {
-  id: number;
-  username: string;
-  name: string;
-  role: "admin" | "user";
-  password: string;
-  createdAt: string;
+export function getUserRole(authSub: string): AppRole {
+  const row = getDb()
+    .prepare("SELECT role FROM user_roles WHERE auth_sub = ?")
+    .get(authSub) as RoleRow | undefined;
+  return row?.role ?? "guest";
 }
 
-interface UserRow {
-  id: number;
-  username: string;
-  name: string;
-  role: "admin" | "user";
-  password: string;
-  created_at: string;
+export function setUserRole(authSub: string, role: AppRole): void {
+  getDb()
+    .prepare(
+      `INSERT INTO user_roles (auth_sub, role) VALUES (?, ?)
+       ON CONFLICT(auth_sub) DO UPDATE SET role = excluded.role`,
+    )
+    .run(authSub, role);
 }
 
-function toUser(row: UserRow): User {
-  return {
-    id: row.id,
-    username: row.username,
-    name: row.name,
-    role: row.role,
-    password: row.password,
-    createdAt: row.created_at,
-  };
+export function deleteUserRole(authSub: string): void {
+  getDb().prepare("DELETE FROM user_roles WHERE auth_sub = ?").run(authSub);
 }
 
-export function getUserById(id: number): User | undefined {
-  const row = getDb().prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
-  return row ? toUser(row) : undefined;
+export function getAllUserRoles(): Record<string, AppRole> {
+  const rows = getDb().prepare("SELECT auth_sub, role FROM user_roles").all() as RoleRow[];
+  return Object.fromEntries(rows.map((row) => [row.auth_sub, row.role]));
 }
 
-export function getUserByUsername(username: string): User | undefined {
-  const row = getDb().prepare("SELECT * FROM users WHERE username = ?").get(username) as UserRow | undefined;
-  return row ? toUser(row) : undefined;
+export function countAdminRoles(): number {
+  const row = getDb()
+    .prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 'admin'")
+    .get() as { count: number };
+  return row.count;
 }
 
-export function countUsers(): number {
-  return (getDb().prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
+/** App-owned record that an identity proved control of a one-time token. */
+export interface IdentityVerification {
+  authSub: string;
+  verifiedAt: string;
 }
 
-export function countAdmins(): number {
-  return (getDb().prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get() as { count: number }).count;
+interface VerificationRow {
+  auth_sub: string;
+  verified_at: string;
 }
 
-export function listUsers(): User[] {
-  const rows = getDb().prepare("SELECT * FROM users ORDER BY created_at DESC").all() as UserRow[];
-  return rows.map(toUser);
+function toVerification(row: VerificationRow): IdentityVerification {
+  return { authSub: row.auth_sub, verifiedAt: row.verified_at };
 }
 
-export function listRecentUsers(limit = 5): User[] {
+export function markIdentityVerified(authSub: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO verified_identities (auth_sub) VALUES (?)
+       ON CONFLICT(auth_sub) DO UPDATE SET verified_at = datetime('now')`,
+    )
+    .run(authSub);
+}
+
+export function deleteIdentityVerification(authSub: string): void {
+  getDb().prepare("DELETE FROM verified_identities WHERE auth_sub = ?").run(authSub);
+}
+
+export function getVerifiedIdentities(): Record<string, string> {
   const rows = getDb()
-    .prepare("SELECT * FROM users ORDER BY created_at DESC LIMIT ?")
-    .all(limit) as UserRow[];
-  return rows.map(toUser);
+    .prepare("SELECT auth_sub, verified_at FROM verified_identities")
+    .all() as VerificationRow[];
+  return Object.fromEntries(rows.map((row) => {
+    const verification = toVerification(row);
+    return [verification.authSub, verification.verifiedAt];
+  }));
 }
 
-export interface PageView {
-  id: number;
-  path: string;
-  viewed_at: string;
-}

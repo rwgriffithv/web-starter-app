@@ -118,7 +118,7 @@ td { font-size: 0.875rem; }
   font-size: 0.75rem; font-weight: 500;
 }
 .badge-admin { background: #dbeafe; color: #1d4ed8; }
-.badge-user { background: #f1f5f9; color: #475569; }
+.badge-guest { background: #f1f5f9; color: #475569; }
 
 .login-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
 

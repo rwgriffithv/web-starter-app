@@ -1,21 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
-vi.mock("@/lib/db", () => ({ getUserByUsername: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
-  createSession: vi.fn(),
   destroySession: vi.fn(),
-  SESSION_TTL_SECONDS: 100,
+  forwardedClientIp: vi.fn().mockResolvedValue("203.0.113.7"),
+  setSessionCookies: vi.fn(),
 }));
-vi.mock("@/lib/password", () => ({ verifyPassword: vi.fn() }));
+vi.mock("@/lib/auth-client", async () => {
+  class AuthServiceError extends Error {
+    readonly status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.name = "AuthServiceError";
+      this.status = status;
+    }
+  }
+  return { login: vi.fn(), AuthServiceError };
+});
 
-import { getUserByUsername } from "@/lib/db";
-import { verifyPassword } from "@/lib/password";
+import { redirect } from "next/navigation";
+import { AuthServiceError, login as authLogin } from "@/lib/auth-client";
+import { setSessionCookies } from "@/lib/auth";
 import { login } from "./actions";
 
-const mockGetUserByUsername = vi.mocked(getUserByUsername);
-const mockVerifyPassword = vi.mocked(verifyPassword);
+const mockAuthLogin = vi.mocked(authLogin);
+const mockSetSessionCookies = vi.mocked(setSessionCookies);
+const mockRedirect = vi.mocked(redirect);
 
 function formData(entries: Record<string, string>): FormData {
   const data = new FormData();
@@ -23,19 +33,63 @@ function formData(entries: Record<string, string>): FormData {
   return data;
 }
 
+const pair = {
+  accessToken: "access",
+  accessExpiresAt: 9999999999,
+  refreshToken: "refresh",
+  refreshExpiresAt: 9999999999,
+  user: {
+    sub: "sub-1",
+    username: "admin",
+    name: "Admin",
+    isActive: true,
+    createdAt: "",
+    updatedAt: "",
+  },
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe("login action", () => {
-  it("rejects missing fields before touching the database", async () => {
+  it("rejects missing fields before calling the auth service", async () => {
     expect(await login(null, formData({ username: "admin" }))).toEqual({
       error: "Invalid username or password.",
     });
     expect(await login(null, formData({ password: "secret" }))).toEqual({
       error: "Invalid username or password.",
     });
-    expect(mockGetUserByUsername).not.toHaveBeenCalled();
-    expect(mockVerifyPassword).not.toHaveBeenCalled();
+    expect(mockAuthLogin).not.toHaveBeenCalled();
+  });
+
+  it("maps a 401 from the auth service to the generic login error", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(401, "invalid_credentials"));
+    expect(await login(null, formData({ username: "admin", password: "wrong" }))).toEqual({
+      error: "Invalid username or password.",
+    });
+    expect(mockSetSessionCookies).not.toHaveBeenCalled();
+  });
+
+  it("maps a 429 to a rate-limit message", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(429, "rate_limited"));
+    expect(await login(null, formData({ username: "admin", password: "password123" }))).toEqual({
+      error: "Too many sign-in attempts. Please try again shortly.",
+    });
+  });
+
+  it("maps an account_banned 403 to a banned message", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(403, "account_banned"));
+    expect(await login(null, formData({ username: "laura", password: "password123" }))).toEqual({
+      error: "This account is banned. Please contact an administrator.",
+    });
+  });
+
+  it("sets both cookies and redirects on success", async () => {
+    mockAuthLogin.mockResolvedValue(pair);
+    await login(null, formData({ username: "admin", password: "password123" }));
+    expect(mockAuthLogin).toHaveBeenCalledWith("admin", "password123", "203.0.113.7");
+    expect(mockSetSessionCookies).toHaveBeenCalledWith(pair);
+    expect(mockRedirect).toHaveBeenCalledWith("/admin");
   });
 });

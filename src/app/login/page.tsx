@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
+import { isAdmin } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 
 export default async function LoginPage() {
-  const user = await getCurrentUser();
-  if (user) redirect("/admin");
+  // Only admins bounce to /admin. A signed-in guest must see the form (or
+  // the admin layout would redirect straight back here, looping forever).
+  if (await isAdmin()) redirect("/admin");
 
   return (
     <div className="login-page">

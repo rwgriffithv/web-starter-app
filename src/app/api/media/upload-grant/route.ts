@@ -14,7 +14,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const limit = checkUploadGrantLimit(user.id);
+  const limit = checkUploadGrantLimit(user.sub);
   if (!limit.allowed) {
     return NextResponse.json(
       { error: "rate_limited" },

@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import { DDL } from "./schema";
 
-const TEST_DB_PATH = path.join(process.cwd(), "data", "test.db");
+const TEST_DB_PATH = path.join(process.cwd(), "data", "app", "test.db");
 
 describe("db", () => {
   let db: Database.Database;
@@ -17,44 +17,40 @@ describe("db", () => {
     db.exec(DDL);
   });
 
-  it("creates users table and inserts a row", () => {
-    db.prepare("INSERT INTO users (username, name, role, password) VALUES (?, ?, ?, ?)").run(
-      "testuser", "Test User", "user", ""
-    );
-    const user = db.prepare("SELECT * FROM users WHERE username = ?").get("testuser") as Record<string, unknown>;
-    expect(user).toBeTruthy();
-    expect(user.username).toBe("testuser");
-    expect(user.name).toBe("Test User");
-    expect(user.role).toBe("user");
+  it("creates user_roles table and inserts a row keyed by auth sub", () => {
+    db.prepare("INSERT INTO user_roles (auth_sub, role) VALUES (?, ?)").run("sub-1", "admin");
+    const row = db.prepare("SELECT * FROM user_roles WHERE auth_sub = ?").get("sub-1") as Record<string, unknown>;
+    expect(row).toBeTruthy();
+    expect(row.role).toBe("admin");
   });
 
-  it("enforces unique username constraint", () => {
+  it("enforces unique auth_sub", () => {
     expect(() => {
-      db.prepare("INSERT INTO users (username, name, role, password) VALUES (?, ?, ?, ?)").run(
-        "testuser", "Duplicate", "user", ""
-      );
+      db.prepare("INSERT INTO user_roles (auth_sub, role) VALUES (?, ?)").run("sub-1", "guest");
     }).toThrow();
   });
 
   it("enforces role check constraint", () => {
     expect(() => {
-      db.prepare("INSERT INTO users (username, name, role, password) VALUES (?, ?, ?, ?)").run(
-        "baduser", "Bad Role", "superadmin", ""
-      );
+      db.prepare("INSERT INTO user_roles (auth_sub, role) VALUES (?, ?)").run("sub-2", "superadmin");
     }).toThrow();
   });
 
-  it("creates page_views table and inserts a row", () => {
-    db.prepare("INSERT INTO page_views (path) VALUES (?)").run("/");
-    const view = db.prepare("SELECT * FROM page_views LIMIT 1").get() as Record<string, unknown>;
-    expect(view).toBeTruthy();
-    expect(view.path).toBe("/");
+  it("does not create a users table (identities live in the auth service)", () => {
+    const row = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+      .get() as Record<string, unknown> | undefined;
+    expect(row).toBeUndefined();
   });
 
-  it("has the password column in the users table", () => {
-    const columns = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
-    const colNames = columns.map(c => c.name);
-    expect(colNames).toContain("password");
+  it("creates verified_identities keyed by auth sub", () => {
+    db.prepare("INSERT INTO verified_identities (auth_sub) VALUES (?)").run("sub-1");
+    const row = db.prepare("SELECT * FROM verified_identities WHERE auth_sub = ?").get("sub-1") as Record<string, unknown>;
+    expect(row).toBeTruthy();
+    expect(row.verified_at).toBeTruthy();
+    expect(() => {
+      db.prepare("INSERT INTO verified_identities (auth_sub) VALUES (?)").run("sub-1");
+    }).toThrow();
   });
 
   afterAll(() => {

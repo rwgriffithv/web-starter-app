@@ -1,0 +1,93 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthServiceError, banUser, createUser, deleteUser, login, unbanUser } from "./auth-client";
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.AUTH_SERVICE_URL = "http://auth.test:8082";
+  process.env.AUTH_API_TOKEN = "service-token";
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env.AUTH_SERVICE_URL;
+  delete process.env.AUTH_API_TOKEN;
+});
+
+function okJson(body: unknown) {
+  return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+}
+
+describe("auth-client", () => {
+  it("login forwards the client IP for rate limiting when given", async () => {
+    fetchMock.mockResolvedValue(okJson({ accessToken: "a" }));
+    await login("alice", "password123", "203.0.113.7");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://auth.test:8082/auth/api/v1/login");
+    expect(init.headers).toMatchObject({ "x-client-ip": "203.0.113.7" });
+    expect(JSON.parse(String(init.body))).toEqual({ identifier: "alice", password: "password123" });
+  });
+
+  it("login omits the client-IP header when none is given", async () => {
+    fetchMock.mockResolvedValue(okJson({ accessToken: "a" }));
+    await login("alice", "password123");
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).not.toHaveProperty("x-client-ip");
+  });
+
+  it("createUser and deleteUser use the service token", async () => {
+    fetchMock.mockResolvedValue(okJson({ sub: "s1" }));
+    await createUser({ username: "bob", name: "Bob", password: "password123" });
+    const [createUrl, createInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(createUrl).toBe("http://auth.test:8082/auth/api/v1/users");
+    expect(createInit.method).toBe("POST");
+    expect(createInit.headers).toMatchObject({ authorization: "Bearer service-token" });
+
+    fetchMock.mockResolvedValue(okJson({ success: true }));
+    await deleteUser("s1");
+    const [deleteUrl, deleteInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(deleteUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1");
+    expect(deleteInit.method).toBe("DELETE");
+    expect(deleteInit.headers).toMatchObject({ authorization: "Bearer service-token" });
+  });
+
+  it("banUser and unbanUser call the management ban endpoints with the service token", async () => {
+    fetchMock.mockResolvedValue(okJson({ sub: "s1", bannedUntil: 1893456000 }));
+    await banUser("s1", { durationSeconds: 3600, reason: "spam" });
+    const [banUrl, banInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(banUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1/ban");
+    expect(banInit.method).toBe("POST");
+    expect(banInit.headers).toMatchObject({ authorization: "Bearer service-token" });
+    expect(JSON.parse(String(banInit.body))).toEqual({ durationSeconds: 3600, reason: "spam" });
+
+    fetchMock.mockResolvedValue(okJson({ sub: "s1", bannedUntil: null }));
+    await unbanUser("s1");
+    const [unbanUrl, unbanInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(unbanUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1/unban");
+    expect(unbanInit.method).toBe("POST");
+  });
+
+  it("maps service error bodies to AuthServiceError with status", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 409,
+      text: async () => JSON.stringify({ error: "username_taken" }),
+      json: async () => ({ error: "username_taken" }),
+    });
+    await expect(
+      createUser({ username: "bob", name: "Bob", password: "password123" }),
+    ).rejects.toMatchObject({ name: "AuthServiceError", status: 409, message: "username_taken" });
+    await expect(login("bob", "password123")).rejects.toBeInstanceOf(AuthServiceError);
+  });
+
+  it("maps network failures to a status-0 AuthServiceError", async () => {
+    fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
+    await expect(login("bob", "password123")).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "auth service unavailable",
+    });
+  });
+});

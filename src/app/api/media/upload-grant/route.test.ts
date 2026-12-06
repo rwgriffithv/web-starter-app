@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { User } from "@/lib/db";
+import type { AppUser } from "@/lib/auth";
 
 vi.mock("@/lib/auth", () => ({ getCurrentUser: vi.fn() }));
 vi.mock("@/lib/media-client", () => ({ createUploadGrant: vi.fn() }));
@@ -10,12 +10,11 @@ import { createUploadGrant } from "@/lib/media-client";
 import { checkUploadGrantLimit } from "@/lib/upload-limits";
 import { POST } from "./route";
 
-const user: User = {
-  id: 1,
+const user: AppUser = {
+  sub: "sub-1",
   username: "u",
   name: "U",
-  role: "user",
-  password: "",
+  role: "guest",
   createdAt: "",
 };
 

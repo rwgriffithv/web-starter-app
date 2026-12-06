@@ -1,17 +1,7 @@
-function requireEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(
-      `[config] ${name} is required but not set. ` +
-      `Set ${name} in your environment or .env file.`,
-    );
-  }
-  return value;
-}
-
 export const SITE_DESCRIPTION = "A production-ready Next.js starter with dashboard";
 
-// Safe at build time: reads only APP_NAME, never the required secrets.
+// Safe at build time: reads only APP_NAME, never secrets. Session tokens are
+// issued by the auth service, so the webapp holds no signing secret.
 export function defaultSiteName(): string {
   return process.env.APP_NAME || "WebStarter";
 }
@@ -19,7 +9,6 @@ export function defaultSiteName(): string {
 let _config: {
   siteName: string;
   siteDescription: string;
-  sessionSecret: string;
 } | null = null;
 
 export function getConfig() {
@@ -27,7 +16,6 @@ export function getConfig() {
     _config = {
       siteName: defaultSiteName(),
       siteDescription: SITE_DESCRIPTION,
-      sessionSecret: requireEnv("SESSION_SECRET"),
     };
   }
   return _config;

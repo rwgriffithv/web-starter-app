@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 
-export async function GET() {
+export async function GET(): Promise<NextResponse> {
   try {
     const db = getDb();
     db.prepare("SELECT 1").get();

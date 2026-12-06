@@ -1,17 +1,13 @@
 export const DDL = `
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin', 'user')),
-    password TEXT NOT NULL DEFAULT '',
+  CREATE TABLE IF NOT EXISTS user_roles (
+    auth_sub TEXT PRIMARY KEY,
+    role TEXT NOT NULL DEFAULT 'guest' CHECK(role IN ('admin', 'guest')),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   ) STRICT;
 
-  CREATE TABLE IF NOT EXISTS page_views (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    path TEXT NOT NULL,
-    viewed_at TEXT NOT NULL DEFAULT (datetime('now'))
+  CREATE TABLE IF NOT EXISTS verified_identities (
+    auth_sub TEXT PRIMARY KEY,
+    verified_at TEXT NOT NULL DEFAULT (datetime('now'))
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS site_config (

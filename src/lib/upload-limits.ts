@@ -10,7 +10,7 @@ export interface UploadLimitResult {
   retryAfterSeconds: number;
 }
 
-const windows = new Map<number, Window>();
+const windows = new Map<string, Window>();
 const MAX_ENTRIES = 10_000;
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -20,7 +20,7 @@ function positiveInt(value: string | undefined, fallback: number): number {
 
 // Per-user cap on minted upload grants, independent of the media server's
 // per-IP limits (which see every request as the webapp's single IP).
-export function checkUploadGrantLimit(userId: number, now = Date.now()): UploadLimitResult {
+export function checkUploadGrantLimit(userSub: string, now = Date.now()): UploadLimitResult {
   const limit = positiveInt(process.env.MEDIA_UPLOAD_GRANTS_PER_USER, 10);
   const windowMs = positiveInt(process.env.MEDIA_UPLOAD_WINDOW_MS, 60_000);
 
@@ -33,7 +33,7 @@ export function checkUploadGrantLimit(userId: number, now = Date.now()): UploadL
       // limit. There is always another key while the map is above its cap.
       let evicted = false;
       for (const key of windows.keys()) {
-        if (key === userId) continue;
+        if (key === userSub) continue;
         windows.delete(key);
         evicted = true;
         break;
@@ -42,10 +42,10 @@ export function checkUploadGrantLimit(userId: number, now = Date.now()): UploadL
     }
   }
 
-  const existing = windows.get(userId);
+  const existing = windows.get(userSub);
   if (!existing || existing.resetAt <= now) {
     const resetAt = now + windowMs;
-    windows.set(userId, { count: 1, resetAt });
+    windows.set(userSub, { count: 1, resetAt });
     return { allowed: true, limit, remaining: limit - 1, retryAfterSeconds: 0 };
   }
 
