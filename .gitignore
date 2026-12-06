@@ -29,6 +29,7 @@ Thumbs.db
 .env
 .env.app
 .env.media
+.env.auth
 .env.local
 .env.development.local
 .env.test.local
@@ -54,13 +55,12 @@ node_modules/
 # =========================
 data/*
 !data/.gitkeep
-/media/
 /backups/
 
 # =========================
 # Build Artifacts
 # =========================
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 next-env.d.ts
 
 # =========================
