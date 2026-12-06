@@ -66,7 +66,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     revalidatePath("/");
     revalidatePath("/admin");
-    revalidatePath("/admin/settings");
+    revalidatePath("/admin/media");
     return NextResponse.json({ hash: media.id, file, kind, mime: media.mime });
   } catch (error) {
     return NextResponse.json(

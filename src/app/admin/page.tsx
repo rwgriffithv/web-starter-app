@@ -1,10 +1,12 @@
-import { countAdmins, countUsers, listRecentUsers } from "@/lib/db";
+import { countAdminRoles, getAllUserRoles } from "@/lib/db";
+import { getStats, listUsers } from "@/lib/auth-client";
 import { Header } from "@/components/header";
 
-export default function AdminDashboardPage() {
-  const totalUsers = countUsers();
-  const admins = countAdmins();
-  const recentUsers = listRecentUsers(5);
+export default async function AdminDashboardPage() {
+  const roles = getAllUserRoles();
+  const [stats, recentUsers] = await Promise.all([getStats(), listUsers(5)]);
+  const totalUsers = stats.users.total;
+  const admins = countAdminRoles();
 
   return (
     <>
@@ -19,7 +21,7 @@ export default function AdminDashboardPage() {
           <div className="label">Admins</div>
         </div>
         <div className="stat-card">
-          <div className="value">{recentUsers.length}</div>
+          <div className="value">{recentUsers.items.length}</div>
           <div className="label">Recent Signups</div>
         </div>
       </div>
@@ -35,14 +37,17 @@ export default function AdminDashboardPage() {
           </tr>
         </thead>
         <tbody>
-          {recentUsers.map((u) => (
-            <tr key={u.id}>
-              <td>{u.username}</td>
-              <td>{u.name}</td>
-              <td><span className={`badge badge-${u.role}`}>{u.role}</span></td>
-              <td>{new Date(u.createdAt).toLocaleDateString()}</td>
-            </tr>
-          ))}
+          {recentUsers.items.map((u) => {
+            const role = roles[u.sub] ?? "guest";
+            return (
+              <tr key={u.sub}>
+                <td>{u.username}</td>
+                <td>{u.name}</td>
+                <td><span className={`badge badge-${role}`}>{role}</span></td>
+                <td>{new Date(u.createdAt).toLocaleDateString()}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </>

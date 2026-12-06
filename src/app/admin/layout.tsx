@@ -25,6 +25,8 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
           <h2>Admin Panel</h2>
           <Link href="/admin">Dashboard</Link>
           <Link href="/admin/users">Users</Link>
+          <Link href="/admin/auth">Auth</Link>
+          <Link href="/admin/media">Media</Link>
           <Link href="/admin/settings">Settings</Link>
           <div style={{ flex: 1 }} />
           <Link href="/" style={{ opacity: 0.6 }}>&larr; Back to Site</Link>
