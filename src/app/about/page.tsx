@@ -23,6 +23,7 @@ export default function AboutPage() {
             <li><strong>Framework:</strong> Next.js (App Router)</li>
             <li><strong>Language:</strong> TypeScript (strict mode)</li>
             <li><strong>Database:</strong> SQLite via better-sqlite3</li>
+            <li><strong>Services:</strong> shared media and auth servers (web-deploy-env)</li>
             <li><strong>Deployment:</strong> Docker + Caddy + Cloudflare Tunnel</li>
             <li><strong>AI Development:</strong> OpenCode + Ollama</li>
           </ul>
