@@ -1,8 +1,18 @@
 import Link from "next/link";
+import { MediaBackground } from "@/components/media-background";
+import { HOME_BACKGROUND_KEY, getBackground } from "@/lib/backgrounds";
+import { publicMediaUrl } from "@/lib/media-client";
+
+// Reads site_config on every request; must not be prerendered at build time.
+export const dynamic = "force-dynamic";
 
 export default function HomePage() {
+  const background = getBackground(HOME_BACKGROUND_KEY);
   return (
     <main className="page">
+      {background && (
+        <MediaBackground url={publicMediaUrl(background.hash, background.file)} kind={background.kind} />
+      )}
       <div className="container">
         <section className="hero">
           <h1>Build your next web app, fast.</h1>

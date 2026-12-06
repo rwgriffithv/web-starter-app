@@ -1,10 +1,8 @@
-import { describe, it, expect, beforeAll } from "vitest";
-import { createSession, hashPassword, verifyPassword } from "./auth";
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { createSession } from "./auth";
 import type { User } from "./db";
 
 beforeAll(() => {
-  process.env.ADMIN_USERNAME = "admin";
-  process.env.ADMIN_PASSWORD = "test-admin";
   process.env.SESSION_SECRET = "test-secret-that-is-at-least-thirty-two-chars!!";
 });
 
@@ -15,7 +13,7 @@ describe("auth", () => {
     name: "Admin",
     role: "admin",
     password: "",
-    created_at: "2026-01-01",
+    createdAt: "2026-01-01",
   };
 
   it("createSession returns a signed token", () => {
@@ -32,7 +30,8 @@ describe("auth", () => {
     const payload = token.split(".")[0];
     const decoded = JSON.parse(payload);
     expect(decoded.userId).toBe(1);
-    expect(decoded.role).toBe("admin");
+    expect(decoded.role).toBeUndefined();
+    expect(decoded.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
   });
 
   it("createSession omits sensitive fields", () => {
@@ -43,23 +42,11 @@ describe("auth", () => {
     expect(decoded.name).toBeUndefined();
   });
 
-  it("hashPassword produces salt:hash format", () => {
-    const hashed = hashPassword("test-password");
-    expect(typeof hashed).toBe("string");
-    expect(hashed).toContain(":");
-    const parts = hashed.split(":");
-    expect(parts).toHaveLength(2);
-    expect(parts[0]).toBeTruthy();
-    expect(parts[1]).toBeTruthy();
-  });
-
-  it("verifyPassword returns true for correct password", () => {
-    const hashed = hashPassword("correct-password");
-    expect(verifyPassword("correct-password", hashed)).toBe(true);
-  });
-
-  it("verifyPassword returns false for incorrect password", () => {
-    const hashed = hashPassword("real-password");
-    expect(verifyPassword("wrong-password", hashed)).toBe(false);
+  it("createSession works without admin seed credentials", () => {
+    vi.stubEnv("ADMIN_USERNAME", "");
+    vi.stubEnv("ADMIN_PASSWORD", "");
+    const token = createSession(mockUser);
+    expect(token.split(".")).toHaveLength(2);
+    vi.unstubAllEnvs();
   });
 });

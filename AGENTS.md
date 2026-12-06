@@ -4,10 +4,10 @@
 A production-ready Next.js starter web application with admin dashboard, SQLite database, and Docker-based deployment via Cloudflare Tunnel + Caddy.
 
 ## Architecture
-- **Framework**: Next.js 14 (App Router) — server-first by default
+- **Framework**: Next.js App Router — server-first by default
 - **Language**: TypeScript (strict mode), no `any` allowed
 - **Database**: SQLite via better-sqlite3 (WAL mode), server-only access
-- **Auth**: Cookie-based session (simple base64-encoded JSON for demo)
+- **Auth**: Cookie-based session (HMAC-signed JSON, 8-hour TTL)
 - **Deployment**: Multi-stage Docker → Caddy reverse proxy → Cloudflare Tunnel
 
 ## Directory Structure
@@ -26,6 +26,8 @@ A production-ready Next.js starter web application with admin dashboard, SQLite 
 - Admin routes protected via `isAdmin()` check in layout
 - No Client Components unless interactivity requires it
 
+Project rules live in `rules/`; read the relevant one for the task. Shared rules are indexed in `agent-dev-env/rules/rules.md`.
+
 ## Testing
 - **Unit tests:** Vitest with testing-library + jsdom, files colocated as `*.test.ts(x)`
 - **E2E tests:** Playwright with Chromium, files in `e2e/`, auto-starts dev server
@@ -39,7 +41,7 @@ A production-ready Next.js starter web application with admin dashboard, SQLite 
 - `npm run test:e2e` — Run E2E tests (Playwright, headless)
 - `npm run test:e2e:ui` — Run E2E tests with Playwright UI mode
 - `npm run typecheck` — Standalone TypeScript check
-- `npm run lint` — ESLint via next lint
+- `npm run lint` — ESLint
 - `npm run db:seed` — Seed with demo data
 - `./deploy.sh` — Docker deployment
 - `./down.sh` — Stop and tear down services
@@ -48,3 +50,21 @@ A production-ready Next.js starter web application with admin dashboard, SQLite 
 ## Submodules
 - `agent-dev-env/` — Agentic development toolkit (skills, rules, devcontainer)
 - `web-deploy-env/` — Deployment infrastructure (templates, scripts)
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

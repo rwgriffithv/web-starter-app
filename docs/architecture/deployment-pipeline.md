@@ -27,8 +27,8 @@ Idempotent host configuration. Must run on the host (not inside the devcontainer
 |---|---|---|
 | OS check | Debian/Ubuntu only |
 | Verify Docker | Required for image builds and container orchestration |
-| Pull `caddy:2.11.4-alpine` | Pre-caches the reverse proxy image |
-| Pull `cloudflare/cloudflared:2026.6.1` | Pre-caches the tunnel image |
+| Pull `caddy` | Pre-caches the reverse proxy image |
+| Pull `cloudflare/cloudflared` | Pre-caches the tunnel image |
 
 ### `scripts/bootstrap.sh`
 
@@ -37,7 +37,7 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 | Step | Details |
 |---|---|---|
 | Build `local/web-deploy-base:latest` | Base production image from `Dockerfile.base` (Node.js 22-slim + system libs) |
-| Create `data/` directories | Ensures directories for SQLite and backups exist |
+| Create data directories | Ensures the app SQLite and media storage roots exist (backups are created by `backup.sh`) |
 | Symlink `Dockerfile` | Points to `web-deploy-env/templates/Dockerfile` |
 | Symlink `.dockerignore` | Points to `web-deploy-env/templates/.dockerignore` |
 | Symlink `docker-compose.yml` | Points to `web-deploy-env/templates/docker-compose.yml` |
@@ -48,30 +48,28 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 
 ### Base Image Lineage
 
-```
-Dockerfile.base (Node.js 22-bookworm-slim + system libs)
-    │  docker build -t local/web-deploy-base:latest
-    ▼
-web-deploy-base         (prod base — lean, no dev deps)
+`web-deploy-base` is the single base image for both the devcontainer and the production build:
+
+```text
+web-deploy-base (Node.js 22 + system libs)
     │
     ├── agent-dev-env/.devcontainer/base/Dockerfile
-    │   (inherits web-deploy-base, adds: git, curl, sqlite3,
-    │    Playwright deps, @opencode/cli, chromium)
+    │   adds: git, curl, sqlite3, shellcheck, @opencode/cli, Google Chrome
     │   ▼
-    │   agent-dev-env image    (dev base — full toolchain)
-    │       │
-    │       └── Dockerfile stage 1 (FROM agent-dev-env)
-    │           npm install + npm run build
+    │   agent-dev-env image (development + Playwright MCP)
     │
-    └── Dockerfile stage 2 (FROM web-deploy-base)
-        copies only: node_modules, .next, public, package.json
+    └── web-deploy-env/templates/Dockerfile
+        ├── dev-base stage: npm ci --ignore-scripts + npm run build
+        └── prod stage: standalone output + public/, runs node server.js
 ```
+
+Playwright's Chromium is not baked into any image; `configure.sh` installs it from the project's `@playwright/test` after the devcontainer is created.
 
 ---
 
 ## Phase 2: Build & Test (Inside Devcontainer)
 
-Development, compilation, and verification happen inside the devcontainer. The devcontainer provides Node.js 22, TypeScript, Playwright, SQLite CLI, and OpenCode.
+Development, compilation, and verification happen inside the devcontainer. The image provides Node.js 22, SQLite CLI, ShellCheck, Google Chrome, and OpenCode; the project's installed dev dependencies provide TypeScript and Playwright.
 
 ### Seed Database
 
@@ -86,7 +84,7 @@ The seed script is idempotent — it skips insertion if users already exist.
 ### Development Server
 
 ```bash
-npm run dev        # next dev — starts on port 3000 with HMR
+npm run dev        # starts Next.js (3000) and the media server (8081) with HMR
 ```
 
 The dev server supports:
@@ -122,8 +120,8 @@ This catches type errors that the Next.js build might not surface (e.g., in `.ts
 Verify the database schema and seed data:
 
 ```bash
-sqlite3 data/dev.db ".tables"          # Should show: page_views  users
-sqlite3 data/dev.db "SELECT * FROM users;"  # Should show 4 demo users
+sqlite3 data/dev.db ".tables"          # Should show: page_views  site_config  users
+sqlite3 data/dev.db "SELECT * FROM users;"  # Should show the demo users
 ```
 
 ---
@@ -143,7 +141,7 @@ Example `.env`:
 
 ```env
 DOMAIN=app.yourdomain.com
-TUNNEL_TOKEN=eyJhIjoi... (your Cloudflare tunnel token)
+TUNNEL_TOKEN=your_cloudflare_tunnel_token
 ```
 
 ### Deploy Command
@@ -158,29 +156,13 @@ TUNNEL_TOKEN=eyJhIjoi... (your Cloudflare tunnel token)
 |---|---|
 | 1. Validate env vars | Checks `DOMAIN` and `TUNNEL_TOKEN` are non-empty |
 | 2. Detect Compose | Prefers `docker compose` (v2), falls back to `docker-compose` (v1) |
-| 3. Build images | Runs `docker compose build --pull` with BuildKit inline cache |
-| 4. Start services | Runs `docker compose up -d` |
-| 5. Start services | Runs `docker compose up -d` (detached) |
-| 6. Health check | Waits 5 seconds, then checks each service status via `docker compose ps` |
+| 3. Build images | Runs `docker compose build` with BuildKit inline cache (`--pull` / `--no-cache` only when requested) |
+| 4. Start services | Runs `docker compose up -d` (detached) |
+| 5. Health check | Waits 5 seconds, then checks each service status via `docker compose ps` |
 
 ### Docker Compose Services
 
-```bash
-# Build and start (deploy.sh handles this)
-docker compose build --pull
-docker compose up -d
-
-# View logs
-docker compose logs webapp
-docker compose logs caddy
-docker compose logs tunnel
-
-# Stop
-docker compose down
-
-# Rebuild without cache
-docker compose build --no-cache
-```
+Service lifecycle commands (`build`, `up`, `logs`, `down`) are documented in the Operation section of `web-deploy-env/README.md`. `deploy.sh` wraps the build and start steps.
 
 ### Health Check Verification
 
@@ -190,8 +172,9 @@ After deployment, verify all services are healthy:
 docker compose ps
 # NAME                STATUS
 # web-starter-webapp  Up 2 minutes (healthy)
+# web-starter-media   Up 2 minutes (healthy)
 # web-starter-caddy   Up 2 minutes (healthy)
-# web-starter-tunnel  Up 2 minutes (healthy)
+# web-starter-tunnel  Up 2 minutes
 ```
 
 The application health endpoint can be tested directly (inside the Docker network):
@@ -207,37 +190,19 @@ curl http://localhost:3000/api/health
 
 ### `Dockerfile`
 
-Symlinked from `web-deploy-env/templates/Dockerfile`. Uses Docker `ARG` defaults for base image selection — no template processing needed.
+Symlinked from `web-deploy-env/templates/Dockerfile`; that file is the authoritative build definition. Both stages use `web-deploy-base`:
 
-**Stage 1: dev-base** — Builds the application with full dev toolchain:
+- **dev-base** (`${DEV_BASE_IMAGE}`) — copies the app, runs `npm ci --ignore-scripts`, then `npm run build`.
+- **prod** (`${PROD_BASE_IMAGE}`) — copies the standalone `.next` output, static assets, and `public/`, runs as the `developer` user, and starts with `node server.js` on port 3000.
 
-```dockerfile
-FROM local/agent-dev-env:latest AS dev-base
-WORKDIR /app
-COPY . .
-RUN npm install && npm run build
-```
-
-**Stage 2: prod** — Extracts only production artifacts:
-
-```dockerfile
-FROM local/web-deploy-base:latest AS prod
-WORKDIR /app
-COPY --from=dev-base /app/node_modules ./node_modules
-COPY --from=dev-base /app/.next ./.next
-COPY --from=dev-base /app/public ./public
-COPY --from=dev-base /app/package.json ./package.json
-CMD ["node", "node_modules/.bin/next", "start"]
-```
-
-The `dev-base` stage builds inside the `agent-dev-env` image (Node.js + dev tools). The `prod` stage starts fresh from `web-deploy-base` (only Node.js runtime) and copies only build artifacts — no source code, no `node_modules/.cache`, no dev dependencies.
+The final image contains no source code and no dev dependencies.
 
 ### Build Arguments
 
 | ARG | Default | Override |
 |---|---|---|
 | `IMAGE_REGISTRY` | `local` | `--build-arg IMAGE_REGISTRY=ghcr.io/myorg` |
-| `DEV_BASE_IMAGE` | `${IMAGE_REGISTRY}/agent-dev-env:latest` | `--build-arg DEV_BASE_IMAGE=custom/dev:latest` |
+| `DEV_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-base:latest` | `--build-arg DEV_BASE_IMAGE=custom/dev:latest` |
 | `PROD_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-base:latest` | `--build-arg PROD_BASE_IMAGE=custom/prod:latest` |
 
 Override at build time:
@@ -252,79 +217,27 @@ docker compose build --build-arg IMAGE_REGISTRY=ghcr.io/myorg
 
 ### Service Stack
 
-| Service | Image | Role | Networks |
-|---|---|---|---|
-| `webapp` | Custom build | Next.js application server (port 3000) | backend |
-| `caddy` | `caddy:2.11.4-alpine` | Reverse proxy, TLS termination, security headers, rate limiting | frontend, backend |
-| `tunnel` | `cloudflare/cloudflared:2026.6.1` | Outbound Cloudflare Tunnel | frontend |
+The stack runs four services (`webapp`, `media`, `caddy`, `tunnel`). `web-deploy-env/README.md` owns the service table, image versions, networks, and container hardening.
 
 ### Network Isolation
 
-```
-                 Internet
-                    │
-              [frontend network]
-              ┌─────┼─────┐
-              │     │     │
-           tunnel  caddy  │
-                          │
-                   [backend network]
-                          │
-                       webapp
-                          │
-                       SQLite
-```
-
-- `tunnel` has outbound-only access to `frontend` — no access to `backend`
-- `caddy` bridges both networks — receives external traffic, proxies to `webapp:3000`
-- `webapp` is isolated on `backend` — no external network access
-
-### Caddy Configuration
-
-The `Caddyfile` (symlinked from `web-deploy-env/templates/Caddyfile`) configures:
-
-| Feature | Setting |
-|---|---|
-| Upstream | `reverse_proxy webapp:3000` |
-| Compression | `encode gzip` |
-| HSTS | `max-age=31536000; includeSubDomains; preload` |
-| CSP | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'` |
-| Rate limit | 100 requests per IP per minute |
+`web-deploy-env/README.md` owns the service topology and network isolation: the tunnel is frontend-only, `webapp` and `media` sit on the internal backend network, and Caddy bridges both.
 
 ### Traffic Flow
 
-```
-User HTTPS request
-    │
-    ▼
-Cloudflare Edge (TLS termination)
-    │
-    ▼
-Cloudflare Tunnel (encrypted tunnel)
-    │
-    ▼
-cloudflared container (port 80, frontend network)
-    │
-    ▼
-Caddy — security gateway (security headers, rate limiting)
-    │  Reverse proxy: webapp:3000
-    ▼
-webapp container (port 3000, backend network)
-    │
-    ▼
-SQLite database (/app/data/prod.db)
-```
+Ingress is tunnel-only: Cloudflare edge → cloudflared → Caddy → `webapp:3000` or the media routes. The authoritative diagram lives in `web-deploy-env/README.md`.
+
+### Caddy Configuration
+
+The `Caddyfile` (symlinked from `web-deploy-env/templates/Caddyfile`) is documented in [`web-deploy-env/README.md`](../../web-deploy-env/README.md). In summary: it routes `/media/public/*`, `/media/private/*`, and `/media/uploads*` to the media service, blocks `/media/api*`, proxies the rest to `webapp:3000`, and injects security headers.
 
 ---
 
 ## Health Checks
 
-| Service | Check | Interval | Timeout | Retries | Start Period |
-|---|---|---|---|---|---|
-| `webapp` | `GET /api/health` → 200 | 30s | 10s | 3 | 15s |
-| `caddy` | `GET /healthz` (wget) | 30s | 10s | 3 | 10s |
+Container health checks are defined in `web-deploy-env/templates/docker-compose.yml` and summarized in `web-deploy-env/README.md`.
 
-The `webapp` health check runs inside the container and verifies:
+The parent-owned check is the webapp's `/api/health` route, which runs inside the container and verifies:
 1. HTTP server is listening on port 3000
 2. Next.js request handling is functional
 3. SQLite database responds to `SELECT 1`
@@ -335,41 +248,9 @@ It does NOT go through Caddy — it hits `localhost:3000` directly, isolating th
 
 ## Automated Backups
 
-The `backup.sh` script (symlinked from `web-deploy-env/scripts/backup.sh`):
+`backup.sh` (symlinked from `web-deploy-env/scripts/backup.sh`) snapshots every SQLite database with `sqlite3 .backup`, archives the `data` and `media` trees to `./backups/`, verifies a SHA-256 checksum, and rotates old archives. Options (`BACKUP_DIR`, `BACKUP_ROTATION_KEEP`, `BACKUP_DRY_RUN`) and the restore drill are documented in `web-deploy-env/docs/backup-restore.md`.
 
-```bash
-# Manual backup
-./backup.sh
-
-# Dry run
-BACKUP_DRY_RUN=true ./backup.sh
-
-# Custom backup directory
-BACKUP_DIR=./my-backups ./backup.sh
-
-# Custom rotation (keep 30 days)
-BACKUP_ROTATION_KEEP=30 ./backup.sh
-```
-
-### Backup Steps
-
-1. Archive `data/sqlite/` → `data/backups/db_backup_YYYYMMDD_HHMMSS.tar.gz`
-2. Write SHA-256 checksum → `db_backup_YYYYMMDD_HHMMSS.tar.gz.sha256`
-3. Verify checksum immediately
-4. Delete backups older than `BACKUP_ROTATION_KEEP` days (default: 7)
-
-### Restore
-
-```bash
-# List available backups
-ls data/backups/db_backup_*.tar.gz
-
-# Verify integrity
-sha256sum -c data/backups/db_backup_20260629_120000.tar.gz.sha256
-
-# Extract to SQLite directory
-tar -xzf data/backups/db_backup_20260629_120000.tar.gz -C data/sqlite/
-```
+Schedule it on the host (for example via cron) as part of normal operations.
 
 ---
 

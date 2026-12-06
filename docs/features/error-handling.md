@@ -108,7 +108,7 @@ error.tsx mounts (client)
 | Runtime error in page | `error.tsx` | Friendly message with "Try Again" button |
 | Database connection failure | `error.tsx` | Caught by error boundary, retryable |
 | Server Action error | Structured return `{ success, error }` | Error message displayed in form |
-| API route error | `try/catch` → 503 response | JSON error response |
+| API route error | `try/catch` → JSON error with an appropriate status | JSON error response |
 
 ### Server Action Errors
 
@@ -125,9 +125,9 @@ interface ActionResponse<T = undefined> {
 This pattern is used in the login action (`src/app/login/actions.ts`):
 
 ```typescript
-if (!user || password !== ADMIN_PASSWORD) {
-  return { error: "Invalid email or password." };
+if (!user || !verifyPassword(password, user.password)) {
+  return { error: "Invalid username or password." };
 }
 ```
 
-The error is displayed inline in the form via the Client Component's `useFormState` state.
+The error is displayed inline in the form via the Client Component's `useActionState` state.

@@ -5,7 +5,7 @@
 
 ## Design Philosophy
 
-The project follows a **server-first architecture** built on Next.js 14 App Router. Rendering, data fetching, and mutations are handled on the server by default. Client Components are used only where browser APIs or interactivity are required, and they are pushed to leaf nodes in the component tree.
+The project follows a **server-first architecture** built on the Next.js App Router. Rendering, data fetching, and mutations are handled on the server by default. Client Components are used only where browser APIs or interactivity are required, and they are pushed to leaf nodes in the component tree.
 
 The deployment infrastructure separates application logic from infrastructure plumbing via two Git submodules:
 
@@ -16,54 +16,9 @@ This separation means improvements to infrastructure or agent tooling propagate 
 
 ## System Architecture
 
-```
-                    ┌─────────────────────┐
-                    │  Cloudflare Edge     │
-                    │  (TLS termination)   │
-                    └──────────┬──────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │  cloudflared         │
-                    │  (outbound tunnel)   │
-                    └──────────┬──────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │  Caddy               │
-                    │  (reverse proxy,     │
-                    │   TLS, rate limit,   │
-                    │   security headers)  │
-                    └──────────┬──────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │  Next.js App         │
-                    │  (port 3000)         │
-                    │  ┌────────────────┐  │
-                    │  │ Server Actions │  │
-                    │  │ Route Handlers │  │
-                    │  │ Server Comps   │  │
-                    │  └────────┬───────┘  │
-                    └──────────┬──────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │  SQLite              │
-                    │  (WAL mode,          │
-                    │   server-only)       │
-                    └─────────────────────┘
-```
+The application is the `webapp` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media` service, with a Cloudflare Tunnel as the only ingress.
 
-Three Docker services connected over isolated networks:
-- **tunnel** — outbound-only Cloudflare Tunnel connection (frontend network only)
-- **caddy** — reverse proxy, TLS termination, rate limiting (frontend + backend networks)
-- **webapp** — Next.js application server, SQLite database (backend network only)
-
-## Network Topology
-
-| Network | Accessibility | Services |
-|---|---|---|
-| `frontend` | External | tunnel, caddy |
-| `backend` | Internal (no external access) | webapp, caddy |
-
-The `tunnel` service has no access to `backend`, ensuring the database is never directly reachable from the Cloudflare edge.
+Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture.
 
 ## Key Architectural Decisions
 
@@ -72,20 +27,20 @@ The `tunnel` service has no access to `backend`, ensuring the database is never 
 | Data fetching | Server Components | Eliminates client-server waterfall, reduces bundle size |
 | Mutations | Server Actions | Type-safe, colocated with routes, no API boilerplate |
 | Database | SQLite via better-sqlite3 | Zero-config, file-based, no external server process |
-| Auth | Cookie-based session (base64 JSON) | Simple demo auth; production should replace with OAuth/SAML |
+| Auth | HMAC-signed cookie session | Minimal demo auth; production should replace with OAuth/SAML |
 | Deployment | Multi-stage Docker | Dev dependencies stripped for lean production images |
-| TLS | Cloudflare Origin CA | Required when behind Cloudflare Tunnel (Let's Encrypt HTTP-01 cannot reach origin) |
+| TLS | Cloudflare edge | The tunnel is outbound-only; Caddy serves HTTP behind it (see `web-deploy-env` docs) |
 
 ## Technology Stack
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| Framework | Next.js 14 (App Router) | Server-first React, file-based routing |
-| Language | TypeScript 5.4 (strict) | Type safety with no `any` |
+| Framework | Next.js (App Router) | Server-first React, file-based routing |
+| Language | TypeScript (strict) | Type safety with no `any` |
 | Database | better-sqlite3 (WAL mode) | Synchronous SQLite with concurrent read performance |
 | Styling | Plain CSS (custom properties) | Zero-dependency, themeable via `:root` variables |
-| Proxy | Caddy 2.11 (alpine) | TLS, rate limiting, security headers |
-| Tunnel | cloudflared 2026.6.1 | Outbound-only Cloudflare Tunnel |
+| Proxy | Caddy (alpine) | Reverse proxy, security headers, media routing |
+| Tunnel | cloudflared | Outbound-only Cloudflare Tunnel |
 | Development | OpenCode + Ollama | AI-assisted coding with reusable skills |
 
 ## Development Workflow
@@ -100,7 +55,7 @@ Run the setup orchestrator from the project root. This initializes submodules, c
 
 This delegates to each submodule's `setup-host.sh` and `bootstrap.sh` scripts in dependency order:
 1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds `web-deploy-base` image, symlinks templates and scripts
-2. **`agent-dev-env`** — Installs `curl`, `git`, `zstd`, installs Ollama, pulls `qwen2.5-coder` models, links devcontainer and skills
+2. **`agent-dev-env`** — Installs `curl` and `zstd`, links the devcontainer and skills. Ollama and model pulls are optional (`--install-ollama` / `--pull-models`), and `setup.sh` does not pass them.
 
 Both `setup-host.sh` scripts have a devcontainer guard — they abort if run inside a devcontainer, since host-level operations (Docker, Ollama) belong on the host.
 
@@ -111,15 +66,16 @@ After host setup, open the project in VS Code and reopen in the devcontainer. Th
 The devcontainer:
 
 - Inherits from the `web-deploy-base` image (Node.js 22, system libs)
-- Installs additional packages: Playwright, SQLite CLI, browser dependencies
+- Installs additional packages: SQLite CLI, ShellCheck, browser dependencies, and Google Chrome (for the Playwright MCP)
 - Installs OpenCode CLI globally (`@opencode/cli`, OpenCode v2)
-- Runs `configure.sh` on creation to install OpenCode config and verify Ollama connectivity
+- Runs `configure.sh` on creation to install OpenCode config, sync Playwright's Chromium to the project's `@playwright/test` version, and verify Ollama connectivity
 
 The `configure.sh` script validates:
 - Ollama is reachable at `host.docker.internal:11434`
 - `BRAVE_API_KEY` is set for web search
 - Skills symlink exists under `.opencode/skills`
 - Project rules and base env rules are present
+- Playwright's Chromium matches the project's installed Playwright
 
 ### 3. Start Development Server
 
@@ -129,7 +85,7 @@ From inside the devcontainer:
 npm run dev
 ```
 
-This starts Next.js on port 3000. The dev server supports hot module replacement and displays errors in-browser.
+This starts Next.js on port 3000, plus the media server on port 8081 when its dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
 
 Before first launch, seed the database with demo data:
 
@@ -148,13 +104,7 @@ npm test             # vitest run — single run
 npm run test:watch   # vitest — watch mode
 ```
 
-Test files are colocated with source code using the `.test.ts` / `.test.tsx` naming convention. There are currently 9 unit tests across 3 files:
-
-| Test File | Tests | Coverage |
-|---|---|---|
-| `src/lib/db.test.ts` | 4 | Database schema, constraints, validation |
-| `src/lib/auth.test.ts` | 2 | Session creation and encoding |
-| `src/components/header.test.tsx` | 3 | Component rendering and props |
+Test files are colocated with source code using the `.test.ts` / `.test.tsx` naming convention. Run `npm test` for the current files and counts.
 
 **End-to-end tests** verify full-page flows in a headless Chromium browser:
 
@@ -163,15 +113,9 @@ npm run test:e2e      # playwright test — headless
 npm run test:e2e:ui   # playwright test --ui — interactive UI mode
 ```
 
-E2E tests are in `e2e/` directory. The Playwright config automatically starts the dev server via `webServer` config. There are currently 8 E2E tests across 3 files:
+E2E tests are in `e2e/` directory. The Playwright config automatically starts the dev server via `webServer` config. Run `npm run test:e2e` for the current specs; media specs also need the media service, which `npm run dev` starts.
 
-| Test File | Tests | Coverage |
-|---|---|---|
-| `e2e/home.spec.ts` | 3 | Page load, navigation links, header rendering |
-| `e2e/health.spec.ts` | 1 | API health endpoint response |
-| `e2e/admin-auth.spec.ts` | 4 | Auth redirect, login flow, credentials validation, dashboard rendering |
-
-Both test suites are designed to be run inside the devcontainer, which has Chromium pre-installed.
+Both test suites are designed to be run inside the devcontainer, where `configure.sh` syncs Playwright's Chromium from the project's `@playwright/test` (the image ships Google Chrome for the Playwright MCP, not a Playwright browser).
 
 ### 5. Build and Type Check
 
@@ -180,7 +124,7 @@ The production build can be run inside the devcontainer to verify compilation be
 ```bash
 npm run build       # Next.js production build (compiles all routes)
 npm run typecheck   # npx tsc --noEmit — standalone type check
-npm run lint        # ESLint via next lint
+npm run lint        # ESLint
 ```
 
 The build pipeline compiles all routes, resolves imports, and generates the `.next` output directory. The typecheck step validates TypeScript strict mode independently of the Next.js build.
@@ -203,7 +147,7 @@ Open in VS Code → Reopen in Devcontainer
                                         │
                                         ▼
                                     npm run db:seed
-                                    npm run test       ← new
+                                    npm run test
                                     npm run dev        ← iterate
                                     npm run build      ← verify
                                     npm run typecheck  ← verify
@@ -213,35 +157,19 @@ Open in VS Code → Reopen in Devcontainer
 Host: ./deploy.sh (production deploy)
 ```
 
-```
-Host Machine                         Devcontainer (Docker)
-────────────                         ────────────────────
-./setup.sh (one-time)
-    │
-    ▼
-Open in VS Code → Reopen in Devcontainer
-                                        │
-                                        ▼
-                                    npm run db:seed
-                                    npm run dev        ← iterate
-                                    npm run build      ← verify
-                                    npm run typecheck  ← verify
-                                        │
-                                        ▼
-Host: ./deploy.sh (production deploy)
-```
-
 ## Route Map
 
 | Route | Type | Purpose |
 |---|---|---|
-| `/` | Static | Landing page with feature cards |
+| `/` | Dynamic | Landing page with feature cards and optional background |
 | `/features` | Static | Full feature listing |
 | `/about` | Static | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
 | `/admin` | Dynamic | Admin dashboard (protected) |
 | `/admin/users` | Dynamic | User management (protected) |
-| `/admin/settings` | Dynamic | App configuration display (protected) |
-| `/api/health` | Static | Database-backed health check |
+| `/admin/settings` | Dynamic | App, background, and media limit configuration (protected) |
+| `/api/health` | Dynamic | Database-backed health check |
+| `/api/media/upload-grant` | Dynamic | Mint a tus upload grant (authenticated users) |
+| `/api/admin/media/upload` | Dynamic | Admin background uploads |
 | `404` | Static | Custom not-found page |
 | `error` | Client | Error boundary with retry |

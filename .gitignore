@@ -27,6 +27,8 @@ Thumbs.db
 # Environment Variables
 # =========================
 .env
+.env.app
+.env.media
 .env.local
 .env.development.local
 .env.test.local
@@ -52,12 +54,14 @@ node_modules/
 # =========================
 data/*
 !data/.gitkeep
-backups/
+/media/
+/backups/
 
 # =========================
 # Build Artifacts
 # =========================
 tsconfig.tsbuildinfo
+next-env.d.ts
 
 # =========================
 # Scripting / Local Testing
@@ -72,7 +76,8 @@ env/
 # =========================
 # Playwright
 # =========================
-test-results/
+/test-results/
+.playwright-mcp/
 
 # =========================
 # Documentation

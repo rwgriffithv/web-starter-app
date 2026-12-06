@@ -9,21 +9,24 @@ function requireEnv(name: string): string {
   return value;
 }
 
+export const SITE_DESCRIPTION = "A production-ready Next.js starter with dashboard";
+
+// Safe at build time: reads only APP_NAME, never the required secrets.
+export function defaultSiteName(): string {
+  return process.env.APP_NAME || "WebStarter";
+}
+
 let _config: {
   siteName: string;
   siteDescription: string;
-  adminUsername: string;
-  adminPassword: string;
   sessionSecret: string;
 } | null = null;
 
 export function getConfig() {
   if (!_config) {
     _config = {
-      siteName: process.env.APP_NAME || "WebStarter",
-      siteDescription: "A production-ready Next.js starter with dashboard",
-      adminUsername: requireEnv("ADMIN_USERNAME"),
-      adminPassword: requireEnv("ADMIN_PASSWORD"),
+      siteName: defaultSiteName(),
+      siteDescription: SITE_DESCRIPTION,
       sessionSecret: requireEnv("SESSION_SECRET"),
     };
   }

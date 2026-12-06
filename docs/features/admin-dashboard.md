@@ -49,8 +49,8 @@ The main dashboard page (`src/app/admin/page.tsx`) renders:
 
 | Column | Data |
 |---|---|
+| Username | `user.username` |
 | Name | `user.name` |
-| Email | `user.email` |
 | Role | Badge with admin/user styling |
 | Joined | Formatted date from `user.created_at` |
 
@@ -62,13 +62,14 @@ Full user list (`src/app/admin/users/page.tsx`) with all users ordered by creati
 
 ### `/admin/settings` — Application Settings
 
-A read-only settings page (`src/app/admin/settings/page.tsx`) displaying:
+An editable settings page (`src/app/admin/settings/page.tsx`) with Server Actions for:
 
-- **Application Name** — `config.siteName` (set via `APP_NAME` env var, defaults to `"WebStarter"`)
-- **Database** — `DATABASE_URL` or fallback path
-- **Build** — Next.js 14, TypeScript strict, App Router
+- **Application Name** — stored in `site_config` (`site_name`), falling back to `config.siteName` (`APP_NAME`)
+- **Home Page Background** — public image/video uploaded to the media service
+- **Admin Background** — private image/video, served through signed URLs
+- **Media Server Limits** — per-IP rate limits, upload size, quota, and transform capacity from the media service
 
-Designed as an extension point — settings can be made editable via Server Actions in a future iteration.
+Read-only details are also shown for the database path and build stack.
 
 ## Component Architecture
 
@@ -76,10 +77,10 @@ Designed as an extension point — settings can be made editable via Server Acti
 admin/layout.tsx          ← Server Component (guard + sidebar)
   ├── admin/page.tsx      ← Server Component (stats + recent users)
   ├── admin/users/page.tsx ← Server Component (full user list)
-  └── admin/settings/page.tsx ← Server Component (read-only config)
+  └── admin/settings/page.tsx ← Server Component (settings + client forms)
 ```
 
-All admin pages are Server Components. No Client Components are used — the admin panel is fully server-rendered HTML with no client-side JavaScript for data fetching.
+All admin pages are Server Components. The settings page renders leaf Client Components (`BackgroundUploader`, `settings-forms.tsx`) for its interactive forms; data fetching and mutations stay on the server.
 
 ## Styling
 
@@ -95,8 +96,7 @@ The admin panel uses CSS custom properties scoped to the `.admin-layout` and `.a
 
 | Feature | Approach |
 |---|---|
-| Editable settings | Server Action with `revalidatePath` |
 | User CRUD | Form + Server Action for create/update/delete |
 | Pagination | SQL `LIMIT/OFFSET` with page params |
-| Search | `WHERE name LIKE ? OR email LIKE ?` |
+| Search | `WHERE username LIKE ? OR name LIKE ?` |
 | Chart visualizations | Client Component with chart library |

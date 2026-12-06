@@ -15,8 +15,9 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 |---|---|---|
 | **Application** | Next.js 16 (App Router), TypeScript strict | Parent project |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
-| **Auth** | Cookie-based demo session (shared `ADMIN_PASSWORD`) | Parent project |
-| **Development** | Dev Container, Playwright, Vitest, agent skills | `agent-dev-env` |
+| **Auth** | Cookie-based demo session (per-user scrypt passwords, signed 8-hour session) | Parent project |
+| **Development** | Dev Container, agent skills | `agent-dev-env` |
+| **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
 
 ---
@@ -36,7 +37,9 @@ web-starter-app/
 ├── scripts/                  # Utility scripts (e.g. database seeding)
 ├── docs/                     # Architecture and feature documentation
 ├── e2e/                      # Playwright end-to-end tests
-├── data/                     # Persistent storage (SQLite, backups)
+├── data/                     # Persistent storage (SQLite)
+├── media/                    # Media service storage (gitignored)
+├── backups/                  # Backup archives (gitignored)
 │
 ├── .dockerignore             # Symlink → web-deploy-env/templates/
 ├── Dockerfile                # Symlink → web-deploy-env/templates/
@@ -87,6 +90,8 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
+`npm run dev` also starts the shared media server when its dependencies are installed (`npm run dev:app` starts only Next.js). E2E tests expect a seeded admin (`npm run db:seed`) and run against the dev server Playwright starts.
+
 ### Key Commands
 
 | Command | Purpose |
@@ -96,7 +101,7 @@ npm run test:e2e   # Playwright headless E2E tests
 | `npm test` | Run unit tests (Vitest) |
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
-| `npm run lint` | ESLint via next lint |
+| `npm run lint` | ESLint |
 | `npm run db:seed` | Insert demo data |
 | `./deploy.sh` | Build and deploy via Docker |
 | `./down.sh` | Stop all services |
@@ -108,34 +113,11 @@ npm run test:e2e   # Playwright headless E2E tests
 
 ### Application
 
-A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication uses a minimal cookie-based session with a shared `ADMIN_PASSWORD` env var — intentionally simple for demo purposes. See [docs/features/authentication.md](docs/features/authentication.md) for details and swap recommendations.
+A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication uses per-user scrypt password hashes and a minimal cookie-based session signed with `SESSION_SECRET` — intentionally simple for demo purposes. See [docs/features/authentication.md](docs/features/authentication.md) for details and swap recommendations.
 
 ### Deployment
 
-Three Docker containers connected over two isolated networks:
-
-```
-                     Cloudflare Edge
-                           |
-                     Cloudflare Tunnel
-                           |
-                     ┌─────┘
-               [frontend network]
-                     |
-           Caddy (security gateway)
-                     |
-               [backend network] (internal, no internet)
-                     |
-          webapp (Next.js on :3000)
-                     |
-                SQLite (/app/data)
-```
-
-- **tunnel** — Outbound-only Cloudflare connection (no public IP needed)
-- **caddy** — Reverse proxy, security headers, network isolation
-- **webapp** — Application server, isolated from the internet
-
-See [web-deploy-env/README.md](web-deploy-env/README.md) for the full deployment architecture.
+The app runs as one of four Docker services (`webapp`, `media`, `caddy`, `tunnel`) managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
 ---
 

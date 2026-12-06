@@ -6,7 +6,7 @@ const features = [
   { title: "Admin Dashboard", desc: "Full admin panel with user management, role-based access, and usage statistics." },
   { title: "Health Monitoring", desc: "Built-in /api/health endpoint for container orchestration and uptime monitoring." },
   { title: "Dockerized Deployment", desc: "Multi-stage Docker builds that strip dev dependencies for lean production images." },
-  { title: "Caddy Reverse Proxy", desc: "Automatic TLS, security headers, rate limiting, and Cloudflare Tunnel integration." },
+  { title: "Caddy Reverse Proxy", desc: "Security headers, media routing, and Cloudflare Tunnel ingress." },
   { title: "Automated Backups", desc: "Scheduled SQLite backups with checksum verification and rotation policy." },
   { title: "OpenCode Integration", desc: "AI-assisted development with reusable skills for testing, research, and code generation." },
 ];

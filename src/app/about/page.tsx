@@ -20,7 +20,7 @@ export default function AboutPage() {
 
           <h2 style={{ margin: "2rem 0 1rem" }}>Stack</h2>
           <ul style={{ color: "var(--color-muted)", lineHeight: 2 }}>
-            <li><strong>Framework:</strong> Next.js 14 (App Router)</li>
+            <li><strong>Framework:</strong> Next.js (App Router)</li>
             <li><strong>Language:</strong> TypeScript (strict mode)</li>
             <li><strong>Database:</strong> SQLite via better-sqlite3</li>
             <li><strong>Deployment:</strong> Docker + Caddy + Cloudflare Tunnel</li>

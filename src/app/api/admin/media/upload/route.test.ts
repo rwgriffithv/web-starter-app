@@ -1,0 +1,127 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
+vi.mock("@/lib/backgrounds", () => ({
+  ADMIN_BACKGROUND_KEY: "admin_background",
+  HOME_BACKGROUND_KEY: "home_background",
+  pickImageVariantFile: vi.fn(),
+  setBackground: vi.fn(),
+}));
+vi.mock("@/lib/media-client", () => ({
+  deleteMedia: vi.fn(),
+  getMediaSettings: vi.fn(),
+  uploadMedia: vi.fn(),
+}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
+import { isAdmin } from "@/lib/auth";
+import { HOME_BACKGROUND_KEY, pickImageVariantFile, setBackground } from "@/lib/backgrounds";
+import { deleteMedia, getMediaSettings, uploadMedia } from "@/lib/media-client";
+import { POST } from "./route";
+
+const mockIsAdmin = vi.mocked(isAdmin);
+const mockPickVariant = vi.mocked(pickImageVariantFile);
+const mockSetBackground = vi.mocked(setBackground);
+const mockDeleteMedia = vi.mocked(deleteMedia);
+const mockGetMediaSettings = vi.mocked(getMediaSettings);
+const mockUploadMedia = vi.mocked(uploadMedia);
+
+function uploadRequest(target = "home", contentType = "image/png"): Request {
+  return new Request(
+    `http://localhost/api/admin/media/upload?target=${target}&filename=x.png`,
+    {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: new Uint8Array([1, 2, 3]),
+    },
+  );
+}
+
+function metadata(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "h".repeat(64),
+    originalName: "x.png",
+    mime: "image/png",
+    ext: "png",
+    size: 3,
+    width: 1,
+    height: 1,
+    kind: "image" as const,
+    visibility: "public" as const,
+    createdAt: "",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockIsAdmin.mockResolvedValue(true);
+  mockGetMediaSettings.mockResolvedValue({ settings: {}, definitions: [], variants: [] });
+  mockPickVariant.mockReturnValue("lg.webp");
+});
+
+describe("POST /api/admin/media/upload", () => {
+  it("requires an admin", async () => {
+    mockIsAdmin.mockResolvedValue(false);
+    expect((await POST(uploadRequest())).status).toBe(401);
+  });
+
+  it("validates the target and content type", async () => {
+    expect((await POST(uploadRequest("other"))).status).toBe(400);
+    expect((await POST(uploadRequest("home", "application/pdf"))).status).toBe(415);
+  });
+
+  it("stores a public image background with a configured variant", async () => {
+    mockUploadMedia.mockResolvedValue(metadata());
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(200);
+    expect(mockUploadMedia).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ visibility: "public", allowedKinds: ["image", "video"] }),
+    );
+    expect(mockSetBackground).toHaveBeenCalledWith(HOME_BACKGROUND_KEY, {
+      hash: "h".repeat(64),
+      file: "lg.webp",
+      kind: "image",
+      mime: "image/png",
+    });
+  });
+
+  it("falls back to the original when no variants are configured", async () => {
+    mockPickVariant.mockReturnValue(null);
+    mockUploadMedia.mockResolvedValue(metadata());
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ file: "original.png" });
+  });
+
+  it("stores a private video background as the original", async () => {
+    mockUploadMedia.mockResolvedValue(
+      metadata({ kind: "video", mime: "video/mp4", ext: "mp4", visibility: "private" }),
+    );
+    const response = await POST(uploadRequest("admin", "video/mp4"));
+    expect(response.status).toBe(200);
+    expect(mockUploadMedia).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ visibility: "private" }),
+    );
+    expect(await response.json()).toMatchObject({ file: "original.mp4", kind: "video" });
+  });
+
+  it("purges media that sniffs to a disallowed kind", async () => {
+    mockUploadMedia.mockResolvedValue(metadata({ kind: "document", mime: "application/pdf" }));
+    mockDeleteMedia.mockResolvedValue({ success: true, purged: true });
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(415);
+    expect(mockDeleteMedia).toHaveBeenCalledWith("h".repeat(64), true);
+    expect(mockSetBackground).not.toHaveBeenCalled();
+  });
+
+  it("returns 502 when the media service fails", async () => {
+    mockUploadMedia.mockRejectedValue(new Error("media down"));
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "media down" });
+  });
+});

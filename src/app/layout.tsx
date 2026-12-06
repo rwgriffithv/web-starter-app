@@ -1,20 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getDb } from "@/lib/db";
+import { defaultSiteName, SITE_DESCRIPTION } from "@/lib/config";
+import { getSiteConfig } from "@/lib/site-config";
 import "./globals.css";
 
-const defaultSiteName = process.env.APP_NAME || "WebStarter";
-const siteDescription = "A production-ready Next.js starter with dashboard";
-
 export const metadata: Metadata = {
-  title: defaultSiteName,
-  description: siteDescription,
+  title: defaultSiteName(),
+  description: SITE_DESCRIPTION,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const db = getDb();
-  const row = db.prepare("SELECT value FROM site_config WHERE key = 'site_name'").get() as { value: string } | undefined;
-  const siteName = row?.value || defaultSiteName;
+  const siteName = getSiteConfig("site_name") || defaultSiteName();
 
   return (
     <html lang="en">

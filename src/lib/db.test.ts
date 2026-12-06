@@ -3,7 +3,6 @@ import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 import { DDL } from "./schema";
-import { runMigrations } from "./migrations";
 
 const TEST_DB_PATH = path.join(process.cwd(), "data", "test.db");
 
@@ -16,7 +15,6 @@ describe("db", () => {
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
     db.exec(DDL);
-    runMigrations(db);
   });
 
   it("creates users table and inserts a row", () => {
@@ -53,7 +51,7 @@ describe("db", () => {
     expect(view.path).toBe("/");
   });
 
-  it("migration adds password column if missing", () => {
+  it("has the password column in the users table", () => {
     const columns = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
     const colNames = columns.map(c => c.name);
     expect(colNames).toContain("password");

@@ -1,9 +1,8 @@
-import { getDb, type User } from "@/lib/db";
+import { listUsers } from "@/lib/db";
 import { Header } from "@/components/header";
 
 export default function AdminUsersPage() {
-  const db = getDb();
-  const users = db.prepare("SELECT * FROM users ORDER BY created_at DESC").all() as User[];
+  const users = listUsers();
 
   return (
     <>
@@ -25,7 +24,7 @@ export default function AdminUsersPage() {
               <td>{u.username}</td>
               <td>{u.name}</td>
               <td><span className={`badge badge-${u.role}`}>{u.role}</span></td>
-              <td>{new Date(u.created_at).toLocaleDateString()}</td>
+              <td>{new Date(u.createdAt).toLocaleDateString()}</td>
             </tr>
           ))}
         </tbody>
