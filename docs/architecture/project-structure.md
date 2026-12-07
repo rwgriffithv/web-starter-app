@@ -27,7 +27,7 @@ web-starter-app/
 ├── e2e/                    # Playwright end-to-end tests
 ├── .env                    # Environment variables (gitignored)
 ├── .dockerignore           # Symlink → web-deploy-env/templates/.dockerignore
-├── Dockerfile              # Symlink → web-deploy-env/templates/Dockerfile
+├── Dockerfile              # Symlink → web-deploy-env/templates/Dockerfile.ts
 ├── docker-compose.yml      # Symlink → web-deploy-env/templates/
 ├── Caddyfile               # Symlink → web-deploy-env/templates/
 ├── deploy.sh               # Symlink → web-deploy-env/scripts/
@@ -64,7 +64,7 @@ Root-level infrastructure files are symlinks into `web-deploy-env/`:
 
 | Root File | Symlink Target |
 |---|---|
-| `Dockerfile` | `web-deploy-env/templates/Dockerfile` |
+| `Dockerfile` | `web-deploy-env/templates/Dockerfile.ts` |
 | `.dockerignore` | `web-deploy-env/templates/.dockerignore` |
 | `docker-compose.yml` | `web-deploy-env/templates/docker-compose.yml` |
 | `Caddyfile` | `web-deploy-env/templates/Caddyfile` |

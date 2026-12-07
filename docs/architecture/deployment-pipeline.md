@@ -36,9 +36,11 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 
 | Step | Details |
 |---|---|---|
-| Build `local/web-deploy-base:latest` | Base production image from `Dockerfile.base` (Node.js 22-slim + system libs) |
+| Build `local/web-deploy-ts-base:latest` | Webapp runtime base from `Dockerfile.ts-base` (Node.js 22-slim + system libs) |
+| Build `local/web-deploy-go-base:latest` | Go service runtime base from `Dockerfile.go-base` (Debian slim + UID 1000) |
+| Build `local/web-deploy-dev-base:latest` | Development base from `Dockerfile.dev-base` (webapp base + Go toolchain + native build deps) |
 | Create data directories | Ensures the app SQLite, media, and auth storage roots exist (backups are created by `backup.sh`) |
-| Symlink `Dockerfile` | Points to `web-deploy-env/templates/Dockerfile` |
+| Symlink `Dockerfile` | Points to `web-deploy-env/templates/Dockerfile.ts` |
 | Symlink `.dockerignore` | Points to `web-deploy-env/templates/.dockerignore` |
 | Symlink `docker-compose.yml` | Points to `web-deploy-env/templates/docker-compose.yml` |
 | Symlink `Caddyfile` | Points to `web-deploy-env/templates/Caddyfile` |
@@ -48,22 +50,27 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 
 ### Base Image Lineage
 
-`web-deploy-base` is the single base image for both the devcontainer and the production build:
+`web-deploy-ts-base` is the webapp runtime base; `web-deploy-go-base` is the backend service runtime base; `web-deploy-dev-base` is the development-only superset:
 
 ```text
-web-deploy-base (Node.js 22 + system libs)
-    │
-    ├── agent-dev-env/.devcontainer/base/Dockerfile
-    │   adds: git, curl, sqlite3, shellcheck, @opencode/cli, Google Chrome
-    │   ▼
-    │   agent-dev-env image (development + Playwright MCP)
-    │
-    └── web-deploy-env/templates/Dockerfile
-        ├── dev-base stage: npm ci --ignore-scripts + npm run build
+Deployment (runtime only)
+web-deploy-ts-base (Node.js 22 + system libs)
+    └── web-deploy-env/templates/Dockerfile.ts
+        ├── build stage: npm ci --ignore-scripts + npm run build
         └── prod stage: standalone output + public/, runs node server.js
+
+web-deploy-go-base (Debian slim + UID 1000, no Node, no Go toolchain)
+    └── Go service images (templates/Dockerfile.go, media-server/Dockerfile)
+
+Development (never deployed)
+web-deploy-dev-base (FROM web-deploy-ts-base + Go toolchain + native build deps)
+    └── agent-dev-env/.devcontainer/base/Dockerfile
+        adds: agentic/editor tooling, @opencode/cli, Google Chrome, Playwright deps
+        ▼
+        agent-dev-env image (development + Playwright MCP)
 ```
 
-Playwright's Chromium is not baked into any image; `configure.sh` installs it from the project's `@playwright/test` after the devcontainer is created.
+Docker images are single-parent: the development base inherits the webapp base and layers the Go toolchain, so the Go runtime base stays toolchain-free. Playwright's Chromium is not baked into any image; `configure.sh` installs it from the project's `@playwright/test` after the devcontainer is created.
 
 ---
 
@@ -187,9 +194,9 @@ curl http://localhost:3000/api/health
 
 ### `Dockerfile`
 
-Symlinked from `web-deploy-env/templates/Dockerfile`; that file is the authoritative build definition. Both stages use `web-deploy-base`:
+Symlinked from `web-deploy-env/templates/Dockerfile.ts`; that file is the authoritative build definition. Both stages use `web-deploy-ts-base`:
 
-- **dev-base** (`${DEV_BASE_IMAGE}`) — copies the app, runs `npm ci --ignore-scripts`, then `npm run build`.
+- **build** (`${DEV_BASE_IMAGE}`) — copies the package manifests, runs `npm ci --ignore-scripts`, copies the app, then `npm run build`.
 - **prod** (`${PROD_BASE_IMAGE}`) — copies the standalone `.next` output, static assets, and `public/`, runs as the `developer` user, and starts with `node server.js` on port 3000.
 
 The final image contains no source code and no dev dependencies.
@@ -199,8 +206,8 @@ The final image contains no source code and no dev dependencies.
 | ARG | Default | Override |
 |---|---|---|
 | `IMAGE_REGISTRY` | `local` | `--build-arg IMAGE_REGISTRY=ghcr.io/myorg` |
-| `DEV_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-base:latest` | `--build-arg DEV_BASE_IMAGE=custom/dev:latest` |
-| `PROD_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-base:latest` | `--build-arg PROD_BASE_IMAGE=custom/prod:latest` |
+| `DEV_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-ts-base:latest` | `--build-arg DEV_BASE_IMAGE=custom/dev:latest` |
+| `PROD_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-ts-base:latest` | `--build-arg PROD_BASE_IMAGE=custom/prod:latest` |
 
 Override at build time:
 

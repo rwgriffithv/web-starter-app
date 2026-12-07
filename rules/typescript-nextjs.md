@@ -4,6 +4,8 @@ This project uses Next.js App Router with strict TypeScript and a local SQLite d
 
 All code must follow modern App Router conventions and strictly typed data flows.
 
+Language-level TypeScript standards (compiler settings, runtime validation, discriminated unions, structure, testing) live in `agent-dev-env/rules/typescript-standards.md`. This file covers only Next.js App Router specifics.
+
 ---
 
 # 1. Next.js App Router Architecture
@@ -105,8 +107,7 @@ Never access SQLite from Client Components.
 
 ## 4.1 No `any`
 
-- `any` is strictly forbidden
-- Use `unknown` + type narrowing when needed
+See `agent-dev-env/rules/typescript-standards.md` §1: `any` is forbidden; use `unknown` with explicit narrowing.
 
 ---
 
@@ -172,6 +173,5 @@ Do NOT throw raw errors directly to the client.
 
 * Server-first architecture by default
 * Minimal client-side execution
-* Strict TypeScript everywhere
 * Database access only on the server
 * UI reflects server state via revalidation

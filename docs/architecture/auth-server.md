@@ -22,12 +22,12 @@ The goal is one small, common identity service — accounts, password login, tok
 
 ## Blueprint
 
-- `web-deploy-env/auth-server/` — Fastify service (`config`, `db`, `password`, `auth`, `access`, `rate-limit`, `routes/sessions|api`, `server`), tests, multi-stage `Dockerfile` from `web-deploy-base`, port 8082.
+- `web-deploy-env/auth-server/` — Go service (`cmd/server`, `internal/{config,db,password,token,access,settings,ratelimit,httpapi,validate}`), tests, built from `templates/Dockerfile.go` on `web-deploy-go-base`, port 8082.
 - `web-deploy-env/templates/docker-compose.yml` — `auth` service (`HOST_AUTH_DATA_DIR` → `/app/data/auth`), backend network; `AUTH_SERVICE_URL=http://auth:8082` for `webapp`.
 - `web-deploy-env/templates/Caddyfile` — `handle /auth/* → 404`.
 - `web-deploy-env/templates/.env.auth.example`, `.env.example`, `.env.app.example` — env split (`.env`, `.env.app`, `.env.media`, `.env.auth`).
 - `web-deploy-env/scripts/{bootstrap,deploy,backup}.sh` — auth data dir (guarded, uid 1000), `AUTH_API_TOKEN`/`AUTH_SIGNING_SECRET` generation, missing-secret warnings, consistent `auth.db` backup.
-- `web-deploy-env/.github/workflows/ci.yml` — path-filtered `auth-server` job (lint/typecheck/test/build/audit).
+- `web-deploy-env/.github/workflows/ci.yml` — path-filtered `auth-server` job (`go vet`, `go test -race`, `go build`).
 - `web-deploy-env/docs/auth-server.md` — API, token model, integration rules, and the rationale for not choosing MFA/passkeys/JWT-OIDC in this design.
 - `src/lib/auth-client.ts` — typed server-only client; `src/lib/auth.ts` — cookies + `getCurrentUser()`/`isAdmin()` (identity + app role); `src/lib/db.ts`/`schema.ts` — `user_roles`.
 - `src/app/login/actions.ts`, `src/app/admin/{page,users/page}.tsx` — delegate to the auth service; admin pages join auth identities with app roles.
@@ -38,7 +38,7 @@ The goal is one small, common identity service — accounts, password login, tok
 - [`rules/typescript-nextjs.md`](../../rules/typescript-nextjs.md) — server-first actions, strict typing, structured errors, no `any`; DB/client access server-only.
 - `agent-dev-env/rules/env-standards.md` — `.env.auth` ownership, bootstrap-generated secrets (idempotent, never overwritten), empty=unset, templates only.
 - `agent-dev-env/rules/database-standards.md` — `STRICT` snake_case schema, one row→domain mapper, parameterized queries, WAL pragmas, `.backup` of every DB.
-- `agent-dev-env/rules/container-standards.md` — non-root `developer`, slim `web-deploy-base` image, read-only root, dropped caps, backend-only network, no baked secrets.
+- `agent-dev-env/rules/container-standards.md` — non-root `developer`, slim base image, read-only root, dropped caps, backend-only network, no baked secrets.
 - `agent-dev-env/rules/migration-standards.md` — no migration/compat logic in app, bootstrap, deploy, or containers; seed is operator tooling.
 - `agent-dev-env/rules/scripting-standards.md` — strict-mode ShellCheck-clean scripts.
 - `agent-dev-env/rules/documentation-standards.md` — Quick Start first in the service doc, host-vs-container clarity, single source per topic (service doc owns API; this doc owns the app-side decision).

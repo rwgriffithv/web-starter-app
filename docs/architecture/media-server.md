@@ -20,7 +20,7 @@ The app-level decision is that `web-starter-app` consumes the service over HTTP 
 
 ## Blueprint
 
-- `web-deploy-env/media-server/` — service source, tests, Dockerfile.
+- `web-deploy-env/media-server/` — Go service source (`cmd/server`, `internal/*`), tests, `Dockerfile` (cgo/libvips build, libvips runtime).
 - `web-deploy-env/templates/docker-compose.yml` — `media` service (`HOST_MEDIA_DATA_DIR` mounted at `/app/data/media`), backend network.
 - `web-deploy-env/templates/Caddyfile` — `/media/public/*`, `/media/private/*`, `/media/uploads*`; `/media/api/*` blocked.
 - `web-deploy-env/scripts/backup.sh` — consistent backup of every SQLite DB.

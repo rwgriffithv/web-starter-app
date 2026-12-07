@@ -54,7 +54,7 @@ Run the setup orchestrator from the project root. This initializes submodules, c
 ```
 
 This delegates to each submodule's `setup-host.sh` and `bootstrap.sh` scripts in dependency order:
-1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds `web-deploy-base` image, symlinks templates and scripts
+1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds the `web-deploy-ts-base`, `web-deploy-go-base`, and `web-deploy-dev-base` images, symlinks templates and scripts
 2. **`agent-dev-env`** — Installs `curl` and `zstd`, links the devcontainer and skills. Ollama and model pulls are optional (`--install-ollama` / `--pull-models`), and `setup.sh` does not pass them.
 
 Both `setup-host.sh` scripts have a devcontainer guard — they abort if run inside a devcontainer, since host-level operations (Docker, Ollama) belong on the host.
@@ -65,7 +65,7 @@ After host setup, open the project in VS Code and reopen in the devcontainer. Th
 
 The devcontainer:
 
-- Inherits from the `web-deploy-base` image (Node.js 22, system libs)
+- Inherits from the `web-deploy-dev-base` image (webapp runtime + Go toolchain + native build deps), provided by `web-deploy-env` by default
 - Installs additional packages: SQLite CLI, ShellCheck, browser dependencies, and Google Chrome (for the Playwright MCP)
 - Installs OpenCode CLI globally (`@opencode/cli`, OpenCode v2)
 - Runs `configure.sh` on creation to install OpenCode config, sync Playwright's Chromium to the project's `@playwright/test` version, and verify Ollama connectivity
