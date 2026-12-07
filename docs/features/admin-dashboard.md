@@ -12,7 +12,7 @@ The admin dashboard is a set of protected routes under `/admin`. Access is contr
 The admin layout (`src/app/admin/layout.tsx`) provides:
 
 - **Guard** — Calls `isAdmin()`; redirects to `/login` if not authenticated
-- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Auth, Media, Settings
+- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Settings
 - **Back to Site** — Link at the top of the sidebar to return to the public site
 - Session controls (user marker + sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none.
 
@@ -67,6 +67,10 @@ Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) order
 
 Editable auth policy (`src/app/admin/auth/page.tsx`) backed by the auth service settings API: token lifetimes, password minimum length, rate limits, and audit retention. The form groups the service-defined settings by area (token lifetimes, password policy, rate limits, audit) and re-checks `isAdmin()` before saving; already-issued tokens keep their minted lifetimes.
 
+### `/admin/sessions` — Sessions
+
+Active sessions for the signed-in admin (`src/app/admin/sessions/page.tsx`), listed from `GET /auth/api/v1/sessions` and revoked with `DELETE /auth/api/v1/sessions/:familyId` through a Server Action that re-checks `isAdmin()`. A client panel calls `GET /api/auth/session` (introspection probe) and `POST /api/auth/refresh` (rotate both cookies) so the app's session routes are exercised without exposing tokens to the browser.
+
 ### `/admin/media` — Media
 
 Media configuration (`src/app/admin/media/page.tsx`) with Server Actions for:
@@ -88,6 +92,7 @@ General configuration (`src/app/admin/settings/page.tsx`):
 admin/layout.tsx          ← Server Component (guard + sidebar)
   ├── admin/page.tsx      ← Server Component (stats + recent users)
   ├── admin/users/page.tsx ← Server Component (user list + actions)
+  ├── admin/sessions/page.tsx ← Server Component (session list + client controls)
   ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
   ├── admin/media/page.tsx ← Server Component (media settings + client forms)
   └── admin/settings/page.tsx ← Server Component (general settings + client form)
@@ -111,4 +116,3 @@ The admin panel uses CSS custom properties scoped to the `.admin-layout` and `.a
 |---|---|
 | Search | The auth list API supports `q`/`username`; wire a search form to it |
 | Chart visualizations | Client Component with chart library |
-| Session management | The auth service exposes session list/revoke endpoints; see `docs/features/authentication.md` |

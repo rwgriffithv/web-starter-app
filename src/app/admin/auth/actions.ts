@@ -11,12 +11,19 @@ export async function saveAuthSettings(
 ): Promise<ActionState> {
   if (!(await isAdmin())) return { success: false, error: "Unauthorized." };
   const patch: Record<string, number> = {};
+  const invalid: string[] = [];
   for (const [key, value] of formData.entries()) {
     if (!key.startsWith("setting_")) continue;
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      patch[key.slice("setting_".length)] = parsed;
+    const raw = String(value).trim();
+    const parsed = Number(raw);
+    if (raw === "" || !Number.isFinite(parsed)) {
+      invalid.push(key.slice("setting_".length));
+      continue;
     }
+    patch[key.slice("setting_".length)] = parsed;
+  }
+  if (invalid.length > 0) {
+    return { success: false, error: `Invalid value for: ${invalid.join(", ")}.` };
   }
   if (Object.keys(patch).length === 0) {
     return { success: false, error: "No settings provided." };

@@ -45,6 +45,17 @@ describe("saveAuthSettings", () => {
     });
   });
 
+  it("rejects the whole batch when any field is invalid", async () => {
+    mockIsAdmin.mockResolvedValue(true);
+    expect(
+      await saveAuthSettings(
+        null,
+        formData({ setting_access_ttl_seconds: "3600", setting_password_min_length: "" }),
+      ),
+    ).toEqual({ success: false, error: "Invalid value for: password_min_length." });
+    expect(mockUpdateAuthSettings).not.toHaveBeenCalled();
+  });
+
   it("rejects an empty patch and surfaces service errors", async () => {
     mockIsAdmin.mockResolvedValue(true);
     expect(await saveAuthSettings(null, formData({ other: "x" }))).toEqual({

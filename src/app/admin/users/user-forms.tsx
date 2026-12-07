@@ -23,7 +23,7 @@ const selectStyle = {
   background: "var(--color-surface)",
 } as const;
 
-export function CreateUserForm({ passwordMinLength = 8 }: { passwordMinLength?: number }) {
+export function CreateUserForm({ passwordMinLength }: { passwordMinLength: number | null }) {
   const [state, action, pending] = useActionState(createUserAction, initialState);
   return (
     <form action={action} style={{ marginBottom: "2rem", maxWidth: "28rem" }}>
@@ -43,11 +43,13 @@ export function CreateUserForm({ passwordMinLength = 8 }: { passwordMinLength?: 
           type="password"
           name="password"
           required
-          minLength={passwordMinLength}
+          minLength={passwordMinLength ?? undefined}
           autoComplete="new-password"
         />
         <p style={{ fontSize: "0.75rem", color: "var(--color-muted)", marginTop: "0.25rem" }}>
-          Minimum {passwordMinLength} characters.
+          {passwordMinLength === null
+            ? "Password must meet the configured minimum length."
+            : `Minimum ${passwordMinLength} characters.`}
         </p>
       </div>
       <div className="form-group">

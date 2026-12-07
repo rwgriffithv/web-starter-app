@@ -1,5 +1,16 @@
 const DEFAULT_AUTH_SERVICE_URL = "http://auth:8082";
 
+import {
+  isArrayOf,
+  isBoolean,
+  isFiniteNumber,
+  isNullableNumber,
+  isNullableString,
+  isNumberRecord,
+  isRecord,
+  isString,
+} from "./guards";
+
 /** Identity claims owned by the auth service. Roles are the app's own data. */
 export interface IdentityUser {
   sub: string;
@@ -27,6 +38,19 @@ export interface TokenPair {
   user: IdentityUser;
 }
 
+/** One active refresh family ("session") for the signed-in identity. */
+export interface SessionSummary {
+  familyId: string;
+  jti: string;
+  createdAt: string;
+  expiresAt: number;
+  tokenVersion: number;
+}
+
+export interface SessionList {
+  items: SessionSummary[];
+}
+
 export interface IdentityList {
   items: IdentityUser[];
   total: number;
@@ -37,6 +61,134 @@ export interface IdentityList {
 export interface AuthStats {
   users: { total: number; active: number };
   refreshTokens: { total: number; active: number };
+}
+
+export interface IntrospectionResult {
+  active: boolean;
+  sub?: string;
+  username?: string;
+  name?: string;
+}
+
+function isIdentityUser(value: unknown): value is IdentityUser {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.sub) &&
+    isString(value.username) &&
+    isString(value.name) &&
+    isBoolean(value.isActive) &&
+    isString(value.createdAt) &&
+    isString(value.updatedAt) &&
+    isNullableNumber(value.bannedUntil) &&
+    isNullableString(value.banReason)
+  );
+}
+
+function isTokenPair(value: unknown): value is TokenPair {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.accessToken) &&
+    isFiniteNumber(value.accessExpiresAt) &&
+    isString(value.refreshToken) &&
+    isFiniteNumber(value.refreshExpiresAt) &&
+    isIdentityUser(value.user)
+  );
+}
+
+function isSessionSummary(value: unknown): value is SessionSummary {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.familyId) &&
+    isString(value.jti) &&
+    isString(value.createdAt) &&
+    isFiniteNumber(value.expiresAt) &&
+    isFiniteNumber(value.tokenVersion)
+  );
+}
+
+function isSessionList(value: unknown): value is SessionList {
+  return isRecord(value) && isArrayOf(value.items, isSessionSummary);
+}
+
+function isIdentityList(value: unknown): value is IdentityList {
+  if (!isRecord(value)) return false;
+  return (
+    isArrayOf(value.items, isIdentityUser) &&
+    isFiniteNumber(value.total) &&
+    isFiniteNumber(value.limit) &&
+    isFiniteNumber(value.offset)
+  );
+}
+
+function isAuthConfig(value: unknown): value is AuthConfig {
+  if (!isRecord(value)) return false;
+  return (
+    isFiniteNumber(value.passwordMinLength) &&
+    isFiniteNumber(value.accessTtlSeconds) &&
+    isFiniteNumber(value.refreshTtlSeconds) &&
+    isFiniteNumber(value.tokenTtlSeconds)
+  );
+}
+
+function isSettingDefinition(value: unknown): value is SettingDefinition {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.key) &&
+    isString(value.label) &&
+    isFiniteNumber(value.default) &&
+    isFiniteNumber(value.min) &&
+    isFiniteNumber(value.max) &&
+    (value.unit === undefined || isString(value.unit))
+  );
+}
+
+function isAuthSettings(value: unknown): value is AuthSettings {
+  if (!isRecord(value)) return false;
+  return isNumberRecord(value.settings) && isArrayOf(value.definitions, isSettingDefinition);
+}
+
+function isSuccess(value: unknown): value is { success: boolean } {
+  return isRecord(value) && isBoolean(value.success);
+}
+
+function isPasswordResetResult(value: unknown): value is { success: boolean; changed: boolean } {
+  return isRecord(value) && isBoolean(value.success) && isBoolean(value.changed);
+}
+
+function isSettingsResponse(value: unknown): value is { settings: Record<string, number> } {
+  return isRecord(value) && isNumberRecord(value.settings);
+}
+
+function isIdentityResponse(value: unknown): value is { user: IdentityUser } {
+  return isRecord(value) && isIdentityUser(value.user);
+}
+
+function isIssuedAccountToken(value: unknown): value is IssuedAccountToken {
+  if (!isRecord(value)) return false;
+  return isString(value.token) && isFiniteNumber(value.expiresAt) && isString(value.purpose);
+}
+
+function isConfirmedAccountToken(value: unknown): value is ConfirmedAccountToken {
+  if (!isRecord(value)) return false;
+  return isString(value.sub) && isString(value.username) && isString(value.purpose);
+}
+
+function isIntrospectionResult(value: unknown): value is IntrospectionResult {
+  if (!isRecord(value) || !isBoolean(value.active)) return false;
+  for (const key of ["sub", "username", "name"] as const) {
+    if (value[key] !== undefined && !isString(value[key])) return false;
+  }
+  return true;
+}
+
+function isAuthStats(value: unknown): value is AuthStats {
+  if (!isRecord(value) || !isRecord(value.users) || !isRecord(value.refreshTokens)) return false;
+  return (
+    isFiniteNumber(value.users.total) &&
+    isFiniteNumber(value.users.active) &&
+    isFiniteNumber(value.refreshTokens.total) &&
+    isFiniteNumber(value.refreshTokens.active)
+  );
 }
 
 export class AuthServiceError extends Error {
@@ -76,7 +228,13 @@ interface AuthFetchInit {
   clientIp?: string;
 }
 
-async function authFetch<T>(path: string, init: AuthFetchInit = {}): Promise<T> {
+type Guard<T> = (value: unknown) => value is T;
+
+async function authFetch<T>(
+  path: string,
+  init: AuthFetchInit,
+  guard: Guard<T>,
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (init.service) {
     headers.authorization = `Bearer ${apiToken()}`;
@@ -89,12 +247,13 @@ async function authFetch<T>(path: string, init: AuthFetchInit = {}): Promise<T> 
   }
   let response: Response;
   try {
-    response = await fetch(`${serviceUrl()}${path}`, {
+    const requestInit: RequestInit = {
       method: init.method ?? "GET",
       headers: init.body !== undefined ? { ...headers, "content-type": "application/json" } : headers,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       cache: "no-store",
-    });
+    };
+    if (init.body !== undefined) requestInit.body = JSON.stringify(init.body);
+    response = await fetch(`${serviceUrl()}${path}`, requestInit);
   } catch {
     throw new AuthServiceError(0, "auth service unavailable");
   }
@@ -102,58 +261,103 @@ async function authFetch<T>(path: string, init: AuthFetchInit = {}): Promise<T> 
     const text = await response.text();
     let message = text;
     try {
-      const parsed = JSON.parse(text) as { error?: string };
-      if (parsed.error) message = parsed.error;
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed) && isString(parsed.error)) message = parsed.error;
     } catch {
       // Keep the raw body as the message.
     }
     throw new AuthServiceError(response.status, message);
   }
-  return (await response.json()) as T;
+  const payload: unknown = await response.json();
+  if (!guard(payload)) {
+    throw new AuthServiceError(0, "invalid auth service response");
+  }
+  return payload;
 }
 
 export function login(identifier: string, password: string, clientIp?: string): Promise<TokenPair> {
-  return authFetch<TokenPair>("/auth/api/v1/login", {
-    method: "POST",
-    body: { identifier, password },
-    clientIp,
-  });
+  return authFetch<TokenPair>(
+    "/auth/api/v1/login",
+    {
+      method: "POST",
+      body: { identifier, password },
+      ...(clientIp ? { clientIp } : {}),
+    },
+    isTokenPair,
+  );
 }
 
 export function refreshTokens(refreshToken: string, clientIp?: string): Promise<TokenPair> {
-  return authFetch<TokenPair>("/auth/api/v1/refresh", {
-    method: "POST",
-    body: { refreshToken },
-    clientIp,
-  });
+  return authFetch<TokenPair>(
+    "/auth/api/v1/refresh",
+    {
+      method: "POST",
+      body: { refreshToken },
+      ...(clientIp ? { clientIp } : {}),
+    },
+    isTokenPair,
+  );
 }
 
 export function logout(refreshToken: string): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>("/auth/api/v1/logout", {
-    method: "POST",
-    body: { refreshToken },
-  });
+  return authFetch<{ success: boolean }>(
+    "/auth/api/v1/logout",
+    {
+      method: "POST",
+      body: { refreshToken },
+    },
+    isSuccess,
+  );
+}
+
+/** List the signed-in user's active refresh families. */
+export function listSessions(accessToken: string): Promise<SessionList> {
+  return authFetch<SessionList>(
+    "/auth/api/v1/sessions",
+    { accessToken },
+    isSessionList,
+  );
+}
+
+/** Revoke one of the signed-in user's sessions by refresh family. */
+export function revokeSession(
+  accessToken: string,
+  familyId: string,
+): Promise<{ success: boolean }> {
+  return authFetch<{ success: boolean }>(
+    `/auth/api/v1/sessions/${encodeURIComponent(familyId)}`,
+    { method: "DELETE", accessToken },
+    isSuccess,
+  );
 }
 
 export async function getIdentity(accessToken: string): Promise<IdentityUser> {
-  const result = await authFetch<{ user: IdentityUser }>("/auth/api/v1/me", { accessToken });
+  const result = await authFetch<{ user: IdentityUser }>(
+    "/auth/api/v1/me",
+    { accessToken },
+    isIdentityResponse,
+  );
   return result.user;
 }
 
-export function introspect(
-  accessToken: string,
-): Promise<{ active: boolean; sub?: string; username?: string; name?: string }> {
-  return authFetch("/auth/api/v1/introspect", {
-    method: "POST",
-    body: { accessToken },
-    service: true,
-  });
+export function introspect(accessToken: string): Promise<IntrospectionResult> {
+  return authFetch<IntrospectionResult>(
+    "/auth/api/v1/introspect",
+    {
+      method: "POST",
+      body: { accessToken },
+      service: true,
+    },
+    isIntrospectionResult,
+  );
 }
 
 export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {
-  return authFetch<IdentityList>(`/auth/api/v1/users?limit=${limit}&offset=${offset}`, {
-    service: true,
-  });
+  return authFetch<IdentityList>(
+    `/auth/api/v1/users?limit=${limit}&offset=${offset}`,
+    { service: true },
+    isIdentityList,
+  );
 }
 
 /** Exact username lookup via the management list filter (case-insensitive). */
@@ -161,12 +365,17 @@ export async function findUserByUsername(username: string): Promise<IdentityUser
   const result = await authFetch<IdentityList>(
     `/auth/api/v1/users?username=${encodeURIComponent(username)}&limit=1`,
     { service: true },
+    isIdentityList,
   );
   return result.items[0] ?? null;
 }
 
 export function getUser(sub: string): Promise<IdentityUser> {
-  return authFetch<IdentityUser>(`/auth/api/v1/users/${sub}`, { service: true });
+  return authFetch<IdentityUser>(
+    `/auth/api/v1/users/${sub}`,
+    { service: true },
+    isIdentityUser,
+  );
 }
 
 export interface CreateUserInput {
@@ -176,19 +385,27 @@ export interface CreateUserInput {
 }
 
 export function createUser(input: CreateUserInput): Promise<IdentityUser> {
-  return authFetch<IdentityUser>("/auth/api/v1/users", {
-    method: "POST",
-    body: input,
-    service: true,
-  });
+  return authFetch<IdentityUser>(
+    "/auth/api/v1/users",
+    {
+      method: "POST",
+      body: input,
+      service: true,
+    },
+    isIdentityUser,
+  );
 }
 
 /** Soft-delete at the auth service (also revokes all of the user's tokens). */
 export function deleteUser(sub: string): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>(`/auth/api/v1/users/${sub}`, {
-    method: "DELETE",
-    service: true,
-  });
+  return authFetch<{ success: boolean }>(
+    `/auth/api/v1/users/${sub}`,
+    {
+      method: "DELETE",
+      service: true,
+    },
+    isSuccess,
+  );
 }
 
 /**
@@ -199,15 +416,19 @@ export function resetUserPassword(
   sub: string,
   password: string,
 ): Promise<{ success: boolean; changed: boolean }> {
-  return authFetch<{ success: boolean; changed: boolean }>(`/auth/api/v1/users/${sub}/password`, {
-    method: "POST",
-    body: { password },
-    service: true,
-  });
+  return authFetch<{ success: boolean; changed: boolean }>(
+    `/auth/api/v1/users/${sub}/password`,
+    {
+      method: "POST",
+      body: { password },
+      service: true,
+    },
+    isPasswordResetResult,
+  );
 }
 
 export function getAuthConfig(): Promise<AuthConfig> {
-  return authFetch<AuthConfig>("/auth/api/v1/config");
+  return authFetch<AuthConfig>("/auth/api/v1/config", {}, isAuthConfig);
 }
 
 export interface SettingDefinition {
@@ -225,15 +446,23 @@ export interface AuthSettings {
 }
 
 export function getAuthSettings(): Promise<AuthSettings> {
-  return authFetch<AuthSettings>("/auth/api/v1/settings", { service: true });
+  return authFetch<AuthSettings>(
+    "/auth/api/v1/settings",
+    { service: true },
+    isAuthSettings,
+  );
 }
 
 export function updateAuthSettings(patch: Record<string, number>): Promise<{ settings: Record<string, number> }> {
-  return authFetch<{ settings: Record<string, number> }>("/auth/api/v1/settings", {
-    method: "PATCH",
-    body: patch,
-    service: true,
-  });
+  return authFetch<{ settings: Record<string, number> }>(
+    "/auth/api/v1/settings",
+    {
+      method: "PATCH",
+      body: patch,
+      service: true,
+    },
+    isSettingsResponse,
+  );
 }
 
 export interface BanUserInput {
@@ -244,19 +473,27 @@ export interface BanUserInput {
 
 /** Ban (block) a user without deleting them. Timed bans lift automatically. */
 export function banUser(sub: string, input: BanUserInput): Promise<IdentityUser> {
-  return authFetch<IdentityUser>(`/auth/api/v1/users/${sub}/ban`, {
-    method: "POST",
-    body: input,
-    service: true,
-  });
+  return authFetch<IdentityUser>(
+    `/auth/api/v1/users/${sub}/ban`,
+    {
+      method: "POST",
+      body: input,
+      service: true,
+    },
+    isIdentityUser,
+  );
 }
 
 export function unbanUser(sub: string): Promise<IdentityUser> {
-  return authFetch<IdentityUser>(`/auth/api/v1/users/${sub}/unban`, {
-    method: "POST",
-    body: {},
-    service: true,
-  });
+  return authFetch<IdentityUser>(
+    `/auth/api/v1/users/${sub}/unban`,
+    {
+      method: "POST",
+      body: {},
+      service: true,
+    },
+    isIdentityUser,
+  );
 }
 
 export interface IssuedAccountToken {
@@ -267,11 +504,15 @@ export interface IssuedAccountToken {
 
 /** Mint a one-time account token for an app-defined purpose (the app delivers it). */
 export function issueAccountToken(sub: string, purpose: string, ttlSeconds?: number): Promise<IssuedAccountToken> {
-  return authFetch<IssuedAccountToken>(`/auth/api/v1/users/${sub}/tokens`, {
-    method: "POST",
-    body: ttlSeconds === undefined ? { purpose } : { purpose, ttlSeconds },
-    service: true,
-  });
+  return authFetch<IssuedAccountToken>(
+    `/auth/api/v1/users/${sub}/tokens`,
+    {
+      method: "POST",
+      body: ttlSeconds === undefined ? { purpose } : { purpose, ttlSeconds },
+      service: true,
+    },
+    isIssuedAccountToken,
+  );
 }
 
 export interface ConfirmedAccountToken {
@@ -290,14 +531,18 @@ export function confirmAccountToken(
   purpose: string,
   clientIp?: string,
 ): Promise<ConfirmedAccountToken> {
-  return authFetch<ConfirmedAccountToken>("/auth/api/v1/tokens/confirm", {
-    method: "POST",
-    body: { token, purpose },
-    service: true,
-    clientIp,
-  });
+  return authFetch<ConfirmedAccountToken>(
+    "/auth/api/v1/tokens/confirm",
+    {
+      method: "POST",
+      body: { token, purpose },
+      service: true,
+      ...(clientIp ? { clientIp } : {}),
+    },
+    isConfirmedAccountToken,
+  );
 }
 
 export function getStats(): Promise<AuthStats> {
-  return authFetch<AuthStats>("/auth/api/v1/stats", { service: true });
+  return authFetch<AuthStats>("/auth/api/v1/stats", { service: true }, isAuthStats);
 }

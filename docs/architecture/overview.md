@@ -163,13 +163,14 @@ Host: ./deploy.sh (production deploy)
 | `/verify` | Dynamic | One-time verification link (generic account-token demo) |
 | `/admin` | Dynamic | Admin dashboard (protected) |
 | `/admin/users` | Dynamic | User management (protected) |
+| `/admin/sessions` | Dynamic | Active sessions + probe/refresh (protected) |
 | `/admin/auth` | Dynamic | Runtime auth policy settings (protected) |
 | `/admin/media` | Dynamic | Backgrounds and media server limits (protected) |
 | `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/refresh` | Dynamic | Rotate the session's access/refresh cookies |
 | `/api/auth/session` | Dynamic | Introspection-based session probe |
-| `/api/media/upload-grant` | Dynamic | Mint a tus upload grant (authenticated users) |
+| `/api/media/upload-grant` | Dynamic | Mint a tus upload grant (admins only) |
 | `/api/admin/media/upload` | Dynamic | Admin background uploads |
 | `404` | Static | Custom not-found page |
 | `error` | Client | Error boundary with retry |

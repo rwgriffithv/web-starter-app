@@ -27,11 +27,11 @@ export default async function AdminUsersPage({
   const from = total === 0 ? 0 : offsetForPage(page) + 1;
   const to = offsetForPage(page) + users.items.length;
 
-  let passwordMinLength = 8;
+  let passwordMinLength: number | null = null;
   try {
     passwordMinLength = (await getAuthConfig()).passwordMinLength;
   } catch {
-    // Fall back to the service default; the auth service enforces its policy.
+    // The auth service enforces the policy; without it, omit the local hint.
   }
 
   return (

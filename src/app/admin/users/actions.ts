@@ -7,13 +7,14 @@ import {
   banUser,
   createUser,
   deleteUser,
+  getAuthConfig,
   getUser,
   issueAccountToken,
   unbanUser,
   type BanUserInput,
 } from "@/lib/auth-client";
+import { countUsableAdmins } from "@/lib/admin-roster";
 import {
-  countAdminRoles,
   deleteIdentityVerification,
   deleteUserRole,
   getUserRole,
@@ -29,14 +30,31 @@ export interface UserActionState {
 
 const UNAUTHORIZED: UserActionState = { success: false, error: "Unauthorized." };
 
+// Admin removals are rare. Serialize app-initiated ones in this process so two
+// concurrent requests cannot both observe "two admins left" and remove both.
+// Cross-process/out-of-band changes still race; the live check below shrinks
+// that window and fails closed when the auth service is unavailable.
+let adminRemovalQueue: Promise<unknown> = Promise.resolve();
+
+function serializeAdminRemoval<T>(task: () => Promise<T>): Promise<T> {
+  const run = adminRemovalQueue.then(task, task);
+  adminRemovalQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 /** Map auth-service error codes to user-facing messages (never leak internals). */
-function authErrorMessage(error: unknown, fallback: string): string {
+function authErrorMessage(error: unknown, fallback: string, passwordMinLength: number | null): string {
   if (error instanceof AuthServiceError) {
     if (error.message.includes("taken")) {
       return "That username is already in use.";
     }
     if (error.status === 400 && error.message === "password_too_short") {
-      return "Password must be at least 8 characters.";
+      return passwordMinLength === null
+        ? "Password does not meet the minimum length."
+        : `Password must be at least ${passwordMinLength} characters.`;
     }
     if (error.status === 400 && error.message === "invalid_username") {
       return "Username must be 3-254 characters (letters, numbers, and . _ @ + -).";
@@ -73,8 +91,21 @@ export async function createUserAction(
   }
   if (!name) return { success: false, error: "Name is required." };
   if (name.length > 128) return { success: false, error: "Name is too long." };
-  if (password.length < 8) {
-    return { success: false, error: "Password must be at least 8 characters." };
+
+  // The auth service owns the password policy. Read it at the boundary so the
+  // local check and message match the configured minimum (one extra request
+  // per account creation; the form already does the same read for its hint).
+  let passwordMinLength: number | null = null;
+  try {
+    passwordMinLength = (await getAuthConfig()).passwordMinLength;
+  } catch {
+    // Let the auth service enforce its policy if the config read fails.
+  }
+  if (passwordMinLength !== null && password.length < passwordMinLength) {
+    return {
+      success: false,
+      error: `Password must be at least ${passwordMinLength} characters.`,
+    };
   }
   if (roleRaw !== "admin" && roleRaw !== "guest") {
     return { success: false, error: "Invalid role." };
@@ -91,7 +122,10 @@ export async function createUserAction(
     revalidateUsers();
     return { success: true };
   } catch (error) {
-    return { success: false, error: authErrorMessage(error, "Failed to create the user.") };
+    return {
+      success: false,
+      error: authErrorMessage(error, "Failed to create the user.", passwordMinLength),
+    };
   }
 }
 
@@ -104,20 +138,28 @@ export async function deleteUserAction(
 
   const sub = String(formData.get("sub") ?? "").trim();
   if (!sub) return { success: false, error: "Missing user." };
-  const ruleError = removalError(actor.sub, sub, getUserRole(sub), countAdminRoles());
-  if (ruleError) return { success: false, error: ruleError };
 
-  try {
-    // Existence check via the management API (404 → friendly message below).
-    await getUser(sub);
-    await deleteUser(sub);
-    deleteUserRole(sub);
-    deleteIdentityVerification(sub);
-    revalidateUsers();
-    return { success: true };
-  } catch (error) {
-    return { success: false, error: authErrorMessage(error, "Failed to remove the user.") };
-  }
+  return serializeAdminRemoval(async () => {
+    const targetRole = getUserRole(sub);
+    // The auth service is authoritative for whether an admin can still sign
+    // in. A stale local role row must not let this action remove the last
+    // usable admin; banned/deleted/inactive identities do not count.
+    const adminCount = targetRole === "admin" ? await countUsableAdmins() : 0;
+    const ruleError = removalError(actor.sub, sub, targetRole, adminCount);
+    if (ruleError) return { success: false, error: ruleError };
+
+    try {
+      // Existence check via the management API (404 → friendly message below).
+      await getUser(sub);
+      await deleteUser(sub);
+      deleteUserRole(sub);
+      deleteIdentityVerification(sub);
+      revalidateUsers();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: authErrorMessage(error, "Failed to remove the user.", null) };
+    }
+  });
 }
 
 export async function banUserAction(
@@ -149,7 +191,7 @@ export async function banUserAction(
     revalidateUsers();
     return { success: true };
   } catch (error) {
-    return { success: false, error: authErrorMessage(error, "Failed to ban the user.") };
+    return { success: false, error: authErrorMessage(error, "Failed to ban the user.", null) };
   }
 }
 
@@ -198,6 +240,6 @@ export async function unbanUserAction(
     if (error instanceof AuthServiceError && error.status === 409) {
       return { success: false, error: "That user is not banned." };
     }
-    return { success: false, error: authErrorMessage(error, "Failed to unban the user.") };
+    return { success: false, error: authErrorMessage(error, "Failed to unban the user.", null) };
   }
 }

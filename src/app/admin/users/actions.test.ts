@@ -13,6 +13,7 @@ vi.mock("@/lib/auth-client", async () => {
   return {
     createUser: vi.fn(),
     deleteUser: vi.fn(),
+    getAuthConfig: vi.fn(),
     getUser: vi.fn(),
     banUser: vi.fn(),
     unbanUser: vi.fn(),
@@ -20,12 +21,12 @@ vi.mock("@/lib/auth-client", async () => {
     AuthServiceError,
   };
 });
+vi.mock("@/lib/admin-roster", () => ({ countUsableAdmins: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   setUserRole: vi.fn(),
   deleteUserRole: vi.fn(),
   deleteIdentityVerification: vi.fn(),
   getUserRole: vi.fn(),
-  countAdminRoles: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
@@ -35,11 +36,13 @@ import {
   banUser,
   createUser,
   deleteUser,
+  getAuthConfig,
   getUser,
   issueAccountToken,
   unbanUser,
 } from "@/lib/auth-client";
-import { countAdminRoles, deleteIdentityVerification, deleteUserRole, getUserRole, setUserRole } from "@/lib/db";
+import { countUsableAdmins } from "@/lib/admin-roster";
+import { deleteIdentityVerification, deleteUserRole, getUserRole, setUserRole } from "@/lib/db";
 import {
   banUserAction,
   createUserAction,
@@ -51,6 +54,7 @@ import {
 const mockGetCurrentUser = vi.mocked(getCurrentUser);
 const mockCreateUser = vi.mocked(createUser);
 const mockDeleteUser = vi.mocked(deleteUser);
+const mockGetAuthConfig = vi.mocked(getAuthConfig);
 const mockGetUser = vi.mocked(getUser);
 const mockBanUser = vi.mocked(banUser);
 const mockUnbanUser = vi.mocked(unbanUser);
@@ -59,7 +63,7 @@ const mockDeleteVerification = vi.mocked(deleteIdentityVerification);
 const mockSetUserRole = vi.mocked(setUserRole);
 const mockDeleteUserRole = vi.mocked(deleteUserRole);
 const mockGetUserRole = vi.mocked(getUserRole);
-const mockCountAdminRoles = vi.mocked(countAdminRoles);
+const mockCountUsableAdmins = vi.mocked(countUsableAdmins);
 
 const adminActor: AppUser = {
   sub: "admin-sub",
@@ -87,6 +91,13 @@ const validCreate = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetCurrentUser.mockResolvedValue(adminActor);
+  mockCountUsableAdmins.mockResolvedValue(2);
+  mockGetAuthConfig.mockResolvedValue({
+    passwordMinLength: 8,
+    accessTtlSeconds: 28800,
+    refreshTtlSeconds: 2592000,
+    tokenTtlSeconds: 3600,
+  });
   mockGetUser.mockResolvedValue({
     sub: "target-sub",
     username: "target",
@@ -164,6 +175,48 @@ describe("admin user actions", () => {
     expect(mockCreateUser).not.toHaveBeenCalled();
   });
 
+  it("uses the auth service's runtime password minimum", async () => {
+    mockGetAuthConfig.mockResolvedValue({
+      passwordMinLength: 12,
+      accessTtlSeconds: 28800,
+      refreshTtlSeconds: 2592000,
+      tokenTtlSeconds: 3600,
+    });
+    expect(
+      await createUserAction(null, formData({ ...validCreate, password: "elevenchars" })),
+    ).toEqual({ success: false, error: "Password must be at least 12 characters." });
+    expect(mockCreateUser).not.toHaveBeenCalled();
+
+    mockCreateUser.mockResolvedValue({
+      sub: "new-sub",
+      username: "newbie",
+      name: "New User",
+      isActive: true,
+      createdAt: "",
+      updatedAt: "",
+    });
+    expect(
+      await createUserAction(null, formData({ ...validCreate, password: "twelvechars!" })),
+    ).toEqual({ success: true });
+    expect(mockCreateUser).toHaveBeenCalledWith(
+      expect.objectContaining({ password: "twelvechars!" }),
+    );
+  });
+
+  it("maps password_too_short with the configured minimum", async () => {
+    mockGetAuthConfig.mockResolvedValue({
+      passwordMinLength: 12,
+      accessTtlSeconds: 28800,
+      refreshTtlSeconds: 2592000,
+      tokenTtlSeconds: 3600,
+    });
+    mockCreateUser.mockRejectedValue(new AuthServiceError(400, "password_too_short"));
+    expect(await createUserAction(null, formData(validCreate))).toEqual({
+      success: false,
+      error: "Password must be at least 12 characters.",
+    });
+  });
+
   it("maps a 409 from the auth service to a friendly message", async () => {
     mockCreateUser.mockRejectedValue(new AuthServiceError(409, "username_taken"));
     expect(await createUserAction(null, formData(validCreate))).toEqual({
@@ -201,7 +254,7 @@ describe("admin user actions", () => {
     });
 
     mockGetUserRole.mockReturnValue("admin");
-    mockCountAdminRoles.mockReturnValue(2);
+    mockCountUsableAdmins.mockResolvedValue(2);
     mockDeleteUser.mockResolvedValue({ success: true });
     expect(await deleteUserAction(null, formData({ sub: "other-admin-sub" }))).toEqual({
       success: true,
@@ -216,11 +269,22 @@ describe("admin user actions", () => {
     });
 
     mockGetUserRole.mockReturnValue("admin");
-    mockCountAdminRoles.mockReturnValue(1);
+    mockCountUsableAdmins.mockResolvedValue(1);
     expect(await deleteUserAction(null, formData({ sub: "other-admin-sub" }))).toEqual({
       success: false,
       error: "Cannot remove the last admin.",
     });
+    expect(mockDeleteUser).not.toHaveBeenCalled();
+  });
+
+  it("does not count a deleted or banned admin row as usable", async () => {
+    mockGetUserRole.mockReturnValue("admin");
+    mockCountUsableAdmins.mockResolvedValue(0);
+    expect(await deleteUserAction(null, formData({ sub: "stale-admin-sub" }))).toEqual({
+      success: false,
+      error: "Cannot remove the last admin.",
+    });
+    expect(mockCountUsableAdmins).toHaveBeenCalled();
     expect(mockDeleteUser).not.toHaveBeenCalled();
   });
 

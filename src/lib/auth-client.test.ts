@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AuthServiceError, banUser, createUser, deleteUser, login, unbanUser } from "./auth-client";
+import {
+  AuthServiceError,
+  banUser,
+  createUser,
+  deleteUser,
+  listSessions,
+  login,
+  revokeSession,
+  unbanUser,
+} from "./auth-client";
 
 const fetchMock = vi.fn();
 
@@ -20,9 +29,28 @@ function okJson(body: unknown) {
   return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
 }
 
+const identity = {
+  sub: "s1",
+  username: "alice",
+  name: "Alice",
+  isActive: true,
+  createdAt: "",
+  updatedAt: "",
+  bannedUntil: null,
+  banReason: null,
+};
+
+const tokenPair = {
+  accessToken: "a",
+  accessExpiresAt: 1,
+  refreshToken: "r",
+  refreshExpiresAt: 2,
+  user: identity,
+};
+
 describe("auth-client", () => {
   it("login forwards the client IP for rate limiting when given", async () => {
-    fetchMock.mockResolvedValue(okJson({ accessToken: "a" }));
+    fetchMock.mockResolvedValue(okJson(tokenPair));
     await login("alice", "password123", "203.0.113.7");
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://auth.test:8082/auth/api/v1/login");
@@ -31,14 +59,14 @@ describe("auth-client", () => {
   });
 
   it("login omits the client-IP header when none is given", async () => {
-    fetchMock.mockResolvedValue(okJson({ accessToken: "a" }));
+    fetchMock.mockResolvedValue(okJson(tokenPair));
     await login("alice", "password123");
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.headers).not.toHaveProperty("x-client-ip");
   });
 
   it("createUser and deleteUser use the service token", async () => {
-    fetchMock.mockResolvedValue(okJson({ sub: "s1" }));
+    fetchMock.mockResolvedValue(okJson(identity));
     await createUser({ username: "bob", name: "Bob", password: "password123" });
     const [createUrl, createInit] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(createUrl).toBe("http://auth.test:8082/auth/api/v1/users");
@@ -54,7 +82,7 @@ describe("auth-client", () => {
   });
 
   it("banUser and unbanUser call the management ban endpoints with the service token", async () => {
-    fetchMock.mockResolvedValue(okJson({ sub: "s1", bannedUntil: 1893456000 }));
+    fetchMock.mockResolvedValue(okJson({ ...identity, bannedUntil: 1893456000 }));
     await banUser("s1", { durationSeconds: 3600, reason: "spam" });
     const [banUrl, banInit] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(banUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1/ban");
@@ -62,11 +90,52 @@ describe("auth-client", () => {
     expect(banInit.headers).toMatchObject({ authorization: "Bearer service-token" });
     expect(JSON.parse(String(banInit.body))).toEqual({ durationSeconds: 3600, reason: "spam" });
 
-    fetchMock.mockResolvedValue(okJson({ sub: "s1", bannedUntil: null }));
+    fetchMock.mockResolvedValue(okJson(identity));
     await unbanUser("s1");
     const [unbanUrl, unbanInit] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(unbanUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1/unban");
     expect(unbanInit.method).toBe("POST");
+  });
+
+  it("rejects a response whose shape does not match the contract", async () => {
+    fetchMock.mockResolvedValue(okJson({ accessToken: "only-a-token" }));
+    await expect(login("alice", "password123")).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "invalid auth service response",
+    });
+  });
+
+  it("lists and revokes sessions with the user access token", async () => {
+    const session = {
+      familyId: "fam-1",
+      jti: "jti-1",
+      createdAt: "2026-12-07T00:00:00Z",
+      expiresAt: 1893456000,
+      tokenVersion: 1,
+    };
+    fetchMock.mockResolvedValue(okJson({ items: [session] }));
+    const list = await listSessions("access-token");
+    expect(list.items).toEqual([session]);
+    const [listUrl, listInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(listUrl).toBe("http://auth.test:8082/auth/api/v1/sessions");
+    expect(listInit.headers).toMatchObject({ authorization: "Bearer access-token" });
+
+    fetchMock.mockResolvedValue(okJson({ success: true }));
+    await revokeSession("access-token", "fam-1");
+    const [revokeUrl, revokeInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(revokeUrl).toBe("http://auth.test:8082/auth/api/v1/sessions/fam-1");
+    expect(revokeInit.method).toBe("DELETE");
+    expect(revokeInit.headers).toMatchObject({ authorization: "Bearer access-token" });
+  });
+
+  it("rejects a malformed session list", async () => {
+    fetchMock.mockResolvedValue(okJson({ items: [{ familyId: "fam-1" }] }));
+    await expect(listSessions("access-token")).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "invalid auth service response",
+    });
   });
 
   it("maps service error bodies to AuthServiceError with status", async () => {
