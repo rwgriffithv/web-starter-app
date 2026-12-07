@@ -6,6 +6,7 @@ vi.mock("@/lib/auth", () => ({
   forwardedClientIp: vi.fn().mockResolvedValue("203.0.113.7"),
   setSessionCookies: vi.fn(),
 }));
+vi.mock("@/lib/db", () => ({ getUserRole: vi.fn() }));
 vi.mock("@/lib/auth-client", async () => {
   class AuthServiceError extends Error {
     readonly status: number;
@@ -21,10 +22,12 @@ vi.mock("@/lib/auth-client", async () => {
 import { redirect } from "next/navigation";
 import { AuthServiceError, login as authLogin } from "@/lib/auth-client";
 import { setSessionCookies } from "@/lib/auth";
+import { getUserRole } from "@/lib/db";
 import { login } from "./actions";
 
 const mockAuthLogin = vi.mocked(authLogin);
 const mockSetSessionCookies = vi.mocked(setSessionCookies);
+const mockGetUserRole = vi.mocked(getUserRole);
 const mockRedirect = vi.mocked(redirect);
 
 function formData(entries: Record<string, string>): FormData {
@@ -85,11 +88,20 @@ describe("login action", () => {
     });
   });
 
-  it("sets both cookies and redirects on success", async () => {
+  it("sets both cookies and sends admins to the dashboard", async () => {
     mockAuthLogin.mockResolvedValue(pair);
+    mockGetUserRole.mockReturnValue("admin");
     await login(null, formData({ username: "admin", password: "password123" }));
     expect(mockAuthLogin).toHaveBeenCalledWith("admin", "password123", "203.0.113.7");
     expect(mockSetSessionCookies).toHaveBeenCalledWith(pair);
     expect(mockRedirect).toHaveBeenCalledWith("/admin");
+  });
+
+  it("sends non-admins back to the site", async () => {
+    mockAuthLogin.mockResolvedValue(pair);
+    mockGetUserRole.mockReturnValue("guest");
+    await login(null, formData({ username: "guest", password: "password123" }));
+    expect(mockSetSessionCookies).toHaveBeenCalledWith(pair);
+    expect(mockRedirect).toHaveBeenCalledWith("/");
   });
 });

@@ -13,7 +13,8 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
 
 - **Guard** — Calls `isAdmin()`; redirects to `/login` if not authenticated
 - **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Auth, Media, Settings
-- **Back to Site** — Link to return to the public site
+- **Back to Site** — Link at the top of the sidebar to return to the public site
+- No sign-out control: the site header owns the session actions (it is hidden on admin pages).
 
 ```
 ┌─────────────────────────────────────────┐

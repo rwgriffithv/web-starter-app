@@ -34,9 +34,12 @@ test("admin creates a guest user, the guest cannot access /admin, and the admin 
   const adminRow = page.locator("tr", { hasText: ADMIN_USERNAME }).first();
   await expect(adminRow.getByRole("button", { name: "Remove" })).toBeDisabled();
 
-  // The new guest can sign in but is redirected away from /admin.
+  // The new guest can sign in (landing back on the site with their account in
+  // the header) but is redirected away from /admin.
   const guest = await browser.newPage();
   await loginAs(guest, username, password);
+  await expect(guest).toHaveURL("/");
+  await expect(guest.locator(".site-header")).toContainText(username);
   await guest.goto("/admin");
   await expect(guest).toHaveURL(/\/login$/);
   await guest.close();

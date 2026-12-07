@@ -44,6 +44,18 @@ a:hover { text-decoration: underline; }
 
 .site-header nav a:hover { color: var(--color-primary); text-decoration: none; }
 
+.site-header nav .user-name { font-size: 0.9rem; font-weight: 600; }
+
+.site-header nav form { display: flex; align-items: center; }
+
+.site-header nav .link-button {
+  background: none; border: none; padding: 0;
+  color: var(--color-text); font: inherit; font-size: 0.9rem; font-weight: 500;
+  cursor: pointer;
+}
+.site-header nav .link-button:hover { color: var(--color-primary); }
+.site-header nav .link-button:disabled { opacity: 0.5; cursor: default; }
+
 .btn {
   display: inline-flex; align-items: center; gap: 0.5rem;
   padding: 0.5rem 1rem; border-radius: var(--radius);

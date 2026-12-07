@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { AuthServiceError, login as authLogin } from "@/lib/auth-client";
 import { destroySession, forwardedClientIp, setSessionCookies } from "@/lib/auth";
+import { getUserRole } from "@/lib/db";
 
 interface LoginState { error?: string }
 
@@ -35,10 +36,12 @@ export async function login(prevState: LoginState | null, formData: FormData): P
   }
 
   await setSessionCookies(pair);
-  redirect("/admin");
+  // Admins land in the dashboard; everyone else returns to the site, where the
+  // header shows their account and a sign-out action.
+  redirect(getUserRole(pair.user.sub) === "admin" ? "/admin" : "/");
 }
 
 export async function logout(): Promise<never> {
   await destroySession();
-  redirect("/login");
+  redirect("/");
 }

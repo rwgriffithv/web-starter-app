@@ -34,3 +34,18 @@ test("admin dashboard shows stats and user table", async ({ page }) => {
   await expect(statCards).toHaveCount(3);
   await expect(page.locator("table")).toBeVisible();
 });
+
+test("home header shows the signed-in user and signs out", async ({ page }) => {
+  await login(page);
+  await page.goto("/");
+  const header = page.locator(".site-header");
+  await expect(header).toContainText(ADMIN_USERNAME);
+  await header.getByRole("button", { name: "Sign Out" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(header.getByRole("link", { name: "Sign In" })).toBeVisible();
+});
+
+test("admin dashboard has no sign-out control", async ({ page }) => {
+  await login(page);
+  await expect(page.getByRole("button", { name: "Sign Out" })).toHaveCount(0);
+});

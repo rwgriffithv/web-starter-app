@@ -52,7 +52,7 @@ User submits username + password (LoginForm)
     └─ redirect /admin
 
 AdminLayout: isAdmin() → getCurrentUser() (/me + user_roles) → redirect /login if not admin
-Logout: destroySession() → auth logout (revoke refresh family) + clear cookies → /login
+Logout: destroySession() → auth logout (revoke refresh family) + clear cookies → /
 ```
 
 ### Files Involved

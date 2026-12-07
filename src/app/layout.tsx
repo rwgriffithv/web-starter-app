@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { defaultSiteName, SITE_DESCRIPTION } from "@/lib/config";
 import { getSiteConfig } from "@/lib/site-config";
+import { getCurrentUser } from "@/lib/auth";
+import { UserNav } from "@/components/user-nav";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -9,8 +11,9 @@ export const metadata: Metadata = {
   description: SITE_DESCRIPTION,
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const siteName = getSiteConfig("site_name") || defaultSiteName();
+  const user = await getCurrentUser();
 
   return (
     <html lang="en">
@@ -24,9 +27,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Link href="/">Home</Link>
               <Link href="/features">Features</Link>
               <Link href="/about">About</Link>
-              <Link href="/login" className="btn btn-outline" style={{ textDecoration: "none" }}>
-                Sign In
-              </Link>
+              {user ? (
+                <UserNav username={user.username} />
+              ) : (
+                <Link href="/login" className="btn btn-outline" style={{ textDecoration: "none" }}>
+                  Sign In
+                </Link>
+              )}
             </nav>
           </div>
         </header>
