@@ -15,7 +15,7 @@ export default function HomePage() {
       )}
       <div className="container">
         <section className="hero">
-          <h1>Build your next web app, fast.</h1>
+          <h1>A production-ready Next.js starter with agentic development.</h1>
           <p>
             A production-ready starter with Next.js App Router, SQLite, admin dashboard,
             and Docker-based deployment — all pre-configured and ready to go.
@@ -32,28 +32,28 @@ export default function HomePage() {
 
         <section className="cards">
           <div className="card">
-            <h3>Next.js App Router</h3>
-            <p>Server-first React with App Router, Server Actions, and strict TypeScript throughout.</p>
+            <h3>Server-First Next.js 16</h3>
+            <p>App Router, Server Components, and Server Actions with strict TypeScript from UI to database.</p>
           </div>
           <div className="card">
-            <h3>SQLite Database</h3>
-            <p>Local-first persistence via better-sqlite3 with WAL mode, backups, and type-safe queries.</p>
+            <h3>Token-Based Authentication</h3>
+            <p>Password login, access and refresh tokens, instant revocation, and rate limits from the shared auth service. The app owns roles only.</p>
           </div>
           <div className="card">
-            <h3>Admin Dashboard</h3>
-            <p>Built-in admin panel with user management, stats, and role-based access control.</p>
+            <h3>Content-Addressed Media Server</h3>
+            <p>Image derivatives, resumable tus uploads, and signed private reads from a dedicated media service.</p>
           </div>
           <div className="card">
-            <h3>Docker Deployment</h3>
-            <p>Multi-stage Docker builds with Caddy reverse proxy, Cloudflare Tunnel, and automated backups.</p>
+            <h3>Hardened Docker Deployment</h3>
+            <p>Caddy security gateway and Cloudflare Tunnel with no published host ports, read-only root filesystems, and an internal backend network.</p>
           </div>
           <div className="card">
-            <h3>Health Checks</h3>
-            <p>Built-in health endpoint for container orchestration and monitoring.</p>
+            <h3>Isolated SQLite Storage</h3>
+            <p>WAL-mode SQLite per service, one volume per container, with checksum-verified rotating backups.</p>
           </div>
           <div className="card">
-            <h3>Agentic Toolkit</h3>
-            <p>OpenCode integration with reusable skills for web research, testing, and scaffolding.</p>
+            <h3>Agent Development Environment</h3>
+            <p>Dev Container with reusable OpenCode skills and shared rules for research, testing, and scaffolding.</p>
           </div>
         </section>
       </div>
