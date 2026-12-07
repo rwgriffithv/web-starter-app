@@ -20,6 +20,7 @@ import {
   setUserRole,
   type AppRole,
 } from "@/lib/db";
+import { banError, removalError } from "@/lib/user-rules";
 
 export interface UserActionState {
   success: boolean;
@@ -103,12 +104,8 @@ export async function deleteUserAction(
 
   const sub = String(formData.get("sub") ?? "").trim();
   if (!sub) return { success: false, error: "Missing user." };
-  if (sub === actor.sub) {
-    return { success: false, error: "You cannot remove your own account." };
-  }
-  if (getUserRole(sub) === "admin" && countAdminRoles() <= 1) {
-    return { success: false, error: "Cannot remove the last admin." };
-  }
+  const ruleError = removalError(actor.sub, sub, getUserRole(sub), countAdminRoles());
+  if (ruleError) return { success: false, error: ruleError };
 
   try {
     // Existence check via the management API (404 → friendly message below).
@@ -132,9 +129,8 @@ export async function banUserAction(
 
   const sub = String(formData.get("sub") ?? "").trim();
   if (!sub) return { success: false, error: "Missing user." };
-  if (sub === actor.sub) {
-    return { success: false, error: "You cannot ban your own account." };
-  }
+  const ruleError = banError(actor.sub, sub);
+  if (ruleError) return { success: false, error: ruleError };
 
   const durationRaw = String(formData.get("durationSeconds") ?? "").trim();
   const duration = Number(durationRaw);
