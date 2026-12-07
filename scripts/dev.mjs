@@ -61,8 +61,8 @@ const mediaEnv = {
   MEDIA_API_TOKEN: "dev-media-token",
   MEDIA_SIGNING_SECRET: "dev-media-secret",
   ...withoutEmpty({ ...shared, ...mediaFile, ...process.env }),
-  // npm --prefix runs the media server with the package as cwd, and deployment
-  // files use container paths; pin the local roots to this project's media/.
+  // The Go service runs with the module as cwd, and deployment files use
+  // container paths; pin the local roots to this project's media/.
   MEDIA_DATA_DIR: process.env.MEDIA_DATA_DIR || mediaRoot,
   MEDIA_DB_PATH: process.env.MEDIA_DB_PATH || path.join(mediaRoot, "db", "media.db"),
   MEDIA_TUS_DIR: process.env.MEDIA_TUS_DIR || path.join(mediaRoot, "tmp", "tus"),
@@ -85,8 +85,8 @@ const authEnv = {
 
 const children = new Set();
 
-function start(command, args, env) {
-  const child = spawn(command, args, { env, stdio: "inherit" });
+function start(command, args, env, cwd) {
+  const child = spawn(command, args, { env, cwd, stdio: "inherit" });
   children.add(child);
   child.on("exit", (code) => {
     children.delete(child);
@@ -96,11 +96,11 @@ function start(command, args, env) {
   return child;
 }
 
-function startService(label, dir, env) {
-  if (fs.existsSync(path.join(dir, "node_modules"))) {
-    start("npm", ["--prefix", dir, "run", "dev"], env);
+function startGoService(label, dir, env) {
+  if (fs.existsSync(path.join(dir, "go.mod"))) {
+    start("go", ["run", "./cmd/server"], env, dir);
   } else {
-    console.warn(`[dev] ${dir}/node_modules missing; skipping ${label} (run: npm install --prefix ${dir})`);
+    console.warn(`[dev] ${dir}/go.mod missing; skipping ${label}`);
   }
 }
 
@@ -109,11 +109,11 @@ if (mode === "all" || mode === "app") {
 }
 
 if (mode === "all" || mode === "media") {
-  startService("media server", path.join("web-deploy-env", "media-server"), mediaEnv);
+  startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv);
 }
 
 if (mode === "all" || mode === "auth") {
-  startService("auth server", path.join("web-deploy-env", "auth-server"), authEnv);
+  startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv);
 }
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
