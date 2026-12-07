@@ -34,7 +34,7 @@ web-starter-app/
 │   ├── components/           # Reusable UI components
 │   └── lib/                  # Shared utilities (db, auth)
 │
-├── scripts/                  # Utility scripts (e.g. database seeding)
+├── scripts/                  # Utility scripts (dev runner)
 ├── docs/                     # Architecture and feature documentation
 ├── e2e/                      # Playwright end-to-end tests
 ├── data/                     # Persistent service data (gitignored)
@@ -101,6 +101,8 @@ PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 ```
 
 `npm run test:e2e` uses the same `PORT` value (it reads `.env` and the shell).
+
+Playwright loads `.env` + `.env.app` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`, so the E2E admin signs in with the account the app bootstrapped. If those values are missing, the tests fail with an actionable message rather than falling back to a different password.
 
 ### Key Commands
 

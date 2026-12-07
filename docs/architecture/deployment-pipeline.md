@@ -121,7 +121,7 @@ This catches type errors that the Next.js build might not surface (e.g., in `.ts
 
 ### Database Verification
 
-Verify the database schema and seed data:
+Verify the database schema and the app-initialized admin:
 
 ```bash
 sqlite3 data/app/sqlite/dev.db ".tables"          # Should show: site_config  user_roles  verified_identities

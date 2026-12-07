@@ -17,7 +17,7 @@ web-starter-app/
 │   └── auth/               # Auth service storage: auth.db
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── public/                 # Static assets served by Next.js
-├── scripts/                # Utility scripts (database seed, dev runner)
+├── scripts/                # Utility scripts (dev runner)
 ├── src/                    # Application source code (Next.js App Router)
 │   ├── app/                # Pages, layouts, API routes
 │   ├── components/         # Reusable UI components

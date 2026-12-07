@@ -1,55 +1,58 @@
 # Project Agent Instructions
 
+This file routes agents to the authoritative documentation. Do not duplicate
+setup, command, or deployment details here — they drift. Read the source.
+
 ## Project Purpose
-A production-ready Next.js starter web application with admin dashboard, SQLite database, and Docker-based deployment via Cloudflare Tunnel + Caddy.
 
-## Architecture
-- **Framework**: Next.js App Router — server-first by default
-- **Language**: TypeScript (strict mode), no `any` allowed
-- **Database**: SQLite via better-sqlite3 (WAL mode), server-only access
-- **Auth**: Shared auth service (`web-deploy-env/auth-server/`, backend-only) issues access/refresh tokens; this app owns roles (`user_roles`) and permission checks
-- **Deployment**: Multi-stage Docker → Caddy reverse proxy → Cloudflare Tunnel
+A production-ready Next.js starter web application with an admin dashboard, a
+SQLite database, a shared Go auth service, a Go media service, and Docker-based
+deployment via Cloudflare Tunnel + Caddy.
 
-## Directory Structure
-- `src/app/` — App Router pages and API routes
-- `src/lib/` — Shared utilities (db, auth)
-- `src/components/` — Reusable UI components
-- `scripts/` — Utility scripts (dev runner)
-- `data/` — Service data roots, gitignored (`app/`, `media/`, `auth/`; layout owned by web-deploy-env docs)
-- `Dockerfile` — Synced from web-deploy-env template (symlink by default, `--copy`; multi-stage build)
-- `.dockerignore` — Synced from web-deploy-env template (symlink by default, `--copy`; reduces build context)
+## Start Here
 
-## Conventions
-- Server Actions via `"use server"` in dedicated files (`actions.ts`)
-- Structured return types `{ success, data?, error? }` from actions
-- SQLite queries return typed interfaces from `src/lib/db.ts`
-- Admin routes protected via `isAdmin()` check in layout
-- No Client Components unless interactivity requires it
+| Need | Read |
+|---|---|
+| Setup, commands, testing, deployment, customization | [`README.md`](README.md) |
+| Project-specific rules (architecture, framework conventions) | [`rules/`](rules/) — shared-rule loading policy in [`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md) |
+| Deployment infrastructure authority | [`web-deploy-env/README.md`](web-deploy-env/README.md) and its `docs/` |
+| Agent tooling and shared engineering rules | [`agent-dev-env/README.md`](agent-dev-env/README.md) |
 
-Project rules live in `rules/`; read the relevant one for the task. Shared rules are indexed in `agent-dev-env/rules/rules.md`.
+## Architecture Invariants
 
-## Testing
-- **Unit tests:** Vitest with testing-library + jsdom, files colocated as `*.test.ts(x)`
-- **E2E tests:** Playwright with Chromium, files in `e2e/`, auto-starts dev server
-- **MCP integration:** Playwright MCP for browser automation, SQLite MCP connected to `data/app/sqlite/dev.db`
+These are the constraints an agent must not violate; the linked docs explain
+the details.
 
-## Key Commands
-- `npm run dev` — Start dev server
-- `npm run build` — Production build
-- `npm test` — Run unit tests (Vitest)
-- `npm run test:watch` — Unit tests in watch mode
-- `npm run test:e2e` — Run E2E tests (Playwright, headless)
-- `npm run test:e2e:ui` — Run E2E tests with Playwright UI mode
-- `npm run typecheck` — Standalone TypeScript check
-- `npm run lint` — ESLint
-- `./deploy.sh` — Docker deployment
-- `./down.sh` — Stop and tear down services
-- `./backup.sh` — Database backup
-- `./restore.sh` — Restore a backup into the configured data directories
+- **Server-first Next.js App Router.** Use Client Components only when
+  interactivity requires them.
+- **TypeScript strict mode, no `any`.** Validate external payloads at the
+  boundary; keep handlers thin and domain logic pure.
+- **SQLite is server-only** (`src/lib/db.ts`, better-sqlite3, WAL mode). Do not
+  import it into client code.
+- **The auth service owns identities and credentials; this app owns roles.**
+  Store assignments in `user_roles(auth_sub, role)` and authorize with
+  `isAdmin()` on the server. Admin route layouts enforce the guard.
+- **Never trust client-supplied identity headers.** The trust model is
+  [`web-deploy-env/docs/client-ip.md`](web-deploy-env/docs/client-ip.md);
+  `CF-Connecting-IP` is the only trusted edge header, and `X-Forwarded-For` is
+  never trusted.
+- **Server Actions** live in dedicated `actions.ts` files with `"use server"`,
+  return structured `{ success, data?, error? }` results, and re-check
+  authorization.
+- **Service tokens and signing secrets stay server-side.** The media/auth
+  management APIs are backend-only; Caddy does not expose them.
+- **No migrations, seed scripts, or compatibility shims in the app lifecycle.**
+  The parent project owns migration tooling; see
+  `agent-dev-env/rules/migration-standards.md`.
 
 ## Submodules
-- `agent-dev-env/` — Agentic development toolkit (skills, rules, devcontainer)
-- `web-deploy-env/` — Deployment infrastructure (templates, scripts)
+
+- `agent-dev-env/` — agentic development toolkit (skills, rules, devcontainer).
+- `web-deploy-env/` — deployment infrastructure (templates, scripts, Go
+  services).
+
+Change submodule-owned files in their repository, not from the parent docs
+alone. The parent `README.md` documents the bootstrap order.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
