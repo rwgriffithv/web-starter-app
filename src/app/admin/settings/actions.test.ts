@@ -42,6 +42,11 @@ describe("general settings actions", () => {
       success: false,
       error: "Site name is required.",
     });
+    expect(await updateSiteName(null, formData({ siteName: "x".repeat(129) }))).toEqual({
+      success: false,
+      error: "Site name must be 128 characters or fewer.",
+    });
+    expect(mockSetSiteConfig).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces database errors", async () => {

@@ -43,13 +43,14 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /verify              →  One-time verification page
 /admin               →  Admin dashboard
 /admin/users         →  User management
+/admin/sessions      →  Active sessions and refresh controls
 /admin/auth          →  Auth runtime settings
 /admin/media         →  Media backgrounds and limits
 /admin/settings      →  General settings
 /api/health          →  Health check
 /api/auth/refresh    →  Rotate session cookies
 /api/auth/session    →  Session probe
-/api/media/upload-grant   →  Upload grant
+/api/media/upload-grant   →  Admin tus upload grant
 /api/admin/media/upload   →  Admin background upload
 /anything-else       →  404
 ```
@@ -71,12 +72,23 @@ export default function Error({ error, reset }: ErrorProps) {
   return (
     <main>
       <h1>Something went wrong</h1>
-      <p>{error.message || "An unexpected error occurred."}</p>
+      <p>An unexpected error occurred. Please try again.</p>
+      {error.digest && <p>Reference: {error.digest}</p>}
+      {process.env.NODE_ENV !== "production" && (
+        <details>
+          <summary>Error details (development only)</summary>
+          <pre>{error.message}</pre>
+        </details>
+      )}
       <button onClick={reset}>Try Again</button>
     </main>
   );
 }
 ```
+
+The boundary always renders a fixed user-facing message; the raw message is
+shown only in development, and `error.digest` is surfaced so a user can quote
+it when reporting the failure.
 
 This must be a **Client Component** (`"use client"`) because the `error` and `reset` props are provided by the React error boundary runtime, which only works on the client.
 

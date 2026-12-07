@@ -14,7 +14,7 @@ const user: AppUser = {
   sub: "sub-1",
   username: "u",
   name: "U",
-  role: "guest",
+  role: "admin",
   createdAt: "",
 };
 
@@ -40,6 +40,15 @@ describe("POST /api/media/upload-grant", () => {
     const response = await POST(request());
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "unauthorized" });
+  });
+
+  it("refuses a signed-in guest", async () => {
+    mockGetCurrentUser.mockResolvedValue({ ...user, role: "guest" });
+    const response = await POST(request());
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthorized" });
+    expect(mockCheckUploadGrantLimit).not.toHaveBeenCalled();
+    expect(mockCreateUploadGrant).not.toHaveBeenCalled();
   });
 
   it("returns 429 with Retry-After when the per-user limit is hit", async () => {

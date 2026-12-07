@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { isFiniteNumber, isRecord } from "@/lib/guards";
 import { createUploadGrant } from "@/lib/media-client";
 import { checkUploadGrantLimit } from "@/lib/upload-limits";
 
@@ -8,9 +9,16 @@ interface UploadGrantBody {
   ttl?: number;
 }
 
+function optionalNumber(value: unknown): number | undefined | null {
+  if (value === undefined) return undefined;
+  return isFiniteNumber(value) && value > 0 ? value : null;
+}
+
 export async function POST(request: Request): Promise<NextResponse> {
   const user = await getCurrentUser();
-  if (!user) {
+  // tus grants are admin-only: the app is the authentication boundary and
+  // guests must not be able to mint writes against the shared media service.
+  if (!user || user.role !== "admin") {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
@@ -22,7 +30,20 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  const body = (await request.json().catch(() => ({}))) as UploadGrantBody;
+  const raw: unknown = await request.json().catch(() => null);
+  const body: UploadGrantBody = {};
+  if (raw !== null) {
+    if (!isRecord(raw)) {
+      return NextResponse.json({ error: "invalid_request_body" }, { status: 400 });
+    }
+    const maxBytes = optionalNumber(raw.maxBytes);
+    const ttl = optionalNumber(raw.ttl);
+    if (maxBytes === null || ttl === null) {
+      return NextResponse.json({ error: "invalid_request_body" }, { status: 400 });
+    }
+    if (maxBytes !== undefined) body.maxBytes = maxBytes;
+    if (ttl !== undefined) body.ttl = ttl;
+  }
   try {
     const grant = await createUploadGrant(body.maxBytes, body.ttl);
     return NextResponse.json(grant);

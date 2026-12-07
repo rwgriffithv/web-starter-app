@@ -1,4 +1,5 @@
 export const SITE_DESCRIPTION = "A production-ready Next.js starter with dashboard";
+export const SITE_NAME_MAX_LENGTH = 128;
 
 // Safe at build time: reads only APP_NAME, never secrets. Session tokens are
 // issued by the auth service, so the app holds no signing secret.

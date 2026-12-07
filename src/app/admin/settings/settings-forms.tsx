@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { ActionMessage, type ActionState } from "@/components/admin/form";
+import { SITE_NAME_MAX_LENGTH } from "@/lib/config";
 import { updateSiteName } from "./actions";
 
 const initialState: ActionState | null = null;
@@ -21,6 +22,7 @@ export function SiteNameForm({ siteName }: { siteName: string }) {
           type="text"
           name="siteName"
           defaultValue={siteName}
+          maxLength={SITE_NAME_MAX_LENGTH}
           style={{ width: "100%", boxSizing: "border-box", padding: "0.5rem 0.75rem", border: "1px solid var(--color-border)", borderRadius: "var(--radius)", fontSize: "0.875rem" }}
         />
       </div>
