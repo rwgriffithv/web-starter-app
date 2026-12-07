@@ -1,12 +1,10 @@
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { mediaAdminCredentials } from "./credentials";
 
 // Requires the media service: `npm run media:dev` (with the matching
 // MEDIA_SERVICE_URL/MEDIA_API_TOKEN in the environment) and a seeded admin.
-const ADMIN_USERNAME =
-  process.env.MEDIA_E2E_ADMIN_USERNAME || process.env.ADMIN_USERNAME || "admin";
-const ADMIN_PASSWORD =
-  process.env.MEDIA_E2E_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || "admin-password";
+const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = mediaAdminCredentials();
 const HOME_IMAGE = path.resolve("test-assets/home-background.png");
 
 async function login(page: Page): Promise<void> {
@@ -17,8 +15,9 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/admin/);
 }
 
-// Both tests upload the same bytes (same media hash); serial mode keeps one
-// test's cleanup from purging media the other is still using.
+// Both tests upload the same bytes; the media service stores one blob but a
+// distinct asset per upload. Serial mode keeps one test's cleanup from
+// removing a reference the other is still using.
 test.describe.configure({ mode: "serial" });
 
 test.describe("media backgrounds", () => {
@@ -39,6 +38,7 @@ test.describe("media backgrounds", () => {
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
+    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove home background" }).click();
     const homeAfter = page.locator("div", { hasText: "Home Page Background" }).last();
     await expect(homeAfter.locator(".media-background-preview")).toHaveCount(0, { timeout: 15000 });
@@ -74,6 +74,7 @@ test.describe("media backgrounds", () => {
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
+    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove admin background" }).click();
     const adminAfter = page.locator("div", { hasText: "Admin Background" }).last();
     await expect(adminAfter.locator(".media-background-preview")).toHaveCount(0, { timeout: 15000 });

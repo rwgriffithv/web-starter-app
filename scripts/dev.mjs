@@ -1,48 +1,11 @@
 // Development wrapper: loads .env + .env.app for Next.js, .env + .env.media
 // for the media server, and .env + .env.auth for the auth server, then runs
 // everything (or one piece with `app` / `media` / `auth`).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
-
-// Keep in sync with web-deploy-env/scripts/lib/env.sh (parse_env_line): trim,
-// accept an optional `export`, parse a fully quoted value up to its closing
-// quote, and strip an inline ` #` comment only from unquoted values.
-function parseEnvFile(file) {
-  const env = {};
-  if (!fs.existsSync(file)) return env;
-  for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
-    let line = raw.replace(/\r$/, "");
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
-    line = line.replace(/^\s+/, "");
-    line = line.replace(/^export\s+/, "");
-    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match) continue;
-    let value = match[2].replace(/^\s+/, "");
-    if (value.startsWith('"')) {
-      const end = value.indexOf('"', 1);
-      value = end === -1 ? value.slice(1) : value.slice(1, end);
-    } else if (value.startsWith("'")) {
-      const end = value.indexOf("'", 1);
-      value = end === -1 ? value.slice(1) : value.slice(1, end);
-    } else {
-      // A `#` starting the unquoted value, or after whitespace, is a comment.
-      // `KEY= # note` therefore parses as an empty value (unset).
-      if (value.startsWith("#")) {
-        value = "";
-      } else {
-        value = value.replace(/\s+#.*$/, "").replace(/\s+$/, "");
-      }
-    }
-    env[match[1]] = value;
-  }
-  return env;
-}
-
-// Empty values are treated as unset, matching the env standards.
-function withoutEmpty(env) {
-  return Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
-}
+import { loadEnv } from "./env.mjs";
 
 const mode = process.argv[2] ?? "all";
 if (!["all", "app", "media", "auth"].includes(mode)) {
@@ -50,30 +13,18 @@ if (!["all", "app", "media", "auth"].includes(mode)) {
   process.exit(1);
 }
 
-const shared = parseEnvFile(".env");
-const appFile = parseEnvFile(".env.app");
-const mediaFile = parseEnvFile(".env.media");
-const authFile = parseEnvFile(".env.auth");
-
-// Loopback ports for the dev services. Each port follows the same precedence as
-// the process that listens on it: shared .env, its service file, then the shell.
-// Override them to run a second checkout alongside this one (e.g.
-// PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev): a second project
-// instance is a second directory, so nothing else is shared.
-const mediaPort =
-  withoutEmpty({ ...shared, ...mediaFile, ...process.env }).MEDIA_PORT || "8081";
-const authPort =
-  withoutEmpty({ ...shared, ...authFile, ...process.env }).AUTH_PORT || "8082";
+const mediaPort = loadEnv([".env", ".env.media"]).MEDIA_PORT || "8081";
+const authPort = loadEnv([".env", ".env.auth"]).AUTH_PORT || "8082";
+const appPort = loadEnv([".env", ".env.app"]).PORT || "3000";
 
 const appEnv = {
-  MEDIA_API_TOKEN: "dev-media-token",
-  AUTH_API_TOKEN: "dev-auth-token",
-  // Dev-only first-admin password for startup seeding (overridden by any
-  // ADMIN_PASSWORD in .env.app / the shell, which the spreads below apply).
-  // Used only when the auth DB has no accounts; an existing admin keeps its
-  // password (wipe data/auth to reset).
-  ADMIN_PASSWORD: "admin-password",
-  ...withoutEmpty({ ...shared, ...appFile, ...process.env }),
+  ...loadEnv([".env", ".env.app"], {
+    MEDIA_API_TOKEN: "dev-media-token",
+    AUTH_API_TOKEN: "dev-auth-token",
+    // Dev-only fallback for the first-admin password. `.env.app` or the shell
+    // overrides it; an existing data/auth DB keeps its stored password.
+    ADMIN_PASSWORD: "admin-password",
+  }),
   // Deployment files may point at the Docker hostnames; local dev always talks
   // to loopback (or the overridden ports). Only the shell can override these
   // URLs; values in .env/.env.app are intentionally ignored here.
@@ -83,9 +34,10 @@ const appEnv = {
 
 const mediaRoot = path.resolve("data", "media");
 const mediaEnv = {
-  MEDIA_API_TOKEN: "dev-media-token",
-  MEDIA_SIGNING_SECRET: "dev-media-secret",
-  ...withoutEmpty({ ...shared, ...mediaFile, ...process.env }),
+  ...loadEnv([".env", ".env.media"], {
+    MEDIA_API_TOKEN: "dev-media-token",
+    MEDIA_SIGNING_SECRET: "dev-media-secret",
+  }),
   // The Go service runs with the module as cwd, and deployment files use
   // container paths; pin the local roots to this project's media/.
   MEDIA_DATA_DIR: process.env.MEDIA_DATA_DIR || mediaRoot,
@@ -95,55 +47,162 @@ const mediaEnv = {
 
 const authRoot = path.resolve("data", "auth");
 const authEnv = {
-  AUTH_API_TOKEN: "dev-auth-token",
-  AUTH_SIGNING_SECRET: "dev-auth-secret",
-  // Dev-only: parallel E2E suites exceed production-shaped login limits
-  // from loopback. Real deployments seed these from .env.auth instead.
-  // Seeded once: an existing data/auth DB keeps its stored values until
-  // the database is wiped and recreated.
-  AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
-  AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
-  ...withoutEmpty({ ...shared, ...authFile, ...process.env }),
+  ...loadEnv([".env", ".env.auth"], {
+    AUTH_API_TOKEN: "dev-auth-token",
+    AUTH_SIGNING_SECRET: "dev-auth-secret",
+    // Dev-only: parallel E2E suites exceed production-shaped login limits
+    // from loopback. Real deployments seed these from .env.auth instead.
+    // Seeded once: an existing data/auth DB keeps its stored values until
+    // the database is wiped and recreated.
+    AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
+    AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
+  }),
   AUTH_DATA_DIR: process.env.AUTH_DATA_DIR || authRoot,
   AUTH_DB_PATH: process.env.AUTH_DB_PATH || path.join(authRoot, "db", "auth.db"),
 };
 
 const children = new Set();
 
+function stopAll(signal = "SIGTERM") {
+  for (const child of children) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
+    try {
+      child.kill(signal);
+    } catch {
+      // The process already exited.
+    }
+  }
+  const timer = setTimeout(() => {
+    for (const child of children) {
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // The process already exited.
+      }
+    }
+    process.exit(0);
+  }, 3000);
+  timer.unref();
+}
+
 function start(command, args, env, cwd) {
   const child = spawn(command, args, { env, cwd, stdio: "inherit" });
   children.add(child);
   child.on("exit", (code) => {
     children.delete(child);
-    for (const other of children) other.kill("SIGTERM");
+    stopAll("SIGTERM");
     process.exit(code ?? 0);
   });
   return child;
 }
 
-function startGoService(label, dir, env) {
-  if (fs.existsSync(path.join(dir, "go.mod"))) {
-    start("go", ["run", "./cmd/server"], env, dir);
-  } else {
+// `go run` leaves a compiled binary behind when its wrapper is killed. Build
+// once into an ignored cache and run the binary directly so the child we track
+// is the process that owns the port. The Go build cache keeps restarts fast.
+function startGoService(label, dir, env, binaryName) {
+  if (!fs.existsSync(path.join(dir, "go.mod"))) {
     console.warn(`[dev] ${dir}/go.mod missing; skipping ${label}`);
+    return;
+  }
+  const cacheDir = path.resolve(".cache", "dev");
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const binary = path.join(cacheDir, binaryName);
+  console.log(`[dev] building ${label}...`);
+  const build = spawnSync("go", ["build", "-o", binary, "./cmd/server"], {
+    cwd: dir,
+    env,
+    stdio: "inherit",
+  });
+  if (build.error) {
+    console.error(`[dev] ${label} build failed: ${build.error.message}`);
+    process.exit(1);
+  }
+  if (build.status !== 0) {
+    console.error(`[dev] ${label} build failed (exit ${build.status ?? "unknown"})`);
+    process.exit(build.status ?? 1);
+  }
+  start(binary, [], env, dir);
+}
+
+function connectOnce(host, port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    let settled = false;
+    const finish = (inUse) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(inUse);
+    };
+    socket.setTimeout(250, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+async function portInUse(port) {
+  const [ipv4, ipv6] = await Promise.all([
+    connectOnce("127.0.0.1", port),
+    connectOnce("::1", port),
+  ]);
+  return ipv4 || ipv6;
+}
+
+// Fail before spawning anything so a stale listener produces a clear message
+// instead of a raw `bind: address already in use` buried in service output.
+async function assertPortsFree(checks) {
+  const busy = [];
+  for (const check of checks) {
+    const port = Number(check.port);
+    if (!Number.isInteger(port) || port <= 0) continue;
+    if (await portInUse(port)) busy.push(check);
+  }
+  if (busy.length > 0) {
+    for (const { label, port } of busy) {
+      const envName = label === "app" ? "PORT" : `${label.toUpperCase()}_PORT`;
+      console.error(
+        `[dev] ${label} port ${port} is already in use. Stop the process holding it, ` +
+          `or set ${envName} to a free port.`,
+      );
+    }
+    process.exit(1);
   }
 }
+
+const portChecks = [];
+if (mode === "all" || mode === "app") portChecks.push({ label: "app", port: appPort });
+if (mode === "all" || mode === "media") portChecks.push({ label: "media", port: mediaPort });
+if (mode === "all" || mode === "auth") portChecks.push({ label: "auth", port: authPort });
+await assertPortsFree(portChecks);
 
 if (mode === "all" || mode === "app") {
   start(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "dev"], appEnv);
 }
 
 if (mode === "all" || mode === "media") {
-  startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv);
+  startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
 }
 
 if (mode === "all" || mode === "auth") {
-  startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv);
+  startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
 }
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
-    for (const child of children) child.kill(signal);
-    process.exit(0);
+    if (children.size === 0) process.exit(0);
+    stopAll(signal);
   });
 }
+
+// Last-resort cleanup for normal exits that bypass the signal handlers.
+process.on("exit", () => {
+  for (const child of children) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // The process already exited.
+    }
+  }
+});

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { adminCredentials } from "./credentials";
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin-password";
+const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = adminCredentials();
 
 async function loginAs(page: Page, username: string, password: string): Promise<void> {
   await page.goto("/login");
@@ -15,8 +15,12 @@ test("creating a user with a taken username shows an error and adds no row", asy
   await expect(page).toHaveURL(/\/admin$/);
 
   await page.goto("/admin/users");
-  // Password policy hint comes from the auth service config endpoint.
-  await expect(page.getByText("Minimum 8 characters.")).toBeVisible();
+  // Password policy hint comes from the auth service config endpoint; assert
+  // the form exposes the configured value instead of a baked-in default.
+  const passwordInput = page.locator("#new-user-password");
+  const configuredMinimum = await passwordInput.getAttribute("minlength");
+  expect(configuredMinimum).toBeTruthy();
+  await expect(page.getByText(`Minimum ${configuredMinimum} characters.`)).toBeVisible();
 
   await page.fill("#new-user-username", ADMIN_USERNAME);
   await page.fill("#new-user-name", "Duplicate Admin");

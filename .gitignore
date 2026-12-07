@@ -62,6 +62,7 @@ data/
 # =========================
 *.tsbuildinfo
 next-env.d.ts
+/.cache/
 
 # =========================
 # Scripting / Local Testing

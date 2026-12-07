@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { adminCredentials } from "./credentials";
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin-password";
+const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = adminCredentials();
 
 async function loginAs(page: Page, username: string, password: string): Promise<void> {
   await page.goto("/login");
