@@ -45,7 +45,9 @@ test("home header shows the signed-in user and signs out", async ({ page }) => {
   await expect(header.getByRole("link", { name: "Sign In" })).toBeVisible();
 });
 
-test("admin dashboard has no sign-out control", async ({ page }) => {
+test("admin dashboard keeps the header session controls", async ({ page }) => {
   await login(page);
-  await expect(page.getByRole("button", { name: "Sign Out" })).toHaveCount(0);
+  const header = page.locator(".site-header");
+  await expect(header).toContainText("User:");
+  await expect(header.getByRole("button", { name: "Sign Out" })).toBeVisible();
 });

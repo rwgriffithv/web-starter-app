@@ -3,7 +3,7 @@ import Link from "next/link";
 import { defaultSiteName, SITE_DESCRIPTION } from "@/lib/config";
 import { getSiteConfig } from "@/lib/site-config";
 import { getCurrentUser } from "@/lib/auth";
-import { UserNav } from "@/components/user-nav";
+import { SignOutButton } from "@/components/sign-out-button";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -20,15 +20,25 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <header className="site-header">
           <div className="container">
-            <Link href="/" style={{ fontWeight: 700, fontSize: "1.125rem", color: "var(--color-text)" }}>
-              {siteName}
-            </Link>
+            <div className="brand">
+              <Link href="/" style={{ fontWeight: 700, fontSize: "1.125rem", color: "var(--color-text)" }}>
+                {siteName}
+              </Link>
+              {user && (
+                <>
+                  <span className="header-divider" aria-hidden="true" />
+                  <span className="user-marker">
+                    User: <strong>{user.username}</strong>
+                  </span>
+                </>
+              )}
+            </div>
             <nav>
               <Link href="/">Home</Link>
               <Link href="/features">Features</Link>
               <Link href="/about">About</Link>
               {user ? (
-                <UserNav username={user.username} />
+                <SignOutButton />
               ) : (
                 <Link href="/login" className="btn btn-outline" style={{ textDecoration: "none" }}>
                   Sign In

@@ -44,17 +44,16 @@ a:hover { text-decoration: underline; }
 
 .site-header nav a:hover { color: var(--color-primary); text-decoration: none; }
 
-.site-header nav .user-name { font-size: 0.9rem; font-weight: 600; }
+.site-header .brand { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
 
-.site-header nav form { display: flex; align-items: center; }
+.site-header .header-divider { width: 1px; height: 1.25rem; background: var(--color-border); flex: none; }
 
-.site-header nav .link-button {
-  background: none; border: none; padding: 0;
-  color: var(--color-text); font: inherit; font-size: 0.9rem; font-weight: 500;
-  cursor: pointer;
+.site-header .user-marker {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.site-header nav .link-button:hover { color: var(--color-primary); }
-.site-header nav .link-button:disabled { opacity: 0.5; cursor: default; }
+.site-header .user-marker strong { color: var(--color-text); font-weight: 600; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 0.5rem;
