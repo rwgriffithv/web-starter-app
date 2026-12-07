@@ -111,6 +111,7 @@ describe("POST /api/admin/media/upload", () => {
     mockUploadMedia.mockResolvedValue(metadata());
     const response = await POST(uploadRequest());
     expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ mediaId: "h".repeat(64) });
     expect(mockUploadMedia).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ visibility: "public", allowedKinds: ["image", "video"] }),

@@ -15,15 +15,17 @@ import {
   HOME_BACKGROUND_KEY,
   parseBackground,
   pickImageVariantFile,
+  privateBackgroundUrl,
   setBackground,
 } from "./backgrounds";
-import { deleteMedia } from "./media-client";
+import { deleteMedia, signMediaUrl } from "./media-client";
 import { deleteSiteConfig, getSiteConfig, setSiteConfig } from "./site-config";
 
 const mockGetSiteConfig = vi.mocked(getSiteConfig);
 const mockSetSiteConfig = vi.mocked(setSiteConfig);
 const mockDeleteSiteConfig = vi.mocked(deleteSiteConfig);
 const mockDeleteMedia = vi.mocked(deleteMedia);
+const mockSignMediaUrl = vi.mocked(signMediaUrl);
 
 const HASH = "c".repeat(64);
 const OTHER_HASH = "d".repeat(64);
@@ -116,5 +118,25 @@ describe("setBackground", () => {
     mockDeleteMedia.mockRejectedValue(new Error("media down"));
 
     await expect(setBackground(HOME_BACKGROUND_KEY, null)).resolves.toBeUndefined();
+  });
+});
+
+describe("privateBackgroundUrl", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("signs the reference by media id", async () => {
+    mockSignMediaUrl.mockResolvedValue({ url: "/media/private/signed", exp: 1, ttl: 600 });
+    await expect(privateBackgroundUrl(parseBackground(stored))).resolves.toBe(
+      "/media/private/signed",
+    );
+    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "lg.webp");
+  });
+
+  it("returns null when there is no background or signing fails", async () => {
+    await expect(privateBackgroundUrl(null)).resolves.toBeNull();
+    mockSignMediaUrl.mockRejectedValue(new Error("media down"));
+    await expect(privateBackgroundUrl(parseBackground(stored))).resolves.toBeNull();
   });
 });

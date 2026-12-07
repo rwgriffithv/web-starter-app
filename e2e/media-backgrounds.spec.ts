@@ -15,9 +15,9 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/admin/);
 }
 
-// Both tests upload the same bytes; the media service stores one blob but a
+// These tests upload the same bytes; the media service stores one blob but a
 // distinct asset per upload. Serial mode keeps one test's cleanup from
-// removing a reference the other is still using.
+// removing a reference another test is still using.
 test.describe.configure({ mode: "serial" });
 
 test.describe("media backgrounds", () => {
@@ -38,6 +38,11 @@ test.describe("media backgrounds", () => {
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
+    // Dismissing the confirmation must keep the background.
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.getByRole("button", { name: "Remove home background" }).click();
+    await expect(homeSection.locator(".media-background-preview")).toBeVisible();
+    // Accepting it removes the reference.
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove home background" }).click();
     const homeAfter = page.locator("div", { hasText: "Home Page Background" }).last();
@@ -78,5 +83,19 @@ test.describe("media backgrounds", () => {
     await page.getByRole("button", { name: "Remove admin background" }).click();
     const adminAfter = page.locator("div", { hasText: "Admin Background" }).last();
     await expect(adminAfter.locator(".media-background-preview")).toHaveCount(0, { timeout: 15000 });
+  });
+
+  test("the uploader rejects GIF before uploading", async ({ page }) => {
+    await login(page);
+    await page.goto("/admin/media");
+    await page.waitForLoadState("networkidle");
+    const homeSection = page.locator("div", { hasText: "Home Page Background" }).last();
+    await homeSection.locator("input[type=file]").setInputFiles({
+      name: "anim.gif",
+      mimeType: "image/gif",
+      buffer: Buffer.from("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff", "binary"),
+    });
+    await expect(homeSection.getByText(/GIF is not supported/)).toBeVisible();
+    await expect(homeSection.locator(".media-background-preview")).toHaveCount(0);
   });
 });
