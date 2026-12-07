@@ -23,7 +23,7 @@ NC="\033[0m"
 info()    { echo -e "${BLUE}==>${NC} $*"; }
 success() { echo -e "${GREEN}✓${NC} $*"; }
 warn()    { echo -e "${YELLOW}⚠${NC} $*"; }
-fail()    { echo -e "${RED}✗${NC} $*"; exit 1; }
+fail()    { echo -e "${RED}✗${NC} $*" >&2; exit 1; }
 section() { echo -e "\n${CYAN}━━━ $* ━━━${NC}"; }
 
 ########################################
@@ -147,7 +147,7 @@ for entry in "${SUBMODULES[@]}"; do
 done
 
 # No data seeding here: bootstrap.sh creates the service directories,
-# auth/media self-initialize schemas/settings at startup, and the webapp
+# auth/media self-initialize schemas/settings at startup, and the app
 # creates its first admin at startup from .env.app credentials (see
 # src/instrumentation.ts) — setup/deploy must behave identically in prod and dev.
 

@@ -22,9 +22,9 @@ export default function AboutPage() {
             application code and SQLite schema. <strong>agent-dev-env</strong> owns
             the development environment: the Dev Container, reusable skills, and
             shared rules. <strong>web-deploy-env</strong> owns deployment: five
-            Docker services (webapp, media, auth, Caddy, and Cloudflare Tunnel)
+            Docker services (app, media, auth, Caddy, and Cloudflare Tunnel)
             across two networks, with the backend network internal-only. The
-            webapp is TypeScript end to end; the provided backend services
+            app is TypeScript end to end; the provided backend services
             (media and auth) are Go binaries shipped by web-deploy-env.
           </p>
           <p style={{ marginBottom: "1rem", color: "var(--color-muted)" }}>
@@ -41,7 +41,7 @@ export default function AboutPage() {
             ingress, and Caddy is the only service bridging the frontend and backend
             networks. Containers run with read-only root filesystems, all capabilities
             dropped, and no-new-privileges. Persistent state is bind-mounted per
-            service, so the webapp, media, and auth containers never share a volume.
+            service, so the app, media, and auth containers never share a volume.
           </p>
 
           <h2 style={{ margin: "2rem 0 1rem" }}>Stack</h2>

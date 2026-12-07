@@ -19,7 +19,7 @@ function positiveInt(value: string | undefined, fallback: number): number {
 }
 
 // Per-user cap on minted upload grants, independent of the media server's
-// per-IP limits (which see every request as the webapp's single IP).
+// per-IP limits (which see every request as the app's single IP).
 export function checkUploadGrantLimit(userSub: string, now = Date.now()): UploadLimitResult {
   const limit = positiveInt(process.env.MEDIA_UPLOAD_GRANTS_PER_USER, 10);
   const windowMs = positiveInt(process.env.MEDIA_UPLOAD_WINDOW_MS, 60_000);

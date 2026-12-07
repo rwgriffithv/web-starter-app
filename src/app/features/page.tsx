@@ -7,11 +7,11 @@ const features = [
   { title: "Basic RBAC", desc: "Admin routes gated by isAdmin() in the layout; per-user role assignments live in user_roles." },
   { title: "Admin Dashboard", desc: "User management, role assignment, media and auth views, and usage statistics." },
   { title: "Content-Addressed Media", desc: "Dedicated Go media service for originals, image derivatives, resumable tus uploads, and signed private reads." },
-  { title: "Isolated Service Data", desc: "Each container mounts only its own data directory; webapp, media, and auth never share a volume." },
+  { title: "Isolated Service Data", desc: "Each container mounts only its own data directory; app, media, and auth never share a volume." },
   { title: "Hardened Containers", desc: "No published ports, read-only root filesystems, dropped capabilities, no-new-privileges, and an internal-only backend network." },
   { title: "Caddy Security Gateway", desc: "Cloudflare terminates TLS at the edge; Caddy injects HSTS, CSP, and frame/content-type headers and bridges both networks." },
   { title: "Verified Backups", desc: "SQLite snapshots with checksum verification and rotation, restorable while services are stopped." },
-  { title: "Health Checks", desc: "Per-service Docker healthchecks plus a minimal /api/health route for the webapp." },
+  { title: "Health Checks", desc: "Per-service Docker healthchecks plus a minimal /api/health route for the app." },
   { title: "Agent-Ready Dev Environment", desc: "Dev Container with reusable OpenCode skills and shared rules; Playwright for E2E, Vitest for unit tests." },
 ];
 

@@ -12,7 +12,7 @@ web-starter-app/
 ├── agent-dev-env/          # Git submodule: agentic development toolkit
 ├── web-deploy-env/         # Git submodule: deployment infrastructure (Docker, Caddy, cloudflared)
 ├── data/                   # Persistent service data (gitignored)
-│   ├── app/                # Webapp storage: SQLite DB
+│   ├── app/                # App storage: SQLite DB
 │   ├── media/              # Media service storage: originals, derivatives, media.db
 │   └── auth/               # Auth service storage: auth.db
 ├── backups/                # Backup archives from backup.sh (gitignored)
@@ -26,13 +26,14 @@ web-starter-app/
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
 ├── .env                    # Environment variables (gitignored)
-├── .dockerignore           # Symlink → web-deploy-env/templates/.dockerignore
-├── Dockerfile              # Symlink → web-deploy-env/templates/Dockerfile.ts
-├── docker-compose.yml      # Symlink → web-deploy-env/templates/
-├── Caddyfile               # Symlink → web-deploy-env/templates/
+├── .dockerignore           # Synced from web-deploy-env/templates/.dockerignore
+├── Dockerfile              # Synced from web-deploy-env/templates/Dockerfile.ts
+├── docker-compose.yml      # Synced from web-deploy-env/templates/
+├── Caddyfile               # Synced from web-deploy-env/templates/
 ├── deploy.sh               # Symlink → web-deploy-env/scripts/
 ├── down.sh                 # Symlink → web-deploy-env/scripts/
 ├── backup.sh               # Symlink → web-deploy-env/scripts/
+├── restore.sh              # Symlink → web-deploy-env/scripts/
 ├── setup.sh                # Submodule initialization orchestrator
 ├── vitest.config.ts        # Vitest configuration
 ├── playwright.config.ts    # Playwright configuration
@@ -58,18 +59,30 @@ web-starter-app/
 | `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db`) |
 | `backups/` | Backup archives written by `backup.sh` (gitignored) |
 
-## Symlink Map
+## Template Sync Map
 
-Root-level infrastructure files are symlinks into `web-deploy-env/`:
+Root-level infrastructure files are synced from `web-deploy-env/`. Templates
+are symlinked by default; `bootstrap.sh --copy` copies them into the project as
+project-owned files. Utility scripts are always symlinked.
 
-| Root File | Symlink Target |
+**Templates (`--copy` supported):**
+
+| Root File | Source |
 |---|---|
 | `Dockerfile` | `web-deploy-env/templates/Dockerfile.ts` |
 | `.dockerignore` | `web-deploy-env/templates/.dockerignore` |
 | `docker-compose.yml` | `web-deploy-env/templates/docker-compose.yml` |
 | `Caddyfile` | `web-deploy-env/templates/Caddyfile` |
+
+**Utility scripts (always symlinked):**
+
+| Root File | Source |
+|---|---|
 | `deploy.sh` | `web-deploy-env/scripts/deploy.sh` |
 | `down.sh` | `web-deploy-env/scripts/down.sh` |
 | `backup.sh` | `web-deploy-env/scripts/backup.sh` |
+| `restore.sh` | `web-deploy-env/scripts/restore.sh` |
 
-The `Dockerfile` uses Docker `ARG` defaults instead of template processing.
+Copied templates are project-owned: a later `--copy` or `--symlink` run does not
+overwrite them without `--force`. The `Dockerfile` uses Docker `ARG` defaults
+instead of template processing.

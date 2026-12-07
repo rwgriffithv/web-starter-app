@@ -16,8 +16,8 @@ A production-ready Next.js starter web application with admin dashboard, SQLite 
 - `src/components/` — Reusable UI components
 - `scripts/` — Utility scripts (dev runner)
 - `data/` — Service data roots, gitignored (`app/`, `media/`, `auth/`; layout owned by web-deploy-env docs)
-- `Dockerfile` — Symlinked from web-deploy-env template (multi-stage build)
-- `.dockerignore` — Symlinked from web-deploy-env template (reduces build context)
+- `Dockerfile` — Synced from web-deploy-env template (symlink by default, `--copy`; multi-stage build)
+- `.dockerignore` — Synced from web-deploy-env template (symlink by default, `--copy`; reduces build context)
 
 ## Conventions
 - Server Actions via `"use server"` in dedicated files (`actions.ts`)
@@ -45,6 +45,7 @@ Project rules live in `rules/`; read the relevant one for the task. Shared rules
 - `./deploy.sh` — Docker deployment
 - `./down.sh` — Stop and tear down services
 - `./backup.sh` — Database backup
+- `./restore.sh` — Restore a backup into the configured data directories
 
 ## Submodules
 - `agent-dev-env/` — Agentic development toolkit (skills, rules, devcontainer)

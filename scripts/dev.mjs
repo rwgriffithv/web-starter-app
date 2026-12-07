@@ -5,20 +5,34 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+// Keep in sync with web-deploy-env/scripts/lib/env.sh (parse_env_line): trim,
+// accept an optional `export`, parse a fully quoted value up to its closing
+// quote, and strip an inline ` #` comment only from unquoted values.
 function parseEnvFile(file) {
   const env = {};
   if (!fs.existsSync(file)) return env;
   for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    let line = raw.replace(/\r$/, "");
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    line = line.replace(/^\s+/, "");
+    line = line.replace(/^export\s+/, "");
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (!match) continue;
-    let value = match[2].trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
+    let value = match[2].replace(/^\s+/, "");
+    if (value.startsWith('"')) {
+      const end = value.indexOf('"', 1);
+      value = end === -1 ? value.slice(1) : value.slice(1, end);
+    } else if (value.startsWith("'")) {
+      const end = value.indexOf("'", 1);
+      value = end === -1 ? value.slice(1) : value.slice(1, end);
+    } else {
+      // A `#` starting the unquoted value, or after whitespace, is a comment.
+      // `KEY= # note` therefore parses as an empty value (unset).
+      if (value.startsWith("#")) {
+        value = "";
+      } else {
+        value = value.replace(/\s+#.*$/, "").replace(/\s+$/, "");
+      }
     }
     env[match[1]] = value;
   }
@@ -41,6 +55,16 @@ const appFile = parseEnvFile(".env.app");
 const mediaFile = parseEnvFile(".env.media");
 const authFile = parseEnvFile(".env.auth");
 
+// Loopback ports for the dev services. Each port follows the same precedence as
+// the process that listens on it: shared .env, its service file, then the shell.
+// Override them to run a second checkout alongside this one (e.g.
+// PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev): a second project
+// instance is a second directory, so nothing else is shared.
+const mediaPort =
+  withoutEmpty({ ...shared, ...mediaFile, ...process.env }).MEDIA_PORT || "8081";
+const authPort =
+  withoutEmpty({ ...shared, ...authFile, ...process.env }).AUTH_PORT || "8082";
+
 const appEnv = {
   MEDIA_API_TOKEN: "dev-media-token",
   AUTH_API_TOKEN: "dev-auth-token",
@@ -50,10 +74,11 @@ const appEnv = {
   // password (wipe data/auth to reset).
   ADMIN_PASSWORD: "admin-password",
   ...withoutEmpty({ ...shared, ...appFile, ...process.env }),
-  // Deployment files point at the Docker hostnames; local dev talks to the
-  // services on loopback unless the shell explicitly overrides them.
-  MEDIA_SERVICE_URL: process.env.MEDIA_SERVICE_URL || "http://127.0.0.1:8081",
-  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || "http://127.0.0.1:8082",
+  // Deployment files may point at the Docker hostnames; local dev always talks
+  // to loopback (or the overridden ports). Only the shell can override these
+  // URLs; values in .env/.env.app are intentionally ignored here.
+  MEDIA_SERVICE_URL: process.env.MEDIA_SERVICE_URL || `http://127.0.0.1:${mediaPort}`,
+  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
 };
 
 const mediaRoot = path.resolve("data", "media");

@@ -38,18 +38,19 @@ web-starter-app/
 ├── docs/                     # Architecture and feature documentation
 ├── e2e/                      # Playwright end-to-end tests
 ├── data/                     # Persistent service data (gitignored)
-│   ├── app/                  # Webapp data (SQLite)
+│   ├── app/                  # App data (SQLite)
 │   ├── media/                # Media service storage
 │   └── auth/                 # Auth service storage
 ├── backups/                  # Backup archives (gitignored)
 │
-├── .dockerignore             # Symlink → web-deploy-env/templates/
-├── Dockerfile                # Symlink → web-deploy-env/templates/
-├── docker-compose.yml        # Symlink → web-deploy-env/templates/
-├── Caddyfile                 # Symlink → web-deploy-env/templates/
+├── .dockerignore             # Synced → web-deploy-env/templates/
+├── Dockerfile                # Synced → web-deploy-env/templates/
+├── docker-compose.yml        # Synced → web-deploy-env/templates/
+├── Caddyfile                 # Synced → web-deploy-env/templates/
 ├── deploy.sh                 # Symlink → web-deploy-env/scripts/
 ├── down.sh                   # Symlink → web-deploy-env/scripts/
 ├── backup.sh                 # Symlink → web-deploy-env/scripts/
+├── restore.sh                # Symlink → web-deploy-env/scripts/
 │
 ├── package.json
 ├── AGENTS.md                 # Project-specific agent context
@@ -67,13 +68,14 @@ git clone <repo-url> && cd web-starter-app
 git submodule update --init --recursive
 
 # 2. Bootstrap both toolkits (run on host, not in devcontainer)
-./agent-dev-env/scripts/setup-host.sh
-./agent-dev-env/scripts/bootstrap.sh
+#    web-deploy-env first: the agent image builds on its base images.
 ./web-deploy-env/scripts/setup-host.sh
 ./web-deploy-env/scripts/bootstrap.sh
+./agent-dev-env/scripts/setup-host.sh
+./agent-dev-env/scripts/bootstrap.sh
 
 # 3. Open in VS Code → Reopen in Dev Container
-# 4. Start developing (the first admin is created at webapp startup
+# 4. Start developing (the first admin is created at app startup
 #    from .env.app credentials)
 npm run dev
 ```
@@ -85,12 +87,20 @@ npm run dev
 ### Quick Start
 
 ```bash
-npm run dev        # Next.js dev server (port 3000, HMR)
+npm run dev        # Next.js dev server (PORT, default 3000, HMR)
 npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media and auth servers when their dependencies are installed (`npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the first admin is recreated from `.env.app`).
+`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the first admin is recreated from `.env.app`).
+
+A second dev checkout (clone or `git worktree`) runs alongside this one by setting the loopback ports in its own `.env` (each directory has its own `.env*`, `data/`, and `node_modules`) or overriding them in the shell:
+
+```bash
+PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
+```
+
+`npm run test:e2e` uses the same `PORT` value (it reads `.env` and the shell).
 
 ### Key Commands
 
@@ -104,7 +114,8 @@ npm run test:e2e   # Playwright headless E2E tests
 | `npm run lint` | ESLint |
 | `./deploy.sh` | Build and deploy via Docker |
 | `./down.sh` | Stop all services |
-| `./backup.sh` | Backup database |
+| `./backup.sh` | Back up app, media, and auth data |
+| `./restore.sh` | Restore a backup (services must be stopped; data dirs empty) |
 
 ---
 
@@ -116,7 +127,9 @@ A standard Next.js 16 App Router project with a public site and an admin dashboa
 
 ### Deployment
 
-The app runs as one of five Docker services (`webapp`, `media`, `auth`, `caddy`, `tunnel`) managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+The application runs as the `app` service alongside `media`, `auth`, `caddy`, and `tunnel`, managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+
+Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules.
 
 ---
 
@@ -126,7 +139,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Set your domain** — Add `DOMAIN` and `TUNNEL_TOKEN` to `.env`.
-3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); swap the demo seed passwords and consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
+3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); set `ADMIN_PASSWORD` in `.env.app` (the env-configured admin is enforced at startup) and consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
@@ -150,10 +163,10 @@ See the deployment checklist in [web-deploy-env/README.md](web-deploy-env/README
 
 ```bash
 git submodule update --remote agent-dev-env web-deploy-env
-./agent-dev-env/scripts/setup-host.sh      # host only
 ./web-deploy-env/scripts/setup-host.sh     # host only
+./agent-dev-env/scripts/setup-host.sh      # host only
+./web-deploy-env/scripts/bootstrap.sh       # builds the shared base images
 ./agent-dev-env/scripts/bootstrap.sh
-./web-deploy-env/scripts/bootstrap.sh
 ```
 
 Review each submodule's `TODO.md` for outstanding items. Before committing pointer bumps, prune completed tasks from those `TODO.md` files, commit the submodule changes upstream first, then `git add agent-dev-env web-deploy-env` and record the new SHAs. The authoritative task tracking for submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
@@ -162,8 +175,8 @@ Review each submodule's `TODO.md` for outstanding items. Before committing point
 
 Reference: [web-deploy-env/docs/deploy-script.md](web-deploy-env/docs/deploy-script.md) and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.md).
 
-1. `./deploy.sh` completes and the services (including `webapp`, `media`, `auth`, and `caddy`) report healthy.
-2. `curl` the internal `/api/health` returns OK; public `/healthz` returns 404.
+1. `./deploy.sh` completes and the services (including `app`, `media`, `auth`, and `caddy`) report healthy.
+2. The internal `/api/health` probe exits 0 (`docker compose exec app node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`); public `/healthz` and `/api/health` return 404.
 3. The public site loads over the Cloudflare tunnel with expected security headers.
 4. Run `./backup.sh` and confirm the checksum/restore drill still passes.
 

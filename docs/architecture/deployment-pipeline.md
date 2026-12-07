@@ -5,7 +5,7 @@
 
 ## Overview
 
-The deployment infrastructure is sourced entirely from the `web-deploy-env` Git submodule. Templates are symlinked or generated at bootstrap time. This ensures that infrastructure improvements can propagate to all downstream projects via a submodule update.
+The deployment infrastructure is sourced entirely from the `web-deploy-env` Git submodule. Templates are symlinked (default) or copied (`--copy`) at bootstrap time. Symlinks ensure that infrastructure improvements propagate to all downstream projects via a submodule update; copied templates are project-owned and do not.
 
 Three phases comprise the full lifecycle:
 
@@ -36,21 +36,22 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 
 | Step | Details |
 |---|---|---|
-| Build `local/web-deploy-ts-base:latest` | Webapp runtime base from `Dockerfile.ts-base` (Node.js 22-slim + system libs) |
-| Build `local/web-deploy-go-base:latest` | Go service runtime base from `Dockerfile.go-base` (Debian slim + UID 1000) |
-| Build `local/web-deploy-dev-base:latest` | Development base from `Dockerfile.dev-base` (webapp base + Go toolchain + native build deps) |
-| Create data directories | Ensures the app SQLite, media, and auth storage roots exist (backups are created by `backup.sh`) |
-| Symlink `Dockerfile` | Points to `web-deploy-env/templates/Dockerfile.ts` |
-| Symlink `.dockerignore` | Points to `web-deploy-env/templates/.dockerignore` |
-| Symlink `docker-compose.yml` | Points to `web-deploy-env/templates/docker-compose.yml` |
-| Symlink `Caddyfile` | Points to `web-deploy-env/templates/Caddyfile` |
+| Build `${IMAGE_REGISTRY:-local}/web-deploy-ts-base:latest` | App runtime base from `Dockerfile.ts-base` (Node.js 22-slim + system libs) |
+| Build `${IMAGE_REGISTRY:-local}/web-deploy-go-base:latest` | Go service runtime base from `Dockerfile.go-base` (Debian slim + UID 1000) |
+| Build `${IMAGE_REGISTRY:-local}/web-deploy-dev-base:latest` | Development base from `Dockerfile.dev-base` (app base + Go toolchain + native build deps) |
+| Create data directories | Ensures the app's SQLite, media, and auth storage roots exist (backups are created by `backup.sh`) |
+| Sync `Dockerfile` | Symlink (default) or copy (`--copy`) of `web-deploy-env/templates/Dockerfile.ts` |
+| Sync `.dockerignore` | Symlink or copy of `web-deploy-env/templates/.dockerignore` |
+| Sync `docker-compose.yml` | Symlink or copy of `web-deploy-env/templates/docker-compose.yml` |
+| Sync `Caddyfile` | Symlink or copy of `web-deploy-env/templates/Caddyfile` |
 | Symlink `deploy.sh` | Points to `web-deploy-env/scripts/deploy.sh` |
 | Symlink `down.sh` | Points to `web-deploy-env/scripts/down.sh` |
 | Symlink `backup.sh` | Points to `web-deploy-env/scripts/backup.sh` |
+| Symlink `restore.sh` | Points to `web-deploy-env/scripts/restore.sh` |
 
 ### Base Image Lineage
 
-`web-deploy-ts-base` is the webapp runtime base; `web-deploy-go-base` is the backend service runtime base; `web-deploy-dev-base` is the development-only superset:
+`web-deploy-ts-base` is the app runtime base; `web-deploy-go-base` is the backend service runtime base; `web-deploy-dev-base` is the development-only superset:
 
 ```text
 Deployment (runtime only)
@@ -70,7 +71,7 @@ web-deploy-dev-base (FROM web-deploy-ts-base + Go toolchain + native build deps)
         agent-dev-env image (development + Playwright MCP)
 ```
 
-Docker images are single-parent: the development base inherits the webapp base and layers the Go toolchain, so the Go runtime base stays toolchain-free. Playwright's Chromium is not baked into any image; `configure.sh` installs it from the project's `@playwright/test` after the devcontainer is created.
+Docker images are single-parent: the development base inherits the app base and layers the Go toolchain, so the Go runtime base stays toolchain-free. Playwright's Chromium is not baked into any image; `configure.sh` installs it from the project's `@playwright/test` after the devcontainer is created.
 
 ---
 
@@ -80,14 +81,14 @@ Development, compilation, and verification happen inside the devcontainer. The i
 
 ### First-Boot Initialization
 
-Tables are auto-created on first database connection, and the essential first admin is created by the webapp at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, using `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env.app` (no password configured → no admin is created and a warning is logged). The env-configured admin's role and password are enforced on every boot. Compose orders webapp start after a healthy auth service; startup retries cover transient unavailability. This is initialization, identical in dev and production — there is no seeding step in `setup.sh` or `deploy.sh`.
+Tables are auto-created on first database connection, and the essential first admin is created by the app at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, using `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env.app` (no password configured → no admin is created and a warning is logged). The env-configured admin's role and password are enforced on every boot. Compose starts the app after a healthy auth service; startup retries cover transient unavailability. This is initialization, identical in dev and production — there is no seeding step in `setup.sh` or `deploy.sh`.
 
 Directory creation for all three services remains `bootstrap.sh`'s job.
 
 ### Development Server
 
 ```bash
-npm run dev        # starts Next.js (3000), the media server (8081), and the auth server (8082) with HMR
+npm run dev        # starts Next.js (PORT, default 3000), media (MEDIA_PORT, default 8081), and auth (AUTH_PORT, default 8082) with HMR
 ```
 
 The dev server supports:
@@ -124,7 +125,7 @@ Verify the database schema and seed data:
 
 ```bash
 sqlite3 data/app/sqlite/dev.db ".tables"          # Should show: site_config  user_roles  verified_identities
-sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"  # Should show the demo accounts
+sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"  # Should show the env-configured first admin
 ```
 
 ---
@@ -138,7 +139,7 @@ Deployment runs on the host machine. The `deploy.sh` script (symlinked to `web-d
 | Requirement | Details |
 |---|---|
 | `.env` file | Must define `DOMAIN` and `TUNNEL_TOKEN` |
-| Docker | Docker Engine + Compose plugin (v2) or standalone `docker-compose` (v1) |
+| Docker | Docker Engine + Compose v2 plugin (`docker compose`) |
 
 Example `.env`:
 
@@ -158,14 +159,15 @@ TUNNEL_TOKEN=your_cloudflare_tunnel_token
 | Step | Description |
 |---|---|
 | 1. Validate env vars | Checks `DOMAIN` and `TUNNEL_TOKEN` are non-empty |
-| 2. Detect Compose | Prefers `docker compose` (v2), falls back to `docker-compose` (v1) |
-| 3. Build images | Runs `docker compose build` with BuildKit inline cache (`--pull` / `--no-cache` only when requested) |
-| 4. Start services | Runs `docker compose up -d` (detached) |
-| 5. Health check | Waits 5 seconds, then checks each service status via `docker compose ps` |
+| 2. Derive identity | Derives `DEPLOYMENT_NAME` and writes it to `.env` |
+| 3. Detect Compose | Requires the `docker compose` v2 plugin |
+| 4. Build images | Runs `docker compose build` with BuildKit inline cache (`--pull` / `--no-cache` only when requested) |
+| 5. Start services | Runs `docker compose up -d` (detached) |
+| 6. Health check | Polls `docker compose ps` for up to 90 seconds; healthchecked services must be `healthy`, others `running` |
 
 ### Docker Compose Services
 
-Service lifecycle commands (`build`, `up`, `logs`, `down`) are documented in the Operation section of `web-deploy-env/README.md`. `deploy.sh` wraps the build and start steps.
+Service lifecycle commands (`build`, `up`, `logs`, `down`) are documented in the Operation section of `web-deploy-env/README.md`. `deploy.sh` wraps the build and start steps and writes `DEPLOYMENT_NAME` to `.env`, so direct Compose commands work from any host shell after a deploy.
 
 ### Health Check Verification
 
@@ -173,19 +175,21 @@ After deployment, verify all services are healthy:
 
 ```bash
 docker compose ps
-# NAME                STATUS
-# web-starter-webapp  Up 2 minutes (healthy)
-# web-starter-media   Up 2 minutes (healthy)
-# web-starter-auth    Up 2 minutes (healthy)
-# web-starter-caddy   Up 2 minutes (healthy)
-# web-starter-tunnel  Up 2 minutes
+# NAME                                STATUS
+# <deployment>-app-1                  Up 2 minutes (healthy)
+# <deployment>-media-1                Up 2 minutes (healthy)
+# <deployment>-auth-1                 Up 2 minutes (healthy)
+# <deployment>-caddy-1                Up 2 minutes (healthy)
+# <deployment>-tunnel-1               Up 2 minutes
 ```
 
-The application health endpoint can be tested directly (inside the Docker network):
+The application health endpoint is internal-only: Caddy returns 404 for
+`/api/health`, and the app has no published host port. Probe it inside the app
+container instead:
 
 ```bash
-curl http://localhost:3000/api/health
-# {"status":"ok","database":"connected"}
+docker compose exec app node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# exit 0 = healthy; non-zero = unhealthy
 ```
 
 ---
@@ -194,46 +198,45 @@ curl http://localhost:3000/api/health
 
 ### `Dockerfile`
 
-Symlinked from `web-deploy-env/templates/Dockerfile.ts`; that file is the authoritative build definition. Both stages use `web-deploy-ts-base`:
+Synced from `web-deploy-env/templates/Dockerfile.ts` (symlink by default, copy with `--copy`); that file is the authoritative build definition. Both stages use registry-relative base names (defaults live in `web-deploy-env/templates/.env.example`):
 
-- **build** (`${DEV_BASE_IMAGE}`) — copies the package manifests, runs `npm ci --ignore-scripts`, copies the app, then `npm run build`.
-- **prod** (`${PROD_BASE_IMAGE}`) — copies the standalone `.next` output, static assets, and `public/`, runs as the `developer` user, and starts with `node server.js` on port 3000.
+- **build** (`${IMAGE_REGISTRY}/${APP_DEV_BASE_IMAGE}`) — copies the package manifests, runs `npm ci --ignore-scripts`, copies the app, then `npm run build`.
+- **prod** (`${IMAGE_REGISTRY}/${APP_PROD_BASE_IMAGE}`) — copies the standalone `.next` output, static assets, and `public/`, runs as the `developer` user, and starts with `node server.js` on `PORT` (default 3000).
 
 The final image contains no source code and no dev dependencies.
 
 ### Build Arguments
 
-| ARG | Default | Override |
-|---|---|---|
-| `IMAGE_REGISTRY` | `local` | `--build-arg IMAGE_REGISTRY=ghcr.io/myorg` |
-| `DEV_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-ts-base:latest` | `--build-arg DEV_BASE_IMAGE=custom/dev:latest` |
-| `PROD_BASE_IMAGE` | `${IMAGE_REGISTRY}/web-deploy-ts-base:latest` | `--build-arg PROD_BASE_IMAGE=custom/prod:latest` |
-
-Override at build time:
+Build args are declared in `templates/Dockerfile.ts`; the registry-relative base names and their defaults live there and in `web-deploy-env/templates/.env.example`. `IMAGE_REGISTRY` prefixes both the base images and the final deployment-scoped images via Compose `image:`. Set it in `.env` (or export it) so the build args and the image tag agree:
 
 ```bash
-docker compose build --build-arg IMAGE_REGISTRY=ghcr.io/myorg
+# .env
+IMAGE_REGISTRY=ghcr.io/myorg
 ```
+
+```bash
+./deploy.sh
+```
+
+`--build-arg IMAGE_REGISTRY=...` changes only the Dockerfile `ARG`, not the `image:` tag.
 
 ---
 
 ## Service Architecture
 
-### Service Stack
-
-The stack runs five services (`webapp`, `media`, `auth`, `caddy`, `tunnel`). `web-deploy-env/README.md` owns the service table, image versions, networks, and container hardening.
+The deployment runs five services (`app`, `media`, `auth`, `caddy`, `tunnel`). `web-deploy-env/README.md` owns the service table, image versions, networks, and container hardening.
 
 ### Network Isolation
 
-`web-deploy-env/README.md` owns the service topology and network isolation: the tunnel is frontend-only, `webapp`, `media`, and `auth` sit on the internal backend network, and Caddy bridges both.
+`web-deploy-env/README.md` owns the service topology and network isolation: the tunnel is frontend-only, `app`, `media`, and `auth` sit on the internal backend network, and Caddy bridges both.
 
 ### Traffic Flow
 
-Ingress is tunnel-only: Cloudflare edge → cloudflared → Caddy → `webapp:3000` or the media routes. The authoritative diagram lives in `web-deploy-env/README.md`.
+Ingress is tunnel-only: Cloudflare edge → cloudflared → Caddy → `app:${APP_PORT:-3000}` (default 3000; `APP_PORT` is mapped from `PORT`) or the media routes. The authoritative diagram lives in `web-deploy-env/README.md`.
 
 ### Caddy Configuration
 
-The `Caddyfile` (symlinked from `web-deploy-env/templates/Caddyfile`) is documented in [`web-deploy-env/README.md`](../../web-deploy-env/README.md). In summary: it routes `/media/public/*`, `/media/private/*`, and `/media/uploads*` to the media service, blocks `/media/api*`, proxies the rest to `webapp:3000`, and injects security headers.
+The `Caddyfile` (synced from `web-deploy-env/templates/Caddyfile`; symlink by default, copy with `--copy`) is documented in [`web-deploy-env/README.md`](../../web-deploy-env/README.md). In summary: it routes `/media/public/*`, `/media/private/*`, and `/media/uploads*` to the media service, blocks `/media/api*`, proxies the rest to `app:${APP_PORT:-3000}` (default 3000; `APP_PORT` is mapped from `PORT`), and injects security headers.
 
 ---
 
@@ -241,18 +244,18 @@ The `Caddyfile` (symlinked from `web-deploy-env/templates/Caddyfile`) is documen
 
 Container health checks are defined in `web-deploy-env/templates/docker-compose.yml` and summarized in `web-deploy-env/README.md`.
 
-The parent-owned check is the webapp's `/api/health` route, which runs inside the container and verifies:
-1. HTTP server is listening on port 3000
+The parent-owned check is the app's `/api/health` route, which runs inside the container and verifies:
+1. HTTP server is listening on `PORT` (default 3000)
 2. Next.js request handling is functional
 3. SQLite database responds to `SELECT 1`
 
-It does NOT go through Caddy — it hits `localhost:3000` directly, isolating the check to the application layer.
+It does NOT go through Caddy — it hits `localhost:${PORT:-3000}` (default 3000) directly, isolating the check to the application layer.
 
 ---
 
 ## Automated Backups
 
-`backup.sh` (symlinked from `web-deploy-env/scripts/backup.sh`) snapshots every SQLite database with `sqlite3 .backup`, archives the `data` and `media` trees to `./backups/`, verifies a SHA-256 checksum, and rotates old archives. Options (`BACKUP_DIR`, `BACKUP_ROTATION_KEEP`, `BACKUP_DRY_RUN`) and the restore drill are documented in `web-deploy-env/docs/backup-restore.md`.
+`backup.sh` (symlinked from `web-deploy-env/scripts/backup.sh`) snapshots every SQLite database with `sqlite3 .backup`, archives the app, media, and auth data directories to `./backups/`, verifies a SHA-256 checksum, and rotates old archives. `restore.sh` restores the newest backup (or a given file) into the configured data directories after checking that services are stopped and the targets are empty. Options (`BACKUP_DIR`, `BACKUP_ROTATION_KEEP`, `BACKUP_DRY_RUN`) and the restore drill are documented in `web-deploy-env/docs/backup-restore.md`.
 
 Schedule it on the host (for example via cron) as part of normal operations.
 
@@ -260,7 +263,7 @@ Schedule it on the host (for example via cron) as part of normal operations.
 
 ## Deployment Checklist
 
-- [ ] Host setup complete (`./setup.sh`)
+- [ ] Host setup complete (`./web-deploy-env/scripts/setup-host.sh`)
 - [ ] Submodules initialized (`git submodule update --init --remote`)
 - [ ] `.env` file configured with `DOMAIN` and `TUNNEL_TOKEN`
 - [ ] Application builds in devcontainer (`npm run build`)
@@ -268,4 +271,4 @@ Schedule it on the host (for example via cron) as part of normal operations.
 - [ ] Deploy from host (`./deploy.sh`)
 - [ ] Verify health endpoint
 - [ ] Verify domain resolves and TLS works
-- [ ] Configure automated backups (cron: `0 3 * * * /path/to/backup.sh`)
+- [ ] Configure automated backups (cron: `0 3 * * * /path/to/project/backup.sh`; the script resolves the project root)

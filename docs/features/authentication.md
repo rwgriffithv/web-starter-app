@@ -32,7 +32,7 @@ Token formats, TTLs, rate limits, and password policy are the auth server's; its
 ### Roles (this app)
 
 - `user_roles(auth_sub, role)` in the app database is the only role store. Roles are `admin` (privileged) and `guest` (the default); a missing row means `guest`.
-- **First admin (enforced at startup):** at server startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`), if the auth service has no accounts, the webapp creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` and grants it the `admin` role (retrying while auth starts; compose also gates webapp start on auth health). If the env username already exists, its `admin` role and password are enforced **on every boot** via the auth service's idempotent admin reset (a mismatched password is reset to the env value, which revokes the old sessions; a matching one changes nothing) — the deployment administrator owns those env vars, so demoting that account or changing its password does not stick. No password configured → no creation, one warning. This is initialization, identical in dev and production.
+- **First admin (enforced at startup):** at server startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`), if the auth service has no accounts, the app creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` and grants it the `admin` role (retrying while auth starts; compose also gates app start on auth health). If the env username already exists, its `admin` role and password are enforced **on every boot** via the auth service's idempotent admin reset (a mismatched password is reset to the env value, which revokes the old sessions; a matching one changes nothing) — the deployment administrator owns those env vars, so demoting that account or changing its password does not stick. No password configured → no creation, one warning. This is initialization, identical in dev and production.
 - `getCurrentUser()` returns the auth identity plus this app's role; `isAdmin()` checks `role === "admin"`.
 - **Verification demo (generic account token):** on `/admin/users` an admin can mint a one-time verification link per user (auth purpose `verify`, 1 hour). `/verify?token=…` renders a confirm form; submitting it posts the token server-side to the auth service's generic confirm endpoint, which consumes it once and returns the identity; the app then upserts `verified_identities` (shown as a `verified` badge). The effect is an upsert because the token is at-most-once. The token travels in the URL (browser history) by design of link-based flows; the 1-hour TTL and single use bound the exposure.
 - Admin pages read identities from the auth service (management API) and join them with `user_roles` for badges/counts.
@@ -44,7 +44,7 @@ Token formats, TTLs, rate limits, and password policy are the auth server's; its
 User submits username + password (LoginForm)
   │
   Server Action: login()  (src/app/login/actions.ts)
-    ├─ authClient.login(identifier, password)  →  POST auth:8082/auth/api/v1/login
+    ├─ authClient.login(identifier, password)  →  POST auth:${AUTH_PORT:-8082}/auth/api/v1/login
     │     ├─ 401 → "Invalid username or password."
     │     ├─ 403 → "This account is disabled."
     │     └─ 429 → "Too many sign-in attempts…"

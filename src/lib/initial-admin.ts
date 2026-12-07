@@ -63,7 +63,7 @@ export async function ensureInitialAdminWithRetry(
   if (!process.env.AUTH_API_TOKEN) {
     // Local misconfiguration: retrying cannot fix it, unlike a service outage.
     console.error(
-      "[initial-admin] AUTH_API_TOKEN is not set; cannot query or create accounts. Set it in .env.app.",
+      "[initial-admin] AUTH_API_TOKEN is not set; cannot query or create accounts. Set it in .env.",
     );
     return { status: "unavailable", username };
   }

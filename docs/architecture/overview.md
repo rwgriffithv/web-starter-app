@@ -16,7 +16,7 @@ This separation means improvements to infrastructure or agent tooling propagate 
 
 ## System Architecture
 
-The application is the `webapp` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media` and `auth` services, with a Cloudflare Tunnel as the only ingress.
+The application is the `app` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media` and `auth` services, with a Cloudflare Tunnel as the only ingress.
 
 Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture.
 
@@ -54,7 +54,7 @@ Run the setup orchestrator from the project root. This initializes submodules, c
 ```
 
 This delegates to each submodule's `setup-host.sh` and `bootstrap.sh` scripts in dependency order:
-1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds the `web-deploy-ts-base`, `web-deploy-go-base`, and `web-deploy-dev-base` images, symlinks templates and scripts
+1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds the `web-deploy-ts-base`, `web-deploy-go-base`, and `web-deploy-dev-base` images, syncs templates (symlink by default, `--copy`), and symlinks scripts
 2. **`agent-dev-env`** — Installs `curl` and `zstd`, links the devcontainer and skills. Ollama and model pulls are optional (`--install-ollama` / `--pull-models`), and `setup.sh` does not pass them.
 
 Both `setup-host.sh` scripts have a devcontainer guard — they abort if run inside a devcontainer, since host-level operations (Docker, Ollama) belong on the host.
@@ -65,7 +65,7 @@ After host setup, open the project in VS Code and reopen in the devcontainer. Th
 
 The devcontainer:
 
-- Inherits from the `web-deploy-dev-base` image (webapp runtime + Go toolchain + native build deps), provided by `web-deploy-env` by default
+- Inherits from the `web-deploy-dev-base` image (app runtime + Go toolchain + native build deps), provided by `web-deploy-env` by default
 - Installs additional packages: SQLite CLI, ShellCheck, browser dependencies, and Google Chrome (for the Playwright MCP)
 - Installs OpenCode CLI globally (`@opencode/cli`, OpenCode v2)
 - Runs `configure.sh` on creation to install OpenCode config, sync Playwright's Chromium to the project's `@playwright/test` version, and verify Ollama connectivity
@@ -85,9 +85,9 @@ From inside the devcontainer:
 npm run dev
 ```
 
-This starts Next.js on port 3000, plus the media server on port 8081 and the auth server on port 8082 when their dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
+This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081) and the auth server on `AUTH_PORT` (default 8082) when their dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
 
-The first admin is created automatically at webapp startup from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.app`) when the auth service has no accounts, and is enforced on every boot.
+The first admin is created automatically at app startup from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.app`) when the auth service has no accounts, and is enforced on every boot.
 
 ### 4. Run Tests
 

@@ -1,7 +1,7 @@
 export const SITE_DESCRIPTION = "A production-ready Next.js starter with dashboard";
 
 // Safe at build time: reads only APP_NAME, never secrets. Session tokens are
-// issued by the auth service, so the webapp holds no signing secret.
+// issued by the auth service, so the app holds no signing secret.
 export function defaultSiteName(): string {
   return process.env.APP_NAME || "WebStarter";
 }

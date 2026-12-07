@@ -144,7 +144,7 @@ const count = db.prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 
 
 ## Seeding
 
-Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. The first admin is created by the webapp at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, and the env-configured admin's role and password are enforced on every boot. There is no demo seed script: additional accounts are created from `/admin/users` or the auth management API.
+Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. The first admin is created by the app at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, and the env-configured admin's role and password are enforced on every boot. There is no demo seed script: additional accounts are created from `/admin/users` or the auth management API.
 
 ## Data Directory
 

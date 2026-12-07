@@ -2,7 +2,9 @@ import { test, expect } from "@playwright/test";
 
 test("home page loads with title and feature cards", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("h1")).toHaveText("Build your next web app, fast.");
+  await expect(page.locator("h1")).toHaveText(
+    "A production-ready Next.js starter with agentic development.",
+  );
   const cards = page.locator(".card");
   await expect(cards.first()).toBeVisible();
   await expect(cards).toHaveCount(6);

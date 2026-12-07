@@ -1,7 +1,7 @@
 # Auth Server
 
 - **Date:** 2026-12-06
-- **Scope:** Shared identity service in `web-deploy-env/auth-server/`, deployed as the `auth` container alongside `webapp`, `media`, `caddy`, and `tunnel`. Plan: `docs/tmp/PLAN-auth-server.md`.
+- **Scope:** Shared identity service in `web-deploy-env/auth-server/`, deployed as the `auth` container alongside `app`, `media`, `caddy`, and `tunnel`. Plan: `docs/tmp/PLAN-auth-server.md`.
 
 ## Context
 
@@ -22,16 +22,16 @@ The goal is one small, common identity service — accounts, password login, tok
 
 ## Blueprint
 
-- `web-deploy-env/auth-server/` — Go service (`cmd/server`, `internal/{config,db,password,token,access,settings,ratelimit,httpapi,validate}`), tests, built from `templates/Dockerfile.go` on `web-deploy-go-base`, port 8082.
-- `web-deploy-env/templates/docker-compose.yml` — `auth` service (`HOST_AUTH_DATA_DIR` → `/app/data/auth`), backend network; `AUTH_SERVICE_URL=http://auth:8082` for `webapp`.
+- `web-deploy-env/auth-server/` — Go service (`cmd/server`, `internal/{config,db,password,token,access,settings,ratelimit,httpapi,validate}`), tests, built from `templates/Dockerfile.go` on `web-deploy-go-base`, default port 8082 (`AUTH_PORT`).
+- `web-deploy-env/templates/docker-compose.yml` — `auth` service (`HOST_AUTH_DATA_DIR` → `/app/data/auth`), backend network; `AUTH_SERVICE_URL=http://auth:${AUTH_PORT:-8082}` for `app`.
 - `web-deploy-env/templates/Caddyfile` — `handle /auth/* → 404`.
 - `web-deploy-env/templates/.env.auth.example`, `.env.example`, `.env.app.example` — env split (`.env`, `.env.app`, `.env.media`, `.env.auth`).
-- `web-deploy-env/scripts/{bootstrap,deploy,backup}.sh` — auth data dir (guarded, uid 1000), `AUTH_API_TOKEN`/`AUTH_SIGNING_SECRET` generation, missing-secret warnings, consistent `auth.db` backup.
+- `web-deploy-env/scripts/{bootstrap,deploy,backup,restore}.sh` — auth data dir (guarded, uid 1000), `AUTH_API_TOKEN`/`AUTH_SIGNING_SECRET` generation, missing-secret warnings, consistent `auth.db` backup and restore.
 - `web-deploy-env/.github/workflows/ci.yml` — path-filtered `auth-server` job (`go vet`, `go test -race`, `go build`).
 - `web-deploy-env/docs/auth-server.md` — API, token model, integration rules, and the rationale for not choosing MFA/passkeys/JWT-OIDC in this design.
 - `src/lib/auth-client.ts` — typed server-only client; `src/lib/auth.ts` — cookies + `getCurrentUser()`/`isAdmin()` (identity + app role); `src/lib/db.ts`/`schema.ts` — `user_roles`.
 - `src/app/login/actions.ts`, `src/app/admin/{page,users/page}.tsx` — delegate to the auth service; admin pages join auth identities with app roles.
-- `scripts/dev.mjs` — dev runner (`auth` mode, loopback :8082).
+- `scripts/dev.mjs` — dev runner (`auth` mode, loopback :8082 default; `AUTH_PORT`).
 
 ## Compliance
 
