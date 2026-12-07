@@ -1,1 +1,1 @@
-web-deploy-env/templates/Dockerfile
+web-deploy-env/templates/Dockerfile.ts
