@@ -53,8 +53,8 @@ node_modules/
 # =========================
 # Database & Data
 # =========================
-data/*
-!data/.gitkeep
+# Runtime service data (created by bootstrap/deploy); never tracked.
+data/
 /backups/
 
 # =========================
@@ -89,3 +89,4 @@ docs/tmp/
 # =========================
 .devcontainer/base
 .opencode/skills
+.opencode-state
