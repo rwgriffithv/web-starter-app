@@ -6,6 +6,7 @@ import {
   listMedia,
   publicMediaUrl,
   signMediaUrl,
+  uploadMedia,
 } from "./media-client";
 
 const fetchMock = vi.fn();
@@ -73,6 +74,57 @@ describe("media-client", () => {
     await listMedia({ limit: 10, kind: "image", visibility: "public" });
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("http://media.test:8081/media/api/v1/media?limit=10&kind=image&visibility=public");
+  });
+
+  it("parses asset ids alongside blob ids on upload", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        id: "a".repeat(64),
+        blobId: "b".repeat(64),
+        originalName: "x.png",
+        mime: "image/png",
+        ext: "png",
+        size: 3,
+        width: 1,
+        height: 1,
+        kind: "image",
+        visibility: "public",
+        createdAt: "",
+        deletedAt: null,
+      }),
+    );
+    const media = await uploadMedia(new ReadableStream(), {
+      filename: "x.png",
+      contentType: "image/png",
+      visibility: "public",
+    });
+    expect(media.id).toBe("a".repeat(64));
+    expect(media.blobId).toBe("b".repeat(64));
+  });
+
+  it("rejects metadata without a blob id", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        id: "a".repeat(64),
+        originalName: "x.png",
+        mime: "image/png",
+        ext: "png",
+        size: 3,
+        width: 1,
+        height: 1,
+        kind: "image",
+        visibility: "public",
+        createdAt: "",
+        deletedAt: null,
+      }),
+    );
+    await expect(
+      uploadMedia(new ReadableStream(), {
+        filename: "x.png",
+        contentType: "image/png",
+        visibility: "public",
+      }),
+    ).rejects.toThrow("invalid media service response");
   });
 
   it("surfaces service errors", async () => {

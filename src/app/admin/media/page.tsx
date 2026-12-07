@@ -10,12 +10,12 @@ import {
 import { getMediaSettings, publicMediaUrl, type MediaSettings } from "@/lib/media-client";
 import { ClearBackgroundForm, MediaSettingsForm } from "./media-forms";
 
-const ACCEPT = "image/jpeg,image/png,image/webp,image/avif,image/gif,image/svg+xml,video/mp4,video/webm";
+const ACCEPT = "image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm";
 
 export default async function AdminMediaPage() {
   const homeBackground = getBackground(HOME_BACKGROUND_KEY);
   const adminBackground = getBackground(ADMIN_BACKGROUND_KEY);
-  const homeUrl = homeBackground ? publicMediaUrl(homeBackground.hash, homeBackground.file) : null;
+  const homeUrl = homeBackground ? publicMediaUrl(homeBackground.mediaId, homeBackground.file) : null;
   const adminUrl = await privateBackgroundUrl(adminBackground);
 
   let mediaSettings: MediaSettings | null = null;
@@ -46,7 +46,7 @@ export default async function AdminMediaPage() {
         <div style={{ marginTop: "2rem", borderTop: "1px solid var(--color-border)", paddingTop: "1.5rem" }}>
           <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Admin Background</h3>
           <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginBottom: "0.75rem" }}>
-            Private media: only signed-in admins receive a signed URL. Uploads are stored as private.
+            Private media: only signed-in admins receive a signed URL. Uploads are stored as private; the same bytes can still be public if a public reference to them exists.
           </p>
           {adminUrl && adminBackground && (
             <MediaBackground url={adminUrl} kind={adminBackground.kind} variant="preview" />

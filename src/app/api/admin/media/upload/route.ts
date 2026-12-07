@@ -8,7 +8,32 @@ import {
   setBackground,
   type BackgroundKind,
 } from "@/lib/backgrounds";
-import { deleteMedia, getMediaSettings, uploadMedia } from "@/lib/media-client";
+import {
+  MediaServiceError,
+  deleteMedia,
+  getMediaSettings,
+  uploadMedia,
+} from "@/lib/media-client";
+
+const GIF_REJECTED =
+  "GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.";
+
+function uploadErrorMessage(error: MediaServiceError): string {
+  switch (error.status) {
+    case 413:
+      return "The file is too large.";
+    case 415:
+      return "Unsupported image or video type.";
+    case 422:
+      return "The image dimensions are too large.";
+    case 429:
+      return "Too many uploads. Try again later.";
+    case 507:
+      return "Media storage is full.";
+    default:
+      return "The media service rejected the upload.";
+  }
+}
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (!(await isAdmin())) {
@@ -21,7 +46,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "invalid_target" }, { status: 400 });
   }
 
-  const contentType = request.headers.get("content-type") ?? "application/octet-stream";
+  const rawContentType = request.headers.get("content-type") ?? "application/octet-stream";
+  const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+  if (contentType === "image/gif") {
+    return NextResponse.json({ error: GIF_REJECTED }, { status: 415 });
+  }
   if (!contentType.startsWith("image/") && !contentType.startsWith("video/")) {
     return NextResponse.json({ error: "only images and videos are allowed" }, { status: 415 });
   }
@@ -42,8 +71,15 @@ export async function POST(request: Request): Promise<NextResponse> {
       allowedKinds: ["image", "video"],
     });
     if (media.kind !== "image" && media.kind !== "video") {
-      await deleteMedia(media.id, true).catch(() => undefined);
+      await deleteMedia(media.id).catch(() => undefined);
       return NextResponse.json({ error: "only images and videos are allowed" }, { status: 415 });
+    }
+    // Defense in depth: the service sniffs the real type, so a mislabeled GIF
+    // must be rejected here too (and its reference removed) even if the request
+    // header claimed something else.
+    if (media.kind === "image" && media.mime === "image/gif") {
+      await deleteMedia(media.id).catch(() => undefined);
+      return NextResponse.json({ error: GIF_REJECTED }, { status: 415 });
     }
 
     const kind: BackgroundKind = media.kind;
@@ -53,22 +89,28 @@ export async function POST(request: Request): Promise<NextResponse> {
         : `original.${media.ext}`;
     try {
       await setBackground(target === "home" ? HOME_BACKGROUND_KEY : ADMIN_BACKGROUND_KEY, {
-        hash: media.id,
+        mediaId: media.id,
         file,
         kind,
         mime: media.mime,
       });
     } catch (error) {
-      // Never leave media behind when the reference cannot be written.
-      await deleteMedia(media.id, true).catch(() => undefined);
+      // Never leave a dangling reference behind when the app write fails. This
+      // only removes the asset just created; shared bytes stay for any other
+      // reference and are reclaimed by retention GC.
+      await deleteMedia(media.id).catch(() => undefined);
       throw error;
     }
 
     revalidatePath("/");
     revalidatePath("/admin");
     revalidatePath("/admin/media");
-    return NextResponse.json({ hash: media.id, file, kind, mime: media.mime });
+    return NextResponse.json({ mediaId: media.id, file, kind, mime: media.mime });
   } catch (error) {
+    if (error instanceof MediaServiceError) {
+      const status = error.status >= 400 && error.status < 500 ? error.status : 502;
+      return NextResponse.json({ error: uploadErrorMessage(error) }, { status });
+    }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "upload_failed" },
       { status: 502 },

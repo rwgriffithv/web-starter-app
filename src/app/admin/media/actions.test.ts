@@ -55,6 +55,17 @@ describe("media admin actions", () => {
     expect(mockSetBackground).not.toHaveBeenCalled();
   });
 
+  it("rejects the whole media batch when any field is invalid", async () => {
+    mockIsAdmin.mockResolvedValue(true);
+    expect(
+      await saveMediaSettings(
+        null,
+        formData({ setting_rate_limit_public: "500", setting_max_upload_mb: "not-a-number" }),
+      ),
+    ).toEqual({ success: false, error: "Invalid value for: max_upload_mb." });
+    expect(mockUpdateMediaSettings).not.toHaveBeenCalled();
+  });
+
   it("forwards numeric media settings and surfaces service errors", async () => {
     mockIsAdmin.mockResolvedValue(true);
     mockUpdateMediaSettings.mockResolvedValue({ settings: {} });

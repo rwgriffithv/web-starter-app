@@ -18,6 +18,11 @@ export function BackgroundUploader({ target, accept }: BackgroundUploaderProps) 
   const router = useRouter();
 
   function upload(file: File): void {
+    if (file.type === "image/gif") {
+      setState("error");
+      setError("GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.");
+      return;
+    }
     if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
       setState("error");
       setError("Only images and videos are allowed.");

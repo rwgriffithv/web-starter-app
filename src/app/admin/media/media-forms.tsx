@@ -10,7 +10,14 @@ const initialState: ActionState | null = null;
 export function ClearBackgroundForm({ target, label }: { target: "home" | "admin"; label: string }) {
   const [state, action, pending] = useActionState(clearBackground, initialState);
   return (
-    <form action={action}>
+    <form
+      action={action}
+      onSubmit={(event) => {
+        if (!window.confirm("Remove this background? The media reference is deleted immediately.")) {
+          event.preventDefault();
+        }
+      }}
+    >
       <input type="hidden" name="target" value={target} />
       <button type="submit" className="btn btn-outline" disabled={pending}>
         {label}

@@ -16,7 +16,7 @@ The app-level decision is that `web-starter-app` consumes the service over HTTP 
 - `src/lib/media-client.ts` is server-only and is the single boundary to the media API.
 - Home-page media is uploaded as `public` and served from the public namespace.
 - Admin media is uploaded as `private`; the admin layout signs a short-lived URL per request, so only an authenticated admin ever receives one.
-- The app stores references (hash + file + kind), never media bytes, in `site_config`.
+- The app stores references (asset id + file + kind), never media bytes, in `site_config`.
 
 ## Blueprint
 
@@ -25,7 +25,7 @@ The app-level decision is that `web-starter-app` consumes the service over HTTP 
 - `web-deploy-env/templates/Caddyfile` — `/media/public/*`, `/media/private/*`, `/media/uploads*`; `/media/api/*` blocked.
 - `web-deploy-env/scripts/backup.sh` — consistent backup of every SQLite DB.
 - `src/lib/media-client.ts` — typed server-side client.
-- `src/app/api/media/upload-grant/route.ts` — session check, then grant minting.
+- `src/app/api/media/upload-grant/route.ts` — admin check, then grant minting.
 - `web-deploy-env/docs/media-server.md` — operations and API reference.
 - `docs/features/media-admin.md` — how this app's admin panel uses the media service.
 
@@ -57,7 +57,7 @@ Threat ranking: memory/CPU exhaustion from image transforms > disk growth > rate
 
 - [x] Storage quota checked at upload creation and ingest (507 when exceeded).
 - [x] Single-upload grants bound to one tus upload (reused across its PATCH/HEAD requests).
-- [x] Maintenance GC endpoint: purges soft-deleted media past retention, stale grants, and temp files.
+- [x] Maintenance GC endpoint: purges soft-deleted assets past retention, reclaims blobs no asset references, and clears stale grants and temp files.
 
 ### Phase 4 — Observability and tuning (done)
 

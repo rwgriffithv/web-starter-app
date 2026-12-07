@@ -14,22 +14,24 @@ Admin → Media (`/admin/media`) exposes three media controls:
 | **Admin Background** | Upload an image or muted video shown behind every admin page. Stored with `visibility=private`. |
 | **Media Server Limits** | Edit the media server's runtime settings (per-IP rate limits, upload size, storage quota, signed URL TTL, transform concurrency/queue, retention). |
 
-All accept images and videos; videos render `autoPlay muted loop playsInline` and the uploader only accepts `image/*` and `video/*`.
+Uploads accept `image/jpeg`, `image/png`, `image/webp`, `image/avif`, `video/mp4`, and `video/webm`. GIF is deliberately rejected: it is a legacy format with a large compatibility and processing burden and no advantage over modern image/video formats. Tell users to re-encode animated content as MP4/WebM and static images as PNG/WebP/AVIF. Videos render `autoPlay muted loop playsInline`; the media server sniffs the real type before anything is stored.
 
 ## How the app stores references
 
 The settings form is a plain file input handled by `BackgroundUploader`, which POSTs the file to `/api/admin/media/upload?target=home|admin`. The route uploads to the media service and then stores only a reference in `site_config`:
 
 ```
-home_background  = {"hash":"<sha256>","file":"lg.webp","kind":"image","mime":"image/png"}
-admin_background = {"hash":"<sha256>","file":"original.mp4","kind":"video","mime":"video/mp4"}
+home_background  = {"mediaId":"<64-hex asset id>","file":"lg.webp","kind":"image","mime":"image/png"}
+admin_background = {"mediaId":"<64-hex asset id>","file":"original.mp4","kind":"video","mime":"video/mp4"}
 ```
 
-`src/lib/backgrounds.ts` parses and validates these values (hash format, known kinds) before use; malformed JSON is treated as "no background". Image backgrounds use the largest configured media variant at or below the display width (falling back to the original), and video backgrounds use the original.
+`src/lib/backgrounds.ts` parses and validates these values (asset-id format, known kinds) before use; malformed JSON is treated as "no background". There is no legacy `hash` field. Image backgrounds use the largest configured media variant at or below the display width (falling back to the original), and video backgrounds use the original.
+
+The media service stores identical bytes once (a content-addressed **blob**) but records a separate **asset** per upload. Visibility belongs to the asset, so a private upload and a public upload of the same bytes coexist without changing each other. Removing or replacing a background soft-deletes its asset; the service reclaims the blob only when no asset references it, after the retention window.
 
 ## Reading the backgrounds back
 
-- **Home page** (`src/app/page.tsx`): reads `home_background` and renders `/media/public/<hash>/<file>`. Anonymous visitors load it directly; the media service checks the row is public.
+- **Home page** (`src/app/page.tsx`): reads `home_background` and renders `/media/public/<mediaId>/<file>`. Anonymous visitors load it directly; the media service resolves the asset and requires that reference to be public.
 - **Admin layout** (`src/app/admin/layout.tsx`): runs behind the `isAdmin()` guard, reads `admin_background`, and asks the media API to sign the private URL on each render. The signed URL is short-lived (default 10 minutes) and only ever reaches an authenticated admin.
 
 ## The app routes
@@ -37,13 +39,13 @@ admin_background = {"hash":"<sha256>","file":"original.mp4","kind":"video","mime
 | Route | Guard | Purpose |
 |---|---|---|
 | `src/app/api/admin/media/upload/route.ts` | `isAdmin()` | Streams the uploaded file to the media service (public for home, private for admin) and updates `site_config`. |
-| `src/app/api/media/upload-grant/route.ts` | `getCurrentUser()` | Mints a short-lived tus upload grant for authenticated users. |
+| `src/app/api/media/upload-grant/route.ts` | `isAdmin()` | Mints a short-lived tus upload grant for admins (the media server has no role concept; the app is the authentication boundary). |
 
 `src/lib/media-client.ts` is the typed server-side client for the media API; it reads `MEDIA_SERVICE_URL` and `MEDIA_API_TOKEN` and is never imported into a client component.
 
 ## Per-user upload limits
 
-`/api/media/upload-grant` applies a per-user fixed-window limit before minting a grant (`src/lib/upload-limits.ts`): `MEDIA_UPLOAD_GRANTS_PER_USER` (default 10) per `MEDIA_UPLOAD_WINDOW_MS` (default 60 s). This is the meaningful control because the media server sees all web-app traffic from a single container IP; its per-IP limits remain a backstop. Exceeding the limit returns `429` with `Retry-After`.
+`/api/media/upload-grant` applies a per-admin fixed-window limit before minting a grant (`src/lib/upload-limits.ts`): `MEDIA_UPLOAD_GRANTS_PER_USER` (default 10) per `MEDIA_UPLOAD_WINDOW_MS` (default 60 s). This is the meaningful control because the media server sees all web-app traffic from a single container IP; its per-IP limits remain a backstop. Exceeding the limit returns `429` with `Retry-After`. Guests are refused; minting does not create a public write path on its own — the grant is single-use and the tus route still validates it.
 
 ## Media Server Limits form
 
@@ -63,5 +65,5 @@ npm run auth:dev   # auth server only
 ## Failure behavior
 
 - Media service down: backgrounds are omitted; the limits section shows an unavailable message; uploads return `502`.
-- Upload rejected (unsupported type, quota, too large): the route forwards the media server's error and the uploader displays it.
+- Upload rejected (unsupported type (including GIF), quota, too large): the route forwards the media server's error and the uploader displays it.
 - Invalid or tampered signed URL: the media server returns `401` and the admin page simply has no background.

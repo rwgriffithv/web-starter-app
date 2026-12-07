@@ -11,7 +11,7 @@ export default function HomePage() {
   return (
     <main className="page">
       {background && (
-        <MediaBackground url={publicMediaUrl(background.hash, background.file)} kind={background.kind} />
+        <MediaBackground url={publicMediaUrl(background.mediaId, background.file)} kind={background.kind} />
       )}
       <div className="container">
         <section className="hero">

@@ -1,10 +1,22 @@
 const DEFAULT_MEDIA_SERVICE_URL = "http://media:8081";
 
+import {
+  isArrayOf,
+  isBoolean,
+  isFiniteNumber,
+  isNullableNumber,
+  isNullableString,
+  isNumberRecord,
+  isRecord,
+  isString,
+} from "./guards";
+
 export type MediaKind = "image" | "video" | "audio" | "document";
 export type MediaVisibility = "public" | "private";
 
 export interface MediaMetadata {
   id: string;
+  blobId: string;
   originalName: string;
   mime: string;
   ext: string;
@@ -56,6 +68,86 @@ export interface MediaSettings {
   variants: VariantConfig[];
 }
 
+const MEDIA_KINDS: readonly MediaKind[] = ["image", "video", "audio", "document"];
+const MEDIA_VISIBILITIES: readonly MediaVisibility[] = ["public", "private"];
+
+function isMediaMetadata(value: unknown): value is MediaMetadata {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.id) &&
+    isString(value.blobId) &&
+    isString(value.originalName) &&
+    isString(value.mime) &&
+    isString(value.ext) &&
+    isFiniteNumber(value.size) &&
+    isNullableNumber(value.width) &&
+    isNullableNumber(value.height) &&
+    isString(value.kind) &&
+    MEDIA_KINDS.includes(value.kind as MediaKind) &&
+    isString(value.visibility) &&
+    MEDIA_VISIBILITIES.includes(value.visibility as MediaVisibility) &&
+    isString(value.createdAt) &&
+    isNullableString(value.deletedAt)
+  );
+}
+
+function isUploadGrant(value: unknown): value is UploadGrant {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.token) &&
+    isFiniteNumber(value.maxBytes) &&
+    isFiniteNumber(value.exp) &&
+    isString(value.uploadUrl)
+  );
+}
+
+function isSignedMediaUrl(value: unknown): value is SignedMediaUrl {
+  if (!isRecord(value)) return false;
+  return isString(value.url) && isFiniteNumber(value.exp) && isFiniteNumber(value.ttl);
+}
+
+function isMediaList(value: unknown): value is MediaList {
+  if (!isRecord(value)) return false;
+  return (
+    isArrayOf(value.items, isMediaMetadata) &&
+    isFiniteNumber(value.limit) &&
+    isFiniteNumber(value.offset)
+  );
+}
+
+function isMediaSettingDefinition(value: unknown): value is MediaSettingDefinition {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.key) &&
+    isString(value.label) &&
+    isFiniteNumber(value.default) &&
+    isFiniteNumber(value.min) &&
+    isFiniteNumber(value.max) &&
+    (value.unit === undefined || isString(value.unit))
+  );
+}
+
+function isVariantConfig(value: unknown): value is VariantConfig {
+  return isRecord(value) && isString(value.name) && isFiniteNumber(value.width);
+}
+
+function isMediaSettings(value: unknown): value is MediaSettings {
+  if (!isRecord(value)) return false;
+  return (
+    isNumberRecord(value.settings) &&
+    isArrayOf(value.definitions, isMediaSettingDefinition) &&
+    isArrayOf(value.variants, isVariantConfig)
+  );
+}
+
+function isDeleteResult(value: unknown): value is { success: boolean; purged: boolean } {
+  return isRecord(value) && isBoolean(value.success) && isBoolean(value.purged);
+}
+
+function isSettingsResponse(value: unknown): value is { settings: Record<string, number> } {
+  return isRecord(value) && isNumberRecord(value.settings);
+}
+
 function serviceUrl(): string {
   return process.env.MEDIA_SERVICE_URL || DEFAULT_MEDIA_SERVICE_URL;
 }
@@ -68,38 +160,64 @@ function apiToken(): string {
   return token;
 }
 
-async function mediaFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export class MediaServiceError extends Error {
+  readonly status: number;
+  readonly body: string;
+
+  constructor(status: number, body: string) {
+    super(`Media service request failed (${status}): ${body}`);
+    this.name = "MediaServiceError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+type Guard<T> = (value: unknown) => value is T;
+
+async function mediaFetch<T>(path: string, init: RequestInit, guard: Guard<T>): Promise<T> {
   const response = await fetch(`${serviceUrl()}${path}`, {
     ...init,
     headers: {
       authorization: `Bearer ${apiToken()}`,
-      ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
-      ...init?.headers,
+      ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+      ...init.headers,
     },
     cache: "no-store",
   });
   if (!response.ok) {
-    throw new Error(`Media service request failed (${response.status}): ${await response.text()}`);
+    throw new MediaServiceError(response.status, await response.text());
   }
-  return (await response.json()) as T;
+  const payload: unknown = await response.json();
+  if (!guard(payload)) {
+    throw new MediaServiceError(0, "invalid media service response");
+  }
+  return payload;
 }
 
-export function publicMediaUrl(hash: string, file: string): string {
-  return `/media/public/${hash}/${file}`;
+export function publicMediaUrl(mediaId: string, file: string): string {
+  return `/media/public/${mediaId}/${file}`;
 }
 
 export function createUploadGrant(maxBytes?: number, ttl?: number): Promise<UploadGrant> {
-  return mediaFetch<UploadGrant>("/media/api/v1/upload-grants", {
-    method: "POST",
-    body: JSON.stringify({ maxBytes, ttl }),
-  });
+  return mediaFetch<UploadGrant>(
+    "/media/api/v1/upload-grants",
+    {
+      method: "POST",
+      body: JSON.stringify({ maxBytes, ttl }),
+    },
+    isUploadGrant,
+  );
 }
 
-export function signMediaUrl(hash: string, file: string, ttl?: number): Promise<SignedMediaUrl> {
-  return mediaFetch<SignedMediaUrl>(`/media/api/v1/media/${hash}/sign`, {
-    method: "POST",
-    body: JSON.stringify({ file, ttl }),
-  });
+export function signMediaUrl(mediaId: string, file: string, ttl?: number): Promise<SignedMediaUrl> {
+  return mediaFetch<SignedMediaUrl>(
+    `/media/api/v1/media/${mediaId}/sign`,
+    {
+      method: "POST",
+      body: JSON.stringify({ file, ttl }),
+    },
+    isSignedMediaUrl,
+  );
 }
 
 export function listMedia(options: { limit?: number; offset?: number; kind?: MediaKind; visibility?: MediaVisibility } = {}): Promise<MediaList> {
@@ -109,25 +227,34 @@ export function listMedia(options: { limit?: number; offset?: number; kind?: Med
   if (options.kind) params.set("kind", options.kind);
   if (options.visibility) params.set("visibility", options.visibility);
   const query = params.toString();
-  return mediaFetch<MediaList>(`/media/api/v1/media${query ? `?${query}` : ""}`);
+  return mediaFetch<MediaList>(
+    `/media/api/v1/media${query ? `?${query}` : ""}`,
+    {},
+    isMediaList,
+  );
 }
 
-export function deleteMedia(hash: string, purge = false): Promise<{ success: boolean; purged: boolean }> {
+export function deleteMedia(mediaId: string, purge = false): Promise<{ success: boolean; purged: boolean }> {
   return mediaFetch<{ success: boolean; purged: boolean }>(
-    `/media/api/v1/media/${hash}${purge ? "?purge=true" : ""}`,
+    `/media/api/v1/media/${mediaId}${purge ? "?purge=true" : ""}`,
     { method: "DELETE" },
+    isDeleteResult,
   );
 }
 
 export function getMediaSettings(): Promise<MediaSettings> {
-  return mediaFetch<MediaSettings>("/media/api/v1/settings");
+  return mediaFetch<MediaSettings>("/media/api/v1/settings", {}, isMediaSettings);
 }
 
 export function updateMediaSettings(patch: Record<string, number>): Promise<{ settings: Record<string, number> }> {
-  return mediaFetch<{ settings: Record<string, number> }>("/media/api/v1/settings", {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  });
+  return mediaFetch<{ settings: Record<string, number> }>(
+    "/media/api/v1/settings",
+    {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    },
+    isSettingsResponse,
+  );
 }
 
 export interface UploadMediaOptions {
@@ -152,5 +279,5 @@ export function uploadMedia(
     body,
     duplex: "half",
   } as RequestInit & { duplex: "half" };
-  return mediaFetch<MediaMetadata>("/media/api/v1/media", init);
+  return mediaFetch<MediaMetadata>("/media/api/v1/media", init, isMediaMetadata);
 }
