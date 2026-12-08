@@ -63,7 +63,9 @@ function metadata(overrides: Record<string, unknown> = {}) {
     kind: "image" as const,
     visibility: "public" as const,
     createdAt: "",
-    deletedAt: null,
+    referenced: false,
+    referencedAt: null,
+    unreferencedAt: "",
     ...overrides,
   };
 }
@@ -170,6 +172,15 @@ describe("POST /api/admin/media/upload", () => {
     expect(response.status).toBe(415);
     expect(mockDeleteMedia).toHaveBeenCalledWith("h".repeat(64));
     expect(mockSetBackground).not.toHaveBeenCalled();
+  });
+
+  it("removes the new asset when the reference write fails", async () => {
+    mockUploadMedia.mockResolvedValue(metadata());
+    mockSetBackground.mockRejectedValue(new Error("media down"));
+    mockDeleteMedia.mockResolvedValue({ success: true, purged: true });
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(502);
+    expect(mockDeleteMedia).toHaveBeenCalledWith("h".repeat(64));
   });
 
   it("returns 502 when the media service fails", async () => {

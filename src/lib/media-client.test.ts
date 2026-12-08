@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createUploadGrant,
   deleteMedia,
+  deleteMediaReference,
+  getMediaReference,
   getMediaSettings,
   listMedia,
+  mediaReferenceNamespace,
   publicMediaUrl,
+  putMediaReference,
   signMediaUrl,
   uploadMedia,
 } from "./media-client";
@@ -22,6 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.MEDIA_SERVICE_URL;
   delete process.env.MEDIA_API_TOKEN;
+  delete process.env.MEDIA_REF_NAMESPACE;
 });
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -31,9 +36,50 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function metadata(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "a".repeat(64),
+    blobId: "b".repeat(64),
+    originalName: "x.png",
+    mime: "image/png",
+    ext: "png",
+    size: 3,
+    width: 1,
+    height: 1,
+    kind: "image",
+    visibility: "public",
+    createdAt: "",
+    referenced: true,
+    referencedAt: "",
+    unreferencedAt: null,
+    ...overrides,
+  };
+}
+
+function referenceResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    ref: {
+      namespace: "web-starter-app",
+      key: "home_background",
+      assetId: "a".repeat(64),
+      payload: { file: "lg.webp" },
+      createdAt: "",
+      updatedAt: "",
+      ...overrides,
+    },
+    asset: metadata(),
+  };
+}
+
 describe("media-client", () => {
   it("builds public media URLs", () => {
     expect(publicMediaUrl("abc", "thumb.avif")).toBe("/media/public/abc/thumb.avif");
+  });
+
+  it("defaults the reference namespace and allows an override", () => {
+    expect(mediaReferenceNamespace()).toBe("web-starter-app");
+    process.env.MEDIA_REF_NAMESPACE = "other-app";
+    expect(mediaReferenceNamespace()).toBe("other-app");
   });
 
   it("creates upload grants with the service token", async () => {
@@ -57,6 +103,45 @@ describe("media-client", () => {
     expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
   });
 
+  it("reads a reference with encoded path segments", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
+    const result = await getMediaReference("my app", "home/background");
+    expect(result.ref.assetId).toBe("a".repeat(64));
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toBe("http://media.test:8081/media/api/v1/refs/my%20app/home%2Fbackground");
+  });
+
+  it("writes a reference with an opaque payload", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
+    await putMediaReference("web-starter-app", "home_background", "a".repeat(64), {
+      alt: "Logo",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://media.test:8081/media/api/v1/refs/web-starter-app/home_background",
+    );
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({
+      assetId: "a".repeat(64),
+      payload: { alt: "Logo" },
+    });
+  });
+
+  it("deletes a reference idempotently", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ success: true }));
+    await deleteMediaReference("web-starter-app", "home_background");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://media.test:8081/media/api/v1/refs/web-starter-app/home_background",
+    );
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("rejects malformed reference responses", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ref: { namespace: "x" }, asset: metadata() }));
+    await expect(getMediaReference("app", "key")).rejects.toThrow("invalid media service response");
+  });
+
   it("returns the configured variant ladder with the settings", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({
@@ -76,23 +161,8 @@ describe("media-client", () => {
     expect(url).toBe("http://media.test:8081/media/api/v1/media?limit=10&kind=image&visibility=public");
   });
 
-  it("parses asset ids alongside blob ids on upload", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse({
-        id: "a".repeat(64),
-        blobId: "b".repeat(64),
-        originalName: "x.png",
-        mime: "image/png",
-        ext: "png",
-        size: 3,
-        width: 1,
-        height: 1,
-        kind: "image",
-        visibility: "public",
-        createdAt: "",
-        deletedAt: null,
-      }),
-    );
+  it("parses asset ids and lifecycle fields on upload", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(metadata({ referenced: false, referencedAt: null })));
     const media = await uploadMedia(new ReadableStream(), {
       filename: "x.png",
       contentType: "image/png",
@@ -100,25 +170,12 @@ describe("media-client", () => {
     });
     expect(media.id).toBe("a".repeat(64));
     expect(media.blobId).toBe("b".repeat(64));
+    expect(media.referenced).toBe(false);
+    expect(media.referencedAt).toBeNull();
   });
 
   it("encodes the filename as base64url for the media service", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse({
-        id: "a".repeat(64),
-        blobId: "b".repeat(64),
-        originalName: "测试.png",
-        mime: "image/png",
-        ext: "png",
-        size: 3,
-        width: 1,
-        height: 1,
-        kind: "image",
-        visibility: "public",
-        createdAt: "",
-        deletedAt: null,
-      }),
-    );
+    fetchMock.mockResolvedValue(jsonResponse(metadata({ originalName: "测试.png" })));
     await uploadMedia(new ReadableStream(), {
       filename: "测试.png",
       contentType: "image/png",
@@ -133,21 +190,9 @@ describe("media-client", () => {
   });
 
   it("rejects metadata without a blob id", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse({
-        id: "a".repeat(64),
-        originalName: "x.png",
-        mime: "image/png",
-        ext: "png",
-        size: 3,
-        width: 1,
-        height: 1,
-        kind: "image",
-        visibility: "public",
-        createdAt: "",
-        deletedAt: null,
-      }),
-    );
+    const payload = metadata();
+    delete (payload as Record<string, unknown>).blobId;
+    fetchMock.mockResolvedValue(jsonResponse(payload));
     await expect(
       uploadMedia(new ReadableStream(), {
         filename: "x.png",

@@ -1,13 +1,25 @@
-import { deleteSiteConfig, getSiteConfig, setSiteConfig } from "./site-config";
-import { deleteMedia, signMediaUrl, type VariantConfig } from "./media-client";
+import {
+  deleteMediaReference,
+  getMediaReference,
+  mediaReferenceNamespace,
+  putMediaReference,
+  signMediaUrl,
+  type VariantConfig,
+} from "./media-client";
 
 export type BackgroundKind = "image" | "video";
 
-export interface BackgroundMedia {
-  mediaId: string;
+// Backgrounds are an app concept. The media service stores a reference whose
+// payload happens to carry display metadata; it never knows what a background
+// is.
+export interface BackgroundPayload {
   file: string;
   kind: BackgroundKind;
   mime: string;
+}
+
+export interface BackgroundMedia extends BackgroundPayload {
+  mediaId: string;
 }
 
 export const HOME_BACKGROUND_KEY = "home_background";
@@ -15,55 +27,48 @@ export const ADMIN_BACKGROUND_KEY = "admin_background";
 
 const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
 
-export function parseBackground(value: string | null | undefined): BackgroundMedia | null {
-  if (!value) return null;
-  try {
-    const parsed = JSON.parse(value) as Partial<BackgroundMedia>;
-    if (
-      typeof parsed.mediaId === "string" &&
-      MEDIA_ID_PATTERN.test(parsed.mediaId) &&
-      typeof parsed.file === "string" &&
-      parsed.file.length > 0 &&
-      (parsed.kind === "image" || parsed.kind === "video") &&
-      typeof parsed.mime === "string"
-    ) {
-      return parsed as BackgroundMedia;
-    }
-  } catch {
-    return null;
+// Validates the opaque payload this app chose to attach to a reference.
+export function parseBackgroundPayload(value: unknown): BackgroundPayload | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const parsed = value as Partial<BackgroundPayload>;
+  if (
+    typeof parsed.file === "string" &&
+    parsed.file.length > 0 &&
+    (parsed.kind === "image" || parsed.kind === "video") &&
+    typeof parsed.mime === "string"
+  ) {
+    return { file: parsed.file, kind: parsed.kind, mime: parsed.mime };
   }
   return null;
 }
 
-export function getBackground(key: string): BackgroundMedia | null {
-  return parseBackground(getSiteConfig(key));
-}
-
-function referencedByOtherBackground(key: string, mediaId: string): boolean {
-  for (const other of [HOME_BACKGROUND_KEY, ADMIN_BACKGROUND_KEY]) {
-    if (other === key) continue;
-    if (getBackground(other)?.mediaId === mediaId) return true;
+export async function getBackground(key: string): Promise<BackgroundMedia | null> {
+  try {
+    const { ref } = await getMediaReference(mediaReferenceNamespace(), key);
+    if (!MEDIA_ID_PATTERN.test(ref.assetId)) return null;
+    const payload = parseBackgroundPayload(ref.payload);
+    if (!payload) return null;
+    return { mediaId: ref.assetId, ...payload };
+  } catch {
+    // A missing reference, unavailable service, or malformed payload all mean
+    // "no background": pages must still render.
+    return null;
   }
-  return false;
 }
 
-// Writes the reference, then soft-deletes media that no background references
-// anymore. Deletion is never a hard purge: the media service reclaims bytes
-// only once no reference remains, after the retention window.
+// Setting a background replaces the reference atomically. Setting null removes
+// it; the media service unreferences the asset and retention takes over.
 export async function setBackground(key: string, value: BackgroundMedia | null): Promise<void> {
-  const previous = getBackground(key);
+  const namespace = mediaReferenceNamespace();
   if (value === null) {
-    deleteSiteConfig(key);
-  } else {
-    setSiteConfig(key, JSON.stringify(value));
+    await deleteMediaReference(namespace, key);
+    return;
   }
-  if (
-    previous &&
-    previous.mediaId !== value?.mediaId &&
-    !referencedByOtherBackground(key, previous.mediaId)
-  ) {
-    await deleteMedia(previous.mediaId).catch(() => undefined);
-  }
+  await putMediaReference(namespace, key, value.mediaId, {
+    file: value.file,
+    kind: value.kind,
+    mime: value.mime,
+  });
 }
 
 // Backgrounds prefer the largest derivative at or below the display width.

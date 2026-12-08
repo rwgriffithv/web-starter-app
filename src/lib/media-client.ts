@@ -26,7 +26,29 @@ export interface MediaMetadata {
   kind: MediaKind;
   visibility: MediaVisibility;
   createdAt: string;
-  deletedAt: string | null;
+  referenced: boolean;
+  referencedAt: string | null;
+  unreferencedAt: string | null;
+}
+
+// A media-side reference is an app-owned key that keeps an asset live. The
+// payload is opaque JSON owned by the caller; the service never interprets it.
+export interface MediaReference {
+  namespace: string;
+  key: string;
+  assetId: string;
+  payload: unknown;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaReferenceResponse {
+  ref: MediaReference;
+  asset: MediaMetadata;
+}
+
+export interface DeleteReferenceResult {
+  success: boolean;
 }
 
 export interface UploadGrant {
@@ -87,8 +109,34 @@ function isMediaMetadata(value: unknown): value is MediaMetadata {
     isString(value.visibility) &&
     MEDIA_VISIBILITIES.includes(value.visibility as MediaVisibility) &&
     isString(value.createdAt) &&
-    isNullableString(value.deletedAt)
+    isBoolean(value.referenced) &&
+    isNullableString(value.referencedAt) &&
+    isNullableString(value.unreferencedAt)
   );
+}
+
+function isMediaReference(value: unknown): value is MediaReference {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.namespace) &&
+    isString(value.key) &&
+    isString(value.assetId) &&
+    "payload" in value &&
+    isString(value.createdAt) &&
+    isString(value.updatedAt)
+  );
+}
+
+function isMediaReferenceResponse(value: unknown): value is MediaReferenceResponse {
+  return (
+    isRecord(value) &&
+    isMediaReference(value.ref) &&
+    isMediaMetadata(value.asset)
+  );
+}
+
+function isDeleteReferenceResult(value: unknown): value is DeleteReferenceResult {
+  return isRecord(value) && isBoolean(value.success);
 }
 
 function isUploadGrant(value: unknown): value is UploadGrant {
@@ -198,6 +246,47 @@ export function publicMediaUrl(mediaId: string, file: string): string {
   return `/media/public/${mediaId}/${file}`;
 }
 
+// Deployment-wide namespace for this app's references. Keys are app-owned and
+// namespace isolation lets several apps share one media service.
+export function mediaReferenceNamespace(): string {
+  return process.env.MEDIA_REF_NAMESPACE || "web-starter-app";
+}
+
+function referencePath(namespace: string, key: string): string {
+  return `/media/api/v1/refs/${encodeURIComponent(namespace)}/${encodeURIComponent(key)}`;
+}
+
+export function getMediaReference(namespace: string, key: string): Promise<MediaReferenceResponse> {
+  return mediaFetch<MediaReferenceResponse>(referencePath(namespace, key), {}, isMediaReferenceResponse);
+}
+
+export function putMediaReference(
+  namespace: string,
+  key: string,
+  assetId: string,
+  payload: unknown,
+): Promise<MediaReferenceResponse> {
+  return mediaFetch<MediaReferenceResponse>(
+    referencePath(namespace, key),
+    {
+      method: "PUT",
+      body: JSON.stringify({ assetId, payload }),
+    },
+    isMediaReferenceResponse,
+  );
+}
+
+export function deleteMediaReference(
+  namespace: string,
+  key: string,
+): Promise<DeleteReferenceResult> {
+  return mediaFetch<DeleteReferenceResult>(
+    referencePath(namespace, key),
+    { method: "DELETE" },
+    isDeleteReferenceResult,
+  );
+}
+
 export function createUploadGrant(maxBytes?: number, ttl?: number): Promise<UploadGrant> {
   return mediaFetch<UploadGrant>(
     "/media/api/v1/upload-grants",
@@ -234,9 +323,11 @@ export function listMedia(options: { limit?: number; offset?: number; kind?: Med
   );
 }
 
-export function deleteMedia(mediaId: string, purge = false): Promise<{ success: boolean; purged: boolean }> {
+// Deletes an unreferenced asset. Normal replacement/deletion is a reference
+// operation; this is cleanup for rejected uploads or failed reference writes.
+export function deleteMedia(mediaId: string): Promise<{ success: boolean; purged: boolean }> {
   return mediaFetch<{ success: boolean; purged: boolean }>(
-    `/media/api/v1/media/${mediaId}${purge ? "?purge=true" : ""}`,
+    `/media/api/v1/media/${mediaId}`,
     { method: "DELETE" },
     isDeleteResult,
   );

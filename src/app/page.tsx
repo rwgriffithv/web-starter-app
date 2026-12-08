@@ -3,11 +3,11 @@ import { MediaBackground } from "@/components/media-background";
 import { HOME_BACKGROUND_KEY, getBackground } from "@/lib/backgrounds";
 import { publicMediaUrl } from "@/lib/media-client";
 
-// Reads site_config on every request; must not be prerendered at build time.
+// Reads the media reference on every request; must not be prerendered.
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const background = getBackground(HOME_BACKGROUND_KEY);
+export default async function HomePage() {
+  const background = await getBackground(HOME_BACKGROUND_KEY);
   return (
     <main className="page">
       {background && (

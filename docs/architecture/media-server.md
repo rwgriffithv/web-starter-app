@@ -16,7 +16,23 @@ The app-level decision is that `web-starter-app` consumes the service over HTTP 
 - `src/lib/media-client.ts` is server-only and is the single boundary to the media API.
 - Home-page media is uploaded as `public` and served from the public namespace.
 - Admin media is uploaded as `private`; the admin layout signs a short-lived URL per request, so only an authenticated admin ever receives one.
-- The app stores references (asset id + file + kind), never media bytes, in `site_config`.
+- The app stores a **media reference** (`namespace`, key, `assetId`, opaque payload) through the media API; it never stores an asset id in `site_config` and never deletes assets as part of a replacement. The media service owns reference lifecycle and reclaims unreferenced assets after retention.
+
+## Reference registry and GC
+
+The media service separates three levels:
+
+```
+reference -> asset -> blob
+```
+
+- A **reference** is an app-owned key that makes an asset live. One asset can have many references; moving a key to another asset is one transaction.
+- An **asset** is one upload instance with its own visibility and lifecycle timestamps.
+- A **blob** is immutable content, deduplicated by SHA-256.
+
+There is no app-facing soft-delete. Removing the last reference makes the asset unreadable immediately, keeps its bytes for `unreferenced_retention_days`, and allows re-referencing during that window. Never-referenced uploads expire after `orphan_grace_hours`.
+
+GC remains a mark-and-sweep reconciler because SQLite metadata and filesystem bytes cannot commit atomically. Normal operations are transactional; metadata purges enqueue file deletions in a durable `file_deletions` outbox; and a per-hash lifecycle lock prevents an ingest and a purge from racing on the same content hash. Maintenance tasks are independent: purge unreferenced assets, reclaim orphan blobs, drain the outbox, reconcile filesystem leftovers, sweep expired tus uploads and grants, sweep temp files, and report missing originals without deleting metadata.
 
 ## Blueprint
 
@@ -57,7 +73,7 @@ Threat ranking: memory/CPU exhaustion from image transforms > disk growth > rate
 
 - [x] Storage quota checked at upload creation and ingest (507 when exceeded).
 - [x] Single-upload grants bound to one tus upload (reused across its PATCH/HEAD requests).
-- [x] Maintenance GC endpoint: purges soft-deleted assets past retention, reclaims blobs no asset references, clears stale grants and temp files, and reconciles content-addressed files with no blob row after a configurable grace window.
+- [x] Maintenance GC endpoint: purges unreferenced assets after their grace/retention window, reclaims blobs no asset references, drains the durable file-deletion outbox, clears stale grants and temp files, sweeps orphan tus uploads, and reconciles content-addressed files with no blob row after a configurable grace window.
 
 ### Phase 4 — Observability and tuning (done)
 

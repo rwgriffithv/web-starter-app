@@ -13,8 +13,8 @@ import { ClearBackgroundForm, MediaSettingsForm } from "./media-forms";
 const ACCEPT = "image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm";
 
 export default async function AdminMediaPage() {
-  const homeBackground = getBackground(HOME_BACKGROUND_KEY);
-  const adminBackground = getBackground(ADMIN_BACKGROUND_KEY);
+  const homeBackground = await getBackground(HOME_BACKGROUND_KEY);
+  const adminBackground = await getBackground(ADMIN_BACKGROUND_KEY);
   const homeUrl = homeBackground ? publicMediaUrl(homeBackground.mediaId, homeBackground.file) : null;
   const adminUrl = await privateBackgroundUrl(adminBackground);
 

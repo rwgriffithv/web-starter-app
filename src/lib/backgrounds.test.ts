@@ -1,54 +1,158 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./site-config", () => ({
-  getSiteConfig: vi.fn(),
-  setSiteConfig: vi.fn(),
-  deleteSiteConfig: vi.fn(),
-}));
 vi.mock("./media-client", () => ({
-  deleteMedia: vi.fn(),
+  deleteMediaReference: vi.fn(),
+  getMediaReference: vi.fn(),
+  mediaReferenceNamespace: vi.fn(),
+  putMediaReference: vi.fn(),
   signMediaUrl: vi.fn(),
 }));
 
 import {
   ADMIN_BACKGROUND_KEY,
   HOME_BACKGROUND_KEY,
-  parseBackground,
+  getBackground,
+  parseBackgroundPayload,
   pickImageVariantFile,
   privateBackgroundUrl,
   setBackground,
 } from "./backgrounds";
-import { deleteMedia, signMediaUrl } from "./media-client";
-import { deleteSiteConfig, getSiteConfig, setSiteConfig } from "./site-config";
+import {
+  deleteMediaReference,
+  getMediaReference,
+  mediaReferenceNamespace,
+  putMediaReference,
+  signMediaUrl,
+} from "./media-client";
 
-const mockGetSiteConfig = vi.mocked(getSiteConfig);
-const mockSetSiteConfig = vi.mocked(setSiteConfig);
-const mockDeleteSiteConfig = vi.mocked(deleteSiteConfig);
-const mockDeleteMedia = vi.mocked(deleteMedia);
+const mockDeleteReference = vi.mocked(deleteMediaReference);
+const mockGetReference = vi.mocked(getMediaReference);
+const mockNamespace = vi.mocked(mediaReferenceNamespace);
+const mockPutReference = vi.mocked(putMediaReference);
 const mockSignMediaUrl = vi.mocked(signMediaUrl);
 
 const HASH = "c".repeat(64);
-const OTHER_HASH = "d".repeat(64);
-const stored = JSON.stringify({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" });
 
-describe("parseBackground", () => {
-  it("parses a valid background", () => {
-    expect(
-      parseBackground(JSON.stringify({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" })),
-    ).toEqual({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" });
+function referenceResponse(payload: unknown, assetId = HASH) {
+  return {
+    ref: {
+      namespace: "web-starter-app",
+      key: HOME_BACKGROUND_KEY,
+      assetId,
+      payload,
+      createdAt: "",
+      updatedAt: "",
+    },
+    asset: {
+      id: assetId,
+      blobId: "b".repeat(64),
+      originalName: "lg.webp",
+      mime: "image/png",
+      ext: "png",
+      size: 3,
+      width: 1,
+      height: 1,
+      kind: "image" as const,
+      visibility: "public" as const,
+      createdAt: "",
+      referenced: true,
+      referencedAt: "",
+      unreferencedAt: null,
+    },
+  };
+}
+
+describe("parseBackgroundPayload", () => {
+  it("parses the app-owned payload", () => {
+    expect(parseBackgroundPayload({ file: "lg.webp", kind: "image", mime: "image/png" })).toEqual({
+      file: "lg.webp",
+      kind: "image",
+      mime: "image/png",
+    });
   });
 
-  it("rejects invalid media ids, kinds, and malformed JSON", () => {
-    expect(parseBackground("not-json")).toBeNull();
-    expect(parseBackground(JSON.stringify({ mediaId: "abc", file: "lg.webp", kind: "image", mime: "image/png" }))).toBeNull();
-    expect(parseBackground(JSON.stringify({ mediaId: HASH, file: "lg.webp", kind: "audio", mime: "audio/mpeg" }))).toBeNull();
-    expect(parseBackground(null)).toBeNull();
+  it("rejects invalid kinds and malformed values", () => {
+    expect(parseBackgroundPayload(null)).toBeNull();
+    expect(parseBackgroundPayload([])).toBeNull();
+    expect(parseBackgroundPayload("not-json")).toBeNull();
+    expect(parseBackgroundPayload({ file: "", kind: "image", mime: "image/png" })).toBeNull();
+    expect(parseBackgroundPayload({ file: "lg.webp", kind: "audio", mime: "audio/mpeg" })).toBeNull();
+  });
+});
+
+describe("getBackground", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockNamespace.mockReturnValue("web-starter-app");
   });
 
-  it("does not accept the legacy hash field", () => {
-    expect(
-      parseBackground(JSON.stringify({ hash: HASH, file: "lg.webp", kind: "image", mime: "image/png" })),
-    ).toBeNull();
+  it("reads the reference and returns the payload plus asset id", async () => {
+    mockGetReference.mockResolvedValue(
+      referenceResponse({ file: "lg.webp", kind: "image", mime: "image/png" }),
+    );
+    await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toEqual({
+      mediaId: HASH,
+      file: "lg.webp",
+      kind: "image",
+      mime: "image/png",
+    });
+    expect(mockGetReference).toHaveBeenCalledWith("web-starter-app", HOME_BACKGROUND_KEY);
+  });
+
+  it("returns null on a missing reference or service error", async () => {
+    mockGetReference.mockRejectedValue(new Error("media down"));
+    await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
+  });
+
+  it("returns null for malformed asset ids or payloads", async () => {
+    mockGetReference.mockResolvedValue(referenceResponse({ file: "lg.webp" }));
+    await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
+    mockGetReference.mockResolvedValue(referenceResponse({ file: "lg.webp", kind: "image", mime: "image/png" }, "not-a-hash"));
+    await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
+  });
+});
+
+describe("setBackground", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockNamespace.mockReturnValue("web-starter-app");
+  });
+
+  it("writes an atomic reference with the display payload", async () => {
+    mockPutReference.mockResolvedValue(
+      referenceResponse({ file: "lg.webp", kind: "image", mime: "image/png" }),
+    );
+    await setBackground(HOME_BACKGROUND_KEY, {
+      mediaId: HASH,
+      file: "lg.webp",
+      kind: "image",
+      mime: "image/png",
+    });
+    expect(mockPutReference).toHaveBeenCalledWith(
+      "web-starter-app",
+      HOME_BACKGROUND_KEY,
+      HASH,
+      { file: "lg.webp", kind: "image", mime: "image/png" },
+    );
+  });
+
+  it("removes the reference instead of soft-deleting an asset", async () => {
+    mockDeleteReference.mockResolvedValue({ success: true });
+    await setBackground(ADMIN_BACKGROUND_KEY, null);
+    expect(mockDeleteReference).toHaveBeenCalledWith("web-starter-app", ADMIN_BACKGROUND_KEY);
+    expect(mockPutReference).not.toHaveBeenCalled();
+  });
+
+  it("propagates reference write failures to the caller", async () => {
+    mockPutReference.mockRejectedValue(new Error("media down"));
+    await expect(
+      setBackground(HOME_BACKGROUND_KEY, {
+        mediaId: HASH,
+        file: "lg.webp",
+        kind: "image",
+        mime: "image/png",
+      }),
+    ).rejects.toThrow("media down");
   });
 });
 
@@ -66,61 +170,6 @@ describe("pickImageVariantFile", () => {
   });
 });
 
-describe("setBackground", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockDeleteMedia.mockResolvedValue({ success: true, purged: true });
-  });
-
-  it("soft-deletes the previous media when no background references it", async () => {
-    mockGetSiteConfig.mockImplementation((key) =>
-      key === HOME_BACKGROUND_KEY ? stored : undefined,
-    );
-
-    await setBackground(HOME_BACKGROUND_KEY, {
-      mediaId: OTHER_HASH,
-      file: "lg.webp",
-      kind: "image",
-      mime: "image/png",
-    });
-
-    expect(mockSetSiteConfig).toHaveBeenCalledWith(HOME_BACKGROUND_KEY, expect.any(String));
-    expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
-  });
-
-  it("keeps media still referenced by the other background", async () => {
-    mockGetSiteConfig.mockImplementation((key) =>
-      key === HOME_BACKGROUND_KEY || key === ADMIN_BACKGROUND_KEY ? stored : undefined,
-    );
-
-    await setBackground(HOME_BACKGROUND_KEY, null);
-
-    expect(mockDeleteSiteConfig).toHaveBeenCalledWith(HOME_BACKGROUND_KEY);
-    expect(mockDeleteMedia).not.toHaveBeenCalled();
-  });
-
-  it("does not delete when the media id is unchanged", async () => {
-    mockGetSiteConfig.mockImplementation((key) =>
-      key === HOME_BACKGROUND_KEY ? stored : undefined,
-    );
-    const media = parseBackground(stored);
-    expect(media).not.toBeNull();
-
-    await setBackground(HOME_BACKGROUND_KEY, media);
-
-    expect(mockDeleteMedia).not.toHaveBeenCalled();
-  });
-
-  it("ignores delete failures", async () => {
-    mockGetSiteConfig.mockImplementation((key) =>
-      key === HOME_BACKGROUND_KEY ? stored : undefined,
-    );
-    mockDeleteMedia.mockRejectedValue(new Error("media down"));
-
-    await expect(setBackground(HOME_BACKGROUND_KEY, null)).resolves.toBeUndefined();
-  });
-});
-
 describe("privateBackgroundUrl", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -128,15 +177,17 @@ describe("privateBackgroundUrl", () => {
 
   it("signs the reference by media id", async () => {
     mockSignMediaUrl.mockResolvedValue({ url: "/media/private/signed", exp: 1, ttl: 600 });
-    await expect(privateBackgroundUrl(parseBackground(stored))).resolves.toBe(
-      "/media/private/signed",
-    );
+    await expect(
+      privateBackgroundUrl({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
+    ).resolves.toBe("/media/private/signed");
     expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "lg.webp");
   });
 
   it("returns null when there is no background or signing fails", async () => {
     await expect(privateBackgroundUrl(null)).resolves.toBeNull();
     mockSignMediaUrl.mockRejectedValue(new Error("media down"));
-    await expect(privateBackgroundUrl(parseBackground(stored))).resolves.toBeNull();
+    await expect(
+      privateBackgroundUrl({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
+    ).resolves.toBeNull();
   });
 });

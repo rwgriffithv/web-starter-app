@@ -18,30 +18,41 @@ Uploads accept `image/jpeg`, `image/png`, `image/webp`, `image/avif`, `video/mp4
 
 ## How the app stores references
 
-The settings form is a plain file input handled by `BackgroundUploader`, which POSTs the file to `/api/admin/media/upload?target=home|admin`. The route uploads to the media service and then stores only a reference in `site_config`. The filename crosses the app/media boundary as base64url (`X-Filename-B64`) rather than raw UTF-8, so CJK, emoji, and other non-Latin names are stored without renaming.
+The settings form is a plain file input handled by `BackgroundUploader`, which POSTs the file to `/api/admin/media/upload?target=home|admin`. The route uploads to the media service, then creates a **media reference** at `/media/api/v1/refs/<namespace>/<key>`. The reference payload carries the display metadata this app needs:
 
 ```
-home_background  = {"mediaId":"<64-hex asset id>","file":"lg.webp","kind":"image","mime":"image/png"}
-admin_background = {"mediaId":"<64-hex asset id>","file":"original.mp4","kind":"video","mime":"video/mp4"}
+namespace = MEDIA_REF_NAMESPACE (default "web-starter-app")
+key       = home_background | admin_background
+payload   = {"file":"lg.webp","kind":"image","mime":"image/png"}   // or a video original
 ```
 
-`src/lib/backgrounds.ts` parses and validates these values (asset-id format, known kinds) before use; malformed JSON is treated as "no background". There is no legacy `hash` field. At upload time, image backgrounds store the largest configured media variant at or below 1920 px. If every configured variant is wider than 1920 px, the smallest configured variant is stored; the original is used only when no variants are configured. Video backgrounds always use the original.
+The reference's `assetId` is the media asset id. There is no background row in `site_config`, and the app never calls a media delete when replacing a background: `PUT` moves the reference atomically, and the media service unreferences the previous asset only when no other reference uses it. Removing a background is `DELETE` on the reference; the asset becomes unreadable immediately and its bytes are retained for `unreferenced_retention_days`.
 
-The media service stores identical bytes once (a content-addressed **blob**) but records a separate **asset** per upload. Visibility belongs to the asset, so a private upload and a public upload of the same bytes coexist without changing each other. Removing or replacing a background soft-deletes its asset; the service reclaims the blob only when no asset references it, after the retention window.
+The media service treats the payload as opaque JSON. Backgrounds are entirely an app-level concept: the service has no background endpoint, table, or field, and another app could store `{alt, crop}` or no payload at all. The filename crosses the app/media boundary as base64url (`X-Filename-B64`) rather than raw UTF-8, so CJK, emoji, and other non-Latin names are stored without renaming.
+
+`src/lib/backgrounds.ts` validates the payload (`file`, `kind`, `mime`) and the asset-id shape before use; a missing reference, unavailable service, or malformed payload is treated as "no background". At upload time, image backgrounds store the largest configured media variant at or below 1920 px. If every configured variant is wider than 1920 px, the smallest configured variant is stored; the original is used only when no variants are configured. Video backgrounds always use the original.
+
+The media service stores identical bytes once (a content-addressed **blob**) but records a separate **asset** per upload. Visibility belongs to the asset, so a private upload and a public upload of the same bytes coexist without changing each other. Multiple references can point at one asset; the service reclaims the blob only when no asset uses it and no reference uses the asset, after retention.
 
 ## Reading the backgrounds back
 
-- **Home page** (`src/app/page.tsx`): reads `home_background` and renders `/media/public/<mediaId>/<file>`. Anonymous visitors load it directly; the media service resolves the asset and requires that reference to be public.
-- **Admin layout** (`src/app/admin/layout.tsx`): runs behind the `isAdmin()` guard, reads `admin_background`, and asks the media API to sign the private URL on each render. The signed URL is short-lived (default 10 minutes) and only ever reaches an authenticated admin.
+- **Home page** (`src/app/page.tsx`): reads the `home_background` reference and renders `/media/public/<mediaId>/<file>`. Anonymous visitors load it directly; the media service resolves the asset and requires a live reference with `visibility=public`.
+- **Admin layout** (`src/app/admin/layout.tsx`): runs behind the `isAdmin()` guard, reads the `admin_background` reference, and asks the media API to sign the private URL on each render. The signed URL is short-lived (default 10 minutes) and only ever reaches an authenticated admin.
+
+Both reads happen in async Server Components; the reference lookup is a server-side media API call.
 
 ## The app routes
 
 | Route | Guard | Purpose |
 |---|---|---|
-| `src/app/api/admin/media/upload/route.ts` | `isAdmin()` | Streams the uploaded file to the media service (public for home, private for admin) and updates `site_config`. |
+| `src/app/api/admin/media/upload/route.ts` | `isAdmin()` | Streams the uploaded file to the media service (public for home, private for admin) and writes the background reference. |
 | `src/app/api/media/upload-grant/route.ts` | `isAdmin()` | Mints a short-lived tus upload grant for admins (the media server has no role concept; the app is the authentication boundary). |
 
-`src/lib/media-client.ts` is the typed server-side client for the media API; it reads `MEDIA_SERVICE_URL` and `MEDIA_API_TOKEN` and is never imported into a client component.
+`src/lib/media-client.ts` is the typed server-side client for the media API; it reads `MEDIA_SERVICE_URL`, `MEDIA_API_TOKEN`, and the optional `MEDIA_REF_NAMESPACE`, and is never imported into a client component.
+
+## Cleanup after a rejected upload
+
+A media asset is live only while a reference exists. If the upload route rejects a file after ingest (wrong kind, GIF) or the reference write fails, it calls `deleteMedia(assetId)`, which hard-deletes an **unreferenced** asset. If that cleanup also fails, the asset is unreferenced and the media service's `orphan_grace_hours` sweep reclaims it; no dangling active media is left behind.
 
 ## Per-user upload limits
 

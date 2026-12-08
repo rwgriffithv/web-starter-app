@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS site_config (
 ) STRICT;
 ```
 
-Key/value storage for editable site settings (site name, background references). `src/lib/site-config.ts` is the single mapping point for this table.
+Key/value storage for editable site settings (site name and other small app-level values). Media backgrounds are **not** stored here; they are media-side references. `src/lib/site-config.ts` is the single mapping point for this table.
 
 ## TypeScript Interfaces
 

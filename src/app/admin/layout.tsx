@@ -11,7 +11,7 @@ interface AdminLayoutProps {
 export default async function AdminLayout({ children }: AdminLayoutProps) {
   if (!(await isAdmin())) redirect("/login");
 
-  const background = getBackground(ADMIN_BACKGROUND_KEY);
+  const background = await getBackground(ADMIN_BACKGROUND_KEY);
   const backgroundUrl = await privateBackgroundUrl(background);
 
   return (
