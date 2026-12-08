@@ -21,6 +21,8 @@ export interface IdentityUser {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Set only for tombstones returned by the deleted-accounts listing. */
+  deletedAt?: string | null;
 }
 
 export interface AuthConfig {
@@ -80,7 +82,8 @@ function isIdentityUser(value: unknown): value is IdentityUser {
     isString(value.createdAt) &&
     isString(value.updatedAt) &&
     isNullableNumber(value.bannedUntil) &&
-    isNullableString(value.banReason)
+    isNullableString(value.banReason) &&
+    (value.deletedAt === undefined || isNullableString(value.deletedAt))
   );
 }
 
@@ -355,6 +358,15 @@ export function introspect(accessToken: string): Promise<IntrospectionResult> {
 export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {
   return authFetch<IdentityList>(
     `/auth/api/v1/users?limit=${limit}&offset=${offset}`,
+    { service: true },
+    isIdentityList,
+  );
+}
+
+/** Tombstones: soft-deleted accounts whose usernames are still reserved. */
+export function listDeletedUsers(limit = 50, offset = 0): Promise<IdentityList> {
+  return authFetch<IdentityList>(
+    `/auth/api/v1/users?deleted=true&limit=${limit}&offset=${offset}`,
     { service: true },
     isIdentityList,
   );

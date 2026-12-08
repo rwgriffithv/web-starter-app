@@ -53,6 +53,7 @@ import {
   createUserAction,
   createVerificationLinkAction,
   deleteUserAction,
+  purgeUserAction,
   unbanUserAction,
 } from "./actions";
 
@@ -124,11 +125,13 @@ describe("admin user actions", () => {
       mockGetCurrentUser.mockResolvedValue(actor);
       expect(await createUserAction(null, formData(validCreate))).toEqual(unauthorized);
       expect(await deleteUserAction(null, formData({ sub: "some-sub" }))).toEqual(unauthorized);
+      expect(await purgeUserAction(null, formData({ sub: "some-sub" }))).toEqual(unauthorized);
       expect(await banUserAction(null, formData({ sub: "some-sub" }))).toEqual(unauthorized);
       expect(await unbanUserAction(null, formData({ sub: "some-sub" }))).toEqual(unauthorized);
     }
     expect(mockCreateUser).not.toHaveBeenCalled();
     expect(mockDeleteUser).not.toHaveBeenCalled();
+    expect(mockPurgeUser).not.toHaveBeenCalled();
     expect(mockBanUser).not.toHaveBeenCalled();
     expect(mockUnbanUser).not.toHaveBeenCalled();
   });
@@ -260,6 +263,16 @@ describe("admin user actions", () => {
     expect(mockSetUserRole).not.toHaveBeenCalled();
   });
 
+  it("explains that a deleted account keeps its username reserved", async () => {
+    mockCreateUser.mockRejectedValue(new AuthServiceError(409, "username_reserved"));
+    expect(await createUserAction(null, formData(validCreate))).toEqual({
+      success: false,
+      error:
+        "That username belongs to a deleted account. Permanently delete it from Deleted accounts before reusing it.",
+    });
+    expect(mockSetUserRole).not.toHaveBeenCalled();
+  });
+
   it("deletes a user and their app role", async () => {
     mockGetUserRole.mockReturnValue("guest");
     mockDeleteUser.mockResolvedValue({ success: true });
@@ -267,6 +280,24 @@ describe("admin user actions", () => {
     expect(mockDeleteUser).toHaveBeenCalledWith("target-sub");
     expect(mockDeleteUserRole).toHaveBeenCalledWith("target-sub");
     expect(mockDeleteVerification).toHaveBeenCalledWith("target-sub");
+  });
+
+  it("permanently deletes a tombstone and clears local leftovers", async () => {
+    mockPurgeUser.mockResolvedValue({ success: true });
+    expect(await purgeUserAction(null, formData({ sub: "old-sub" }))).toEqual({ success: true });
+    expect(mockPurgeUser).toHaveBeenCalledWith("old-sub");
+    expect(mockDeleteUserRole).toHaveBeenCalledWith("old-sub");
+    expect(mockDeleteVerification).toHaveBeenCalledWith("old-sub");
+  });
+
+  it("refuses to permanently delete an account that is still active", async () => {
+    mockPurgeUser.mockRejectedValue(new AuthServiceError(409, "user_not_deleted"));
+    expect(await purgeUserAction(null, formData({ sub: "target-sub" }))).toEqual({
+      success: false,
+      error: "That account is still active. Remove it first, then delete it permanently.",
+    });
+    expect(mockDeleteUserRole).not.toHaveBeenCalled();
+    expect(mockDeleteVerification).not.toHaveBeenCalled();
   });
 
   it("maps a 404 on delete to a friendly message and deletes non-last admins", async () => {
@@ -308,7 +339,7 @@ describe("admin user actions", () => {
     mockCountUsableAdmins.mockResolvedValue(1);
     expect(await deleteUserAction(null, formData({ sub: "other-admin-sub" }))).toEqual({
       success: false,
-      error: "Cannot remove the last usable admin.",
+      error: "Cannot remove the last usable admin. Promote another user to admin first.",
     });
     expect(mockDeleteUser).not.toHaveBeenCalled();
   });

@@ -17,7 +17,7 @@ export function removalError(
   // the recoverable-admin count. Only a usable target counts toward the
   // "last admin" invariant.
   const remaining = usableAdminCount - (targetUsable ? 1 : 0);
-  if (remaining < 1) return "Cannot remove the last usable admin.";
+  if (remaining < 1) return "Cannot remove the last usable admin. Promote another user to admin first.";
   return null;
 }
 

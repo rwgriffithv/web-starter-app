@@ -162,6 +162,7 @@ Host: ./deploy.sh (production deploy)
 | `/verify` | Dynamic | One-time verification link (generic account-token demo) |
 | `/admin` | Dynamic | Admin dashboard (protected) |
 | `/admin/users` | Dynamic | User management (protected) |
+| `/admin/users/deleted` | Dynamic | Deleted accounts / permanent delete (protected) |
 | `/admin/sessions` | Dynamic | Active sessions + probe/refresh (protected) |
 | `/admin/auth` | Dynamic | Runtime auth policy settings (protected) |
 | `/admin/media` | Dynamic | Backgrounds and media server limits (protected) |

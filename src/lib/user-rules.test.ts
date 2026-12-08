@@ -8,7 +8,7 @@ describe("removalError", () => {
 
   it("refuses removing the last usable admin", () => {
     expect(removalError("me", "other", "admin", 1, true)).toBe(
-      "Cannot remove the last usable admin.",
+      "Cannot remove the last usable admin. Promote another user to admin first.",
     );
   });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { ActionMessage } from "@/components/admin/form";
 import {
@@ -7,6 +8,7 @@ import {
   createUserAction,
   createVerificationLinkAction,
   deleteUserAction,
+  purgeUserAction,
   unbanUserAction,
   type UserActionState,
   type VerificationLinkState,
@@ -23,6 +25,12 @@ const selectStyle = {
   background: "var(--color-surface)",
 } as const;
 
+const hintStyle = {
+  fontSize: "0.75rem",
+  color: "var(--color-muted)",
+  marginTop: "0.4rem",
+} as const;
+
 export function CreateUserForm({ passwordMinLength }: { passwordMinLength: number | null }) {
   const [state, action, pending] = useActionState(createUserAction, initialState);
   return (
@@ -31,6 +39,10 @@ export function CreateUserForm({ passwordMinLength }: { passwordMinLength: numbe
       <div className="form-group">
         <label htmlFor="new-user-username">Username</label>
         <input id="new-user-username" type="text" name="username" required autoComplete="off" />
+        <p style={hintStyle}>
+          Deleted accounts keep their username reserved. Manage them under{" "}
+          <Link href="/admin/users/deleted">Deleted accounts</Link>.
+        </p>
       </div>
       <div className="form-group">
         <label htmlFor="new-user-name">Name</label>
@@ -85,7 +97,7 @@ export function RemoveUserForm({
           event.preventDefault();
           return;
         }
-        if (!window.confirm(`Remove user "${username}"? This revokes all of their sessions.`)) {
+        if (!window.confirm(`Remove user "${username}"? This revokes all of their sessions and keeps the username reserved. Delete it permanently from Deleted accounts to free it.`)) {
           event.preventDefault();
         }
       }}
@@ -99,7 +111,43 @@ export function RemoveUserForm({
       >
         Remove
       </button>
+      {isSelf && (
+        <p style={hintStyle}>
+          You cannot remove your own account. Promote another user to admin, then
+          remove this account from there.
+        </p>
+      )}
       <ActionMessage state={state} successText="Done." />
+    </form>
+  );
+}
+
+export function PermanentlyDeleteUserForm({
+  sub,
+  username,
+}: {
+  sub: string;
+  username: string;
+}) {
+  const [state, action, pending] = useActionState(purgeUserAction, initialState);
+  return (
+    <form
+      action={action}
+      onSubmit={(event) => {
+        if (
+          !window.confirm(
+            `Permanently delete "${username}"? This cannot be undone and frees the username for reuse.`,
+          )
+        ) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <input type="hidden" name="sub" value={sub} />
+      <button type="submit" className="btn btn-outline" disabled={pending} title={`Delete ${username} permanently`}>
+        Delete permanently
+      </button>
+      <ActionMessage state={state} successText="Deleted permanently." />
     </form>
   );
 }
@@ -130,6 +178,11 @@ function BanUserForm({ sub, username, isSelf }: { sub: string; username: string;
       >
         Ban
       </button>
+      {isSelf && (
+        <p style={hintStyle}>
+          You cannot ban your own account. Another admin must ban it if needed.
+        </p>
+      )}
       <ActionMessage state={state} successText="Done." />
     </form>
   );

@@ -48,3 +48,48 @@ test("admin creates a guest user, the guest cannot access /admin, and the admin 
   await row.getByRole("button", { name: "Remove" }).click();
   await expect(page.locator("tr", { hasText: username })).toHaveCount(0);
 });
+
+test("a removed username stays reserved until the tombstone is permanently deleted", async ({ page }) => {
+  page.on("dialog", (dialog) => dialog.accept());
+
+  const username = `e2eres${Date.now().toString(36)}`;
+  const password = "e2e-password-1";
+
+  await loginAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  await expect(page).toHaveURL(/\/admin$/);
+
+  await page.goto("/admin/users");
+  await page.fill("#new-user-username", username);
+  await page.fill("#new-user-name", "E2E Reserved");
+  await page.fill("#new-user-password", password);
+  await page.getByRole("button", { name: "Create user" }).click();
+  await expect(page.locator("tr", { hasText: username })).toBeVisible();
+
+  await page.locator("tr", { hasText: username }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator("tr", { hasText: username })).toHaveCount(0);
+
+  // The username is reserved: creation is refused until it is purged.
+  await page.fill("#new-user-username", username);
+  await page.fill("#new-user-name", "E2E Reserved Again");
+  await page.fill("#new-user-password", password);
+  await page.getByRole("button", { name: "Create user" }).click();
+  await expect(page.getByText("That username belongs to a deleted account.")).toBeVisible();
+
+  // A deliberate permanent delete frees the username for reuse.
+  await page.goto("/admin/users/deleted");
+  const deletedRow = page.locator("tr", { hasText: username });
+  await expect(deletedRow).toBeVisible();
+  await deletedRow.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(page.locator("tr", { hasText: username })).toHaveCount(0);
+
+  await page.goto("/admin/users");
+  await page.fill("#new-user-username", username);
+  await page.fill("#new-user-name", "E2E Reserved Again");
+  await page.fill("#new-user-password", password);
+  await page.getByRole("button", { name: "Create user" }).click();
+  await expect(page.locator("tr", { hasText: username })).toBeVisible();
+
+  // Leave the suite clean.
+  await page.locator("tr", { hasText: username }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator("tr", { hasText: username })).toHaveCount(0);
+});

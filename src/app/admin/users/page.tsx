@@ -4,6 +4,7 @@ import { getAuthConfig, listUsers } from "@/lib/auth-client";
 import { getCurrentUser } from "@/lib/auth";
 import { Header } from "@/components/header";
 import { BanControls, CreateUserForm, RemoveUserForm, VerificationLinkForm } from "./user-forms";
+import { PaginationNav } from "./pagination-nav";
 import { clampPage, offsetForPage, pageCount, parsePageParam, USERS_PAGE_SIZE } from "./pagination";
 
 export default async function AdminUsersPage({
@@ -37,6 +38,9 @@ export default async function AdminUsersPage({
   return (
     <>
       <Header title="Users" description="Create and remove user accounts." />
+      <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>
+        <Link href="/admin/users/deleted">Deleted accounts →</Link>
+      </p>
       <CreateUserForm passwordMinLength={passwordMinLength} />
       <table>
         <thead>
@@ -85,24 +89,15 @@ export default async function AdminUsersPage({
           })}
         </tbody>
       </table>
-      <nav
-        aria-label="Users pages"
-        style={{ display: "flex", alignItems: "center", gap: "1rem", marginTop: "1rem" }}
-      >
-        {page > 1 ? (
-          <Link href={`/admin/users?page=${page - 1}`} className="btn btn-outline">Previous</Link>
-        ) : (
-          <span className="btn btn-outline" aria-disabled="true">Previous</span>
-        )}
-        <span style={{ fontSize: "0.85rem", color: "var(--color-muted)" }}>
-          Page {page} of {totalPages} · Showing {from}–{to} of {total} users
-        </span>
-        {page < totalPages ? (
-          <Link href={`/admin/users?page=${page + 1}`} className="btn btn-outline">Next</Link>
-        ) : (
-          <span className="btn btn-outline" aria-disabled="true">Next</span>
-        )}
-      </nav>
+      <PaginationNav
+        page={page}
+        totalPages={totalPages}
+        from={from}
+        to={to}
+        total={total}
+        basePath="/admin/users"
+        itemLabel="users"
+      />
     </>
   );
 }

@@ -50,6 +50,9 @@ function serializeAdminRemoval<T>(task: () => Promise<T>): Promise<T> {
 /** Map auth-service error codes to user-facing messages (never leak internals). */
 function authErrorMessage(error: unknown, fallback: string, passwordMinLength: number | null): string {
   if (error instanceof AuthServiceError) {
+    if (error.status === 409 && error.message === "username_reserved") {
+      return "That username belongs to a deleted account. Permanently delete it from Deleted accounts before reusing it.";
+    }
     if (error.message.includes("taken")) {
       return "That username is already in use.";
     }
@@ -70,6 +73,7 @@ function authErrorMessage(error: unknown, fallback: string, passwordMinLength: n
 
 function revalidateUsers() {
   revalidatePath("/admin/users");
+  revalidatePath("/admin/users/deleted");
   revalidatePath("/admin");
 }
 
@@ -198,6 +202,42 @@ export async function deleteUserAction(
       return { success: false, error: authErrorMessage(error, "Failed to remove the user.", null) };
     }
   });
+}
+
+export async function purgeUserAction(
+  _prevState: UserActionState | null,
+  formData: FormData,
+): Promise<UserActionState> {
+  const actor = await getCurrentUser();
+  if (actor?.role !== "admin") return UNAUTHORIZED;
+
+  const sub = String(formData.get("sub") ?? "").trim();
+  if (!sub) return { success: false, error: "Missing user." };
+
+  try {
+    // Hard delete the tombstone, freeing the username. The auth service only
+    // allows this after a soft delete, so an active account is never destroyed
+    // by this action.
+    await purgeUser(sub);
+  } catch (error) {
+    if (error instanceof AuthServiceError && error.status === 409) {
+      return {
+        success: false,
+        error: "That account is still active. Remove it first, then delete it permanently.",
+      };
+    }
+    return {
+      success: false,
+      error: authErrorMessage(error, "Failed to delete the user permanently.", null),
+    };
+  }
+
+  // Tombstones created through the management API may outlive their local
+  // role/verification rows; clear any leftovers now that the identity is gone.
+  deleteUserRole(sub);
+  deleteIdentityVerification(sub);
+  revalidateUsers();
+  return { success: true };
 }
 
 export async function banUserAction(
