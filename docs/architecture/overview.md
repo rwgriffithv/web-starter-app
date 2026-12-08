@@ -55,7 +55,7 @@ Run the setup orchestrator from the project root. This initializes submodules, c
 
 This delegates to each submodule's `setup-host.sh` and `bootstrap.sh` scripts in dependency order:
 1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds the `web-deploy-ts-base`, `web-deploy-go-base`, and `web-deploy-dev-base` images, syncs templates (symlink by default, `--copy`), and symlinks scripts
-2. **`agent-dev-env`** — Installs `curl` and `zstd`, links the devcontainer and skills. Ollama and model pulls are optional (`--install-ollama` / `--pull-models`), and `setup.sh` does not pass them.
+2. **`agent-dev-env`** — Installs `curl` and `zstd`, links the devcontainer and skills. Ollama is optional (`--install-ollama`); no models are downloaded, and `setup.sh` does not pass the flag.
 
 Both `setup-host.sh` scripts have a devcontainer guard — they abort if run inside a devcontainer, since host-level operations (Docker, Ollama) belong on the host.
 
