@@ -7,7 +7,7 @@
 
 ```
 web-starter-app/
-├── .devcontainer/          # Devcontainer config (symlinked from agent-dev-env)
+├── .devcontainer/          # Devcontainer config; base/ is symlinked from agent-dev-env
 ├── .opencode/              # OpenCode agent runtime config and skills
 ├── agent-dev-env/          # Git submodule: agentic development toolkit
 ├── web-deploy-env/         # Git submodule: deployment infrastructure (Docker, Caddy, cloudflared)

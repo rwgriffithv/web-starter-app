@@ -24,39 +24,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 
 ## Directory Structure
 
-```text
-web-starter-app/
-├── agent-dev-env/            # Git submodule — agentic development toolkit
-├── web-deploy-env/           # Git submodule — deployment infrastructure
-│
-├── src/                      # Application source (Next.js App Router)
-│   ├── app/                  # Pages, layouts, API routes
-│   ├── components/           # Reusable UI components
-│   └── lib/                  # Shared utilities (db, auth)
-│
-├── scripts/                  # Utility scripts (dev runner)
-├── docs/                     # Architecture and feature documentation
-├── e2e/                      # Playwright end-to-end tests
-├── data/                     # Persistent service data (gitignored)
-│   ├── app/                  # App data (SQLite)
-│   ├── media/                # Media service storage
-│   └── auth/                 # Auth service storage
-├── backups/                  # Backup archives (gitignored)
-│
-├── .dockerignore             # Synced → web-deploy-env/templates/
-├── Dockerfile                # Synced → web-deploy-env/templates/
-├── docker-compose.yml        # Synced → web-deploy-env/templates/
-├── Caddyfile                 # Synced → web-deploy-env/templates/
-├── deploy.sh                 # Symlink → web-deploy-env/scripts/
-├── down.sh                   # Symlink → web-deploy-env/scripts/
-├── backup.sh                 # Symlink → web-deploy-env/scripts/
-├── restore.sh                # Symlink → web-deploy-env/scripts/
-│
-├── package.json
-├── AGENTS.md                 # Project-specific agent context
-├── rules/                    # Project-specific rules
-└── README.md
-```
+See [docs/architecture/project-structure.md](docs/architecture/project-structure.md) for the directory tree and the template sync map. That document is the single source of truth for the parent layout; it points at `web-deploy-env` for the template contents and sync direction.
 
 ---
 
@@ -67,18 +35,28 @@ web-starter-app/
 git clone <repo-url> && cd web-starter-app
 git submodule update --init --recursive
 
-# 2. Bootstrap both toolkits (run on host, not in devcontainer)
-#    web-deploy-env first: the agent image builds on its base images.
-./web-deploy-env/scripts/setup-host.sh
-./web-deploy-env/scripts/bootstrap.sh
-./agent-dev-env/scripts/setup-host.sh
-./agent-dev-env/scripts/bootstrap.sh
+# 2. One-command setup (run on host, not in devcontainer). Initializes the
+#    submodules and runs each toolkit's setup-host.sh + bootstrap.sh in
+#    dependency order (web-deploy-env first).
+./setup.sh
 
 # 3. Open in VS Code → Reopen in Dev Container
 # 4. Start developing (the first admin is created at app startup
 #    from .env.app credentials)
 npm run dev
 ```
+
+<details>
+<summary>Advanced: run the toolkit scripts manually</summary>
+
+```bash
+# web-deploy-env first: the agent image builds on its base images.
+./web-deploy-env/scripts/setup-host.sh
+./web-deploy-env/scripts/bootstrap.sh
+./agent-dev-env/scripts/setup-host.sh
+./agent-dev-env/scripts/bootstrap.sh
+```
+</details>
 
 ---
 
