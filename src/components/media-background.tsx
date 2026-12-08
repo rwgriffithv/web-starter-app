@@ -3,10 +3,16 @@ import type { BackgroundKind } from "@/lib/backgrounds";
 interface MediaBackgroundProps {
   url: string;
   kind: BackgroundKind;
+  posterUrl?: string | null;
   variant?: "page" | "preview";
 }
 
-export function MediaBackground({ url, kind, variant = "page" }: MediaBackgroundProps) {
+export function MediaBackground({
+  url,
+  kind,
+  posterUrl,
+  variant = "page",
+}: MediaBackgroundProps) {
   const className = variant === "page" ? "media-background" : "media-background-preview";
   return (
     <div
@@ -15,7 +21,15 @@ export function MediaBackground({ url, kind, variant = "page" }: MediaBackground
       style={kind === "image" ? { backgroundImage: `url(${url})` } : undefined}
     >
       {kind === "video" && (
-        <video src={url} autoPlay muted loop playsInline preload="metadata" />
+        <video
+          src={url}
+          poster={posterUrl ?? undefined}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="metadata"
+        />
       )}
       <div className="media-background-overlay" />
     </div>

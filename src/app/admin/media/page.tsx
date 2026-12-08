@@ -5,7 +5,8 @@ import {
   ADMIN_BACKGROUND_KEY,
   HOME_BACKGROUND_KEY,
   getBackground,
-  privateBackgroundUrl,
+  privateBackgroundUrls,
+  publicPosterUrl,
 } from "@/lib/backgrounds";
 import { getMediaSettings, publicMediaUrl, type MediaSettings } from "@/lib/media-client";
 import { ClearBackgroundForm, MediaSettingsForm } from "./media-forms";
@@ -16,7 +17,8 @@ export default async function AdminMediaPage() {
   const homeBackground = await getBackground(HOME_BACKGROUND_KEY);
   const adminBackground = await getBackground(ADMIN_BACKGROUND_KEY);
   const homeUrl = homeBackground ? publicMediaUrl(homeBackground.mediaId, homeBackground.file) : null;
-  const adminUrl = await privateBackgroundUrl(adminBackground);
+  const homePosterUrl = publicPosterUrl(homeBackground);
+  const adminUrls = await privateBackgroundUrls(adminBackground);
 
   let mediaSettings: MediaSettings | null = null;
   try {
@@ -35,7 +37,12 @@ export default async function AdminMediaPage() {
             Public media: every visitor sees it. Images and videos are muted.
           </p>
           {homeUrl && homeBackground && (
-            <MediaBackground url={homeUrl} kind={homeBackground.kind} variant="preview" />
+            <MediaBackground
+              url={homeUrl}
+              posterUrl={homePosterUrl}
+              kind={homeBackground.kind}
+              variant="preview"
+            />
           )}
           <BackgroundUploader target="home" accept={ACCEPT} />
           {homeBackground && (
@@ -48,8 +55,13 @@ export default async function AdminMediaPage() {
           <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginBottom: "0.75rem" }}>
             Private media: only signed-in admins receive a signed URL. Uploads are stored as private; the same bytes can still be public if a public reference to them exists.
           </p>
-          {adminUrl && adminBackground && (
-            <MediaBackground url={adminUrl} kind={adminBackground.kind} variant="preview" />
+          {adminUrls.url && adminBackground && (
+            <MediaBackground
+              url={adminUrls.url}
+              posterUrl={adminUrls.posterUrl}
+              kind={adminBackground.kind}
+              variant="preview"
+            />
           )}
           <BackgroundUploader target="admin" accept={ACCEPT} />
           {adminBackground && (

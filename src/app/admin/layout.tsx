@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { MediaBackground } from "@/components/media-background";
-import { ADMIN_BACKGROUND_KEY, getBackground, privateBackgroundUrl } from "@/lib/backgrounds";
+import { ADMIN_BACKGROUND_KEY, getBackground, privateBackgroundUrls } from "@/lib/backgrounds";
 import { isAdmin } from "@/lib/auth";
 
 interface AdminLayoutProps {
@@ -12,12 +12,12 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
   if (!(await isAdmin())) redirect("/login");
 
   const background = await getBackground(ADMIN_BACKGROUND_KEY);
-  const backgroundUrl = await privateBackgroundUrl(background);
+  const { url: backgroundUrl, posterUrl } = await privateBackgroundUrls(background);
 
   return (
     <>
       {background && backgroundUrl && (
-        <MediaBackground url={backgroundUrl} kind={background.kind} />
+        <MediaBackground url={backgroundUrl} posterUrl={posterUrl} kind={background.kind} />
       )}
       <div className="admin-layout">
         <aside className="admin-sidebar">

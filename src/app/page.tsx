@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { MediaBackground } from "@/components/media-background";
-import { HOME_BACKGROUND_KEY, getBackground } from "@/lib/backgrounds";
+import { HOME_BACKGROUND_KEY, getBackground, publicPosterUrl } from "@/lib/backgrounds";
 import { publicMediaUrl } from "@/lib/media-client";
 
 // Reads the media reference on every request; must not be prerendered.
@@ -11,7 +11,11 @@ export default async function HomePage() {
   return (
     <main className="page">
       {background && (
-        <MediaBackground url={publicMediaUrl(background.mediaId, background.file)} kind={background.kind} />
+        <MediaBackground
+          url={publicMediaUrl(background.mediaId, background.file)}
+          posterUrl={publicPosterUrl(background)}
+          kind={background.kind}
+        />
       )}
       <div className="container">
         <section className="hero">

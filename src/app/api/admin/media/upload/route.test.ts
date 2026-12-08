@@ -196,4 +196,31 @@ describe("POST /api/admin/media/upload", () => {
     expect(response.status).toBe(415);
     expect(await response.json()).toEqual({ error: "Unsupported image or video type." });
   });
+
+  it("explains a video that the media server could not decode", async () => {
+    mockUploadMedia.mockRejectedValue(new MediaServiceError(422, '{"error":"video_decode_failed"}'));
+    const response = await POST(uploadRequest("home", "video/mp4"));
+    expect(response.status).toBe(422);
+    expect((await response.json()) as { error: string }).toMatchObject({
+      error: expect.stringContaining("video could not be processed"),
+    });
+  });
+
+  it("keeps the image-specific 422 message", async () => {
+    mockUploadMedia.mockRejectedValue(new MediaServiceError(422, '{"error":"image_too_large"}'));
+    const response = await POST(uploadRequest("home", "image/png"));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "The image dimensions are too large." });
+  });
+
+  it("reports an unavailable media pipeline", async () => {
+    mockUploadMedia.mockRejectedValue(new MediaServiceError(503, '{"error":"video_pipeline_unavailable"}'));
+    const response = await POST(uploadRequest("home", "video/mp4"));
+    // Upstream 5xx responses surface as a gateway failure, like any other
+    // media-service outage.
+    expect(response.status).toBe(502);
+    expect((await response.json()) as { error: string }).toMatchObject({
+      error: expect.stringContaining("Media processing is unavailable"),
+    });
+  });
 });

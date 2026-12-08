@@ -4,6 +4,7 @@ vi.mock("./media-client", () => ({
   deleteMediaReference: vi.fn(),
   getMediaReference: vi.fn(),
   mediaReferenceNamespace: vi.fn(),
+  publicMediaUrl: vi.fn((mediaId: string, file: string) => `/media/public/${mediaId}/${file}`),
   putMediaReference: vi.fn(),
   signMediaUrl: vi.fn(),
 }));
@@ -14,7 +15,8 @@ import {
   getBackground,
   parseBackgroundPayload,
   pickImageVariantFile,
-  privateBackgroundUrl,
+  privateBackgroundUrls,
+  publicPosterUrl,
   setBackground,
 } from "./backgrounds";
 import {
@@ -170,24 +172,73 @@ describe("pickImageVariantFile", () => {
   });
 });
 
-describe("privateBackgroundUrl", () => {
+describe("publicPosterUrl", () => {
+  it("returns the stable poster URL for videos only", () => {
+    expect(
+      publicPosterUrl({ mediaId: HASH, file: "original.mp4", kind: "video", mime: "video/mp4" }),
+    ).toBe(`/media/public/${HASH}/poster.webp`);
+    expect(
+      publicPosterUrl({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
+    ).toBeNull();
+    expect(publicPosterUrl(null)).toBeNull();
+  });
+});
+
+describe("privateBackgroundUrls", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("signs the reference by media id", async () => {
+  it("signs the image by media id without a poster", async () => {
     mockSignMediaUrl.mockResolvedValue({ url: "/media/private/signed", exp: 1, ttl: 600 });
     await expect(
-      privateBackgroundUrl({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
-    ).resolves.toBe("/media/private/signed");
+      privateBackgroundUrls({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
+    ).resolves.toEqual({ url: "/media/private/signed", posterUrl: null });
+    expect(mockSignMediaUrl).toHaveBeenCalledTimes(1);
     expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "lg.webp");
   });
 
-  it("returns null when there is no background or signing fails", async () => {
-    await expect(privateBackgroundUrl(null)).resolves.toBeNull();
+  it("signs a video and its poster independently", async () => {
+    mockSignMediaUrl.mockImplementation(async (_mediaId, file) => ({
+      url: `/media/private/${file}`,
+      exp: 1,
+      ttl: 600,
+    }));
+    await expect(
+      privateBackgroundUrls({
+        mediaId: HASH,
+        file: "original.mp4",
+        kind: "video",
+        mime: "video/mp4",
+      }),
+    ).resolves.toEqual({
+      url: "/media/private/original.mp4",
+      posterUrl: "/media/private/poster.webp",
+    });
+    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "original.mp4");
+    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "poster.webp");
+  });
+
+  it("keeps the video when only the poster signing fails", async () => {
+    mockSignMediaUrl.mockImplementation(async (_mediaId, file) => {
+      if (file === "poster.webp") throw new Error("poster missing");
+      return { url: "/media/private/video", exp: 1, ttl: 600 };
+    });
+    await expect(
+      privateBackgroundUrls({
+        mediaId: HASH,
+        file: "original.mp4",
+        kind: "video",
+        mime: "video/mp4",
+      }),
+    ).resolves.toEqual({ url: "/media/private/video", posterUrl: null });
+  });
+
+  it("returns nulls when there is no background or signing fails", async () => {
+    await expect(privateBackgroundUrls(null)).resolves.toEqual({ url: null, posterUrl: null });
     mockSignMediaUrl.mockRejectedValue(new Error("media down"));
     await expect(
-      privateBackgroundUrl({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
-    ).resolves.toBeNull();
+      privateBackgroundUrls({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
+    ).resolves.toEqual({ url: null, posterUrl: null });
   });
 });

@@ -25,9 +25,16 @@ function uploadErrorMessage(error: MediaServiceError): string {
     case 415:
       return "Unsupported image or video type.";
     case 422:
-      return "The image dimensions are too large.";
+      // 422 covers oversized images and videos the server could not decode.
+      return error.body.includes("video_decode_failed")
+        ? "The video could not be processed. Check that it plays correctly and try again."
+        : "The image dimensions are too large.";
     case 429:
       return "Too many uploads. Try again later.";
+    case 503:
+      // Media processing is temporarily unavailable (for example, the video
+      // pipeline is not installed on the server).
+      return "Media processing is unavailable. Try again later.";
     case 507:
       return "Media storage is full.";
     default:

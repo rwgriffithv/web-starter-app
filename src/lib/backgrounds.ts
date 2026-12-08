@@ -2,6 +2,7 @@ import {
   deleteMediaReference,
   getMediaReference,
   mediaReferenceNamespace,
+  publicMediaUrl,
   putMediaReference,
   signMediaUrl,
   type VariantConfig,
@@ -24,6 +25,10 @@ export interface BackgroundMedia extends BackgroundPayload {
 
 export const HOME_BACKGROUND_KEY = "home_background";
 export const ADMIN_BACKGROUND_KEY = "admin_background";
+
+// The media service extracts this derivative from every accepted video at
+// ingest. Images do not have one.
+export const POSTER_FILE = "poster.webp";
 
 const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
 
@@ -80,12 +85,29 @@ export function pickImageVariantFile(variants: VariantConfig[]): string | null {
   return chosen ? `${chosen.name}.webp` : null;
 }
 
-export async function privateBackgroundUrl(media: BackgroundMedia | null): Promise<string | null> {
-  if (!media) return null;
-  try {
-    const signed = await signMediaUrl(media.mediaId, media.file);
-    return signed.url;
-  } catch {
-    return null;
-  }
+// Public backgrounds are stable URLs; only videos have a poster derivative.
+export function publicPosterUrl(media: BackgroundMedia | null): string | null {
+  if (!media || media.kind !== "video") return null;
+  return publicMediaUrl(media.mediaId, POSTER_FILE);
+}
+
+export interface PrivateBackgroundUrls {
+  url: string | null;
+  posterUrl: string | null;
+}
+
+// Signs the video and its poster independently: a poster failure must not stop
+// the video from playing, and a missing media service means no background.
+export async function privateBackgroundUrls(
+  media: BackgroundMedia | null,
+): Promise<PrivateBackgroundUrls> {
+  if (!media) return { url: null, posterUrl: null };
+  const [video, poster] = await Promise.allSettled([
+    signMediaUrl(media.mediaId, media.file),
+    media.kind === "video" ? signMediaUrl(media.mediaId, POSTER_FILE) : Promise.resolve(null),
+  ]);
+  return {
+    url: video.status === "fulfilled" ? video.value.url : null,
+    posterUrl: poster.status === "fulfilled" && poster.value ? poster.value.url : null,
+  };
 }

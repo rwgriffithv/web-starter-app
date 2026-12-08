@@ -14,7 +14,7 @@ Admin → Media (`/admin/media`) exposes three media controls:
 | **Admin Background** | Upload an image or muted video shown behind every admin page. Stored with `visibility=private`. |
 | **Media Server Limits** | Edit the media server's runtime settings (per-IP rate limits, upload size, storage quota, signed URL TTL, transform concurrency/queue, retention). |
 
-Uploads accept `image/jpeg`, `image/png`, `image/webp`, `image/avif`, `video/mp4`, and `video/webm`. GIF is deliberately rejected: it is a legacy format with a large compatibility and processing burden and no advantage over modern image/video formats. Tell users to re-encode animated content as MP4/WebM and static images as PNG/WebP/AVIF. Videos render `autoPlay muted loop playsInline`; the media server sniffs the real type before anything is stored.
+Uploads accept `image/jpeg`, `image/png`, `image/webp`, `image/avif`, `video/mp4`, and `video/webm`. GIF is deliberately rejected: it is a legacy format with a large compatibility and processing burden and no advantage over modern image/video formats. Tell users to re-encode animated content as MP4/WebM and static images as PNG/WebP/AVIF. Videos render `autoPlay muted loop playsInline`; the media server sniffs the real type before anything is stored. Every accepted video also gets a `poster.webp` still frame at ingest, which the app passes to `<video poster>` so the area is not blank while the video loads or if autoplay is deferred.
 
 ## How the app stores references
 
@@ -30,14 +30,14 @@ The reference's `assetId` is the media asset id. There is no background row in `
 
 The media service treats the payload as opaque JSON. Backgrounds are entirely an app-level concept: the service has no background endpoint, table, or field, and another app could store `{alt, crop}` or no payload at all. The filename crosses the app/media boundary as base64url (`X-Filename-B64`) rather than raw UTF-8, so CJK, emoji, and other non-Latin names are stored without renaming.
 
-`src/lib/backgrounds.ts` validates the payload (`file`, `kind`, `mime`) and the asset-id shape before use; a missing reference, unavailable service, or malformed payload is treated as "no background". At upload time, image backgrounds store the largest configured media variant at or below 1920 px. If every configured variant is wider than 1920 px, the smallest configured variant is stored; the original is used only when no variants are configured. Video backgrounds always use the original.
+`src/lib/backgrounds.ts` validates the payload (`file`, `kind`, `mime`) and the asset-id shape before use; a missing reference, unavailable service, or malformed payload is treated as "no background". At upload time, image backgrounds store the largest configured media variant at or below 1920 px. If every configured variant is wider than 1920 px, the smallest configured variant is stored; the original is used only when no variants are configured. Video backgrounds always use the original for playback; their poster is resolved deterministically from `kind` (`poster.webp`), so the reference payload does not need another field.
 
 The media service stores identical bytes once (a content-addressed **blob**) but records a separate **asset** per upload. Visibility belongs to the asset, so a private upload and a public upload of the same bytes coexist without changing each other. Multiple references can point at one asset; the service reclaims the blob only when no asset uses it and no reference uses the asset, after retention.
 
 ## Reading the backgrounds back
 
-- **Home page** (`src/app/page.tsx`): reads the `home_background` reference and renders `/media/public/<mediaId>/<file>`. Anonymous visitors load it directly; the media service resolves the asset and requires a live reference with `visibility=public`.
-- **Admin layout** (`src/app/admin/layout.tsx`): runs behind the `isAdmin()` guard, reads the `admin_background` reference, and asks the media API to sign the private URL on each render. The signed URL is short-lived (default 10 minutes) and only ever reaches an authenticated admin.
+- **Home page** (`src/app/page.tsx`): reads the `home_background` reference and renders `/media/public/<mediaId>/<file>`. For videos it also passes `/media/public/<mediaId>/poster.webp`. Anonymous visitors load it directly; the media service resolves the asset and requires a live reference with `visibility=public`.
+- **Admin layout** (`src/app/admin/layout.tsx`): runs behind the `isAdmin()` guard, reads the `admin_background` reference, and asks the media API to sign the private URL on each render. For videos it signs `poster.webp` in parallel; a poster signing failure only omits the poster and never stops the video. The signed URLs are short-lived (default 10 minutes) and only ever reach an authenticated admin.
 
 Both reads happen in async Server Components; the reference lookup is a server-side media API call.
 
@@ -77,4 +77,6 @@ npm run auth:dev   # auth server only
 
 - Media service down: backgrounds are omitted; the limits section shows an unavailable message; uploads return `502`.
 - Upload rejected (unsupported type (including GIF), quota, too large): the route forwards the media server's error and the uploader displays it.
+- Video cannot be decoded: the media server rejects the upload (`422 video_decode_failed`) and stores nothing; the uploader asks the user to check the file.
+- Video pipeline unavailable (ffmpeg missing on the server): the media server returns `503 video_pipeline_unavailable`; the app surfaces it as a temporary processing outage (`502` to the browser).
 - Invalid or tampered signed URL: the media server returns `401` and the admin page simply has no background.
