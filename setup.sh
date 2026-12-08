@@ -91,6 +91,21 @@ SUBMODULES=(
 )
 
 ########################################
+# Helpers
+########################################
+
+# A submodule checkout is usable only when its worktree has content. A failed
+# `git submodule update` can leave the directory holding just `.git` (the gitdir
+# lives under `.git/modules`), which would otherwise pass an "is it cloned?"
+# check and silently skip setup.
+submodule_ready() {
+    local path="$1"
+    [[ -d "$path" ]] || return 1
+    [[ -e "$path/.git" ]] || return 1
+    [[ -n "$(find "$path" -mindepth 1 -maxdepth 1 ! -name '.git' -print -quit)" ]]
+}
+
+########################################
 # Step 1: Initialize / update submodules
 ########################################
 
@@ -99,17 +114,26 @@ section "Step 1: Git Submodules"
 for entry in "${SUBMODULES[@]}"; do
     IFS="|" read -r path label <<< "$entry"
 
-    # Submodule is initialized if its directory contains a .git entry (file or dir)
-    if [[ -d "$path/.git" ]] || [[ -f "$path/.git" ]]; then
+    if submodule_ready "$path"; then
         success "$label already initialized in $path."
-    else
-        info "Initializing $label..."
-        # Pinned checkout: honor the commit recorded by this parent repository.
-        # Use `git submodule update --remote` explicitly only when updating
-        # toolkits to their upstream branch tips.
-        git submodule update --init --recursive "$path"
-        success "$label initialized in $path."
+        continue
     fi
+
+    if [[ -e "$path/.git" ]]; then
+        warn "$label has a .git entry but no checkout in $path — reinitializing."
+    fi
+
+    info "Initializing $label..."
+    # Pinned checkout: honor the commit recorded by this parent repository.
+    # Use `git submodule update --remote` explicitly only when updating
+    # toolkits to their upstream branch tips.
+    if ! git submodule update --init --recursive "$path"; then
+        fail "Could not initialize $label. Check that the pinned commit exists on the submodule remote."
+    fi
+
+    submodule_ready "$path" \
+        || fail "$label is still empty in $path. The pinned commit is probably missing from the remote; fetch it in the submodule or update the parent's pointer."
+    success "$label initialized in $path."
 done
 
 ########################################

@@ -109,7 +109,7 @@ A standard Next.js 16 App Router project with a public site and an admin dashboa
 
 The application runs as the `app` service alongside `media`, `auth`, `caddy`, and `tunnel`, managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
-Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules.
+Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
 ---
 
@@ -150,6 +150,8 @@ git submodule update --remote agent-dev-env web-deploy-env
 ```
 
 Review each submodule's `TODO.md` for outstanding items. Before committing pointer bumps, prune completed tasks from those `TODO.md` files, commit the submodule changes upstream first, then `git add agent-dev-env web-deploy-env` and record the new SHAs. The authoritative task tracking for submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
+
+A submodule directory that contains only `.git` is a failed checkout, not an initialized submodule. `setup.sh` detects it, retries the update, and stops with an error if the pinned commit is unavailable from the remote instead of bootstrapping an empty checkout.
 
 ### Deploy Smoke Checklist
 
