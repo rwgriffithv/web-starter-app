@@ -59,6 +59,9 @@ web-starter-app/
 | `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db`) |
 | `backups/` | Backup archives written by `backup.sh` (gitignored) |
 
+Architecture documents are named `<kebab-case-topic>.md`; do not prefix the
+filename with a date. Record the date in the document's `**Date:**` line.
+
 ## Template Sync Map
 
 Root-level infrastructure files are synced from `web-deploy-env/`. Templates
