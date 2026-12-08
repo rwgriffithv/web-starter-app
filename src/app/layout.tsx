@@ -6,10 +6,15 @@ import { getCurrentUser } from "@/lib/auth";
 import { SignOutButton } from "@/components/sign-out-button";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: defaultSiteName(),
-  description: SITE_DESCRIPTION,
-};
+// Metadata is request-time because the site name is an admin-editable setting.
+// Reading the same source as the header/footer keeps the tab title and visible
+// brand in sync after a rename.
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    title: getSiteConfig("site_name") || defaultSiteName(),
+    description: SITE_DESCRIPTION,
+  };
+}
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const siteName = getSiteConfig("site_name") || defaultSiteName();

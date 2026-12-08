@@ -272,7 +272,9 @@ export function uploadMedia(
     method: "POST",
     headers: {
       "content-type": options.contentType,
-      "x-filename": options.filename,
+      // HTTP header values are ByteStrings. Base64url carries the UTF-8 name
+      // through the app/Go boundary without relying on proxy charset handling.
+      "x-filename-b64": Buffer.from(options.filename, "utf8").toString("base64url"),
       "x-visibility": options.visibility,
       ...(options.allowedKinds ? { "x-allowed-kinds": options.allowedKinds.join(",") } : {}),
     },

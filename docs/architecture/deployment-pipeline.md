@@ -264,7 +264,7 @@ Schedule it on the host (for example via cron) as part of normal operations.
 ## Deployment Checklist
 
 - [ ] Host setup complete (`./web-deploy-env/scripts/setup-host.sh`)
-- [ ] Submodules initialized (`git submodule update --init --remote`)
+- [ ] Submodules initialized (`git submodule update --init --recursive`)
 - [ ] `.env` file configured with `DOMAIN` and `TUNNEL_TOKEN`
 - [ ] Application builds in devcontainer (`npm run build`)
 - [ ] Type check passes (`npm run typecheck`)

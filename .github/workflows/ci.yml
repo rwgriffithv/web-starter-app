@@ -27,3 +27,40 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  e2e:
+    # The only integration gate across the app, auth service, and media
+    # service. Keep it separate from the fast unit job so a Go/libvips/
+    # Chromium failure does not slow the critical path.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The app bootstraps this first admin at startup, and Playwright signs
+      # in with the same credentials. CI has no .env.app, so provide both.
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: admin-password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Install libvips (media-server cgo build)
+        run: sudo apt-get update && sudo apt-get install -y libvips-dev pkg-config
+      - run: npm ci
+      - name: Warm the Go service builds
+        # The dev runner builds both services before E2E starts using them.
+        # Prebuild once so a cold CI runner does not race browser startup.
+        run: |
+          mkdir -p .cache/dev
+          (cd web-deploy-env/media-server && go build -o ../../.cache/dev/media-server ./cmd/server)
+          (cd web-deploy-env/auth-server && go build -o ../../.cache/dev/auth-server ./cmd/server)
+      - name: Install Chromium and browser dependencies
+        run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

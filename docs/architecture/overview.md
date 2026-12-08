@@ -72,7 +72,6 @@ The devcontainer:
 
 The `configure.sh` script validates:
 - Ollama is reachable at `host.docker.internal:11434`
-- `BRAVE_API_KEY` is set for web search
 - Skills symlink exists under `.opencode/skills`
 - Project rules and base env rules are present
 - Playwright's Chromium matches the project's installed Playwright
@@ -157,8 +156,8 @@ Host: ./deploy.sh (production deploy)
 | Route | Type | Purpose |
 |---|---|---|
 | `/` | Dynamic | Landing page with feature cards and optional background |
-| `/features` | Static | Full feature listing |
-| `/about` | Static | Architecture and stack description |
+| `/features` | Dynamic | Full feature listing |
+| `/about` | Dynamic | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
 | `/verify` | Dynamic | One-time verification link (generic account-token demo) |
 | `/admin` | Dynamic | Admin dashboard (protected) |
@@ -172,5 +171,9 @@ Host: ./deploy.sh (production deploy)
 | `/api/auth/session` | Dynamic | Introspection-based session probe |
 | `/api/media/upload-grant` | Dynamic | Mint a tus upload grant (admins only) |
 | `/api/admin/media/upload` | Dynamic | Admin background uploads |
-| `404` | Static | Custom not-found page |
+| `404` | Dynamic | Custom not-found page |
 | `error` | Client | Error boundary with retry |
+
+Every route is request-rendered in the production build because the root layout
+reads the current user (cookies) and the site name (SQLite); route-level
+"Static" labels in earlier versions of this table were inaccurate.

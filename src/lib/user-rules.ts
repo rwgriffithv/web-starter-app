@@ -8,10 +8,16 @@ export function removalError(
   actorSub: string,
   targetSub: string,
   targetRole: AppRole,
-  adminCount: number,
+  usableAdminCount: number,
+  targetUsable: boolean,
 ): string | null {
   if (targetSub === actorSub) return "You cannot remove your own account.";
-  if (targetRole === "admin" && adminCount <= 1) return "Cannot remove the last admin.";
+  if (targetRole !== "admin") return null;
+  // Removing an admin who is already banned/inactive/deleted does not reduce
+  // the recoverable-admin count. Only a usable target counts toward the
+  // "last admin" invariant.
+  const remaining = usableAdminCount - (targetUsable ? 1 : 0);
+  if (remaining < 1) return "Cannot remove the last usable admin.";
   return null;
 }
 

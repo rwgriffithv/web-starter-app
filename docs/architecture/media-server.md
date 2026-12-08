@@ -57,12 +57,14 @@ Threat ranking: memory/CPU exhaustion from image transforms > disk growth > rate
 
 - [x] Storage quota checked at upload creation and ingest (507 when exceeded).
 - [x] Single-upload grants bound to one tus upload (reused across its PATCH/HEAD requests).
-- [x] Maintenance GC endpoint: purges soft-deleted assets past retention, reclaims blobs no asset references, and clears stale grants and temp files.
+- [x] Maintenance GC endpoint: purges soft-deleted assets past retention, reclaims blobs no asset references, clears stale grants and temp files, and reconciles content-addressed files with no blob row after a configurable grace window.
 
 ### Phase 4 — Observability and tuning (done)
 
 - [x] Counters and storage stats via `GET /media/api/v1/stats`.
-- [x] Dependency-free load test (`npm run load-test`); measured ~8k rps on cheap paths, p99 < 10 ms, and exact rate-limit enforcement.
+- [x] Guidance: parent projects should run a load test representative of their
+  deployment before tuning limits. This repository does not ship a load-test
+  script.
 
 ### Admin control
 

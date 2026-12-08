@@ -18,14 +18,14 @@ Uploads accept `image/jpeg`, `image/png`, `image/webp`, `image/avif`, `video/mp4
 
 ## How the app stores references
 
-The settings form is a plain file input handled by `BackgroundUploader`, which POSTs the file to `/api/admin/media/upload?target=home|admin`. The route uploads to the media service and then stores only a reference in `site_config`:
+The settings form is a plain file input handled by `BackgroundUploader`, which POSTs the file to `/api/admin/media/upload?target=home|admin`. The route uploads to the media service and then stores only a reference in `site_config`. The filename crosses the app/media boundary as base64url (`X-Filename-B64`) rather than raw UTF-8, so CJK, emoji, and other non-Latin names are stored without renaming.
 
 ```
 home_background  = {"mediaId":"<64-hex asset id>","file":"lg.webp","kind":"image","mime":"image/png"}
 admin_background = {"mediaId":"<64-hex asset id>","file":"original.mp4","kind":"video","mime":"video/mp4"}
 ```
 
-`src/lib/backgrounds.ts` parses and validates these values (asset-id format, known kinds) before use; malformed JSON is treated as "no background". There is no legacy `hash` field. Image backgrounds use the largest configured media variant at or below the display width (falling back to the original), and video backgrounds use the original.
+`src/lib/backgrounds.ts` parses and validates these values (asset-id format, known kinds) before use; malformed JSON is treated as "no background". There is no legacy `hash` field. At upload time, image backgrounds store the largest configured media variant at or below 1920 px. If every configured variant is wider than 1920 px, the smallest configured variant is stored; the original is used only when no variants are configured. Video backgrounds always use the original.
 
 The media service stores identical bytes once (a content-addressed **blob**) but records a separate **asset** per upload. Visibility belongs to the asset, so a private upload and a public upload of the same bytes coexist without changing each other. Removing or replacing a background soft-deletes its asset; the service reclaims the blob only when no asset references it, after the retention window.
 

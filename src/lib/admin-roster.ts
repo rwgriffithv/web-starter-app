@@ -1,5 +1,14 @@
-import { getUser } from "./auth-client";
+import { getUser, type IdentityUser } from "./auth-client";
 import { getAllUserRoles } from "./db";
+
+/** A local admin row is usable only when the identity can still recover the app. */
+export function isUsableIdentity(
+  user: IdentityUser,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!user.isActive) return false;
+  return user.bannedUntil === null || user.bannedUntil <= nowSeconds;
+}
 
 /**
  * Count admins that can actually recover this app: the local role row must
@@ -27,10 +36,7 @@ export async function countUsableAdmins(
   let usable = 0;
   for (const result of results) {
     if (result.status !== "fulfilled") continue;
-    const user = result.value;
-    if (!user.isActive) continue;
-    if (user.bannedUntil !== null && user.bannedUntil > nowSeconds) continue;
-    usable += 1;
+    if (isUsableIdentity(result.value, nowSeconds)) usable += 1;
   }
   return usable;
 }

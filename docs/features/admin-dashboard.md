@@ -45,8 +45,8 @@ The main dashboard page (`src/app/admin/page.tsx`) renders:
 | Metric | Query |
 |---|---|
 | Total Users | Auth service stats (`GET /auth/api/v1/stats`) |
-| Admins | Count of `user_roles` rows with role `admin` |
-| Recent Signups | Count of last 5 users from the auth service |
+| Usable Admins | `countUsableAdmins()` — local admin rows resolved against live, active, unbanned auth identities |
+| Recent Users | Count of last 5 users from the auth service |
 
 **Recent Users Table** — The 5 most recently created users, showing:
 
@@ -61,7 +61,7 @@ Identities and stats are fetched from the auth service over HTTP in the Server C
 
 ### `/admin/users` — User Management
 
-Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) ordered by creation date (descending), plus a create-user form (username, name, password; role defaults to `guest`) and per-row Ban/Unban, Verification link, and Remove actions. Mutations are Server Actions (`actions.ts`) that re-check `isAdmin()`; the account is created/deleted/banned in the auth service and the app role is written/removed in `user_roles`. Removing your own account or the last admin is refused, and bans are always timed (1 hour/24 hours/7 days/30 days). A `verified` badge marks identities that confirmed a one-time verification link (see [authentication.md](authentication.md)).
+Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) ordered by creation date (descending), plus a create-user form (username, name, password; role defaults to `guest`) and per-row Ban/Unban, Verification link, and Remove actions. Mutations are Server Actions (`actions.ts`) that re-check `isAdmin()`; the account is created/deleted/banned in the auth service and the app role is written/removed in `user_roles`. Removing your own account or the last usable admin is refused (banned, inactive, and deleted identities do not count as usable), and bans are always timed (1 hour/24 hours/7 days/30 days). A `verified` badge marks identities that confirmed a one-time verification link (see [authentication.md](authentication.md)).
 
 ### `/admin/auth` — Auth Runtime Settings
 
@@ -98,7 +98,7 @@ admin/layout.tsx          ← Server Component (guard + sidebar)
   └── admin/settings/page.tsx ← Server Component (general settings + client form)
 ```
 
-All admin pages are Server Components. The settings page renders leaf Client Components (`BackgroundUploader`, `settings-forms.tsx`) for its interactive forms; data fetching and mutations stay on the server.
+All admin pages are Server Components. The media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), and the settings page renders `settings-forms.tsx`; data fetching and mutations stay on the server.
 
 ## Styling
 

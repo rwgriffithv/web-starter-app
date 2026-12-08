@@ -18,10 +18,14 @@ vi.mock("@/lib/auth-client", async () => {
     banUser: vi.fn(),
     unbanUser: vi.fn(),
     issueAccountToken: vi.fn(),
+    purgeUser: vi.fn(),
     AuthServiceError,
   };
 });
-vi.mock("@/lib/admin-roster", () => ({ countUsableAdmins: vi.fn() }));
+vi.mock("@/lib/admin-roster", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/admin-roster")>("@/lib/admin-roster");
+  return { ...actual, countUsableAdmins: vi.fn() };
+});
 vi.mock("@/lib/db", () => ({
   setUserRole: vi.fn(),
   deleteUserRole: vi.fn(),
@@ -39,6 +43,7 @@ import {
   getAuthConfig,
   getUser,
   issueAccountToken,
+  purgeUser,
   unbanUser,
 } from "@/lib/auth-client";
 import { countUsableAdmins } from "@/lib/admin-roster";
@@ -59,6 +64,7 @@ const mockGetUser = vi.mocked(getUser);
 const mockBanUser = vi.mocked(banUser);
 const mockUnbanUser = vi.mocked(unbanUser);
 const mockIssueAccountToken = vi.mocked(issueAccountToken);
+const mockPurgeUser = vi.mocked(purgeUser);
 const mockDeleteVerification = vi.mocked(deleteIdentityVerification);
 const mockSetUserRole = vi.mocked(setUserRole);
 const mockDeleteUserRole = vi.mocked(deleteUserRole);
@@ -90,6 +96,7 @@ const validCreate = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockSetUserRole.mockReset();
   mockGetCurrentUser.mockResolvedValue(adminActor);
   mockCountUsableAdmins.mockResolvedValue(2);
   mockGetAuthConfig.mockResolvedValue({
@@ -102,6 +109,8 @@ beforeEach(() => {
     sub: "target-sub",
     username: "target",
     name: "Target",
+    bannedUntil: null,
+    banReason: null,
     isActive: true,
     createdAt: "",
     updatedAt: "",
@@ -160,6 +169,31 @@ describe("admin user actions", () => {
       expect.objectContaining({ username: "boss@example.com" }),
     );
     expect(mockSetUserRole).toHaveBeenCalledWith("new-sub", "admin");
+  });
+
+  it("purges the auth account when the local role write fails", async () => {
+    mockCreateUser.mockResolvedValue({
+      sub: "new-sub",
+      username: "newbie",
+      name: "New User",
+      bannedUntil: null,
+      banReason: null,
+      isActive: true,
+      createdAt: "",
+      updatedAt: "",
+    });
+    mockSetUserRole.mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    mockDeleteUser.mockResolvedValue({ success: true });
+    mockPurgeUser.mockResolvedValue({ success: true });
+
+    expect(await createUserAction(null, formData(validCreate))).toEqual({
+      success: false,
+      error: "Failed to create the user.",
+    });
+    expect(mockDeleteUser).toHaveBeenCalledWith("new-sub");
+    expect(mockPurgeUser).toHaveBeenCalledWith("new-sub");
   });
 
   it("validates input before calling the auth service", async () => {
@@ -248,6 +282,8 @@ describe("admin user actions", () => {
       sub: "other-admin-sub",
       username: "otheradmin",
       name: "Other Admin",
+      bannedUntil: null,
+      banReason: null,
       isActive: true,
       createdAt: "",
       updatedAt: "",
@@ -272,20 +308,50 @@ describe("admin user actions", () => {
     mockCountUsableAdmins.mockResolvedValue(1);
     expect(await deleteUserAction(null, formData({ sub: "other-admin-sub" }))).toEqual({
       success: false,
-      error: "Cannot remove the last admin.",
+      error: "Cannot remove the last usable admin.",
     });
     expect(mockDeleteUser).not.toHaveBeenCalled();
   });
 
-  it("does not count a deleted or banned admin row as usable", async () => {
+  it("allows removing a banned admin without reducing the usable-admin count", async () => {
     mockGetUserRole.mockReturnValue("admin");
-    mockCountUsableAdmins.mockResolvedValue(0);
-    expect(await deleteUserAction(null, formData({ sub: "stale-admin-sub" }))).toEqual({
-      success: false,
-      error: "Cannot remove the last admin.",
+    mockCountUsableAdmins.mockResolvedValue(1);
+    mockGetUser.mockResolvedValue({
+      sub: "banned-admin-sub",
+      username: "bannedadmin",
+      name: "Banned Admin",
+      bannedUntil: 4102444800,
+      banReason: "spam",
+      isActive: true,
+      createdAt: "",
+      updatedAt: "",
     });
-    expect(mockCountUsableAdmins).toHaveBeenCalled();
-    expect(mockDeleteUser).not.toHaveBeenCalled();
+    mockDeleteUser.mockResolvedValue({ success: true });
+    expect(await deleteUserAction(null, formData({ sub: "banned-admin-sub" }))).toEqual({
+      success: true,
+    });
+    expect(mockDeleteUser).toHaveBeenCalledWith("banned-admin-sub");
+    expect(mockDeleteUserRole).toHaveBeenCalledWith("banned-admin-sub");
+  });
+
+  it("allows removing an inactive admin without reducing the usable-admin count", async () => {
+    mockGetUserRole.mockReturnValue("admin");
+    mockCountUsableAdmins.mockResolvedValue(1);
+    mockGetUser.mockResolvedValue({
+      sub: "inactive-admin-sub",
+      username: "inactiveadmin",
+      name: "Inactive Admin",
+      bannedUntil: null,
+      banReason: null,
+      isActive: false,
+      createdAt: "",
+      updatedAt: "",
+    });
+    mockDeleteUser.mockResolvedValue({ success: true });
+    expect(await deleteUserAction(null, formData({ sub: "inactive-admin-sub" }))).toEqual({
+      success: true,
+    });
+    expect(mockDeleteUser).toHaveBeenCalledWith("inactive-admin-sub");
   });
 
   it("requires a duration, bans for that duration, and refuses self-ban", async () => {

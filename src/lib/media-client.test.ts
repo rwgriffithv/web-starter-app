@@ -102,6 +102,36 @@ describe("media-client", () => {
     expect(media.blobId).toBe("b".repeat(64));
   });
 
+  it("encodes the filename as base64url for the media service", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        id: "a".repeat(64),
+        blobId: "b".repeat(64),
+        originalName: "测试.png",
+        mime: "image/png",
+        ext: "png",
+        size: 3,
+        width: 1,
+        height: 1,
+        kind: "image",
+        visibility: "public",
+        createdAt: "",
+        deletedAt: null,
+      }),
+    );
+    await uploadMedia(new ReadableStream(), {
+      filename: "测试.png",
+      contentType: "image/png",
+      visibility: "public",
+    });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-filename-b64"]).toBe(
+      Buffer.from("测试.png", "utf8").toString("base64url"),
+    );
+    expect(headers["x-filename"]).toBeUndefined();
+  });
+
   it("rejects metadata without a blob id", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({

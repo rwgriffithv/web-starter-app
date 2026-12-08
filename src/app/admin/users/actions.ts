@@ -10,10 +10,12 @@ import {
   getAuthConfig,
   getUser,
   issueAccountToken,
+  purgeUser,
   unbanUser,
   type BanUserInput,
+  type IdentityUser,
 } from "@/lib/auth-client";
-import { countUsableAdmins } from "@/lib/admin-roster";
+import { countUsableAdmins, isUsableIdentity } from "@/lib/admin-roster";
 import {
   deleteIdentityVerification,
   deleteUserRole,
@@ -112,21 +114,42 @@ export async function createUserAction(
   }
   const role: AppRole = roleRaw;
 
+  let user: IdentityUser;
   try {
-    const user = await createUser({
+    user = await createUser({
       username,
       name,
       password,
     });
-    setUserRole(user.sub, role);
-    revalidateUsers();
-    return { success: true };
   } catch (error) {
     return {
       success: false,
       error: authErrorMessage(error, "Failed to create the user.", passwordMinLength),
     };
   }
+
+  try {
+    setUserRole(user.sub, role);
+  } catch (error) {
+    // The auth account already exists. Compensate with a hard purge so a
+    // retry can reuse the username and the local role write is not left
+    // half-applied. A pending-role table would depend on the same failing
+    // SQLite write, so it would not cover this failure mode.
+    try {
+      await deleteUser(user.sub);
+      await purgeUser(user.sub);
+    } catch (compensationError) {
+      console.error(
+        `[admin] Failed to compensate auth account ${user.sub} after a local role-write failure.`,
+        compensationError,
+      );
+    }
+    console.error(`[admin] Local role write failed for ${user.sub}.`, error);
+    return { success: false, error: "Failed to create the user." };
+  }
+
+  revalidateUsers();
+  return { success: true };
 }
 
 export async function deleteUserAction(
@@ -144,13 +167,28 @@ export async function deleteUserAction(
     // The auth service is authoritative for whether an admin can still sign
     // in. A stale local role row must not let this action remove the last
     // usable admin; banned/deleted/inactive identities do not count.
+    let targetUsable = false;
+    let identityChecked = false;
+    if (targetRole === "admin") {
+      try {
+        targetUsable = isUsableIdentity(await getUser(sub));
+        identityChecked = true;
+      } catch (error) {
+        if (error instanceof AuthServiceError && error.status === 404) {
+          return { success: false, error: "User not found." };
+        }
+        // Fail closed: never subtract an admin we could not resolve, or a
+        // transient auth error could make the last usable admin removable.
+        return { success: false, error: authErrorMessage(error, "Failed to remove the user.", null) };
+      }
+    }
     const adminCount = targetRole === "admin" ? await countUsableAdmins() : 0;
-    const ruleError = removalError(actor.sub, sub, targetRole, adminCount);
+    const ruleError = removalError(actor.sub, sub, targetRole, adminCount, targetUsable);
     if (ruleError) return { success: false, error: ruleError };
 
     try {
       // Existence check via the management API (404 → friendly message below).
-      await getUser(sub);
+      if (!identityChecked) await getUser(sub);
       await deleteUser(sub);
       deleteUserRole(sub);
       deleteIdentityVerification(sub);

@@ -104,7 +104,10 @@ for entry in "${SUBMODULES[@]}"; do
         success "$label already initialized in $path."
     else
         info "Initializing $label..."
-        git submodule update --init --remote "$path"
+        # Pinned checkout: honor the commit recorded by this parent repository.
+        # Use `git submodule update --remote` explicitly only when updating
+        # toolkits to their upstream branch tips.
+        git submodule update --init --recursive "$path"
         success "$label initialized in $path."
     fi
 done

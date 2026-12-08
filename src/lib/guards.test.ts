@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  field,
   isArrayOf,
   isBoolean,
   isFiniteNumber,
@@ -56,10 +55,5 @@ describe("runtime guards", () => {
     expect(isNumberRecord({ a: 1, b: "2" })).toBe(false);
     expect(isNumberRecord({ a: Number.NaN })).toBe(false);
     expect(isNumberRecord([])).toBe(false);
-  });
-
-  it("reads an untrusted field without asserting the shape", () => {
-    expect(field({ a: 1 }, "a")).toBe(1);
-    expect(field({}, "a")).toBeUndefined();
   });
 });

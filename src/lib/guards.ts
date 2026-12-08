@@ -34,8 +34,3 @@ export function isNumberRecord(value: unknown): value is Record<string, number> 
   if (!isRecord(value)) return false;
   return Object.values(value).every(isFiniteNumber);
 }
-
-/** Read an object property without trusting the overall shape. */
-export function field(record: JsonRecord, key: string): unknown {
-  return record[key];
-}

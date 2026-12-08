@@ -408,6 +408,18 @@ export function deleteUser(sub: string): Promise<{ success: boolean }> {
   );
 }
 
+/** Hard-delete an already soft-deleted account (frees the username). */
+export function purgeUser(sub: string): Promise<{ success: boolean }> {
+  return authFetch<{ success: boolean }>(
+    `/auth/api/v1/users/${sub}?purge=true`,
+    {
+      method: "DELETE",
+      service: true,
+    },
+    isSuccess,
+  );
+}
+
 /**
  * Admin password reset (validates policy, bumps token_version, revokes
  * sessions). Idempotent: `changed` is false when the password already matched.

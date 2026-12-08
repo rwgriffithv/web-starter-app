@@ -12,15 +12,24 @@
 The database connection is a **singleton** managed by `src/lib/db.ts`:
 
 ```typescript
+import fs from "fs";
+import path from "path";
+import { DDL } from "./schema";
+
 let db: Database.Database | null = null;
 
 export function getDb(): Database.Database {
   if (!db) {
+    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     db = new Database(DB_PATH);
     db.pragma("journal_mode = WAL");
     db.pragma("synchronous = NORMAL");
     db.pragma("foreign_keys = ON");
     db.pragma("busy_timeout = 5000");
+
+    // DDL is idempotent (CREATE TABLE/INDEX IF NOT EXISTS), so opening an
+    // existing database never rewrites its data.
+    db.exec(DDL);
   }
   return db;
 }

@@ -11,11 +11,11 @@ const port = merged.PORT || "3000";
 // worker processes, so the app and the tests must see the same credentials.
 // Apply the effective file values to this process without overriding a shell
 // export; the workers and the webServer inherit them.
-if (merged.ADMIN_USERNAME !== undefined) {
-  process.env.ADMIN_USERNAME ??= merged.ADMIN_USERNAME;
+if (!process.env.ADMIN_USERNAME) {
+  process.env.ADMIN_USERNAME = merged.ADMIN_USERNAME;
 }
-if (merged.ADMIN_PASSWORD !== undefined) {
-  process.env.ADMIN_PASSWORD ??= merged.ADMIN_PASSWORD;
+if (!process.env.ADMIN_PASSWORD) {
+  process.env.ADMIN_PASSWORD = merged.ADMIN_PASSWORD;
 }
 
 export default defineConfig({

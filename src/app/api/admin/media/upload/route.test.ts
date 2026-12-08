@@ -107,6 +107,24 @@ describe("POST /api/admin/media/upload", () => {
     expect(mockSetBackground).not.toHaveBeenCalled();
   });
 
+  it("preserves a non-Latin filename from the query", async () => {
+    mockUploadMedia.mockResolvedValue(metadata({ originalName: "测试.png" }));
+    const request = new Request(
+      `http://localhost/api/admin/media/upload?target=home&filename=${encodeURIComponent("测试.png")}`,
+      {
+        method: "POST",
+        headers: { "content-type": "image/png" },
+        body: new Uint8Array([1, 2, 3]),
+      },
+    );
+    const response = await POST(request);
+    expect(response.status).toBe(200);
+    expect(mockUploadMedia).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ filename: "测试.png" }),
+    );
+  });
+
   it("stores a public image background with a configured variant", async () => {
     mockUploadMedia.mockResolvedValue(metadata());
     const response = await POST(uploadRequest());

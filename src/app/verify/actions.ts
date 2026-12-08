@@ -12,8 +12,12 @@ export interface VerifyState {
 /**
  * Demo of the generic account-token flow: the auth service proves the token
  * was minted for `verify` and consumes it, then this app applies its own
- * effect (the verified badge). The effect is an upsert, so a retry is safe
- * even though the token itself is at-most-once.
+ * effect (the verified badge).
+ *
+ * Confirmation is deliberately at-most-once. If the local write fails after
+ * the token is consumed, that token cannot be retried; the app must surface a
+ * generic failure and the user must request a fresh verification link. The
+ * upsert only keeps a successful confirmation idempotent.
  */
 export async function confirmVerification(
   _prevState: VerifyState | null,
