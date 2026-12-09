@@ -1,0 +1,206 @@
+# Remote Dev Shell
+
+## Date
+
+2026-12-08
+
+## Context
+
+Developers need a usable shell from a phone or a browser without keeping a VS
+Code client open. The existing local devcontainer is tied to VS Code and cannot
+be reached remotely without exposing a Docker socket or adding an exec broker.
+The alternative considered and rejected was an internet-facing app with
+`/var/run/docker.sock`, label-based container discovery, and `docker exec`; a
+socket in the web tier is host-root-equivalent and makes the security story
+depend on broker correctness.
+
+The capability belongs to `agent-dev-env` (remote access to a development
+environment), not to application or deployment logic. `web-deploy-env` remains
+the source of the auth service, Caddy, cloudflared, pinned versions, and the
+client-IP contract. The stack is deliberately opt-in: it is never created or
+started by `setup.sh`, `deploy.sh`, or `down.sh`.
+
+## Design Decisions
+
+### Dedicated devcontainer, local PTY
+
+A new `remote-dev` container is derived from the `agent-dev-env` image and is
+independent of the local VS Code container. The Go app runs in that same
+container as `developer`, spawns `tmux new-session -A -s <session> -- bash -l`
+through a local PTY, and proxies bytes over WebSocket. There is no Docker
+socket, no exec agent, no container discovery, and no target allowlist. A shell
+compromise is bounded by the container and its mounts. Disconnecting detaches
+tmux; the shell and any OpenCode TUI survive.
+
+### One shipped account, one seed job
+
+The stack runs its own auth container with its own SQLite database, signing
+secret, and management token. A one-shot `seed` job creates or reconciles the
+single configured account before the long-running app starts. It fails on a
+deliberate ban or soft-delete instead of laundering it, and resets the password
+only when the value changes. The long-running app receives the domain,
+username, auth URL, terminal settings, and log level, but never the password,
+management token, signing secret, or tunnel token. Compose owns the exact
+environment list.
+
+### Password authentication, no edge IdP
+
+The browser authenticates with username + password. The app sets
+`__Host-rd_access` / `__Host-rd_refresh` (`Secure`, `HttpOnly`,
+`SameSite=Lax`), enforces a double-submit CSRF token and Origin checks, and
+compares the auth identity to the configured account case-insensitively. The
+Origin check accepts the configured `https://<domain>` and, because Chromium
+serializes form-navigation POSTs as `Origin: null`, that literal value only
+when `Sec-Fetch-Site: same-origin` is present (browser-set, page script cannot
+forge it); a missing or foreign Origin is rejected. `Referrer-Policy` is
+`same-origin` rather than `no-referrer` so the browser sends a real Origin;
+both keep the URL off cross-origin requests. Live
+WebSockets recheck `/me` every five minutes: a wrong-account identity closes
+with `4004`, while a rejected access token (expired or revoked) closes with
+`4003` and the browser reconnects; the refresh either rotates the cookie pair
+once or fails and `/login` takes over. Cloudflare
+Access is not used: the perimeter is the tunnel plus the app login. Deep-link /
+single-use token login was considered and rejected because it adds a second
+bearer surface and does not remove the account password; see the plan's
+Appendix A10.
+
+### Live root and explicit trust
+
+The live parent root is mounted read-write so uncommitted work is shared
+immediately. That means the remote shell can read `.env*`, `data/`, and
+deployment config, including this stack's own secrets. This is the accepted
+trust model: the account is equivalent to a trusted local shell, not a
+sandboxed multi-tenant user. `.env.remote-dev` lives at the parent root for
+consistency with the other env files. The remote-dev auth database is the one
+exception kept outside the workspace (default
+`$HOME/.local/share/agent-dev-env/remote-dev/auth`) as cheap defense-in-depth;
+the script rejects a path inside the project root. Primary `data/auth` remains
+exposed, so this is not a complete isolation story.
+
+### Shared session data, per-container runtime state
+
+The OpenCode data directory (`~/.local/share/opencode`, bind-mounted from the
+workspace `.opencode-state`) is shared with the local VS Code container. Sessions
+live in the SQLite database there, so a session started in either container is
+listed and can be continued in the other; resume needs no export or import.
+Both containers must expose the project at the same path
+(`/workspaces/<project-directory-name>`), which the remote workspace name
+derives from the project directory.
+
+The runtime state directory (`~/.local/state/opencode`) is not shared: it
+contains the managed-service registration (`service.json`), locks, and PTY
+files. Two containers sharing it each observe the other's registration, decide
+their own server was replaced, and restart it in a loop. The remote container
+therefore keeps runtime state on its ephemeral home; only the data directory
+persists.
+
+### Hardening without a read-only root
+
+`remote-dev` runs as non-root `developer` with `cap_drop: ALL`,
+`no-new-privileges`, `init: true`, no privileged mode, no host namespaces, no
+devices, and no host ports. The filesystem is writable on purpose: it is a
+development environment (`apt`, `npm install -g`, toolchain caches, shell
+history, Playwright). A read-only rootfs would break the core purpose. The
+critical control is the missing Docker socket. The app binary and entrypoint
+are root-owned `0755`.
+
+### Mobile first; voice as progressive enhancement
+
+The terminal is xterm.js with a sticky mobile key bar, `visualViewport`
+resizing, safe-area insets, touch scrolling, and reconnect with backoff. A
+client watchdog reconnects after two missed server pings (including on tab
+resume), and a failed upgrade probes `GET /api/session/status` before any
+`/login` navigation, so a transport drop cannot become a page-reload loop.
+Touch long-press selection and copy are disabled because xterm's `contextmenu`
+path writes the selection into its hidden textarea, which Android can replay as
+input after a reconnect; mouse copy remains. IME word replacement is a separate
+path: xterm.js 6.0.0 diffs its hidden textarea as append-only, so a Gboard
+suggestion tap re-sends the whole line. `app.js` captures keyCode 229 edits on
+the terminal host and sends only the textarea delta; CJK composition stays with
+xterm. On screens up to 720 px the cursor does not blink and scrollback is 2000
+lines, because OpenCode redraws the full alternate screen on each keystroke.
+Printable typed/dictated text goes through the same input path: typing is
+coalesced for 100 ms and dictated utterances are submitted with Enter; control
+keys, paste, and key-bar actions flush first so interactive programs and
+autocomplete still work. A `Buffer` toggle switches to a full buffer rendered in
+a client-side text box anchored in the top quarter of the terminal, so the
+mobile keyboard cannot cover it: backspace edits locally, the arrow sends the
+box as one frame and exits the mode, and Enter sends the box plus a newline. The
+toggle is a client preference, not a server feature flag.
+Mobile responsiveness remains client-bound (DOM rendering, redraw volume, IME
+work, viewport churn, RTT), not server-bound. Real-device testing showed the
+current DOM renderer and compact render budget are sufficient for normal
+terminal output, so WebGL and a resize-handling rewrite are intentionally not
+adopted; the one pathological exception is the animated usage-limit upsell,
+handled as described below. The OpenCode toolbar and voice controls are always
+part of the frontend; there is no backend feature flag or deployment variant
+that removes them. Voice is feature-detected and mostly
+client-side, with one read-only server assist: TTS subscribes to the TUI's
+existing managed OpenCode service and relays only main assistant text for the
+current root session. Database/state writes, tool calls, reasoning, subagent
+output, and shell output are never included. The component README owns the
+endpoint, discovery, session-filtering, and privacy details. This is the
+approved read-only slice of Phase 7; it does not start a second
+`opencode serve`, proxy chat, or write OpenCode state. `opencode serve` as a
+full structured API bridge remains a later milestone. The remote Compose
+service disables OpenCode interface animations because the usage-limit upsell
+animates a full-screen frame at 30 fps, which the mobile DOM renderer cannot
+repaint continuously; the dialog and text still render.
+
+## Blueprint
+
+| Path | Role |
+|---|---|
+| [`agent-dev-env/remote-dev/`](../../agent-dev-env/remote-dev/) | Go app, image, Compose stack, Caddyfile, env template, component README. |
+| [`agent-dev-env/scripts/remote-dev.sh`](../../agent-dev-env/scripts/remote-dev.sh) | Host-only `init`/`up`/`down`/`seed`/`logs`/`status`/`config`/`shell` lifecycle. |
+| [`agent-dev-env/scripts/bootstrap.sh`](../../agent-dev-env/scripts/bootstrap.sh) | Links `remote-dev.sh` into the parent root; does not create the env file or start the stack. |
+| `agent-dev-env/remote-dev/docker-compose.yml` | `tunnel`, `caddy`, `auth`, `remote-dev`, one-shot `seed`; three networks. |
+| `agent-dev-env/remote-dev/Caddyfile` | Site, WebSocket proxy, headers, `CF-Connecting-IP` preserved (app asserts `X-Client-IP` to auth), `/auth/*` 404. |
+| `agent-dev-env/remote-dev/internal/` | `config`, `identity` (auth client, cookies, CSRF, seed), `terminal` (PTY/tmux), `opencode` (read-only service discovery/events), `web` (routes, WS, assets). |
+| `agent-dev-env/.devcontainer/base/Dockerfile` | Adds `tmux` to the base image. |
+| `agent-dev-env/remote-dev/README.md` | Source of truth for usage, security, mobile, voice, and troubleshooting. |
+
+The Compose project name is `<directory>-remote-dev-<domain-slug>-<hash8>`,
+derived by `web-deploy-env/scripts/lib/deployment-name.sh`. `up` derives it every
+run and writes it to the env file for the other commands and direct Compose use,
+matching `deploy.sh`; run `down` before changing the domain or directory name
+because the new name does not tear down the previous project. The script always
+passes `-p`, `-f`, `--project-directory`, and `--env-file`. The file is never
+named `docker-compose.override.yml` and never placed at the parent root, so
+Compose cannot auto-merge it into the primary stack.
+
+`REMOTE_DEV_TUNNEL_PROTOCOL` selects the cloudflared transport. The default and
+accepted values are owned by `.env.remote-dev.example` and the component
+README. The default favors reliability on lossy or mobile/NAT paths over QUIC
+throughput, because a wedged long-lived QUIC connection makes the public URL
+intermittently unreachable while every container still reports healthy.
+
+## Compliance
+
+- `go-standards.md`: stdlib-first, explicit error wrapping, context
+  propagation, constructor injection, `cmd/` entrypoint, table-driven tests,
+  `go test -race`. The embedded browser client is the §6 browser-terminal
+  exception; its pure helpers are tested with Node under `go test`.
+- `container-standards.md`: non-root runtime, root only for build copies,
+  `cap_drop: ALL`, `no-new-privileges`, no socket, no host ports, healthchecks,
+  logging rotation, documented third-party image exceptions (Caddy, cloudflared).
+- `env-standards.md`: one `REMOTE_DEV_*` env file, mode 600, generated secrets,
+  `:-` Compose defaults, template committed and real file ignored. It is never
+  passed as a service `env_file`, but the live-root mount still makes it
+  readable by the shell.
+- `client-ip-standards.md`: Caddy strips client-supplied `X-Client-IP` and
+  `X-Forwarded-For` and preserves `CF-Connecting-IP` from the trusted edge. The
+  app reads that header only from a private peer, validates it, and asserts
+  `X-Client-IP` toward auth. `X-Forwarded-For` is never read.
+- `scripting-standards.md`: `set -euo pipefail`, idempotent `init`, shared
+  `web-deploy-env` libs, host-only guard, narrow path guards, ShellCheck.
+- `documentation-standards.md`: component README is the usage source of truth;
+  this record links rather than duplicates; no real domains, tokens,
+  passwords, host paths, or logs.
+- `database-standards.md` / `migration-standards.md`: the reused auth service
+  owns and self-initializes its SQLite database; no new schema or migration in
+  the app lifecycle.
+- `agent-artifacts.md`: implementation plan stays in ignored `docs/tmp/`; no
+  scratch files are committed.
+- `git-workflow.md`: parent, submodule, and docs changes are separate commit
+  scopes.

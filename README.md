@@ -111,6 +111,26 @@ The application runs as the `app` service alongside `media`, `auth`, `caddy`, an
 
 Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
+### Remote Dev Shell (Optional)
+
+`agent-dev-env` also ships an opt-in browser terminal into a dedicated
+development container, independent of VS Code and separate from this
+deployment. It is never started by `setup.sh`, `deploy.sh`, or `down.sh`.
+
+```bash
+./setup.sh
+./remote-dev.sh init
+$EDITOR .env.remote-dev   # REMOTE_DEV_DOMAIN=rdev.example.com, tunnel token, account
+./remote-dev.sh up
+```
+
+Use `rdev.<your-domain>` and point a Cloudflare Tunnel at `http://caddy:80`.
+The signed-in account gets a full shell as `developer` in a container that
+mounts the live project root, so read the trust model and security notes in
+[`agent-dev-env/remote-dev/README.md`](agent-dev-env/remote-dev/README.md)
+before enabling it on a host with production secrets. Operational details and
+the design record are in [docs/architecture/remote-dev.md](docs/architecture/remote-dev.md).
+
 ---
 
 ## Customizing for Production

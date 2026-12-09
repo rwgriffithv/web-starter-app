@@ -1,0 +1,93 @@
+name: Remote Dev
+
+on:
+  push:
+    paths:
+      - "agent-dev-env"
+      - "web-deploy-env"
+      - ".github/workflows/remote-dev.yml"
+  pull_request:
+    paths:
+      - "agent-dev-env"
+      - "web-deploy-env"
+      - ".github/workflows/remote-dev.yml"
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent-dev-env/remote-dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent-dev-env/remote-dev/go.mod
+          cache-dependency-path: agent-dev-env/remote-dev/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Build
+        run: go build ./...
+      - name: JavaScript syntax
+        run: |
+          node --check internal/web/static/app.js
+          node --check internal/web/static/mobile.js
+          node --check internal/web/static/voice.js
+          node --check internal/web/static/voice-text.js
+          node --check internal/web/static/client-logic.js
+      - name: JavaScript tests
+        run: node --test internal/web/testdata/*.test.js
+      - name: Test
+        run: go test -race ./...
+
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: ShellCheck
+        run: |
+          shellcheck -x agent-dev-env/scripts/remote-dev.sh
+          shellcheck agent-dev-env/remote-dev/entrypoint.sh \
+            web-deploy-env/scripts/lib/health.sh \
+            web-deploy-env/scripts/deploy.sh
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Validate Compose
+        env:
+          REMOTE_DEV_PROJECT_NAME: ci-remote-dev
+          REMOTE_DEV_DOMAIN: rdev.example.com
+          REMOTE_DEV_USERNAME: ci@example.com
+          REMOTE_DEV_PASSWORD: ci-example-password
+          REMOTE_DEV_TUNNEL_TOKEN: ci-tunnel-token
+          REMOTE_DEV_AUTH_SIGNING_SECRET: ci-signing-secret
+          REMOTE_DEV_AUTH_API_TOKEN: ci-management-token
+          REMOTE_DEV_AUTH_DATA_DIR: /tmp/remote-dev-auth
+          REMOTE_DEV_WORKSPACE_DIR: ${{ github.workspace }}
+          REMOTE_DEV_BASE_IMAGE: local/agent-dev-env:latest
+        run: |
+          : > /tmp/remote-dev.env
+          docker compose \
+            -f agent-dev-env/remote-dev/docker-compose.yml \
+            --project-directory . \
+            --env-file /tmp/remote-dev.env \
+            config --format json > /tmp/remote-dev-compose.json
+          jq -e 'all(.services[]; (has("ports") | not) and (.privileged != true))' /tmp/remote-dev-compose.json
+          ! grep -q 'docker.sock' /tmp/remote-dev-compose.json
+          ! jq -e '.services["remote-dev"].environment | to_entries[] | select(.key | test("PASSWORD|API_TOKEN|SIGNING_SECRET|TUNNEL_TOKEN"))' /tmp/remote-dev-compose.json
+          # Runtime state (service.json, locks, PTY files) must stay per-container;
+          # sharing it makes concurrent OpenCode TUIs restart each other's server.
+          ! jq -e '.services["remote-dev"].volumes[] | select(.target == "/home/developer/.local/state/opencode")' /tmp/remote-dev-compose.json

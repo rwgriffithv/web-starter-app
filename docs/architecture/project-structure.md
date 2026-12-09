@@ -26,6 +26,7 @@ web-starter-app/
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
 ├── .env                    # Environment variables (gitignored)
+├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)
 ├── .dockerignore           # Synced from web-deploy-env/templates/.dockerignore
 ├── Dockerfile              # Synced from web-deploy-env/templates/Dockerfile.ts
 ├── docker-compose.yml      # Synced from web-deploy-env/templates/
@@ -34,6 +35,7 @@ web-starter-app/
 ├── down.sh                 # Symlink → web-deploy-env/scripts/
 ├── backup.sh               # Symlink → web-deploy-env/scripts/
 ├── restore.sh              # Symlink → web-deploy-env/scripts/
+├── remote-dev.sh           # Symlink → agent-dev-env/scripts/ (optional remote shell)
 ├── setup.sh                # Submodule initialization orchestrator
 ├── vitest.config.ts        # Vitest configuration
 ├── playwright.config.ts    # Playwright configuration
@@ -85,6 +87,7 @@ project-owned files. Utility scripts are always symlinked.
 | `down.sh` | `web-deploy-env/scripts/down.sh` |
 | `backup.sh` | `web-deploy-env/scripts/backup.sh` |
 | `restore.sh` | `web-deploy-env/scripts/restore.sh` |
+| `remote-dev.sh` | `agent-dev-env/scripts/remote-dev.sh` (optional) |
 
 Copied templates are project-owned: a later `--copy` or `--symlink` run does not
 overwrite them without `--force`. The `Dockerfile` uses Docker `ARG` defaults
