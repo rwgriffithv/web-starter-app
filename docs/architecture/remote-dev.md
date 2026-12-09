@@ -43,9 +43,11 @@ exist, seed refuses rather than guessing, and extra accounts alongside the
 configured one are warned about but left untouched (they cannot sign in because
 the app accepts only the configured username). It
 fails on a deliberate ban or soft-delete instead of laundering it, and resets
-the password only when the value changes. `remote-dev.sh seed` then recreates
-the app so the new username applies and a changed password invalidates live
-sessions immediately; otherwise revalidation would take up to five minutes. The
+the password only when the value changes. `remote-dev.sh seed` then runs
+`compose up -d remote-dev`: Compose recreates the app only when its rendered
+config changed (a username change). A password-only change leaves the app
+running and relies on the five-minute session revalidation, so the revocation
+check tests auth rather than a container restart. The
 long-running app receives the domain,
 username, auth URL, terminal settings, and log level, but never the password,
 management token, signing secret, or tunnel token. Compose owns the exact
