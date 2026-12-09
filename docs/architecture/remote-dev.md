@@ -145,7 +145,8 @@ output, and shell output are never included. The component README owns the
 endpoint, discovery, session-filtering, and privacy details. On the client, TTS
 closes the recognition session before speaking and replays the unspoken tail if
 the engine interrupts, because Chrome on Android mutes synthesis that starts
-while the microphone is releasing audio. This is the
+while the microphone is releasing audio; a recognition failure degrades to
+TTS-only instead of turning voice off, and a local voice is preferred. This is the
 read-only ceiling: it does not start a second `opencode serve`, proxy chat, or
 write OpenCode state. A full structured API bridge is not planned; the TUI
 remains the agent surface, and a write bridge would need its own decision. The
