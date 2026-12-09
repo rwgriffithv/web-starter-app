@@ -36,19 +36,19 @@ tmux; the shell and any OpenCode TUI survive.
 
 The stack runs its own auth container with its own SQLite database, signing
 secret, and management token. A one-shot `seed` job creates or reconciles the
-single configured account before the long-running app starts. A changed
-username renames that account in place (keeping its `sub` and roles) rather than
-creating a second one; if the configured name is absent and several accounts
-exist, seed refuses rather than guessing, and extra accounts alongside the
-configured one are warned about but left untouched (they cannot sign in because
-the app accepts only the configured username). It
-fails on a deliberate ban or soft-delete instead of laundering it, and resets
-the password only when the value changes. `remote-dev.sh seed` then runs
-`compose up -d remote-dev`: Compose recreates the app only when its rendered
-config changed (a username change). A password-only change leaves the app
-running and relies on the five-minute session revalidation, so the revocation
-check tests auth rather than a container restart. The
-long-running app receives the domain,
+single configured account before the long-running app starts. `up` is the only
+path that runs it: credential rotation is `down`, edit `.env.remote-dev`, `up`,
+so the app reads the new configuration in the same start.
+
+A changed username renames that account in place (keeping its `sub` and roles)
+rather than creating a second one, and revokes its tokens so an existing
+browser cookie cannot continue the session under the new name. A changed
+password invalidates outstanding tokens. If the configured name is absent and
+several accounts exist, seed refuses rather than guessing, and extra accounts
+alongside the configured one are warned about but left untouched (they cannot
+sign in because the app accepts only the configured username). Seed fails on a
+deliberate ban or soft-delete instead of laundering it, and resets the password
+only when the value changes. The long-running app receives the domain,
 username, auth URL, terminal settings, and log level, but never the password,
 management token, signing secret, or tunnel token. Compose owns the exact
 environment list.
@@ -169,7 +169,7 @@ renderer cannot repaint continuously; the dialog and text still render.
 | Path | Role |
 |---|---|
 | [`agent-dev-env/remote-dev/`](../../agent-dev-env/remote-dev/) | Go app, image, Compose stack, Caddyfile, env template, component README. |
-| [`agent-dev-env/scripts/remote-dev.sh`](../../agent-dev-env/scripts/remote-dev.sh) | Host-only `init`/`up`/`down`/`seed`/`logs`/`status`/`config`/`shell` lifecycle. |
+| [`agent-dev-env/scripts/remote-dev.sh`](../../agent-dev-env/scripts/remote-dev.sh) | Host-only `init`/`up`/`down`/`logs`/`status`/`config`/`shell` lifecycle. |
 | [`agent-dev-env/scripts/bootstrap.sh`](../../agent-dev-env/scripts/bootstrap.sh) | Links `remote-dev.sh` into the parent root; does not create the env file or start the stack. |
 | `agent-dev-env/remote-dev/docker-compose.yml` | `tunnel`, `caddy`, `auth`, `remote-dev`, one-shot `seed`; three networks. |
 | `agent-dev-env/remote-dev/Caddyfile` | Site, WebSocket proxy, headers, `CF-Connecting-IP` preserved (app asserts `X-Client-IP` to auth), `/auth/*` 404. |
