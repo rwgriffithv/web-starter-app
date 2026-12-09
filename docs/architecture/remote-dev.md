@@ -40,8 +40,9 @@ single configured account before the long-running app starts. `up` is the only
 path that runs it: credential rotation is `down`, edit `.env.remote-dev`, `up`,
 so the app reads the new configuration in the same start.
 
-A changed username renames that account in place (keeping its `sub` and roles)
-rather than creating a second one, and revokes its tokens so an existing
+A changed username renames that account in place (keeping its `sub`, and any
+downstream role assignments keyed by it) rather than creating a second one, and
+revokes its tokens so an existing
 browser cookie cannot continue the session under the new name. A changed
 password invalidates outstanding tokens. If the configured name is absent and
 several accounts exist, seed refuses rather than guessing, and extra accounts
