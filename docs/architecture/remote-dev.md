@@ -142,7 +142,10 @@ client-side, with one read-only server assist: TTS subscribes to the TUI's
 existing managed OpenCode service and relays only main assistant text for the
 current root session. Database/state writes, tool calls, reasoning, subagent
 output, and shell output are never included. The component README owns the
-endpoint, discovery, session-filtering, and privacy details. This is the
+endpoint, discovery, session-filtering, and privacy details. On the client, TTS
+closes the recognition session before speaking and replays the unspoken tail if
+the engine interrupts, because Chrome on Android mutes synthesis that starts
+while the microphone is releasing audio. This is the
 read-only ceiling: it does not start a second `opencode serve`, proxy chat, or
 write OpenCode state. A full structured API bridge is not planned; the TUI
 remains the agent surface, and a write bridge would need its own decision. The
