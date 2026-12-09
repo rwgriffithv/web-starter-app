@@ -143,12 +143,12 @@ existing managed OpenCode service and relays only main assistant text for the
 current root session. Database/state writes, tool calls, reasoning, subagent
 output, and shell output are never included. The component README owns the
 endpoint, discovery, session-filtering, and privacy details. This is the
-approved read-only slice of Phase 7; it does not start a second
-`opencode serve`, proxy chat, or write OpenCode state. `opencode serve` as a
-full structured API bridge remains a later milestone. The remote Compose
-service disables OpenCode interface animations because the usage-limit upsell
-animates a full-screen frame at 30 fps, which the mobile DOM renderer cannot
-repaint continuously; the dialog and text still render.
+read-only ceiling: it does not start a second `opencode serve`, proxy chat, or
+write OpenCode state. A full structured API bridge is not planned; the TUI
+remains the agent surface, and a write bridge would need its own decision. The
+remote Compose service disables OpenCode interface animations because the
+usage-limit upsell animates a full-screen frame at 30 fps, which the mobile DOM
+renderer cannot repaint continuously; the dialog and text still render.
 
 ## Blueprint
 
