@@ -38,7 +38,10 @@ The stack runs its own auth container with its own SQLite database, signing
 secret, and management token. A one-shot `seed` job creates or reconciles the
 single configured account before the long-running app starts. A changed
 username renames that account in place (keeping its `sub` and roles) rather than
-creating a second one; seed refuses if auth holds more than one account. It
+creating a second one; if the configured name is absent and several accounts
+exist, seed refuses rather than guessing, and extra accounts alongside the
+configured one are warned about but left untouched (they cannot sign in because
+the app accepts only the configured username). It
 fails on a deliberate ban or soft-delete instead of laundering it, and resets
 the password only when the value changes. `remote-dev.sh seed` then recreates
 the app so the new username applies and a changed password invalidates live
