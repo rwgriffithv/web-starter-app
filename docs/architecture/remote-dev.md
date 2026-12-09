@@ -111,6 +111,9 @@ resizing, safe-area insets, touch scrolling, and reconnect with backoff. A
 client watchdog reconnects after two missed server pings (including on tab
 resume), and a failed upgrade probes `GET /api/session/status` before any
 `/login` navigation, so a transport drop cannot become a page-reload loop.
+Output applies backpressure to the PTY instead of dropping frames, and each
+client input frame carries a 10 s PTY write deadline so a shell that stops
+reading closes that socket instead of pinning the handler.
 Touch long-press selection and copy are disabled because xterm's `contextmenu`
 path writes the selection into its hidden textarea, which Android can replay as
 input after a reconnect; mouse copy remains. IME word replacement is a separate
