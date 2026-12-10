@@ -40,7 +40,7 @@ jobs:
           # Compose loads every service env_file for `config`; CI has no
           # operator files, so create empty mode-600 stand-ins. The config
           # checker enforces the real files on a configured host.
-          for file in .env.app .env.media .env.auth; do
+          for file in .env.app .env.seed .env.media .env.auth; do
             install -m 600 /dev/null "$file"
           done
           docker compose --env-file /tmp/ci.env -f docker-compose.yml --project-directory . \
@@ -88,8 +88,8 @@ jobs:
     timeout-minutes: 30
     env:
       # The dev-only startup fallback bootstraps this first admin, and
-      # Playwright signs in with the same credentials. CI has no .env.app, so
-      # provide both.
+      # Playwright signs in with the same credentials. CI has no env files, so
+      # provide both directly.
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: admin-password
     steps:

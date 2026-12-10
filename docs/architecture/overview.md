@@ -78,7 +78,7 @@ npm run dev
 
 This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081) and the auth server on `AUTH_PORT` (default 8082) when their dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
 
-In production, `deploy.sh` runs a one-shot seed job from the app image after auth is healthy and before the new app release starts; it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.app`) when the auth service has no accounts and enforces the configured account on every seed run when `ADMIN_PASSWORD` is set. An empty value skips reconciliation and leaves existing accounts untouched. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback.
+In production, `deploy.sh` runs a one-shot seed job from the app image after auth is healthy and before the new app release starts; it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when the auth service has no accounts and enforces the configured account on every seed run when `ADMIN_PASSWORD` is set. An empty value skips reconciliation and leaves existing accounts untouched. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback.
 
 ### 4. Run Tests
 

@@ -71,7 +71,7 @@ npm run media:dev  # media server only
 npm run auth:dev   # auth server only
 ```
 
-`scripts/dev.mjs` loads `.env` + `.env.app` for Next.js, `.env` + `.env.media` for the media server, and `.env` + `.env.auth` for the auth server (falling back to dev tokens when they are absent). In development, `next.config.mjs` rewrites `/media/*` to `MEDIA_SERVICE_URL`, so media URLs resolve without Caddy.
+`scripts/dev.mjs` loads `.env` + `.env.app` + `.env.seed` for Next.js, `.env` + `.env.media` for the media server, and `.env` + `.env.auth` for the auth server (falling back to dev tokens when they are absent). In development, `next.config.mjs` rewrites `/media/*` to `MEDIA_SERVICE_URL`, so media URLs resolve without Caddy.
 
 ## Failure behavior
 

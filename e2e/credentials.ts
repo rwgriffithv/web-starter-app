@@ -1,6 +1,6 @@
 /**
  * E2E sign-in credentials come from the same env merge the app uses. The
- * Playwright config applies `.env.app` to the test process; the shell wins.
+ * Playwright config applies `.env.seed` to the test process; the shell wins.
  * There is deliberately no hardcoded password fallback: a missing value must
  * fail with an actionable message instead of silently testing a different
  * account than the app bootstrapped.
@@ -14,7 +14,7 @@ function required(name: "ADMIN_USERNAME" | "ADMIN_PASSWORD"): string {
   const value = process.env[name]?.trim();
   if (!value) {
     throw new Error(
-      `E2E cannot sign in: ${name} is not set. Add ADMIN_USERNAME/ADMIN_PASSWORD to .env.app or export them in the shell.`,
+      `E2E cannot sign in: ${name} is not set. Add ADMIN_USERNAME/ADMIN_PASSWORD to .env.seed or export them in the shell.`,
     );
   }
   return value;

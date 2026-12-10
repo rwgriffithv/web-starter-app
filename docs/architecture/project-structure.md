@@ -26,7 +26,8 @@ web-starter-app/
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
 ├── .env                    # Shared deployment values (gitignored; created by bootstrap)
-├── .env.app                # App runtime values (gitignored; created by bootstrap)
+├── .env.app                # App runtime values (gitignored; bootstrap + setup.sh)
+├── .env.seed               # Seed-only first-admin values (gitignored; bootstrap + setup.sh)
 ├── .env.media              # Media service values (gitignored; created by bootstrap)
 ├── .env.auth               # Auth service values (gitignored; created by bootstrap)
 ├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)

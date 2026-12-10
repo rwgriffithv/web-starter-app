@@ -207,10 +207,58 @@ for entry in "${SUBMODULES[@]}"; do
     done
 done
 
+########################################
+# Step 3: Parent env keys
+########################################
+
+# Toolkit bootstrap is copy-on-create and never rewrites a real env file. This
+# parent-owned step is the additive-only exception defined by env-standards.md
+# §4.2: add missing active keys from the parent examples. App runtime and
+# seed-only values live in separate files, so the long-running app never loads
+# first-admin credentials.
+section "Step 3: Parent Environment"
+
+APP_ENV_FILE="$PWD/.env.app"
+APP_ENV_EXAMPLE="$PWD/.env.example"
+SEED_ENV_FILE="$PWD/.env.seed"
+SEED_ENV_EXAMPLE="$PWD/.env.seed.example"
+
+[[ -f "$APP_ENV_FILE" && -f "$SEED_ENV_FILE" ]] \
+    || fail "Missing .env.app or .env.seed. Run the toolkit bootstrap first."
+[[ -f "$APP_ENV_EXAMPLE" && -f "$SEED_ENV_EXAMPLE" ]] \
+    || fail "Missing .env.example or .env.seed.example."
+
+# shellcheck source=web-deploy-env/scripts/lib/env.sh
+source "web-deploy-env/scripts/lib/env.sh"
+# shellcheck source=web-deploy-env/scripts/lib/env-init.sh
+source "web-deploy-env/scripts/lib/env-init.sh"
+
+# Refuse the superseded BLANK_ layout: those keys were appended to .env.app,
+# which the app now loads without an entrypoint filter.
+for key in ADMIN_USERNAME ADMIN_PASSWORD ADMIN_NAME \
+    BLANK_ADMIN_USERNAME BLANK_ADMIN_PASSWORD BLANK_ADMIN_NAME; do
+    if env_has_key "$APP_ENV_FILE" "$key"; then
+        fail "Legacy ${key} found in .env.app. Move ADMIN_* values to .env.seed, remove ADMIN_*/BLANK_* from .env.app, then rerun setup.sh."
+    fi
+done
+
+append_missing_env_keys "$APP_ENV_EXAMPLE" "$APP_ENV_FILE"
+append_missing_env_keys "$SEED_ENV_EXAMPLE" "$SEED_ENV_FILE"
+
+# The seed job loads .env.app then .env.seed. A key in both files would shadow
+# the app value and split the configuration, so fail before deployment.
+while IFS= read -r line || [[ -n "$line" ]]; do
+    parse_env_line "$line" || continue
+    if env_has_key "$APP_ENV_FILE" "$ENV_KEY"; then
+        fail "Key ${ENV_KEY} is defined in both .env.app and .env.seed. Keep seed-only keys out of .env.app."
+    fi
+done <"$SEED_ENV_FILE"
+
 # No data seeding here: bootstrap.sh creates the service directories and
 # auth/media self-initialize schemas/settings at startup. Production creates
-# the first admin with the one-shot seed service run by deploy.sh; only local
-# `npm run dev` uses the startup fallback in src/instrumentation.ts.
+# the first admin with the one-shot seed service run by deploy.sh using
+# .env.seed; only local `npm run dev` uses the startup fallback in
+# src/instrumentation.ts.
 
 ########################################
 # Summary

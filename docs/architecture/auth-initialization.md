@@ -8,8 +8,8 @@
 ## Context
 
 The two web apps share the same auth service and trust model but initialized
-accounts differently. The demo app seeded at startup from `.env.app`, which
-kept `ADMIN_PASSWORD` in the long-running web process and treated a seed
+accounts differently. The demo app originally seeded at startup from `.env.app`,
+which kept `ADMIN_PASSWORD` in the long-running web process and treated a seed
 failure as a warning. Remote-dev already used a one-shot `seed` job with
 fail-closed ordering, but stored its auth database outside the project, while
 the demo used `./data`. The result was two executors, two credential postures,
@@ -51,18 +51,21 @@ implementation.
 
 ### Credential separation
 
-The demo app service loads `.env.app` for normal runtime values but Compose
-blanks `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_NAME`, so only the seed
-service receives the password. `AUTH_API_TOKEN` remains in the app because its
-admin UI uses the management API; that is an app capability, not a seed
-credential. Remote-dev already gave the long-running app no password,
-management token, signing secret, or tunnel token in its process environment
-(the mounted env file remains readable under the accepted trust model). Logs
-contain identifiers and outcomes, never passwords or tokens.
+The demo app service loads only `.env.app` for normal runtime values. The
+one-shot seed service loads `.env.app` plus `.env.seed`; `.env.seed` is the only
+file containing `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_NAME`, so the
+long-running app never receives them. There is no entrypoint filter and no
+credential marker. `AUTH_API_TOKEN` remains in the app because its admin UI uses
+the management API; that is an app capability, not a seed credential.
+Remote-dev already gave the long-running app no password, management token,
+signing secret, or tunnel token in its process environment (the mounted env file
+remains readable under the accepted trust model). Logs contain identifiers and
+outcomes, never passwords or tokens.
 
-`npm run dev` keeps a dev-only startup fallback in `src/instrumentation.ts`
-(with the dev-only password fallback in `scripts/dev.mjs`). Production never
-takes that path; the seed job fails closed.
+`npm run dev` loads `.env` + `.env.app` + `.env.seed` for the dev-only startup
+fallback in `src/instrumentation.ts` (with the dev-only password fallback in
+`scripts/dev.mjs`). The production app service never loads `.env.seed`; the
+seed job fails closed.
 
 ### Account policy
 
@@ -126,7 +129,7 @@ env defaults.
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: create, ban/tombstone refusal, inactive revoke → password → reactivate → role. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findDeletedUserByUsername`, `setUserActive`, `revokeUserTokens`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
-| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service; blanks `ADMIN_*` in the app; auth health gate. |
+| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth health gate. |
 | `web-deploy-env/scripts/deploy.sh` | Auth healthy → seed → app; fails closed. |
 | `agent-dev-env/scripts/remote-dev.sh` | Same auth → seed → stack order; project-local auth data path and guard. |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Existing one-shot seed job; project-local auth volume comment. |
@@ -143,8 +146,8 @@ env defaults.
   enforce the password, then reactivate; password is enforced before role.
 - [x] Seed runs after auth health and before the new app release; failure stops
   the new release and leaves any previous release running.
-- [x] Long-running demo app has `ADMIN_*` blanked; remote-dev app has no seed
-  secrets.
+- [x] Long-running demo app loads only `.env.app`; the seed job loads
+  `.env.seed`, and remote-dev app has no seed secrets.
 - [x] Storage is project-local and deconflicted: `./data` vs
   `agent-dev-env/data`.
 - [x] No migration, old-data detection, or compatibility shim.

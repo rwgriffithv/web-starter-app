@@ -37,18 +37,22 @@ git submodule update --init --recursive
 
 # 2. One-command setup (run on host, not in devcontainer). Initializes the
 #    submodules, runs each toolkit's setup-host.sh + bootstrap.sh in dependency
-#    order (web-deploy-env first), and creates .env, .env.app, .env.media, and
-#    .env.auth from the toolkit templates with required values left empty.
+#    order (web-deploy-env first), and creates .env, .env.app, .env.seed,
+#    .env.media, and .env.auth from the toolkit templates with required values
+#    left empty.
 ./setup.sh
 
 # 3. Configure the deployment and app env values:
 #    - set DOMAIN and TUNNEL_TOKEN in .env
-#    - append the app values from .env.example to .env.app (do not copy over it)
-$EDITOR .env .env.app
+#    - set ADMIN_USERNAME and ADMIN_PASSWORD in .env.seed (setup.sh adds them
+#      empty and config:check requires them once configured)
+#    - append optional app values from .env.example manually if used
+#      (do not copy over .env.app)
+$EDITOR .env .env.seed
 
 # 4. Open in VS Code → Reopen in Dev Container
 # 5. Start developing (the dev-only startup fallback creates the first admin
-#    from .env.app credentials; production uses the one-shot seed job)
+#    from .env.seed credentials; production uses the one-shot seed job)
 npm run dev
 ```
 
@@ -76,7 +80,7 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the dev-only startup fallback recreates the first admin from `.env.app`).
+`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the dev-only startup fallback recreates the first admin from `.env.seed`).
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by setting the loopback ports in its own `.env` (each directory has its own `.env*`, `data/`, and `node_modules`) or overriding them in the shell:
 
@@ -86,12 +90,12 @@ PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 
 `npm run test:e2e` uses the same `PORT` value (it reads `.env` and the shell).
 
-Playwright loads `.env` + `.env.app` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`, so the E2E admin signs in with the account the dev startup fallback bootstrapped. If those values are missing, the tests fail with an actionable message rather than falling back to a different password.
+Playwright loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`, so the E2E admin signs in with the account the dev startup fallback bootstrapped. If those values are missing, the tests fail with an actionable message rather than falling back to a different password.
 
 To exercise the production seed path locally, start auth first (for example `npm run auth:dev`), load the same env with `AUTH_SERVICE_URL` pointed at loopback, then compile and run the command:
 
 ```bash
-set -a; . ./.env; . ./.env.app; set +a
+set -a; . ./.env; . ./.env.app; . ./.env.seed; set +a
 export AUTH_SERVICE_URL="http://127.0.0.1:${AUTH_PORT:-8082}"
 npm run build:seed
 npm run seed
@@ -101,7 +105,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 
 ### Configuration
 
-Configuration is split by ownership across `.env`, `.env.app`, `.env.media`, `.env.auth`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior.
+Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
 
 Validate the contract before deploying:
 
@@ -170,8 +174,8 @@ the design record are in [docs/architecture/remote-dev.md](docs/architecture/rem
 This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
-2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.app`. See [Configuration Architecture](docs/architecture/configuration.md).
-3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.app`; the one-shot seed job reconciles that account after auth is healthy, and the long-running app does not receive the password. See [auth initialization](docs/architecture/auth-initialization.md).
+2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md).
+3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after auth is healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 

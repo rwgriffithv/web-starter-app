@@ -114,7 +114,7 @@ export async function ensureInitialAdminWithRetry(
   if (!process.env.ADMIN_PASSWORD) {
     console.warn(
       "[initial-admin] ADMIN_PASSWORD is not set; skipping first-admin creation. " +
-        "Set ADMIN_USERNAME/ADMIN_PASSWORD in .env.app (or create the first account via the auth management API).",
+        "Set ADMIN_USERNAME/ADMIN_PASSWORD in .env.seed (or create the first account via the auth management API).",
     );
     return { status: "skipped-no-password", username };
   }

@@ -38,6 +38,14 @@ const ENV_CONTRACTS = [
     requiredFile: false,
   },
   {
+    name: ".env.seed",
+    real: ".env.seed",
+    examples: ["web-deploy-env/templates/.env.seed.example", ".env.seed.example"],
+    required: ["ADMIN_USERNAME", "ADMIN_PASSWORD"],
+    strictUnknown: false,
+    requiredFile: true,
+  },
+  {
     name: ".env.media",
     real: ".env.media",
     examples: ["web-deploy-env/templates/.env.media.example"],
@@ -589,6 +597,23 @@ export function checkConfiguration(options = {}) {
     );
   }
 
+  // The seed job loads .env.app then .env.seed. A duplicate key would shadow
+  // the app value and split the configuration between the two processes.
+  const appEnvPath = path.join(root, ".env.app");
+  const seedEnvPath = path.join(root, ".env.seed");
+  if (fs.existsSync(appEnvPath) && fs.existsSync(seedEnvPath)) {
+    const appKeys = parseEnvFile(appEnvPath);
+    const seedKeys = parseEnvFile(seedEnvPath);
+    for (const key of Object.keys(seedKeys)) {
+      if (Object.hasOwn(appKeys, key)) {
+        addIssue(
+          errors,
+          `.env.seed: key ${key} is also defined in .env.app; seed-only keys must not be in both files`,
+        );
+      }
+    }
+  }
+
   for (const contract of COMPOSE_CONTRACTS) {
     checkCompose(root, contract, errors);
   }
@@ -597,7 +622,13 @@ export function checkConfiguration(options = {}) {
   }
 
   const appAllowed = new Set();
-  for (const example of ["web-deploy-env/templates/.env.example", "web-deploy-env/templates/.env.app.example", ".env.example"]) {
+  for (const example of [
+    "web-deploy-env/templates/.env.example",
+    "web-deploy-env/templates/.env.app.example",
+    "web-deploy-env/templates/.env.seed.example",
+    ".env.example",
+    ".env.seed.example",
+  ]) {
     const contents = readText(path.join(root, example));
     if (contents === null) {
       addIssue(errors, `app source: missing example ${example}`);

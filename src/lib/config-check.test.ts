@@ -135,9 +135,33 @@ describe("checkConfiguration", () => {
       "web-deploy-env/templates/.env.example",
       "DOMAIN=\nTUNNEL_TOKEN=\n",
     );
-    writeFixture(root, "web-deploy-env/templates/.env.app.example", "");
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.app.example",
+      "# app runtime keys are appended from the parent example\n",
+    );
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.seed.example",
+      "# seed-only keys are appended from the parent example\n",
+    );
+    writeFixture(
+      root,
+      ".env.seed.example",
+      "ADMIN_USERNAME=\nADMIN_PASSWORD=\n# ADMIN_NAME=Admin\n",
+    );
     writeFixture(root, "web-deploy-env/templates/.env.media.example", "");
     writeFixture(root, "web-deploy-env/templates/.env.auth.example", "");
+    writeFixture(
+      root,
+      "src/initial-admin.ts",
+      [
+        "process.env.ADMIN_USERNAME;",
+        "process.env.ADMIN_PASSWORD;",
+        "process.env.ADMIN_NAME;",
+        "",
+      ].join("\n"),
+    );
     writeFixture(
       root,
       "agent-dev-env/remote-dev/.env.remote-dev.example",
@@ -219,6 +243,51 @@ describe("checkConfiguration", () => {
 
     expect(errorsFor(root)).toContain(
       ".env: required key DOMAIN must be active and empty in web-deploy-env/templates/.env.example",
+    );
+  });
+
+  it("rejects a first-admin key that is only documented in a comment", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.seed.example",
+      "# ADMIN_USERNAME=\n# ADMIN_PASSWORD=\n",
+    );
+    writeFixture(
+      root,
+      ".env.seed.example",
+      "# ADMIN_USERNAME=\n# ADMIN_PASSWORD=\n",
+    );
+
+    expect(errorsFor(root)).toContain(
+      ".env.seed: required key ADMIN_USERNAME must be active and empty in web-deploy-env/templates/.env.seed.example or .env.seed.example",
+    );
+  });
+
+  it("rejects an empty first-admin value in a configured .env.seed", () => {
+    writeFixture(
+      root,
+      ".env.seed",
+      "ADMIN_USERNAME=\nADMIN_PASSWORD=\n",
+      0o600,
+    );
+
+    const result = checkConfiguration({ root, allowIncomplete: false });
+    expect(result.errors).toContain(
+      ".env.seed: required key ADMIN_USERNAME is missing or empty in .env.seed",
+    );
+  });
+
+  it("rejects a seed-only key that is also defined in .env.app", () => {
+    writeFixture(root, ".env.app", "ADMIN_USERNAME=admin\n", 0o600);
+    writeFixture(
+      root,
+      ".env.seed",
+      "ADMIN_USERNAME=admin\nADMIN_PASSWORD=test-password\n",
+      0o600,
+    );
+
+    expect(errorsFor(root)).toContain(
+      ".env.seed: key ADMIN_USERNAME is also defined in .env.app; seed-only keys must not be in both files",
     );
   });
 

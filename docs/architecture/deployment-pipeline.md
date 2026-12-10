@@ -44,7 +44,7 @@ before starting the rest of the new stack. The seed reuses
 `src/lib/initial-admin.ts`:
 
 - When auth has no accounts, it creates the first admin from
-  `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app`.
+  `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed`.
 - When `ADMIN_PASSWORD` is set, it enforces that named account (password,
   active state, app role).
 - A missing password skips reconciliation with a warning; banned or
@@ -52,8 +52,10 @@ before starting the rest of the new stack. The seed reuses
 - A seed failure stops the new release; a previously running release keeps
   serving.
 
-The long-running app receives no `ADMIN_*` values from Compose. Local
-`npm run dev` keeps a dev-only startup fallback in `src/instrumentation.ts`.
+The app service loads only `.env.app`; the seed service loads `.env.app` plus
+`.env.seed`. The long-running app therefore never receives the admin password,
+and no entrypoint filter or marker is involved. Local `npm run dev` loads
+`.env.seed` only for the dev-only startup fallback in `src/instrumentation.ts`.
 This is initialization, not migration — see
 [`auth-initialization.md`](auth-initialization.md) and
 [`seeding-standards.md`](../../agent-dev-env/rules/seeding-standards.md).

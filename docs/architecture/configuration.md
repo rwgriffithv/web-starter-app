@@ -20,7 +20,8 @@ The chosen model is layered:
 | Layer | Owns | Does not own |
 |---|---|---|
 | `.env` | Compose interpolation, deployment identity, host paths, shared service tokens | Service-only tuning or another service's secrets |
-| `.env.app` | App runtime and the one-shot seed job | Shared deployment values |
+| `.env.app` | App runtime values | Seed-only credentials or shared deployment values |
+| `.env.seed` | First-admin/seed-only values; loaded only by the one-shot seed job | App runtime values or shared deployment values |
 | `.env.media` | Media runtime, signing, and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App or media values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
@@ -84,18 +85,21 @@ state this explicitly. The name was kept to avoid a breaking rename.
 [`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §7 to this
 project without changing runtime behavior. It validates the real env files and
 examples, rejects unknown keys in toolkit-owned files, warns for the
-parent-owned `.env.app`, checks Compose interpolation and source readers, and
-compares the shell and Node parsers on a shared fixture. CI runs it with
-`--allow-incomplete` because a fresh checkout has no operator env files; a fully
-configured host runs it without that flag.
+parent-owned `.env.app` and `.env.seed`, rejects the same key in both parent
+files, checks Compose interpolation and source readers, and compares the shell
+and Node parsers on a shared fixture. CI runs it with `--allow-incomplete`
+because a fresh checkout has no operator env files; a fully configured host
+runs it without that flag.
 
 ## Blueprint
 
 | File | Role |
 |---|---|
-| `.env.example` | Parent app keys, including admin credentials and test-only media credentials |
+| `.env.example` | Parent app runtime keys |
+| `.env.seed.example` | Parent seed-only keys (first admin) |
 | `web-deploy-env/templates/.env.example` | Shared deployment and Compose interpolation values |
-| `web-deploy-env/templates/.env.app.example` | App/seed runtime values |
+| `web-deploy-env/templates/.env.app.example` | Generic app runtime values |
+| `web-deploy-env/templates/.env.seed.example` | Generic seed-only runtime values |
 | `web-deploy-env/templates/.env.media.example` | Media runtime, signing, first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
@@ -104,8 +108,15 @@ configured host runs it without that flag.
 | `scripts/config-check.mjs` | Contract checker used locally and in CI |
 | `scripts/env.mjs` | Shared Node env parser used by the dev runner, Playwright, and the checker |
 | `web-deploy-env/scripts/lib/env.sh` | Shell env parser and writer helpers |
-| `web-deploy-env/scripts/deploy.sh` | Deploy lifecycle, including the admin-password warning |
+| `web-deploy-env/scripts/deploy.sh` | Deploy lifecycle, including the seed stage |
 | `.github/workflows/ci.yml` | Config contract and primary Compose validation |
+
+`setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
+parent `.env.seed.example` active keys to `.env.seed` after the toolkit
+bootstrap. `ADMIN_USERNAME` and `ADMIN_PASSWORD` are empty on creation and
+hard-required by `config:check` once the deployment is configured. The app
+service loads only `.env.app`; the one-shot seed job loads `.env.app` then
+`.env.seed`. No key may appear in both files.
 
 ## Precedence
 
@@ -118,19 +129,26 @@ Project-specific consequences:
 - `deploy.sh` and `remote-dev.sh` persist generated values in the owning env
   file.
 - For local development, each process merges the shell, then its env files,
-  then dev-only defaults. Next.js and Playwright load `.env` + `.env.app`;
-  the media dev process loads `.env` + `.env.media`; the auth dev process
-  loads `.env` + `.env.auth`. Empty values are unset (`env-standards.md` §4).
+  then dev-only defaults. Next.js and Playwright load `.env` + `.env.app` +
+  `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
+  dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
+  `.env.auth`. Empty values are unset (`env-standards.md` §4).
 
 ## Compliance Checklist
 
 - [x] Secrets stay out of images, Compose, templates, and version control.
 - [x] Real env files are mode `600` and gitignored.
 - [x] Required values ship empty; optional/generated values are commented.
+- [x] `setup.sh` appends the parent's active `.env.example` keys to `.env.app`
+  and `.env.seed.example` keys to `.env.seed`; the toolkit bootstrap remains
+  copy-on-create.
+- [x] `ADMIN_USERNAME`/`ADMIN_PASSWORD` are hard-required once configured; the
+  app service never loads `.env.seed`, and the checker rejects a key defined in
+  both `.env.app` and `.env.seed`.
 - [x] `MEDIA_MAX_UPLOAD_MB` documents its two scopes and lower-of-two behavior.
 - [x] First-boot seeds are labeled and point to the settings API.
-- [x] One service loads only its own env file; shared values are forwarded
-  explicitly.
+- [x] Long-running services load only their own env file; the one-shot seed
+  job also loads `.env.seed`; shared values are forwarded explicitly.
 - [x] The config checker validates templates, real files, Compose
   interpolation, source readers, and parser agreement.
 - [x] CI validates the primary and remote-dev Compose models.

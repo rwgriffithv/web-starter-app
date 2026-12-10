@@ -18,10 +18,13 @@ const authPort = loadEnv([".env", ".env.auth"]).AUTH_PORT || "8082";
 const appPort = loadEnv([".env", ".env.app"]).PORT || "3000";
 
 const appEnv = {
-  ...loadEnv([".env", ".env.app"], {
+  // `.env.seed` supplies seed-only first-admin values for the dev fallback.
+  // Production splits them: the app loads only `.env.app`, the seed job loads
+  // both files.
+  ...loadEnv([".env", ".env.app", ".env.seed"], {
     MEDIA_API_TOKEN: "dev-media-token",
     AUTH_API_TOKEN: "dev-auth-token",
-    // Dev-only fallback for the first-admin password. `.env.app` or the shell
+    // Dev-only fallback for the first-admin password. `.env.seed` or the shell
     // overrides it; an existing data/auth DB keeps its stored password.
     ADMIN_PASSWORD: "admin-password",
   }),

@@ -2,9 +2,10 @@ import { defineConfig, devices } from "@playwright/test";
 import { loadEnv } from "./scripts/env.mjs";
 
 // One env loader for the dev runner and the test runner. `.env` supplies the
-// shared service ports, `.env.app` supplies app runtime values, and the shell
-// wins over both. Empty values are unset.
-const merged = loadEnv([".env", ".env.app"]);
+// shared service ports, `.env.app` supplies app runtime values, `.env.seed`
+// supplies the seed-only first-admin credentials for the dev startup fallback,
+// and the shell wins over all of them. Empty values are unset.
+const merged = loadEnv([".env", ".env.app", ".env.seed"]);
 const port = merged.PORT || "3000";
 
 // Playwright starts the web server as a child process and runs specs in
