@@ -164,14 +164,14 @@ mobile keyboard cannot cover it: backspace edits locally, the arrow sends the
 box as one frame and exits the mode, and Enter sends the box plus a newline. The
 toggle is a client preference, not a server feature flag.
 
-A `Tabs` toggle opens a compact, horizontally scrolling row of the current tmux
-windows. Buttons show the tmux window index, the active window is highlighted,
-and `+` creates and selects a login-shell window in the workspace. The list
-comes from `GET /api/tabs`; selection uses stable tmux window IDs, and the
-browser never supplies a command or session name. Selecting, creating,
-`Escape`, or an outside click closes the popup; it is a snapshot taken on open
-and does not poll. OpenCode is launched as a normal command in any tab; there is
-no dedicated button, endpoint, or terminal target.
+A `Tabs` toggle lists the fixed session's tmux windows from `GET /api/tabs`.
+The list is server-backed and read-only: when the session is not running it
+returns an empty list, and `POST /api/tabs/new` creates the session with one
+shell window. Selection and creation use stable tmux window IDs validated
+server-side; the browser never supplies a command or session name. OpenCode is
+launched as a normal command in any tab; there is no dedicated button,
+endpoint, or terminal target. The component README owns the interaction
+details.
 
 Mobile responsiveness remains client-bound (DOM rendering, redraw volume, IME
 work, viewport churn, RTT), not server-bound. Real-device testing showed the
