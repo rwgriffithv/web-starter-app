@@ -11,6 +11,9 @@ set -euo pipefail
 
 ########################################
 # Logging
+#
+# Orchestrator exception to the shared logger: setup.sh runs before submodule
+# libraries are guaranteed to exist (scripting-standards.md §8).
 ########################################
 
 GREEN="\033[0;32m"
@@ -60,7 +63,8 @@ while [[ $# -gt 0 ]]; do
 Usage: setup.sh [options]
 
 Options:
-  --force         Pass --force to all submodule scripts, overwriting existing configs
+  --force         Pass --force to all submodule scripts, overwriting existing
+                  templates/configs (never env files)
   --deploy-only   Only set up host and bootstrap for deployment (skip agent/dev setup)
   --check         Verify the toolkit contract (stage scripts exist and are executable)
                   without running anything or touching state
@@ -179,6 +183,7 @@ done
 
 section "Step 2: Submodule Scripts"
 
+processed=0
 for entry in "${SUBMODULES[@]}"; do
     IFS="|" read -r path label <<< "$entry"
 
@@ -188,6 +193,7 @@ for entry in "${SUBMODULES[@]}"; do
         continue
     fi
 
+    processed=$((processed + 1))
     echo -e "\n${CYAN}--- $label ($path) ---${NC}"
 
     # The toolkit contract: both stage scripts exist at these exact paths and
@@ -214,7 +220,7 @@ DURATION=$(( $(date +%s) - START_TIME ))
 
 section "Complete"
 success "All submodules initialized and bootstrapped in ${DURATION}s."
-printf "  %-20s %s\n" "Submodules:" "${#SUBMODULES[@]} processed"
+printf "  %-20s %s\n" "Submodules:" "$processed processed"
 printf "  %-20s %s\n" "Force mode:" "$FORCE"
 printf "  %-20s %s\n" "Deploy-only:" "$DEPLOY_ONLY"
 echo ""

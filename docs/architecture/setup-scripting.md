@@ -5,7 +5,7 @@
 - **Design Pattern:** Sequential Pipeline (Orchestrator). The script defines an ordered list of submodules and delegates to each submodule's own scripts without duplicating logic.
 - **Blueprint:** `setup.sh` at project root.
 - **Compliance:**
-  - `agent-dev-env/rules/scripting-standards.md` — Uses `set -euo pipefail`, idempotent (delegates to idempotent sub-scripts), non-destructive, clear logging with `✓`/`⚠`/`✗` markers, explicit `--help`, `chmod +x`.
+  - `agent-dev-env/rules/scripting-standards.md` — Uses `set -euo pipefail`, idempotent (delegates to idempotent sub-scripts), non-destructive, clear logging with `✓`/`⚠`/`✗` markers, explicit `--help`, and executable-stage validation.
   - `agent-dev-env/rules/container-standards.md` — Not applicable (host-level).
   - `web-deploy-env` rules — Not applicable.
 
