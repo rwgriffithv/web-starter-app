@@ -27,14 +27,8 @@ Thumbs.db
 # Environment Variables
 # =========================
 .env
-.env.app
-.env.media
-.env.auth
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.remote-dev
+.env.*
+!.env.*.example
 
 # =========================
 # Logs
