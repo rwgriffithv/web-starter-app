@@ -53,7 +53,7 @@ function activeBanExpiry(bannedUntil: number | null): string | null {
 /**
  * Make the env-configured admin's password authoritative. The auth service's
  * admin reset is idempotent: it only revokes sessions and audits when the
- * password actually changes, so calling it on every boot is safe.
+ * password actually changes, so calling it repeatedly is safe.
  */
 async function enforceAdminPassword(sub: string, username: string): Promise<void> {
   const password = process.env.ADMIN_PASSWORD;

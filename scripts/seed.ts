@@ -34,7 +34,8 @@ async function waitForAuth(): Promise<void> {
 
 /**
  * One-shot account initialization. Runs from the app image after auth is
- * healthy and before the app starts (see web-deploy-env/scripts/deploy.sh).
+ * healthy and before the new app release starts (see
+ * web-deploy-env/scripts/deploy.sh).
  * It reuses the same reconciliation function as the dev-only startup fallback;
  * there is no second implementation of the auth calls or role mapping.
  */
