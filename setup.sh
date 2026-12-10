@@ -5,7 +5,7 @@
 # One-shot convenience script to initialize all toolkit submodules and run
 # their setup-host and bootstrap scripts in dependency order.
 #
-# Usage: ./setup.sh [--force] [--deploy-only]
+# Usage: ./setup.sh [--force] [--deploy-only] [--check]
 #
 set -euo pipefail
 
@@ -38,16 +38,21 @@ section() { echo -e "\n${CYAN}━━━ $* ━━━${NC}"; }
 
 FORCE=false
 DEPLOY_ONLY=false
-FORCE_FLAG=""
+CHECK=false
+force_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --force)
             FORCE=true
-            FORCE_FLAG="--force"
+            force_args=(--force)
             shift
             ;;
         --deploy-only)
             DEPLOY_ONLY=true
+            shift
+            ;;
+        --check)
+            CHECK=true
             shift
             ;;
         --help|-h)
@@ -57,6 +62,8 @@ Usage: setup.sh [options]
 Options:
   --force         Pass --force to all submodule scripts, overwriting existing configs
   --deploy-only   Only set up host and bootstrap for deployment (skip agent/dev setup)
+  --check         Verify the toolkit contract (stage scripts exist and are executable)
+                  without running anything or touching state
   --help          Show this help message
 EOF
             exit 0
@@ -89,6 +96,36 @@ SUBMODULES=(
     "web-deploy-env|Web Deployment Environment"
     "agent-dev-env|Agentic Development Environment"
 )
+
+# `--check` is read-only: no submodule init, no Docker, no state changes. It
+# reports every selected registry entry so one run shows all contract breaks.
+if [[ "$CHECK" == true ]]; then
+    section "Contract Check"
+    failures=0
+    for entry in "${SUBMODULES[@]}"; do
+        IFS="|" read -r path label <<< "$entry"
+
+        if [[ "$DEPLOY_ONLY" == true ]] && [[ "$path" == *"agent-dev-env"* ]]; then
+            info "Skipping $label ($path) — deploy-only mode."
+            continue
+        fi
+
+        for stage in setup-host.sh bootstrap.sh; do
+            script="$path/scripts/$stage"
+            if [[ -f "$script" && -x "$script" ]]; then
+                success "$label: $script"
+            else
+                warn "$label: missing or non-executable $script"
+                failures=$((failures + 1))
+            fi
+        done
+    done
+    if ((failures > 0)); then
+        fail "$failures lifecycle stage script(s) failed the contract check."
+    fi
+    success "All selected lifecycle stage scripts are present and executable."
+    exit 0
+fi
 
 ########################################
 # Helpers
@@ -153,24 +190,15 @@ for entry in "${SUBMODULES[@]}"; do
 
     echo -e "\n${CYAN}--- $label ($path) ---${NC}"
 
-    setup_script="$path/scripts/setup-host.sh"
-    bootstrap_script="$path/scripts/bootstrap.sh"
-
-    # setup-host.sh
-    if [[ -f "$setup_script" ]]; then
-        info "Running setup-host.sh..."
-        bash "$setup_script" $FORCE_FLAG
-    else
-        info "No setup-host.sh found — skipping."
-    fi
-
-    # bootstrap.sh
-    if [[ -f "$bootstrap_script" ]]; then
-        info "Running bootstrap.sh..."
-        bash "$bootstrap_script" $FORCE_FLAG
-    else
-        info "No bootstrap.sh found — skipping."
-    fi
+    # The toolkit contract: both stage scripts exist at these exact paths and
+    # are executable. A selected toolkit that breaks the contract fails the run
+    # instead of being skipped silently.
+    for stage in setup-host.sh bootstrap.sh; do
+        script="$path/scripts/$stage"
+        [[ -f "$script" && -x "$script" ]] || fail "$label: missing or non-executable $script. The toolkit contract requires executable scripts/setup-host.sh and scripts/bootstrap.sh."
+        info "Running $stage..."
+        bash "$script" "${force_args[@]}"
+    done
 done
 
 # No data seeding here: bootstrap.sh creates the service directories,

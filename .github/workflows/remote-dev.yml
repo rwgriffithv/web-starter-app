@@ -57,8 +57,13 @@ jobs:
         run: |
           shellcheck -x agent-dev-env/scripts/remote-dev.sh
           shellcheck agent-dev-env/remote-dev/entrypoint.sh \
-            web-deploy-env/scripts/lib/health.sh \
+            web-deploy-env/scripts/lib/*.sh \
             web-deploy-env/scripts/deploy.sh
+      - name: Init env and validate the Compose model with blank required values
+        run: |
+          rm -f .env.remote-dev
+          ./agent-dev-env/scripts/remote-dev.sh init
+          ./agent-dev-env/scripts/remote-dev.sh config
 
   compose:
     runs-on: ubuntu-latest
