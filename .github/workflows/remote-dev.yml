@@ -63,7 +63,7 @@ jobs:
         run: |
           rm -f .env.remote-dev
           ./agent-dev-env/scripts/remote-dev.sh init
-          ./agent-dev-env/scripts/remote-dev.sh config
+          ./agent-dev-env/scripts/remote-dev.sh validate
 
   compose:
     runs-on: ubuntu-latest

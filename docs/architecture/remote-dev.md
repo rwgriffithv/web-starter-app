@@ -192,7 +192,7 @@ renderer cannot repaint continuously; the dialog and text still render.
 | Path | Role |
 |---|---|
 | [`agent-dev-env/remote-dev/`](../../agent-dev-env/remote-dev/) | Go app, image, Compose stack, Caddyfile, env template, component README. |
-| [`agent-dev-env/scripts/remote-dev.sh`](../../agent-dev-env/scripts/remote-dev.sh) | Host-only `init`/`up`/`down`/`logs`/`status`/`config`/`shell` lifecycle. |
+| [`agent-dev-env/scripts/remote-dev.sh`](../../agent-dev-env/scripts/remote-dev.sh) | Host-only `init`/`up`/`down`/`logs`/`status`/`validate`/`shell` command set. |
 | [`agent-dev-env/scripts/bootstrap.sh`](../../agent-dev-env/scripts/bootstrap.sh) | Links `remote-dev.sh` into the parent root; does not create the env file or start the stack. |
 | `agent-dev-env/remote-dev/docker-compose.yml` | `tunnel`, `caddy`, `auth`, `remote-dev`, one-shot `seed`; three networks. |
 | `agent-dev-env/remote-dev/Caddyfile` | Site, WebSocket proxy, headers, `CF-Connecting-IP` preserved (app asserts `X-Client-IP` to auth), `/auth/*` 404. |
