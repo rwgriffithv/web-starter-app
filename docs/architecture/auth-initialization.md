@@ -123,7 +123,7 @@ env defaults.
 | Path | Role |
 |---|---|
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
-| `src/lib/initial-admin.ts` | Shared reconciliation policy: create, ban/tombstone refusal, inactive revoke-then-reactivate, password before role. |
+| `src/lib/initial-admin.ts` | Shared reconciliation policy: create, ban/tombstone refusal, inactive revoke → password → reactivate → role. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findDeletedUserByUsername`, `setUserActive`, `revokeUserTokens`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service; blanks `ADMIN_*` in the app; auth health gate. |

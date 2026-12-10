@@ -36,9 +36,10 @@ tmux; the shell and any OpenCode TUI survive.
 
 The stack runs its own auth container with its own SQLite database, signing
 secret, and management token. A one-shot `seed` job creates or reconciles the
-single configured account before the long-running app starts. `up` is the only
-path that runs it: credential rotation is `down`, edit `.env.remote-dev`, `up`,
-so the app reads the new configuration in the same start.
+single configured account before the long-running app is started or restarted.
+`up` is the only path that runs it: credential rotation is `down`, edit
+`.env.remote-dev`, `up`, so the app reads the new configuration in the same
+start or restart.
 
 The seed is lifecycle reconciliation, not a security boundary: a shell that can
 read the management token in `.env.remote-dev` can call the same API directly.
