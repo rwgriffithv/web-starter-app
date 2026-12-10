@@ -61,7 +61,7 @@ web-deploy-ts-base (Node.js 22 + system libs)
         └── prod stage: standalone output + public/ + dist/, runs node server.js
 
 web-deploy-go-base (Debian slim + UID 1000, no Node, no Go toolchain)
-    └── Go service images (templates/Dockerfile.go, media-server/Dockerfile)
+    └── Go service images (templates/Dockerfile.go-service, media-server/Dockerfile)
 
 Development (never deployed)
 web-deploy-dev-base (FROM web-deploy-ts-base + Go toolchain + native build deps)
@@ -77,7 +77,7 @@ Docker images are single-parent: the development base inherits the app base and 
 
 ## Phase 2: Build & Test (Inside Devcontainer)
 
-Development, compilation, and verification happen inside the devcontainer. The image provides Node.js 22, SQLite CLI, ShellCheck, Google Chrome, and OpenCode; the project's installed dev dependencies provide TypeScript and Playwright.
+Development, compilation, and verification happen inside the devcontainer. The image provides Node.js 22, the Go toolchain and editor/agent Go tools, SQLite CLI, ShellCheck, Google Chrome, and OpenCode; the project's installed dev dependencies provide TypeScript and Playwright.
 
 ### First-Boot Initialization
 

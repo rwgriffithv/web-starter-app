@@ -22,7 +22,7 @@ The goal is one small, common identity service — accounts, password login, tok
 
 ## Blueprint
 
-- `web-deploy-env/auth-server/` — Go service (`cmd/server`, `internal/{config,db,password,token,access,settings,ratelimit,httpapi,validate}`), tests, built from `templates/Dockerfile.go` on `web-deploy-go-base`, default port 8082 (`AUTH_PORT`).
+- `web-deploy-env/auth-server/` — Go service (`cmd/server`, `internal/{config,db,password,token,access,settings,ratelimit,httpapi,validate}`), tests, built from `templates/Dockerfile.go-service` on `web-deploy-go-base`, default port 8082 (`AUTH_PORT`).
 - `web-deploy-env/templates/docker-compose.yml` — `auth` service (`HOST_AUTH_DATA_DIR` → `/app/data/auth`), backend network; `AUTH_SERVICE_URL=http://auth:${AUTH_PORT:-8082}` for `app`.
 - `web-deploy-env/templates/Caddyfile` — `handle /auth/* → 404`.
 - `web-deploy-env/templates/.env.auth.example`, `.env.example`, `.env.app.example` — env split (`.env`, `.env.app`, `.env.media`, `.env.auth`).

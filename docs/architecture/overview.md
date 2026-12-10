@@ -67,14 +67,16 @@ The devcontainer:
 
 - Inherits from the `web-deploy-dev-base` image (app runtime + Go toolchain + native build deps), provided by `web-deploy-env` by default
 - Installs additional packages: SQLite CLI, ShellCheck, browser dependencies, and Google Chrome (for the Playwright MCP)
+- Installs the editor/agent Go tools (`gofmt`, `gopls`, `staticcheck`, `golangci-lint`, `govulncheck`, `dlv`, `air`); login shells restore the Go path from `/etc/profile.d/go.sh`
 - Installs OpenCode CLI globally (`@opencode/cli`, OpenCode v2)
-- Runs `configure.sh` on creation to install OpenCode config, sync Playwright's Chromium to the project's `@playwright/test` version, and verify Ollama connectivity
+- Runs `configure.sh` on creation to install OpenCode config, sync Playwright's Chromium to the project's `@playwright/test` version, and verify Ollama connectivity and the Go toolset
 
 The `configure.sh` script validates:
 - Ollama is reachable at `host.docker.internal:11434`
 - Skills symlink exists under `.opencode/skills`
 - Project rules and base env rules are present
 - Playwright's Chromium matches the project's installed Playwright
+- The Go toolchain and editor/agent Go tools are available
 
 ### 3. Start Development Server
 
