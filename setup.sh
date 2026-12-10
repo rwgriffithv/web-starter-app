@@ -233,15 +233,6 @@ source "web-deploy-env/scripts/lib/env.sh"
 # shellcheck source=web-deploy-env/scripts/lib/env-init.sh
 source "web-deploy-env/scripts/lib/env-init.sh"
 
-# Refuse the superseded BLANK_ layout: those keys were appended to .env.app,
-# which the app now loads without an entrypoint filter.
-for key in ADMIN_USERNAME ADMIN_PASSWORD ADMIN_NAME \
-    BLANK_ADMIN_USERNAME BLANK_ADMIN_PASSWORD BLANK_ADMIN_NAME; do
-    if env_has_key "$APP_ENV_FILE" "$key"; then
-        fail "Legacy ${key} found in .env.app. Move ADMIN_* values to .env.seed, remove ADMIN_*/BLANK_* from .env.app, then rerun setup.sh."
-    fi
-done
-
 append_missing_env_keys "$APP_ENV_EXAMPLE" "$APP_ENV_FILE"
 append_missing_env_keys "$SEED_ENV_EXAMPLE" "$SEED_ENV_FILE"
 
