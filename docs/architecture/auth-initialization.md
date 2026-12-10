@@ -42,8 +42,10 @@ Both stacks use a one-shot job from the app release, run with
 `docker compose --profile seed run --rm`. `deploy.sh` and `remote-dev.sh up`
 start auth first, wait for health, run the seed, and only then start the app.
 A failed seed stops the start; no stopped seed container remains for the health
-wait. The demo job is compiled from `scripts/seed.ts` to `dist/scripts/seed.js`
-and reuses `src/lib/initial-admin.ts`; there is no second auth-call or role
+wait. Compose health is the primary gate; the demo seed also re-checks
+`/healthz` with a bounded retry before account work. The demo job is compiled
+from `scripts/seed.ts` to `dist/scripts/seed.js` and reuses
+`src/lib/initial-admin.ts`; there is no second auth-call or role
 implementation.
 
 ### Credential separation
