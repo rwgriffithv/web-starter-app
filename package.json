@@ -10,6 +10,7 @@
     "build": "next build",
     "build:seed": "tsc -p tsconfig.seed.json",
     "seed": "node dist/scripts/seed.js",
+    "test:seed": "node scripts/test-seed.mjs",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

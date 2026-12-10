@@ -37,6 +37,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run build:seed
+      - run: npm run test:seed
 
   e2e:
     # The only integration gate across the app, auth service, and media

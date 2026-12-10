@@ -107,6 +107,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 | `npm run build` | Production build |
 | `npm run build:seed` | Compile the one-shot seed command to `dist/` |
 | `npm run seed` | Run the seed command against the env in the current shell |
+| `npm run test:seed` | Run the compiled seed twice against a stub auth service (smoke test) |
 | `npm test` | Run unit tests (Vitest) |
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
