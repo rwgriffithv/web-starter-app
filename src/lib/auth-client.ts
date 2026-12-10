@@ -65,6 +65,10 @@ export interface AuthStats {
   refreshTokens: { total: number; active: number };
 }
 
+export interface AuthHealth {
+  status: string;
+}
+
 export interface IntrospectionResult {
   active: boolean;
   sub?: string;
@@ -194,6 +198,10 @@ function isAuthStats(value: unknown): value is AuthStats {
   );
 }
 
+function isAuthHealth(value: unknown): value is AuthHealth {
+  return isRecord(value) && isString(value.status);
+}
+
 export class AuthServiceError extends Error {
   readonly status: number;
 
@@ -276,6 +284,11 @@ async function authFetch<T>(
     throw new AuthServiceError(0, "invalid auth service response");
   }
   return payload;
+}
+
+/** Auth liveness check used by the one-shot seed before account work. */
+export function checkHealth(): Promise<AuthHealth> {
+  return authFetch<AuthHealth>("/healthz", {}, isAuthHealth);
 }
 
 export function login(identifier: string, password: string, clientIp?: string): Promise<TokenPair> {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AuthServiceError,
   banUser,
+  checkHealth,
   createUser,
   deleteUser,
   findDeletedUserByUsername,
@@ -52,6 +53,14 @@ const tokenPair = {
 };
 
 describe("auth-client", () => {
+  it("checks auth health without a service token", async () => {
+    fetchMock.mockResolvedValue(okJson({ status: "ok" }));
+    await expect(checkHealth()).resolves.toEqual({ status: "ok" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://auth.test:8082/healthz");
+    expect(init.headers).not.toHaveProperty("authorization");
+  });
+
   it("login forwards the client IP for rate limiting when given", async () => {
     fetchMock.mockResolvedValue(okJson(tokenPair));
     await login("alice", "password123", "203.0.113.7");
