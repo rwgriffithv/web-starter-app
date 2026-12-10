@@ -1,0 +1,628 @@
+// Configuration contract checker.
+//
+// This script validates the deployment configuration without changing runtime
+// behavior. It is tooling only: the services keep reading their existing env
+// files, Compose keeps owning topology, and the database keeps owning live
+// policy after first boot.
+//
+// Run:
+//   npm run config:check
+//   npm run config:check -- --allow-incomplete
+//
+// `--allow-incomplete` is for a fresh checkout or CI, where real env files may
+// be absent and required operator values are intentionally empty.
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseEnvFile } from "./env.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const ENV_CONTRACTS = [
+  {
+    name: ".env",
+    real: ".env",
+    examples: ["web-deploy-env/templates/.env.example"],
+    required: ["DOMAIN", "TUNNEL_TOKEN"],
+    strictUnknown: true,
+    requiredFile: true,
+  },
+  {
+    name: ".env.app",
+    real: ".env.app",
+    examples: ["web-deploy-env/templates/.env.app.example", ".env.example"],
+    required: [],
+    strictUnknown: false,
+    requiredFile: false,
+  },
+  {
+    name: ".env.media",
+    real: ".env.media",
+    examples: ["web-deploy-env/templates/.env.media.example"],
+    required: [],
+    strictUnknown: true,
+    requiredFile: true,
+  },
+  {
+    name: ".env.auth",
+    real: ".env.auth",
+    examples: ["web-deploy-env/templates/.env.auth.example"],
+    required: [],
+    strictUnknown: true,
+    requiredFile: true,
+  },
+  {
+    name: ".env.remote-dev",
+    real: ".env.remote-dev",
+    examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
+    required: [
+      "REMOTE_DEV_DOMAIN",
+      "REMOTE_DEV_TUNNEL_TOKEN",
+      "REMOTE_DEV_USERNAME",
+      "REMOTE_DEV_PASSWORD",
+    ],
+    strictUnknown: true,
+    requiredFile: false,
+  },
+];
+
+const COMPOSE_CONTRACTS = [
+  {
+    name: "primary Compose",
+    file: "web-deploy-env/templates/docker-compose.yml",
+    example: "web-deploy-env/templates/.env.example",
+    allow: [],
+  },
+  {
+    name: "remote-dev Compose",
+    file: "agent-dev-env/remote-dev/docker-compose.yml",
+    example: "agent-dev-env/remote-dev/.env.remote-dev.example",
+    // Derived by remote-dev.sh from the parent path; it is a shell override,
+    // not a value in the env file.
+    allow: ["REMOTE_DEV_WORKSPACE_DIR"],
+  },
+];
+
+const SOURCE_CONTRACTS = [
+  {
+    name: "auth service",
+    file: "web-deploy-env/auth-server/internal/config/config.go",
+    examples: [
+      "web-deploy-env/templates/.env.auth.example",
+      "web-deploy-env/templates/.env.example",
+    ],
+    // Compose owns the container paths.
+    allow: ["AUTH_DATA_DIR", "AUTH_DB_PATH"],
+  },
+  {
+    name: "media service",
+    file: "web-deploy-env/media-server/internal/config/config.go",
+    examples: [
+      "web-deploy-env/templates/.env.media.example",
+      "web-deploy-env/templates/.env.example",
+    ],
+    // Compose owns the container paths.
+    allow: ["MEDIA_DATA_DIR", "MEDIA_DB_PATH", "MEDIA_TUS_DIR"],
+  },
+  {
+    name: "remote-dev service",
+    file: "agent-dev-env/remote-dev/internal/config/config.go",
+    examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
+    // Compose maps these names or supplies the container paths.
+    allow: ["AUTH_API_TOKEN", "AUTH_URL", "LOG_LEVEL", "REMOTE_DEV_PORT", "REMOTE_DEV_WORKDIR"],
+  },
+];
+
+// Framework, CI, and local-development-only values that are not deployment
+// configuration. Keep this list small and explain each group.
+const GLOBAL_SOURCE_ALLOW = new Set([
+  // Framework/runtime selectors.
+  "NODE_ENV",
+  "NEXT_RUNTIME",
+  // CI switch used by Playwright.
+  "CI",
+  // Compose-owned container paths and runtime URLs, overridden by the dev runner.
+  "AUTH_DATA_DIR",
+  "AUTH_DB_PATH",
+  "AUTH_SERVICE_URL",
+  "MEDIA_DATA_DIR",
+  "MEDIA_DB_PATH",
+  "MEDIA_SERVICE_URL",
+  "MEDIA_TUS_DIR",
+]);
+
+// Values consumed only by host lifecycle scripts, not by a service or by
+// Compose interpolation. Keep this list explicit; an unused documented key is
+// otherwise a sign of drift.
+const SCRIPT_ONLY_KEYS = new Set([
+  "BACKUP_DIR",
+  "BACKUP_DRY_RUN",
+  "BACKUP_ROTATION_KEEP",
+  "REMOTE_DEV_LOG_TAIL",
+]);
+
+const ENV_GRAMMAR_FIXTURE = "scripts/testdata/env-grammar.env";
+const ENV_GRAMMAR_EXPECTED = "scripts/testdata/env-grammar.expected";
+
+function readText(file) {
+  if (!fs.existsSync(file)) return null;
+  return fs.readFileSync(file, "utf8");
+}
+
+function relative(root, file) {
+  return path.relative(root, file) || ".";
+}
+
+function isRecordedValueEmpty(raw) {
+  let value = raw.trim();
+  if (value === "" || value.startsWith("#")) return true;
+  if (value.startsWith('"')) {
+    const end = value.indexOf('"', 1);
+    return end === -1 ? false : value.slice(1, end).trim() === "";
+  }
+  if (value.startsWith("'")) {
+    const end = value.indexOf("'", 1);
+    return end === -1 ? false : value.slice(1, end).trim() === "";
+  }
+  value = value.replace(/\s+#.*$/, "").trim();
+  return value === "";
+}
+
+/**
+ * Parse an example file, preserving both active and commented assignments.
+ * @param {string} contents
+ * @returns {{active: Map<string, string>, documented: Map<string, string[]>}}
+ */
+export function parseExample(contents) {
+  const active = new Map();
+  const documented = new Map();
+  for (const rawLine of contents.split("\n")) {
+    const line = rawLine.replace(/\r$/, "");
+    const match = line.match(/^\s*(#)?\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+    if (!match) continue;
+    const commented = Boolean(match[1]);
+    const key = match[2];
+    const value = match[3] ?? "";
+    const entries = documented.get(key) ?? [];
+    entries.push(value);
+    documented.set(key, entries);
+    if (!commented) {
+      active.set(key, value);
+    }
+  }
+  return { active, documented };
+}
+
+/**
+ * Extract uppercase env-key string literals from a Go config file. Only lines
+ * that call the known env helpers are considered, so error strings are ignored.
+ * @param {string} contents
+ * @returns {string[]}
+ */
+export function extractGoEnvKeys(contents) {
+  const keys = new Set();
+  for (const line of contents.split("\n")) {
+    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv)\s*\(/.test(line)) {
+      continue;
+    }
+    for (const match of line.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {
+      keys.add(match[1]);
+    }
+  }
+  return [...keys].sort();
+}
+
+/**
+ * Extract static process.env keys from JavaScript/TypeScript source.
+ * Dynamic access such as process.env[name] is intentionally not guessed.
+ * @param {string} contents
+ * @returns {string[]}
+ */
+export function extractJsEnvKeys(contents) {
+  const keys = new Set();
+  for (const match of contents.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) {
+    keys.add(match[1]);
+  }
+  for (const match of contents.matchAll(/process\.env\[["']([A-Z][A-Z0-9_]*)["']\]/g)) {
+    keys.add(match[1]);
+  }
+  return [...keys].sort();
+}
+
+/**
+ * Extract `${VAR...}` interpolation names from a Compose file.
+ * @param {string} contents
+ * @returns {string[]}
+ */
+export function extractComposeVars(contents) {
+  const vars = new Set();
+  for (const match of contents.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}/g)) {
+    vars.add(match[1]);
+  }
+  return [...vars].sort();
+}
+
+function walkFiles(dir, predicate) {
+  if (!fs.existsSync(dir)) return [];
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name === ".next") continue;
+      files.push(...walkFiles(file, predicate));
+    } else if (predicate(file)) {
+      files.push(file);
+    }
+  }
+  return files;
+}
+
+function isProductionJs(file) {
+  return (
+    (file.endsWith(".ts") || file.endsWith(".tsx") || file.endsWith(".mjs")) &&
+    !file.endsWith(".test.ts") &&
+    !file.endsWith(".test.tsx")
+  );
+}
+
+function addIssue(list, message) {
+  list.push(message);
+}
+
+function checkExampleShape(root, contract, errors) {
+  const documented = new Set();
+  const active = new Set();
+  for (const example of contract.examples) {
+    const file = path.join(root, example);
+    const contents = readText(file);
+    if (contents === null) {
+      addIssue(errors, `${contract.name}: missing example ${example}`);
+      continue;
+    }
+    const parsed = parseExample(contents);
+    for (const key of parsed.documented.keys()) documented.add(key);
+    for (const key of parsed.active.keys()) active.add(key);
+    for (const [key, value] of parsed.active) {
+      if (!isRecordedValueEmpty(value)) {
+        addIssue(
+          errors,
+          `${example}: active assignment ${key} must be empty in a committed template`,
+        );
+      }
+    }
+  }
+
+  for (const key of contract.required) {
+    if (!documented.has(key)) {
+      addIssue(
+        errors,
+        `${contract.name}: required key ${key} is not documented in ${contract.examples.join(" or ")}`,
+      );
+    } else if (!active.has(key)) {
+      addIssue(
+        errors,
+        `${contract.name}: required key ${key} must be active and empty in ${contract.examples.join(" or ")}`,
+      );
+    }
+  }
+  return documented;
+}
+
+function checkRealFile(root, contract, documented, allowIncomplete, errors, warnings) {
+  const file = path.join(root, contract.real);
+  if (!fs.existsSync(file)) {
+    if (contract.requiredFile && !allowIncomplete) {
+      addIssue(
+        errors,
+        `${contract.name}: missing ${contract.real}; run the bootstrap/init command or pass --allow-incomplete`,
+      );
+    }
+    return;
+  }
+
+  const parsed = parseEnvFile(file);
+  for (const key of Object.keys(parsed)) {
+    if (documented.has(key)) continue;
+    const message = `${contract.name}: unknown key ${key} in ${contract.real}`;
+    if (contract.strictUnknown) {
+      addIssue(errors, message);
+    } else {
+      addIssue(warnings, message);
+    }
+  }
+
+  if (!allowIncomplete) {
+    for (const key of contract.required) {
+      if (!Object.hasOwn(parsed, key) || parsed[key] === "") {
+        addIssue(errors, `${contract.name}: required key ${key} is missing or empty in ${contract.real}`);
+      }
+    }
+  }
+
+  const mode = fs.statSync(file).mode & 0o777;
+  if (mode !== 0o600) {
+    addIssue(
+      errors,
+      `${contract.name}: ${contract.real} has mode ${mode.toString(8)}; real env files must be 600`,
+    );
+  }
+
+  try {
+    execFileSync("git", ["check-ignore", "-q", contract.real], {
+      cwd: root,
+      stdio: "ignore",
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && error.status === 1) {
+      addIssue(errors, `${contract.name}: ${contract.real} is not ignored by Git`);
+    } else {
+      addIssue(
+        warnings,
+        `${contract.name}: could not verify Git ignore coverage for ${contract.real}`,
+      );
+    }
+  }
+}
+
+function checkCompose(root, contract, errors) {
+  const file = path.join(root, contract.file);
+  const contents = readText(file);
+  if (contents === null) {
+    addIssue(errors, `${contract.name}: missing ${contract.file}`);
+    return;
+  }
+  const example = readText(path.join(root, contract.example));
+  if (example === null) {
+    addIssue(errors, `${contract.name}: missing example ${contract.example}`);
+    return;
+  }
+  const documented = new Set(parseExample(example).documented.keys());
+  const allowed = new Set([...documented, ...contract.allow]);
+  for (const variable of extractComposeVars(contents)) {
+    if (!allowed.has(variable)) {
+      addIssue(
+        errors,
+        `${contract.name}: interpolation variable ${variable} is not documented in ${contract.example} and is not an intentional exception`,
+      );
+    }
+  }
+}
+
+function checkGoSource(root, contract, errors) {
+  const file = path.join(root, contract.file);
+  const contents = readText(file);
+  if (contents === null) {
+    addIssue(errors, `${contract.name}: missing ${contract.file}`);
+    return;
+  }
+  const allowed = new Set(contract.allow);
+  for (const example of contract.examples) {
+    const exampleContents = readText(path.join(root, example));
+    if (exampleContents === null) {
+      addIssue(errors, `${contract.name}: missing example ${example}`);
+      continue;
+    }
+    for (const key of parseExample(exampleContents).documented.keys()) allowed.add(key);
+  }
+  for (const key of extractGoEnvKeys(contents)) {
+    if (!allowed.has(key)) {
+      addIssue(
+        errors,
+        `${contract.name}: ${key} is read by ${contract.file} but is not documented in its examples and is not an intentional exception`,
+      );
+    }
+  }
+}
+
+function collectJsSourceKeys(root) {
+  const files = [
+    ...walkFiles(path.join(root, "src"), isProductionJs),
+    path.join(root, "scripts/dev.mjs"),
+    path.join(root, "playwright.config.ts"),
+    path.join(root, "e2e/credentials.ts"),
+  ].filter((file) => fs.existsSync(file));
+
+  return files.map((file) => ({
+    file,
+    keys: extractJsEnvKeys(fs.readFileSync(file, "utf8")),
+  }));
+}
+
+function checkJsSources(root, allowed, errors) {
+  for (const { file, keys } of collectJsSourceKeys(root)) {
+    for (const key of keys) {
+      if (!allowed.has(key) && !GLOBAL_SOURCE_ALLOW.has(key)) {
+        addIssue(
+          errors,
+          `${relative(root, file)}: ${key} is read but is not documented in the app examples and is not an intentional exception`,
+        );
+      }
+    }
+  }
+}
+
+function parseShellEnv(fixture) {
+  const script = [
+    'set -euo pipefail',
+    'source "$ROOT/web-deploy-env/scripts/lib/env.sh"',
+    'while IFS= read -r line || [[ -n "$line" ]]; do',
+    '  parse_env_line "$line" || continue',
+    '  printf "%s\\t%s\\n" "$ENV_KEY" "$ENV_VALUE"',
+    'done < "$FIXTURE"',
+  ].join("\n");
+  return execFileSync("bash", ["-c", script], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      ROOT: REPO_ROOT,
+      FIXTURE: fixture,
+    },
+  });
+}
+
+function parseTsv(contents) {
+  const values = new Map();
+  for (const line of contents.split("\n")) {
+    if (line === "") continue;
+    const index = line.indexOf("\t");
+    if (index === -1) continue;
+    values.set(line.slice(0, index), line.slice(index + 1));
+  }
+  return values;
+}
+
+function parseExpected(contents) {
+  const values = new Map();
+  for (const line of contents.split("\n")) {
+    if (line === "") continue;
+    const index = line.indexOf("=");
+    if (index === -1) continue;
+    values.set(line.slice(0, index), line.slice(index + 1));
+  }
+  return values;
+}
+
+function checkParserConformance(root, errors, warnings) {
+  const fixture = path.join(root, ENV_GRAMMAR_FIXTURE);
+  const expectedFile = path.join(root, ENV_GRAMMAR_EXPECTED);
+  const fixtureContents = readText(fixture);
+  const expectedContents = readText(expectedFile);
+  if (fixtureContents === null || expectedContents === null) {
+    addIssue(
+      errors,
+      "parser conformance: missing scripts/testdata/env-grammar.env or env-grammar.expected",
+    );
+    return;
+  }
+
+  const expected = parseExpected(expectedContents);
+  const nodeValues = new Map(Object.entries(parseEnvFile(fixture)));
+  for (const [key, value] of expected) {
+    if (nodeValues.get(key) !== value) {
+      addIssue(
+        errors,
+        `parser conformance: Node parser returned ${JSON.stringify(nodeValues.get(key))} for ${key}, expected ${JSON.stringify(value)}`,
+      );
+    }
+  }
+
+  try {
+    const shellValues = parseTsv(parseShellEnv(fixture));
+    for (const [key, value] of expected) {
+      if (shellValues.get(key) !== value) {
+        addIssue(
+          errors,
+          `parser conformance: shell parser returned ${JSON.stringify(shellValues.get(key))} for ${key}, expected ${JSON.stringify(value)}`,
+        );
+      }
+    }
+  } catch (error) {
+    addIssue(
+      warnings,
+      `parser conformance: could not run the shell parser (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+}
+
+/**
+ * Run the full configuration contract check.
+ * @param {{root?: string, allowIncomplete?: boolean}} [options]
+ * @returns {{errors: string[], warnings: string[]}}
+ */
+export function checkConfiguration(options = {}) {
+  const root = path.resolve(options.root ?? REPO_ROOT);
+  const allowIncomplete = Boolean(options.allowIncomplete);
+  const errors = [];
+  const warnings = [];
+
+  const documentedByContract = new Map();
+  for (const contract of ENV_CONTRACTS) {
+    documentedByContract.set(contract.name, checkExampleShape(root, contract, errors));
+  }
+
+  for (const contract of ENV_CONTRACTS) {
+    checkRealFile(
+      root,
+      contract,
+      documentedByContract.get(contract.name),
+      allowIncomplete,
+      errors,
+      warnings,
+    );
+  }
+
+  for (const contract of COMPOSE_CONTRACTS) {
+    checkCompose(root, contract, errors);
+  }
+  for (const contract of SOURCE_CONTRACTS) {
+    checkGoSource(root, contract, errors);
+  }
+
+  const appAllowed = new Set();
+  for (const example of ["web-deploy-env/templates/.env.example", "web-deploy-env/templates/.env.app.example", ".env.example"]) {
+    const contents = readText(path.join(root, example));
+    if (contents === null) {
+      addIssue(errors, `app source: missing example ${example}`);
+      continue;
+    }
+    for (const key of parseExample(contents).documented.keys()) appAllowed.add(key);
+  }
+  checkJsSources(root, appAllowed, errors);
+  checkParserConformance(root, errors, warnings);
+
+  const consumed = new Set(SCRIPT_ONLY_KEYS);
+  for (const contract of COMPOSE_CONTRACTS) {
+    const contents = readText(path.join(root, contract.file));
+    if (contents !== null) {
+      for (const variable of extractComposeVars(contents)) consumed.add(variable);
+    }
+  }
+  for (const contract of SOURCE_CONTRACTS) {
+    const contents = readText(path.join(root, contract.file));
+    if (contents !== null) {
+      for (const key of extractGoEnvKeys(contents)) consumed.add(key);
+    }
+  }
+  for (const { keys } of collectJsSourceKeys(root)) {
+    for (const key of keys) consumed.add(key);
+  }
+
+  const documented = new Set();
+  for (const keys of documentedByContract.values()) {
+    for (const key of keys) documented.add(key);
+  }
+  for (const key of documented) {
+    if (!consumed.has(key)) {
+      addIssue(
+        errors,
+        `documented key ${key} is not consumed by Compose, a service, or an intentional script-only exception`,
+      );
+    }
+  }
+
+  return { errors, warnings };
+}
+
+function main() {
+  const allowIncomplete = process.argv.includes("--allow-incomplete");
+  const { errors, warnings } = checkConfiguration({ allowIncomplete });
+  for (const warning of warnings) {
+    console.warn(`warning: ${warning}`);
+  }
+  for (const error of errors) {
+    console.error(`error: ${error}`);
+  }
+  if (errors.length > 0) {
+    console.error(`\nConfiguration check failed: ${errors.length} error(s), ${warnings.length} warning(s).`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Configuration check passed: 0 errors, ${warnings.length} warning(s).`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main();
+}

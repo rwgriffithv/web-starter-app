@@ -21,6 +21,46 @@ jobs:
       - name: Verify toolkit stage contract
         run: ./setup.sh --check
 
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Validate primary Compose model
+        run: |
+          cat > /tmp/ci.env <<'ENV'
+          DEPLOYMENT_NAME=ci-deployment
+          DOMAIN=example.test
+          TUNNEL_TOKEN=ci-tunnel-token
+          MEDIA_API_TOKEN=ci-media-token
+          AUTH_API_TOKEN=ci-auth-token
+          MEDIA_MAX_UPLOAD_MB=100
+          ENV
+          # Compose loads every service env_file for `config`; CI has no
+          # operator files, so create empty mode-600 stand-ins. The config
+          # checker enforces the real files on a configured host.
+          for file in .env.app .env.media .env.auth; do
+            install -m 600 /dev/null "$file"
+          done
+          docker compose --env-file /tmp/ci.env -f docker-compose.yml --project-directory . \
+            --profile seed config --format json > /tmp/primary-compose.json
+          jq -e '.services | keys | sort == ["app","auth","caddy","media","seed","tunnel"]' \
+            /tmp/primary-compose.json
+          jq -e 'all(.services[]; (has("ports") | not))' /tmp/primary-compose.json
+          jq -e '.services.caddy.environment.MEDIA_MAX_UPLOAD_MB == "100"' \
+            /tmp/primary-compose.json
+          if jq -e '.services.app.environment | to_entries[]
+            | select((.key | test("ADMIN_PASSWORD|SIGNING_SECRET|TUNNEL_TOKEN")) and (.value != ""))' \
+            /tmp/primary-compose.json >/dev/null; then
+            echo 'Private secrets must not be present in the app service environment.' >&2
+            exit 1
+          fi
+          if grep -q 'docker.sock' /tmp/primary-compose.json; then
+            echo 'docker.sock must not be referenced by the Compose model.' >&2
+            exit 1
+          fi
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -32,6 +72,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run config:check -- --allow-incomplete
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test

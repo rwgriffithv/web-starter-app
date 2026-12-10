@@ -1,0 +1,137 @@
+# Configuration Architecture
+
+- **Date:** 2026-12-10
+- **Scope:** How `web-starter-app`, `web-deploy-env`, and
+  `agent-dev-env/remote-dev` split configuration across env files, Compose,
+  service code, and database settings.
+- **Normative standard:** [`agent-dev-env/rules/config-standards.md`](../../agent-dev-env/rules/config-standards.md).
+  This document applies that standard to this project; it does not replace it.
+
+## Context
+
+The project runs a Next.js app, two Go services, Caddy, a Cloudflare Tunnel, and
+an optional remote-dev stack. It also supports local development, Vitest,
+Playwright, direct Go binaries, CI, and a Docker Compose deployment. The same
+value may need to be available in several of those contexts without becoming a
+second source of truth.
+
+The chosen model is layered:
+
+| Layer | Owns | Does not own |
+|---|---|---|
+| `.env` | Compose interpolation, deployment identity, host paths, shared service tokens | Service-only tuning or another service's secrets |
+| `.env.app` | App runtime and the one-shot seed job | Shared deployment values |
+| `.env.media` | Media runtime, signing, and first-boot settings seeds | App or auth values |
+| `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App or media values |
+| `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
+| `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
+| Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
+| SQLite settings | Live, structured policy after first boot | Initial deployment secrets |
+
+The authoritative variable names, defaults, and comments are the
+`.env*.example` files, following
+[`documentation-standards.md`](../../agent-dev-env/rules/documentation-standards.md)
+§1. This document explains the model and points to them; it does not duplicate
+the key lists.
+
+## Design Decisions
+
+### Keep environment variables as the runtime format
+
+Environment variables are supported by Compose, shell lifecycle scripts, Go,
+Node, CI, and tests without an additional parser. They also keep secrets out of
+images and allow a per-invocation shell override. JSON/YAML runtime
+configuration was rejected because it would add parsers, file mounts, a second
+precedence model, and a second secret-handling path without improving the
+actual configuration surface.
+
+The one structured media value (`MEDIA_VARIANTS`) is already parsed and
+validated, and auth/media policy is structured in SQLite. There is no current
+need for a structured runtime file.
+
+### Compose is topology, not a configuration store
+
+Compose owns services, networks, volumes, healthchecks, security settings,
+container paths, and derived service URLs. Service-specific values stay in the
+owning env file and reach the container through `env_file`; only shared values
+are forwarded explicitly under `environment:`. Putting operator values or
+secrets in the Compose template would either be overwritten by bootstrap or
+require a project-owned copy that loses toolkit updates.
+
+### The database is the live policy store
+
+Auth and media expose database-backed settings APIs. Environment values seed
+those settings on first boot; afterwards the database is authoritative. This is
+why many keys in `.env.auth` and `.env.media` are labeled **first-boot settings
+seeds** and why changing them after initialization does not rewrite the stored
+values.
+
+### `MEDIA_MAX_UPLOAD_MB` has two scopes
+
+The same name appears in two files by design:
+
+- `.env` is the Caddy edge cap for `/media/uploads*`.
+- `.env.media` is the media service cap and the first-boot `max_upload_mb` seed.
+
+The settings are independent; the lower effective limit applies. Caddy's value
+is not forwarded to the media service. The examples and
+[`web-deploy-env/docs/media-server.md`](../../web-deploy-env/docs/media-server.md)
+state this explicitly. The name was kept to avoid a breaking rename.
+
+### The config checker validates the contract
+
+`npm run config:check` applies the contract in
+[`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §7 to this
+project without changing runtime behavior. It validates the real env files and
+examples, rejects unknown keys in toolkit-owned files, warns for the
+parent-owned `.env.app`, checks Compose interpolation and source readers, and
+compares the shell and Node parsers on a shared fixture. CI runs it with
+`--allow-incomplete` because a fresh checkout has no operator env files; a fully
+configured host runs it without that flag.
+
+## Blueprint
+
+| File | Role |
+|---|---|
+| `.env.example` | Parent app keys, including admin credentials and test-only media credentials |
+| `web-deploy-env/templates/.env.example` | Shared deployment and Compose interpolation values |
+| `web-deploy-env/templates/.env.app.example` | App/seed runtime values |
+| `web-deploy-env/templates/.env.media.example` | Media runtime, signing, first-boot seeds |
+| `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
+| `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
+| `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |
+| `agent-dev-env/remote-dev/docker-compose.yml` | Remote-dev topology |
+| `scripts/config-check.mjs` | Contract checker used locally and in CI |
+| `scripts/env.mjs` | Shared Node env parser used by the dev runner, Playwright, and the checker |
+| `web-deploy-env/scripts/lib/env.sh` | Shell env parser and writer helpers |
+| `web-deploy-env/scripts/deploy.sh` | Deploy lifecycle, including the admin-password warning |
+| `.github/workflows/ci.yml` | Config contract and primary Compose validation |
+
+## Precedence
+
+The resolution order is owned by
+[`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §6 and
+applied to env files by
+[`env-standards.md`](../../agent-dev-env/rules/env-standards.md) §6.
+Project-specific consequences:
+
+- `deploy.sh` and `remote-dev.sh` persist generated values in the owning env
+  file.
+- For local development, the dev runner and Playwright merge the shell, then
+  `.env`/`.env.app`, then dev-only defaults. Empty values are unset
+  (`env-standards.md` §4).
+
+## Compliance Checklist
+
+- [x] Secrets stay out of images, Compose, templates, and version control.
+- [x] Real env files are mode `600` and gitignored.
+- [x] Required values ship empty; optional/generated values are commented.
+- [x] `MEDIA_MAX_UPLOAD_MB` documents its two scopes and lower-of-two behavior.
+- [x] First-boot seeds are labeled and point to the settings API.
+- [x] One service loads only its own env file; shared values are forwarded
+  explicitly.
+- [x] The config checker validates templates, real files, Compose
+  interpolation, source readers, and parser agreement.
+- [x] CI validates the primary and remote-dev Compose models.
+- [x] No JSON/YAML runtime parser, no Compose-only migration, and no
+  compatibility alias was added.

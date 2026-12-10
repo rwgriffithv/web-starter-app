@@ -138,6 +138,9 @@ sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"  # Should show 
 
 Deployment runs on the host machine. The `deploy.sh` script (symlinked to `web-deploy-env/scripts/deploy.sh`) enforces a devcontainer guard — it aborts with an error if `REMOTE_CONTAINERS` or `CODESPACES` is set.
 
+Configuration ownership, precedence, and the media upload-cap scopes are in
+[configuration.md](configuration.md).
+
 ### Prerequisites
 
 | Requirement | Details |

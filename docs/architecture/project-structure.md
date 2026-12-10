@@ -77,6 +77,9 @@ project-owned files. Utility scripts are always symlinked. Env files are created
 from the authoritative `.env*.example` templates on first bootstrap; they are
 never copied over, overwritten, blanked, merged, or migrated.
 
+The ownership and precedence model for these files is in
+[configuration.md](configuration.md).
+
 **Templates (`--copy` supported):**
 
 | Root File | Source |

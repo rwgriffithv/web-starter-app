@@ -99,6 +99,17 @@ npm run seed
 
 The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-existing-users` are successful skips. The Docker path runs the same compiled file through the compose `seed` service.
 
+### Configuration
+
+Configuration is split by ownership: `.env` for Compose/shared deployment values, `.env.app` for the app and seed job, `.env.media` and `.env.auth` for their services, and `.env.remote-dev` for the optional remote shell. The `.env*.example` files are the authoritative key lists. See [Configuration Architecture](docs/architecture/configuration.md) and the shared [configuration standards](agent-dev-env/rules/config-standards.md) for the model, precedence, and the media upload-cap behavior.
+
+Validate the contract before deploying:
+
+```bash
+npm run config:check
+npm run config:check -- --allow-incomplete   # fresh checkout with empty required values
+```
+
 ### Key Commands
 
 | Command | Purpose |
@@ -109,6 +120,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 | `npm run seed` | Run the seed command against the env in the current shell |
 | `npm run test:seed` | Run the compiled seed twice against a stub auth service (smoke test) |
 | `npm test` | Run unit tests (Vitest) |
+| `npm run config:check` | Validate env files, templates, Compose interpolation, and parser agreement |
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
 | `npm run lint` | ESLint |

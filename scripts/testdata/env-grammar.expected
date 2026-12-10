@@ -1,0 +1,10 @@
+PLAIN=value
+EXPORTED=value
+DOUBLE=quoted value
+SINGLE=quoted value
+TRAILING=value
+INLINE=value
+EMPTY=
+COMMENT_ONLY=
+HASH=VAL#notcomment
+SPACES=value

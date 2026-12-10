@@ -18,7 +18,7 @@ This separation means improvements to infrastructure or agent tooling propagate 
 
 The application is the `app` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media` and `auth` services, with a Cloudflare Tunnel as the only ingress.
 
-Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture.
+Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture. Configuration layering—env files, Compose, code defaults, and database settings—is recorded in [configuration.md](configuration.md) and follows the shared [configuration standards](../../agent-dev-env/rules/config-standards.md).
 
 ## Key Architectural Decisions
 
