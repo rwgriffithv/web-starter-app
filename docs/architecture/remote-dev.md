@@ -170,8 +170,9 @@ returns an empty list, and `POST /api/tabs/new` creates the session with one
 shell window. Selection and creation use stable tmux window IDs validated
 server-side; the browser never supplies a command or session name. OpenCode is
 launched as a normal command in any tab; there is no dedicated button,
-endpoint, or terminal target. The component README owns the interaction
-details.
+endpoint, or terminal target. The
+[component README](../../agent-dev-env/remote-dev/README.md) owns the
+interaction details.
 
 Mobile responsiveness remains client-bound (DOM rendering, redraw volume, IME
 work, viewport churn, RTT), not server-bound. Real-device testing showed the
