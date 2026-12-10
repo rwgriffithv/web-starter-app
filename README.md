@@ -24,7 +24,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 
 ## Directory Structure
 
-See [docs/architecture/project-structure.md](docs/architecture/project-structure.md) for the directory tree and the template sync map. That document is the single source of truth for the parent layout; it points at `web-deploy-env` for the template contents and sync direction.
+See [docs/architecture/project-structure.md](docs/architecture/project-structure.md) for the directory tree. That document is the single source of truth for the parent layout; the template sync contract is owned by [`web-deploy-env/docs/lifecycle-scripts.md`](web-deploy-env/docs/lifecycle-scripts.md).
 
 ---
 
@@ -101,7 +101,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 
 ### Configuration
 
-Configuration is split by ownership: `.env` for Compose/shared deployment values, `.env.app` for the app and seed job, `.env.media` and `.env.auth` for their services, and `.env.remote-dev` for the optional remote shell. The `.env*.example` files are the authoritative key lists. See [Configuration Architecture](docs/architecture/configuration.md) and the shared [configuration standards](agent-dev-env/rules/config-standards.md) for the model, precedence, and the media upload-cap behavior.
+Configuration is split by ownership across `.env`, `.env.app`, `.env.media`, `.env.auth`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior.
 
 Validate the contract before deploying:
 
@@ -170,8 +170,8 @@ the design record are in [docs/architecture/remote-dev.md](docs/architecture/rem
 This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
-2. **Set your domain** — Add `DOMAIN` and `TUNNEL_TOKEN` to `.env`.
-3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); set `ADMIN_PASSWORD` in `.env.app`. `./deploy.sh` runs the one-shot seed job after auth health, before the app is (re)started; a failed seed leaves any previous release serving, and the long-running app does not receive the password. Consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
+2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.app`. See [Configuration Architecture](docs/architecture/configuration.md).
+3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.app`; the one-shot seed job reconciles that account after auth is healthy, and the long-running app does not receive the password. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
@@ -201,7 +201,7 @@ git submodule update --remote agent-dev-env web-deploy-env
 ./agent-dev-env/scripts/bootstrap.sh
 ```
 
-Review each submodule's `TODO.md` for outstanding items. Before committing pointer bumps, prune completed tasks from those `TODO.md` files, commit the submodule changes upstream first, then `git add agent-dev-env web-deploy-env` and record the new SHAs. The authoritative task tracking for submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
+Review each submodule's `TODO.md` for outstanding items. Toolkit changes are made and committed in the submodule's own repository first; the parent then records the new SHA. The parent never patches submodule files in place or depends on uncommitted submodule edits. The authoritative task tracking for submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
 
 A submodule directory that contains only `.git` is a failed checkout, not an initialized submodule. `setup.sh` detects it, retries the update, and stops with an error if the pinned commit is unavailable from the remote instead of bootstrapping an empty checkout.
 
@@ -224,7 +224,7 @@ This project separates concerns across three layers:
 - **`agent-dev-env`** — Owns the development environment and reusable agent capabilities.
 - **`web-deploy-env`** — Owns the deployment infrastructure and operational runbooks.
 
-Improvements to the toolkits propagate to all downstream projects via `git submodule update --remote`. The parent project never modifies the submodules — it customizes through `rules/`, `AGENTS.md`, and its own `package.json`.
+Improvements to the toolkits propagate to all downstream projects via `git submodule update --remote`. Toolkit fixes are committed in the owning submodule repository first, then the parent records the new SHA; the parent does not patch submodule files in place. The parent customizes through `rules/`, `AGENTS.md`, and its own `package.json`.
 
 ---
 

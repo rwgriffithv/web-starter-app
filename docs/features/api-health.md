@@ -35,7 +35,10 @@ A lightweight endpoint that verifies both the Next.js server and the SQLite data
 
 ```typescript
 // src/app/api/health/route.ts
-export async function GET() {
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+
+export async function GET(): Promise<NextResponse> {
   try {
     const db = getDb();
     db.prepare("SELECT 1").get();

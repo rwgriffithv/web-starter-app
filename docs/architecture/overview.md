@@ -47,36 +47,26 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 
 ### 1. Host Setup (one-time)
 
-Run the setup orchestrator from the project root. This initializes submodules, configures the host, and bootstraps both toolkits:
+Run the setup orchestrator from the project root. This initializes submodules,
+configures the host, and bootstraps both toolkits:
 
 ```bash
 ./setup.sh
 ```
 
-This delegates to each submodule's `setup-host.sh` and `bootstrap.sh` scripts in dependency order:
-1. **`web-deploy-env`** — Pulls Docker images (`caddy`, `cloudflared`), builds the `web-deploy-ts-base`, `web-deploy-go-base`, and `web-deploy-dev-base` images, syncs templates (symlink by default, `--copy`), and symlinks scripts
-2. **`agent-dev-env`** — Installs `curl` and `zstd`, links the devcontainer and skills. Ollama is optional (`--install-ollama`); no models are downloaded, and `setup.sh` does not pass the flag.
-
-Both `setup-host.sh` scripts have a devcontainer guard — they abort if run inside a devcontainer, since host-level operations (Docker, Ollama) belong on the host.
+The orchestrator delegates to each submodule's lifecycle scripts in dependency
+order. The scripts, their guards, and the copy-vs-symlink contract are owned by
+[`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md);
+the development image and toolchain are owned by
+[`agent-dev-env/README.md`](../../agent-dev-env/README.md).
 
 ### 2. Open in Devcontainer
 
-After host setup, open the project in VS Code and reopen in the devcontainer. The devcontainer config is at `.devcontainer/base/devcontainer.json` (symlinked from `agent-dev-env/.devcontainer/base/`).
-
-The devcontainer:
-
-- Inherits from the `web-deploy-dev-base` image (app runtime + Go toolchain + native build deps), provided by `web-deploy-env` by default
-- Installs additional packages: SQLite CLI, ShellCheck, browser dependencies, and Google Chrome (for the Playwright MCP)
-- Installs the editor/agent Go tools (`gofmt`, `gopls`, `staticcheck`, `golangci-lint`, `govulncheck`, `dlv`, `air`); login shells restore the Go path from `/etc/profile.d/go.sh`
-- Installs OpenCode CLI globally (`@opencode/cli`, OpenCode v2)
-- Runs `configure.sh` on creation to install OpenCode config, sync Playwright's Chromium to the project's `@playwright/test` version, and verify Ollama connectivity and the Go toolset
-
-The `configure.sh` script validates:
-- Ollama is reachable at `host.docker.internal:11434`
-- Skills symlink exists under `.opencode/skills`
-- Project rules and base env rules are present
-- Playwright's Chromium matches the project's installed Playwright
-- The Go toolchain and editor/agent Go tools are available
+After host setup, open the project in VS Code and reopen in the devcontainer.
+The config is at `.devcontainer/base/devcontainer.json` (symlinked from
+`agent-dev-env/.devcontainer/base/`). Image contents, installed tools, and the
+`configure.sh` checks are documented in
+[`agent-dev-env/README.md`](../../agent-dev-env/README.md).
 
 ### 3. Start Development Server
 
@@ -112,7 +102,9 @@ npm run test:e2e:ui   # playwright test --ui — interactive UI mode
 
 E2E tests are in `e2e/` directory. The Playwright config automatically starts the dev server via `webServer` config. Run `npm run test:e2e` for the current specs; media specs also need the media service, which `npm run dev` starts.
 
-Both test suites are designed to be run inside the devcontainer, where `configure.sh` syncs Playwright's Chromium from the project's `@playwright/test` (the image ships Google Chrome for the Playwright MCP, not a Playwright browser).
+Both suites run inside the devcontainer. Playwright's Chromium is installed by
+the toolkit at devcontainer creation; see
+[`agent-dev-env/README.md`](../../agent-dev-env/README.md).
 
 ### 5. Build and Type Check
 

@@ -69,45 +69,13 @@ web-starter-app/
 Architecture documents are named `<kebab-case-topic>.md`; do not prefix the
 filename with a date. Record the date in the document's `**Date:**` line.
 
-## Template Sync Map
+## Template Sync
 
-Root-level infrastructure files are synced from `web-deploy-env/`. Templates
-are symlinked by default; `bootstrap.sh --copy` copies them into the project as
-project-owned files. Utility scripts are always symlinked. Env files are created
-from the authoritative `.env*.example` templates on first bootstrap; they are
-never copied over, overwritten, blanked, merged, or migrated.
-
-The ownership and precedence model for these files is in
-[configuration.md](configuration.md).
-
-**Templates (`--copy` supported):**
-
-| Root File | Source |
-|---|---|
-| `Dockerfile` | `web-deploy-env/templates/Dockerfile.ts` |
-| `.dockerignore` | `web-deploy-env/templates/.dockerignore` |
-| `docker-compose.yml` | `web-deploy-env/templates/docker-compose.yml` |
-| `Caddyfile` | `web-deploy-env/templates/Caddyfile` |
-
-**Env files (created from examples on first bootstrap, then operator-owned):**
-
-| Root File | Template |
-|---|---|
-| `.env` | `web-deploy-env/templates/.env.example` |
-| `.env.app` | `web-deploy-env/templates/.env.app.example` |
-| `.env.media` | `web-deploy-env/templates/.env.media.example` |
-| `.env.auth` | `web-deploy-env/templates/.env.auth.example` |
-
-**Utility scripts (always symlinked):**
-
-| Root File | Source |
-|---|---|
-| `deploy.sh` | `web-deploy-env/scripts/deploy.sh` |
-| `down.sh` | `web-deploy-env/scripts/down.sh` |
-| `backup.sh` | `web-deploy-env/scripts/backup.sh` |
-| `restore.sh` | `web-deploy-env/scripts/restore.sh` |
-| `remote-dev.sh` | `agent-dev-env/scripts/remote-dev.sh` (optional) |
-
-Copied templates are project-owned: a later `--copy` or `--symlink` run does not
-overwrite them without `--force`. The `Dockerfile` uses Docker `ARG` defaults
-instead of template processing.
+Root-level infrastructure files (`Dockerfile`, `.dockerignore`,
+`docker-compose.yml`, `Caddyfile`) and the lifecycle scripts are installed by
+`web-deploy-env` at bootstrap; `.env*` files are created from their examples.
+The copy-vs-symlink contract, env initialization semantics, and the exact
+source for every file are owned by
+[`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md)
+and [`web-deploy-env/README.md`](../../web-deploy-env/README.md). The parent
+does not maintain a second sync table.

@@ -1,7 +1,7 @@
 # Auth Server
 
 - **Date:** 2026-12-06
-- **Scope:** Shared identity service in `web-deploy-env/auth-server/`, deployed as the `auth` container alongside `app`, `media`, `caddy`, and `tunnel`. Plan: `docs/tmp/PLAN-auth-server.md`.
+- **Scope:** Shared identity service in `web-deploy-env/auth-server/`, deployed as the `auth` container alongside `app`, `media`, `caddy`, and `tunnel`.
 
 ## Context
 
@@ -17,7 +17,6 @@ The goal is one small, common identity service — accounts, password login, tok
 - **Access + rotating refresh tokens:** access tokens are HMAC-signed claims (default 8h) carrying a `token_version` snapshot; refresh tokens are opaque, SHA-256-hashed at rest, rotate on every use, and revoke their whole family on reuse. Revocation (password reset/change, admin revoke, deactivation, soft-delete) is immediate because validation re-checks account state and version in the auth DB — unlike a purely stateless JWT, and without sharing the signing secret with apps (they validate via `/me` or `/introspect`).
 - **Backend-only exposure:** Caddy 404s all public `/auth/*`; browsers talk only to the Next app, which proxies login/refresh/logout server-side (the media upload-grant pattern) with the shared `AUTH_API_TOKEN` service token. Smallest attack surface; no CORS/RP-origin surface.
 - **App-owned roles:** no role column in the auth DB — unrepresentable by design, so an identity leak carries no privilege information and one auth service can serve many apps with different role models.
-- ~~**No runtime settings store (unlike media):**~~ superseded by the Addendum below — TTLs, password policy, and login limits are now DB-backed runtime settings (env seeds first boot only), editable from Admin → Auth. Already-issued tokens keep their baked-in lifetimes.
 - **Forward-only breaking change:** the old `users` table and `SESSION_SECRET` are gone with no migration shim in the lifecycle (per `migration-standards.md`); operators recreate accounts through the auth management API.
 
 ## Blueprint

@@ -117,9 +117,10 @@ Project-specific consequences:
 
 - `deploy.sh` and `remote-dev.sh` persist generated values in the owning env
   file.
-- For local development, the dev runner and Playwright merge the shell, then
-  `.env`/`.env.app`, then dev-only defaults. Empty values are unset
-  (`env-standards.md` §4).
+- For local development, each process merges the shell, then its env files,
+  then dev-only defaults. Next.js and Playwright load `.env` + `.env.app`;
+  the media dev process loads `.env` + `.env.media`; the auth dev process
+  loads `.env` + `.env.auth`. Empty values are unset (`env-standards.md` §4).
 
 ## Compliance Checklist
 

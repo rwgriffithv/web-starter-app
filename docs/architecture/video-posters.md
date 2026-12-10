@@ -3,7 +3,6 @@
 - **Date:** 2026-12-08
 - **Status:** Implemented
 - **Feature owner:** `web-deploy-env/media-server` (generic capability); `web-starter-app` consumes it.
-- **Plan:** `docs/tmp/PLAN-video-posters.md` (local planning file, gitignored)
 
 ## Context
 

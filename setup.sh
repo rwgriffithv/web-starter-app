@@ -207,10 +207,10 @@ for entry in "${SUBMODULES[@]}"; do
     done
 done
 
-# No data seeding here: bootstrap.sh creates the service directories,
-# auth/media self-initialize schemas/settings at startup, and the app
-# creates its first admin at startup from .env.app credentials (see
-# src/instrumentation.ts) — setup/deploy must behave identically in prod and dev.
+# No data seeding here: bootstrap.sh creates the service directories and
+# auth/media self-initialize schemas/settings at startup. Production creates
+# the first admin with the one-shot seed service run by deploy.sh; only local
+# `npm run dev` uses the startup fallback in src/instrumentation.ts.
 
 ########################################
 # Summary
