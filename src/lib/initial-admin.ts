@@ -168,9 +168,9 @@ export async function ensureInitialAdminWithRetry(
   }
 
   console.error(
-    `[initial-admin] Auth service unreachable after ${attempts} attempts; ` +
-      `first-admin creation deferred (last error: ${lastError instanceof Error ? lastError.message : String(lastError)}). ` +
-      "The app keeps serving; create the first account via the auth management API or restart once auth is up.",
+    `[initial-admin] First-admin initialization did not complete after ${attempts} attempts ` +
+      `(last error: ${lastError instanceof Error ? lastError.message : String(lastError)}). ` +
+      "Check auth health and the app data mount, then rerun the seed or create the account via the auth management API.",
   );
   return { status: "unavailable", username };
 }
