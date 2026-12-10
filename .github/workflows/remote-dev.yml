@@ -91,8 +91,17 @@ jobs:
             --env-file /tmp/remote-dev.env \
             config --format json > /tmp/remote-dev-compose.json
           jq -e 'all(.services[]; (has("ports") | not) and (.privileged != true))' /tmp/remote-dev-compose.json
-          ! grep -q 'docker.sock' /tmp/remote-dev-compose.json
-          ! jq -e '.services["remote-dev"].environment | to_entries[] | select(.key | test("PASSWORD|API_TOKEN|SIGNING_SECRET|TUNNEL_TOKEN"))' /tmp/remote-dev-compose.json
+          if grep -q 'docker.sock' /tmp/remote-dev-compose.json; then
+            echo 'docker.sock must not be referenced by the Compose model.' >&2
+            exit 1
+          fi
+          if jq -e '.services["remote-dev"].environment | to_entries[] | select(.key | test("PASSWORD|API_TOKEN|SIGNING_SECRET|TUNNEL_TOKEN"))' /tmp/remote-dev-compose.json >/dev/null; then
+            echo 'Secrets must not be present in the remote-dev environment.' >&2
+            exit 1
+          fi
           # Runtime state (service.json, locks, PTY files) must stay per-container;
           # sharing it makes concurrent OpenCode TUIs restart each other's server.
-          ! jq -e '.services["remote-dev"].volumes[] | select(.target == "/home/developer/.local/state/opencode")' /tmp/remote-dev-compose.json
+          if jq -e '.services["remote-dev"].volumes[] | select(.target == "/home/developer/.local/state/opencode")' /tmp/remote-dev-compose.json >/dev/null; then
+            echo 'OpenCode runtime state must stay per-container.' >&2
+            exit 1
+          fi
