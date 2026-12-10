@@ -14,9 +14,10 @@ import { setUserRole } from "./db";
  * First-boot initialization (not a migration): if the auth service has no
  * accounts at all, create the first admin from env credentials and grant
  * this app's admin role. If the env username already exists, enforce it:
- * reactivate only after revoking its sessions, reset its password to the env
- * value, then ensure its admin role. The auth service's reset is idempotent,
- * so a matching password changes nothing and never revokes sessions. A
+ * revoke its sessions if inactive, reset its password to the env value, and
+ * only then reactivate it and ensure its admin role. The auth service's reset
+ * is idempotent, so a matching password changes nothing and never revokes
+ * sessions. A
  * tombstone or active ban fails with instructions instead of being laundered;
  * other existing accounts are respected untouched. The deployment
  * administrator owns ADMIN_USERNAME and ADMIN_PASSWORD, so a demotion or
@@ -105,12 +106,16 @@ export async function ensureInitialAdminWithRetry(
           // moment the account is active. A failed revocation leaves it
           // inactive, so the next run retries instead of silently restoring it.
           await revokeUserTokens(existing.sub);
+        }
+        // Enforce the password before reactivation and role: a rejected policy
+        // must not leave the account active with the old credential, and it
+        // must not grant admin. The next run can reconcile a still-inactive
+        // account.
+        await enforceAdminPassword(existing.sub, username);
+        if (!existing.isActive) {
           await setUserActive(existing.sub, true);
           console.log(`[initial-admin] Reactivated "${username}"; existing sessions were revoked.`);
         }
-        // Password before role: a rejected password policy must not grant
-        // admin, and the next run can reconcile an account left without it.
-        await enforceAdminPassword(existing.sub, username);
         setUserRole(existing.sub, "admin");
         return { status: "exists", username };
       }

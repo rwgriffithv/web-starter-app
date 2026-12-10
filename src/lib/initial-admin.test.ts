@@ -119,7 +119,7 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(mockSetActive).not.toHaveBeenCalled();
   });
 
-  it("revokes before reactivating, then enforces the password and role", async () => {
+  it("revokes, enforces the password, reactivates, then grants the role", async () => {
     mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
     mockRevokeTokens.mockResolvedValue({ success: true });
     mockSetActive.mockResolvedValue(identity("sub-9", "admin"));
@@ -143,9 +143,9 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(activateOrder).toBeDefined();
     expect(resetOrder).toBeDefined();
     expect(roleOrder).toBeDefined();
-    expect(revokeOrder!).toBeLessThan(activateOrder!);
-    expect(activateOrder!).toBeLessThan(resetOrder!);
-    expect(resetOrder!).toBeLessThan(roleOrder!);
+    expect(revokeOrder!).toBeLessThan(resetOrder!);
+    expect(resetOrder!).toBeLessThan(activateOrder!);
+    expect(activateOrder!).toBeLessThan(roleOrder!);
   });
 
   it("leaves an inactive account inactive when revocation fails", async () => {
@@ -158,6 +158,21 @@ describe("ensureInitialAdminWithRetry", () => {
     });
     expect(mockSetActive).not.toHaveBeenCalled();
     expect(mockResetPassword).not.toHaveBeenCalled();
+    expect(mockSetRole).not.toHaveBeenCalled();
+  });
+
+  it("leaves an inactive account inactive when password enforcement fails", async () => {
+    mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
+    mockRevokeTokens.mockResolvedValue({ success: true });
+    mockResetPassword.mockRejectedValue(new AuthServiceError(400, "password_too_short"));
+
+    expect(await ensureInitialAdminWithRetry(2, 1, noSleep)).toEqual({
+      status: "unavailable",
+      username: "admin",
+    });
+    expect(mockRevokeTokens).toHaveBeenCalledWith("sub-9");
+    expect(mockResetPassword).toHaveBeenCalledWith("sub-9", "s3cret-password");
+    expect(mockSetActive).not.toHaveBeenCalled();
     expect(mockSetRole).not.toHaveBeenCalled();
   });
 
