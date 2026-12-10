@@ -27,8 +27,7 @@ Idempotent host configuration. Must run on the host (not inside the devcontainer
 |---|---|---|
 | OS check | Debian/Ubuntu only |
 | Verify Docker | Required for image builds and container orchestration |
-| Pull `caddy` | Pre-caches the reverse proxy image |
-| Pull `cloudflare/cloudflared` | Pre-caches the tunnel image |
+| Pull pinned infrastructure images | Pre-caches the literal images declared in `web-deploy-env/templates/docker-compose.yml` (currently Caddy and cloudflared) |
 
 ### `scripts/bootstrap.sh`
 
@@ -40,6 +39,7 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 | Build `${IMAGE_REGISTRY:-local}/web-deploy-go-base:latest` | Go service runtime base from `Dockerfile.go-base` (Debian slim + UID 1000) |
 | Build `${IMAGE_REGISTRY:-local}/web-deploy-dev-base:latest` | Development base from `Dockerfile.dev-base` (app base + Go toolchain + native build deps) |
 | Create data directories | Ensures the app's SQLite, media, and auth storage roots exist (backups are created by `backup.sh`) |
+| Create env files | Copies `templates/.env*.example` to `.env`, `.env.app`, `.env.media`, and `.env.auth` when absent; required values start empty, generated secrets are filled, mode 600; existing files are never rewritten |
 | Sync `Dockerfile` | Symlink (default) or copy (`--copy`) of `web-deploy-env/templates/Dockerfile.ts` |
 | Sync `.dockerignore` | Symlink or copy of `web-deploy-env/templates/.dockerignore` |
 | Sync `docker-compose.yml` | Symlink or copy of `web-deploy-env/templates/docker-compose.yml` |
@@ -138,14 +138,14 @@ Deployment runs on the host machine. The `deploy.sh` script (symlinked to `web-d
 
 | Requirement | Details |
 |---|---|
-| `.env` file | Must define `DOMAIN` and `TUNNEL_TOKEN` |
+| `.env` file | Created by `bootstrap.sh`; set the required `DOMAIN` and `TUNNEL_TOKEN` values (they start empty) |
 | Docker | Docker Engine + Compose v2 plugin (`docker compose`) |
 
-Example `.env`:
+Example `.env` after bootstrap (both required values are empty until set):
 
 ```env
-DOMAIN=app.yourdomain.com
-TUNNEL_TOKEN=your_cloudflare_tunnel_token
+DOMAIN=
+TUNNEL_TOKEN=
 ```
 
 ### Deploy Command
@@ -167,7 +167,7 @@ TUNNEL_TOKEN=your_cloudflare_tunnel_token
 
 ### Docker Compose Services
 
-Service lifecycle commands (`build`, `up`, `logs`, `down`) are documented in the Operation section of `web-deploy-env/README.md`. `deploy.sh` wraps the build and start steps and writes `DEPLOYMENT_NAME` to `.env`, so direct Compose commands work from any host shell after a deploy.
+Service lifecycle commands (`build`, `up`, `logs`, `down`) are documented in the Operation section of `web-deploy-env/README.md`. `deploy.sh` wraps the build and start steps with a pinned Compose array (`-p`, `-f`, `--project-directory`, `--env-file`) and writes `DEPLOYMENT_NAME` to `.env`, so direct Compose commands work from any host shell after a deploy.
 
 ### Health Check Verification
 

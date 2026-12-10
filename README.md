@@ -36,12 +36,18 @@ git clone <repo-url> && cd web-starter-app
 git submodule update --init --recursive
 
 # 2. One-command setup (run on host, not in devcontainer). Initializes the
-#    submodules and runs each toolkit's setup-host.sh + bootstrap.sh in
-#    dependency order (web-deploy-env first).
+#    submodules, runs each toolkit's setup-host.sh + bootstrap.sh in dependency
+#    order (web-deploy-env first), and creates .env, .env.app, .env.media, and
+#    .env.auth from the toolkit templates with required values left empty.
 ./setup.sh
 
-# 3. Open in VS Code → Reopen in Dev Container
-# 4. Start developing (the first admin is created at app startup
+# 3. Configure the deployment and app env values:
+#    - set DOMAIN and TUNNEL_TOKEN in .env
+#    - append the app values from .env.example to .env.app (do not copy over it)
+$EDITOR .env .env.app
+
+# 4. Open in VS Code → Reopen in Dev Container
+# 5. Start developing (the first admin is created at app startup
 #    from .env.app credentials)
 npm run dev
 ```
@@ -120,7 +126,7 @@ deployment. It is never started by `setup.sh`, `deploy.sh`, or `down.sh`.
 ```bash
 ./setup.sh
 ./remote-dev.sh init
-$EDITOR .env.remote-dev   # REMOTE_DEV_DOMAIN=rdev.example.com, tunnel token, account
+$EDITOR .env.remote-dev   # set REMOTE_DEV_DOMAIN, tunnel token, username, password
 ./remote-dev.sh up
 ```
 

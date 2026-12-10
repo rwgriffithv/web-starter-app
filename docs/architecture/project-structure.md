@@ -25,7 +25,10 @@ web-starter-app/
 │   └── test/               # Vitest setup
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
-├── .env                    # Environment variables (gitignored)
+├── .env                    # Shared deployment values (gitignored; created by bootstrap)
+├── .env.app                # App runtime values (gitignored; created by bootstrap)
+├── .env.media              # Media service values (gitignored; created by bootstrap)
+├── .env.auth               # Auth service values (gitignored; created by bootstrap)
 ├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)
 ├── .dockerignore           # Synced from web-deploy-env/templates/.dockerignore
 ├── Dockerfile              # Synced from web-deploy-env/templates/Dockerfile.ts
@@ -68,7 +71,9 @@ filename with a date. Record the date in the document's `**Date:**` line.
 
 Root-level infrastructure files are synced from `web-deploy-env/`. Templates
 are symlinked by default; `bootstrap.sh --copy` copies them into the project as
-project-owned files. Utility scripts are always symlinked.
+project-owned files. Utility scripts are always symlinked. Env files are created
+from the authoritative `.env*.example` templates on first bootstrap; they are
+never copied over, overwritten, blanked, merged, or migrated.
 
 **Templates (`--copy` supported):**
 
@@ -78,6 +83,15 @@ project-owned files. Utility scripts are always symlinked.
 | `.dockerignore` | `web-deploy-env/templates/.dockerignore` |
 | `docker-compose.yml` | `web-deploy-env/templates/docker-compose.yml` |
 | `Caddyfile` | `web-deploy-env/templates/Caddyfile` |
+
+**Env files (created from examples on first bootstrap, then operator-owned):**
+
+| Root File | Template |
+|---|---|
+| `.env` | `web-deploy-env/templates/.env.example` |
+| `.env.app` | `web-deploy-env/templates/.env.app.example` |
+| `.env.media` | `web-deploy-env/templates/.env.media.example` |
+| `.env.auth` | `web-deploy-env/templates/.env.auth.example` |
 
 **Utility scripts (always symlinked):**
 

@@ -15,8 +15,10 @@
 |---|---|---|
 | Script location | Root (`setup.sh`) | Matches existing `deploy.sh`, `backup.sh` convention |
 | Submodule order | web-deploy-env → agent-dev-env | web-deploy base image must exist before agent-dev-env devcontainer builds on it |
-| Submodule registry | Flat array with `path\|label` format | One line per submodule; easy to add more |
-| Force flag | `--force` → passes through as `--force` | Leverages existing flag in submodule scripts |
+| Submodule registry | Flat array with `path\|label` format | One line per submodule; easy to add more. The registry is the contract: every selected toolkit must provide executable `scripts/setup-host.sh` and `scripts/bootstrap.sh` at those exact paths. |
+| Force flag | `--force` → passes through as `--force` (array, not a string) | Leverages existing flag in submodule scripts; an array keeps ShellCheck clean and avoids word splitting |
+| Missing stage | Fails the run | A selected toolkit that cannot provide a stage is a broken checkout, not a skip |
+| Contract check | `--check` over the same registry | Read-only verification in CI and locally; no Docker, no state changes, no registry metadata |
 | No idempotency reimplementation | Delegates entirely | Submodule scripts already guarantee idempotency |
 | Root guard | Checks `.gitmodules` | Ensures correct CWD without guessing |
 
@@ -24,6 +26,12 @@
 
 ```bash
 ./setup.sh           # Normal: safe, idempotent
-./setup.sh --force   # Force: overwrite existing configs
+./setup.sh --force   # Force: overwrite existing configs (never env files)
+./setup.sh --check   # Verify every selected stage script exists and is executable
 ./setup.sh --help    # Usage info
 ```
+
+`--check` respects `--deploy-only` (skips the agent toolkit) and reports every
+failure before exiting non-zero. Lifecycle ownership and the shared library
+contract are recorded in
+[`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md).

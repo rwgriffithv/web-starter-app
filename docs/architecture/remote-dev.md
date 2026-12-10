@@ -96,7 +96,9 @@ live in the SQLite database there, so a session started in either container is
 listed and can be continued in the other; resume needs no export or import.
 Both containers must expose the project at the same path
 (`/workspaces/<project-directory-name>`), which the remote workspace name
-derives from the project directory.
+derives from the project directory. The local devcontainer verifies both XDG
+mounts in `configure.sh`; never delete `.opencode-state` as cleanup, because it
+is the host's session database.
 
 The runtime state directory (`~/.local/state/opencode`) is not shared: it
 contains the managed-service registration (`service.json`), locks, and PTY
@@ -182,8 +184,9 @@ The Compose project name is `<directory>-remote-dev-<domain-slug>-<hash8>`,
 derived by `web-deploy-env/scripts/lib/deployment-name.sh`. `up` derives it every
 run and writes it to the env file for the other commands and direct Compose use,
 matching `deploy.sh`; run `down` before changing the domain or directory name
-because the new name does not tear down the previous project. The script always
-passes `-p`, `-f`, `--project-directory`, and `--env-file`. The file is never
+because the new name does not tear down the previous project. The script
+passes `-p`, `-f`, and `--project-directory`, and passes `--env-file` when the
+file exists. The file is never
 named `docker-compose.override.yml` and never placed at the parent root, so
 Compose cannot auto-merge it into the primary stack.
 
