@@ -189,14 +189,38 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(mockSetRole).not.toHaveBeenCalled();
   });
 
-  it("reports unavailable when the enforced password is rejected by policy", async () => {
-    mockFind.mockResolvedValue(identity("sub-9", "admin"));
-    mockResetPassword.mockRejectedValue(new AuthServiceError(400, "password_too_short"));
+  it("reports a rejected password enforcement as a reset, not creation", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mockFind.mockResolvedValue(identity("sub-9", "admin"));
+      mockResetPassword.mockRejectedValue(new AuthServiceError(400, "password_too_short"));
 
-    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
-      status: "unavailable",
-      username: "admin",
-    });
+      expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+        status: "unavailable",
+        username: "admin",
+      });
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Password enforcement"));
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("ADMIN_PASSWORD"));
+      expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining("First-admin creation"));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("reports a service-token rejection without blaming the password policy", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mockFind.mockRejectedValue(new AuthServiceError(401, "unauthorized"));
+
+      expect(await ensureInitialAdminWithRetry(2, 1, noSleep)).toEqual({
+        status: "unavailable",
+        username: "admin",
+      });
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("AUTH_API_TOKEN"));
+      expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining("password policy"));
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("respects existing accounts when the env admin does not exist", async () => {

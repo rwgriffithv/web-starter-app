@@ -66,6 +66,45 @@ async function enforceAdminPassword(sub: string, username: string): Promise<void
   );
 }
 
+type SeedOperation = "lookup" | "create" | "reactivate" | "password" | "role";
+
+/** Explain a non-transient rejection without blaming the wrong credential. */
+function rejectionMessage(
+  error: AuthServiceError,
+  operation: SeedOperation,
+  username: string,
+): string {
+  const action =
+    operation === "create"
+      ? "First-admin creation"
+      : operation === "password"
+        ? "Password enforcement"
+        : operation === "reactivate"
+          ? "Account reactivation"
+          : operation === "role"
+            ? "Role assignment"
+            : "Seed account lookup";
+  const prefix =
+    `[initial-admin] ${action} for "${username}" was rejected ` +
+    `(${error.status}: ${error.message}); `;
+  if (error.status === 401 || error.status === 403) {
+    return `${prefix}check AUTH_API_TOKEN and its management permissions.`;
+  }
+  if (error.status === 404) {
+    return `${prefix}the account changed during reconciliation; rerun the seed.`;
+  }
+  if (error.status === 429) {
+    return `${prefix}the auth service is rate-limiting requests; wait and rerun the seed.`;
+  }
+  if (operation === "password") {
+    return `${prefix}check ADMIN_PASSWORD against the auth service password policy.`;
+  }
+  if (operation === "create") {
+    return `${prefix}check ADMIN_USERNAME/ADMIN_PASSWORD against the auth service password policy.`;
+  }
+  return `${prefix}check the seed configuration and auth state.`;
+}
+
 export async function ensureInitialAdminWithRetry(
   attempts: number = DEFAULT_ATTEMPTS,
   delayMs: number = DEFAULT_DELAY_MS,
@@ -89,6 +128,7 @@ export async function ensureInitialAdminWithRetry(
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    let operation: SeedOperation = "lookup";
     try {
       const existing = await findUserByUsername(username);
       if (existing) {
@@ -105,17 +145,21 @@ export async function ensureInitialAdminWithRetry(
           // version, so an unexpired access token would become valid again the
           // moment the account is active. A failed revocation leaves it
           // inactive, so the next run retries instead of silently restoring it.
+          operation = "reactivate";
           await revokeUserTokens(existing.sub);
         }
         // Enforce the password before reactivation and role: a rejected policy
         // must not leave the account active with the old credential, and it
         // must not grant admin. The next run can reconcile a still-inactive
         // account.
+        operation = "password";
         await enforceAdminPassword(existing.sub, username);
         if (!existing.isActive) {
+          operation = "reactivate";
           await setUserActive(existing.sub, true);
           console.log(`[initial-admin] Reactivated "${username}"; existing sessions were revoked.`);
         }
+        operation = "role";
         setUserRole(existing.sub, "admin");
         return { status: "exists", username };
       }
@@ -136,11 +180,13 @@ export async function ensureInitialAdminWithRetry(
         );
         return { status: "skipped-existing-users", username };
       }
+      operation = "create";
       const created = await createUser({
         username,
         name: process.env.ADMIN_NAME?.trim() || "Admin",
         password: process.env.ADMIN_PASSWORD,
       });
+      operation = "role";
       setUserRole(created.sub, "admin");
       console.log(`[initial-admin] Created first admin "${username}" from environment credentials.`);
       return { status: "created", username };
@@ -158,12 +204,11 @@ export async function ensureInitialAdminWithRetry(
         return { status: "unavailable", username };
       }
       // Validation/auth rejections (e.g. ADMIN_PASSWORD below the auth
-      // service's minimum) will not fix themselves by retrying.
+      // service's minimum) will not fix themselves by retrying. Report the
+      // operation that actually failed; a bad service token is not a password
+      // policy problem.
       if (error instanceof AuthServiceError && error.status >= 400 && error.status < 500) {
-        console.error(
-          `[initial-admin] First-admin creation rejected (${error.status}: ${error.message}); ` +
-            "check ADMIN_USERNAME/ADMIN_PASSWORD against the auth service password policy.",
-        );
+        console.error(rejectionMessage(error, operation, username));
         return { status: "unavailable", username };
       }
       if (attempt < attempts) {

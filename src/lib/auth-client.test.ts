@@ -61,6 +61,19 @@ describe("auth-client", () => {
     expect(init.headers).not.toHaveProperty("authorization");
   });
 
+  it("bounds requests and maps an abort to auth unavailable", async () => {
+    fetchMock.mockResolvedValue(okJson({ status: "ok" }));
+    await checkHealth();
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+
+    fetchMock.mockRejectedValueOnce(new DOMException("The operation was aborted.", "AbortError"));
+    const error = await checkHealth().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AuthServiceError);
+    expect((error as AuthServiceError).status).toBe(0);
+    expect((error as AuthServiceError).message).toBe("auth service unavailable");
+  });
+
   it("login forwards the client IP for rate limiting when given", async () => {
     fetchMock.mockResolvedValue(okJson(tokenPair));
     await login("alice", "password123", "203.0.113.7");

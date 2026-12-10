@@ -1,4 +1,6 @@
 const DEFAULT_AUTH_SERVICE_URL = "http://auth:8082";
+const AUTH_REQUEST_TIMEOUT_MS = 15_000;
+const AUTH_HEALTH_TIMEOUT_MS = 10_000;
 
 import {
   isArrayOf,
@@ -237,6 +239,8 @@ interface AuthFetchInit {
    * peer; it is never read from a browser-supplied value.
    */
   clientIp?: string;
+  /** Abort the request after this many milliseconds. */
+  timeoutMs?: number;
 }
 
 type Guard<T> = (value: unknown) => value is T;
@@ -262,6 +266,7 @@ async function authFetch<T>(
       method: init.method ?? "GET",
       headers: init.body !== undefined ? { ...headers, "content-type": "application/json" } : headers,
       cache: "no-store",
+      signal: AbortSignal.timeout(init.timeoutMs ?? AUTH_REQUEST_TIMEOUT_MS),
     };
     if (init.body !== undefined) requestInit.body = JSON.stringify(init.body);
     response = await fetch(`${serviceUrl()}${path}`, requestInit);
@@ -288,7 +293,7 @@ async function authFetch<T>(
 
 /** Auth liveness check used by the one-shot seed before account work. */
 export function checkHealth(): Promise<AuthHealth> {
-  return authFetch<AuthHealth>("/healthz", {}, isAuthHealth);
+  return authFetch<AuthHealth>("/healthz", { timeoutMs: AUTH_HEALTH_TIMEOUT_MS }, isAuthHealth);
 }
 
 export function login(identifier: string, password: string, clientIp?: string): Promise<TokenPair> {
