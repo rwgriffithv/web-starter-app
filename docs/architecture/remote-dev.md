@@ -101,6 +101,12 @@ shell-compromise boundary. Primary `data/auth` is separate and untouched. The
 app process shares the shell's UID and mount, so the seed-job split keeps
 secrets out of its process environment, not out of its filesystem.
 
+The previous default, `$HOME/.local/share/agent-dev-env/remote-dev/auth`, is
+retired and is not read. Delete the old directory deliberately after any
+needed backup, and update or remove an explicit `REMOTE_DEV_AUTH_DATA_DIR` that
+still points there. No migration or old-data detection is added; the next `up`
+starts from the new path.
+
 ### Shared session data, per-container runtime state
 
 The OpenCode data directory (`~/.local/share/opencode`, bind-mounted from the

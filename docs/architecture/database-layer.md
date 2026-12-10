@@ -153,7 +153,7 @@ const count = db.prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 
 
 ## Seeding
 
-Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initial account content is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`): `deploy.sh` runs it after auth health and before the app starts, it creates the env-configured admin and its app role when auth is empty, and it enforces that named account on later runs. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`.
+Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initial account content is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`): `deploy.sh` runs it after auth health and before the new app release starts, it creates the env-configured admin and its app role when auth is empty, and it enforces that named account on later runs. A failed seed stops the new release; a previously running release keeps serving. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`.
 
 ## Data Directory
 

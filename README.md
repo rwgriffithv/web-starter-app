@@ -158,7 +158,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Set your domain** — Add `DOMAIN` and `TUNNEL_TOKEN` to `.env`.
-3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); set `ADMIN_PASSWORD` in `.env.app`. `./deploy.sh` runs the one-shot seed job after auth health, before the app starts, and the long-running app does not receive the password. Consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
+3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); set `ADMIN_PASSWORD` in `.env.app`. `./deploy.sh` runs the one-shot seed job after auth health, before the app is (re)started; a failed seed leaves any previous release serving, and the long-running app does not receive the password. Consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 

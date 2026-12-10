@@ -39,7 +39,7 @@ The goal is one small, common identity service — accounts, password login, tok
 - `agent-dev-env/rules/env-standards.md` — `.env.auth` ownership, bootstrap-generated secrets (idempotent, never overwritten), empty=unset, templates only.
 - `agent-dev-env/rules/database-standards.md` — `STRICT` snake_case schema, one row→domain mapper, parameterized queries, WAL pragmas, `.backup` of every DB.
 - `agent-dev-env/rules/container-standards.md` — non-root `developer`, slim base image, read-only root, dropped caps, backend-only network, no baked secrets.
-- `agent-dev-env/rules/seeding-standards.md` and `migration-standards.md` — first-account initialization is a one-shot, idempotent seed job from the app image, not a migration or a direct database write; no migration/compat logic runs in app, bootstrap, deploy, or containers.
+- `agent-dev-env/rules/seeding-standards.md` and `migration-standards.md` — first-account initialization is a one-shot, idempotent seed job from the app image, not a migration. Auth data is written only through the management API; the app-owned role is written through the app's own data layer. No migration/compat logic runs in app, bootstrap, deploy, or containers.
 - `agent-dev-env/rules/scripting-standards.md` — strict-mode ShellCheck-clean scripts.
 - `agent-dev-env/rules/documentation-standards.md` — Quick Start first in the service doc, host-vs-container clarity, single source per topic (service doc owns API; this doc owns the app-side decision).
 

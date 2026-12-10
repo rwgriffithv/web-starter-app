@@ -30,9 +30,9 @@ is backup/reset hygiene, not a shell-compromise boundary.
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
 3. **Initialize the account (one-shot seed job):** after auth is healthy and
-   before the app serves, reconcile only the env-configured account through the
-   auth management API. The demo app also writes its app-owned `admin` role.
-   The job never opens the auth SQLite file.
+   before the new app release serves, reconcile only the env-configured account
+   through the auth management API. The demo app also writes its app-owned
+   `admin` role. The job never opens the auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
@@ -40,9 +40,10 @@ is backup/reset hygiene, not a shell-compromise boundary.
 
 Both stacks use a one-shot job from the app release, run with
 `docker compose --profile seed run --rm`. `deploy.sh` and `remote-dev.sh up`
-start auth first, wait for health, run the seed, and only then start the app.
-A failed seed stops the start; no stopped seed container remains for the health
-wait. Compose health is the primary gate; the demo seed also re-checks
+start auth first, wait for health, run the seed, and only then start (or
+restart) the app. A failed seed stops the new release; a previously running
+release keeps serving. No stopped seed container remains for the health wait.
+Compose health is the primary gate; the demo seed also re-checks
 `/healthz` with a bounded retry before account work. The demo job is compiled
 from `scripts/seed.ts` to `dist/scripts/seed.js` and reuses
 `src/lib/initial-admin.ts`; there is no second auth-call or role
@@ -67,8 +68,9 @@ takes that path; the seed job fails closed.
 
 - Create the configured account when auth has no accounts.
 - Enforce the configured account's password and app role on later seed runs.
-- Revoke tokens before reactivating an inactive account, because deactivation
-  does not bump `token_version`.
+- For an inactive account, revoke tokens, enforce the password, and only then
+  reactivate it: deactivation does not bump `token_version`, and a rejected
+  password must not leave the account active with its old credential.
 - Enforce the password before granting the app role, so a rejected password
   policy cannot leave a new admin behind.
 - Fail on an active ban or a soft-deleted username; never unban or restore
@@ -90,6 +92,10 @@ takes that path; the seed job fails closed.
   primary app's `./data`, and still accepts a dedicated absolute path. The
   remote auth DB is gitignored by `agent-dev-env/.gitignore` and backed up
   manually; the demo auth DB is part of `backup.sh`.
+- Remote-dev's previous default, `$HOME/.local/share/agent-dev-env/remote-dev/auth`,
+  is retired and is not read. Delete the old directory deliberately after any
+  needed backup, and update or remove an explicit `REMOTE_DEV_AUTH_DATA_DIR`
+  that still points there. No migration or old-data detection is added.
 - `.opencode-state` is unchanged: it is shared OpenCode session data, not auth
   data.
 
@@ -130,11 +136,13 @@ env defaults.
 
 - [x] Host tooling creates only directories and env; no database content.
 - [x] Auth service owns schema and settings self-initialization.
-- [x] Seed uses the auth management API, not direct SQL or password hashing.
+- [x] Seed uses the auth management API for auth data and the app's own data
+  layer for its role; no direct auth SQL or password hashing.
 - [x] Seed is idempotent, env-driven, and touches only the configured account.
-- [x] Bans and tombstones fail with instructions; inactive accounts revoke
-  before reactivation; password is enforced before role.
-- [x] Seed runs after auth health and before the app; failure stops the deploy.
+- [x] Bans and tombstones fail with instructions; inactive accounts revoke,
+  enforce the password, then reactivate; password is enforced before role.
+- [x] Seed runs after auth health and before the new app release; failure stops
+  the new release and leaves any previous release running.
 - [x] Long-running demo app has `ADMIN_*` blanked; remote-dev app has no seed
   secrets.
 - [x] Storage is project-local and deconflicted: `./data` vs
