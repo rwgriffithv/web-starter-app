@@ -245,6 +245,13 @@ interface AuthFetchInit {
 
 type Guard<T> = (value: unknown) => value is T;
 
+/** Map a response-body read failure without leaking a raw DOMException. */
+function responseBodyError(error: unknown): AuthServiceError {
+  return error instanceof SyntaxError
+    ? new AuthServiceError(0, "invalid auth service response")
+    : new AuthServiceError(0, "auth service unavailable");
+}
+
 async function authFetch<T>(
   path: string,
   init: AuthFetchInit,
@@ -274,7 +281,12 @@ async function authFetch<T>(
     throw new AuthServiceError(0, "auth service unavailable");
   }
   if (!response.ok) {
-    const text = await response.text();
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      throw new AuthServiceError(0, "auth service unavailable");
+    }
     let message = text;
     try {
       const parsed: unknown = JSON.parse(text);
@@ -284,7 +296,12 @@ async function authFetch<T>(
     }
     throw new AuthServiceError(response.status, message);
   }
-  const payload: unknown = await response.json();
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw responseBodyError(error);
+  }
   if (!guard(payload)) {
     throw new AuthServiceError(0, "invalid auth service response");
   }

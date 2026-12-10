@@ -74,6 +74,36 @@ describe("auth-client", () => {
     expect((error as AuthServiceError).message).toBe("auth service unavailable");
   });
 
+  it("maps a response-body read failure to an auth error", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      },
+      text: async () => "",
+    });
+    const error = await checkHealth().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AuthServiceError);
+    expect((error as AuthServiceError).status).toBe(0);
+    expect((error as AuthServiceError).message).toBe("auth service unavailable");
+  });
+
+  it("maps invalid JSON to an invalid-response auth error", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+      text: async () => "",
+    });
+    const error = await checkHealth().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AuthServiceError);
+    expect((error as AuthServiceError).status).toBe(0);
+    expect((error as AuthServiceError).message).toBe("invalid auth service response");
+  });
+
   it("login forwards the client IP for rate limiting when given", async () => {
     fetchMock.mockResolvedValue(okJson(tokenPair));
     await login("alice", "password123", "203.0.113.7");
