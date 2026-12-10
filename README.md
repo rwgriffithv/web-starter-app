@@ -47,8 +47,8 @@ git submodule update --init --recursive
 $EDITOR .env .env.app
 
 # 4. Open in VS Code → Reopen in Dev Container
-# 5. Start developing (the first admin is created at app startup
-#    from .env.app credentials)
+# 5. Start developing (the dev-only startup fallback creates the first admin
+#    from .env.app credentials; production uses the one-shot seed job)
 npm run dev
 ```
 
@@ -76,7 +76,7 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the first admin is recreated from `.env.app`).
+`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the dev-only startup fallback recreates the first admin from `.env.app`).
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by setting the loopback ports in its own `.env` (each directory has its own `.env*`, `data/`, and `node_modules`) or overriding them in the shell:
 
@@ -86,7 +86,18 @@ PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 
 `npm run test:e2e` uses the same `PORT` value (it reads `.env` and the shell).
 
-Playwright loads `.env` + `.env.app` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`, so the E2E admin signs in with the account the app bootstrapped. If those values are missing, the tests fail with an actionable message rather than falling back to a different password.
+Playwright loads `.env` + `.env.app` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`, so the E2E admin signs in with the account the dev startup fallback bootstrapped. If those values are missing, the tests fail with an actionable message rather than falling back to a different password.
+
+To exercise the production seed path locally, start auth first (for example `npm run auth:dev`), load the same env with `AUTH_SERVICE_URL` pointed at loopback, then compile and run the command:
+
+```bash
+set -a; . ./.env; . ./.env.app; set +a
+export AUTH_SERVICE_URL="http://127.0.0.1:${AUTH_PORT:-8082}"
+npm run build:seed
+npm run seed
+```
+
+The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-existing-users` are successful skips. The Docker path runs the same compiled file through the compose `seed` service.
 
 ### Key Commands
 
@@ -94,11 +105,13 @@ Playwright loads `.env` + `.env.app` with the same precedence as the dev runner 
 |---|---|
 | `npm run dev` | Start dev server with hot reload |
 | `npm run build` | Production build |
+| `npm run build:seed` | Compile the one-shot seed command to `dist/` |
+| `npm run seed` | Run the seed command against the env in the current shell |
 | `npm test` | Run unit tests (Vitest) |
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
 | `npm run lint` | ESLint |
-| `./deploy.sh` | Build and deploy via Docker |
+| `./deploy.sh` | Build, run the one-shot seed job, and deploy via Docker |
 | `./down.sh` | Stop all services |
 | `./backup.sh` | Back up app, media, and auth data |
 | `./restore.sh` | Restore a backup (services must be stopped; data dirs empty) |
@@ -113,7 +126,7 @@ A standard Next.js 16 App Router project with a public site and an admin dashboa
 
 ### Deployment
 
-The application runs as the `app` service alongside `media`, `auth`, `caddy`, and `tunnel`, managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+The application runs as the `app` service alongside `media`, `auth`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
 Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
@@ -145,7 +158,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Set your domain** — Add `DOMAIN` and `TUNNEL_TOKEN` to `.env`.
-3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); set `ADMIN_PASSWORD` in `.env.app` (the env-configured admin is enforced at startup) and consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
+3. **Secure auth** — The auth service is the production-shaped boundary (revocable tokens, login rate limits); set `ADMIN_PASSWORD` in `.env.app`. `./deploy.sh` runs the one-shot seed job after auth health, before the app starts, and the long-running app does not receive the password. Consider MFA/passkeys only with explicit direction (see `web-deploy-env/docs/auth-server.md`).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 

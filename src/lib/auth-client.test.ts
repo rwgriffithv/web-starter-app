@@ -4,9 +4,12 @@ import {
   banUser,
   createUser,
   deleteUser,
+  findDeletedUserByUsername,
   listSessions,
   login,
   revokeSession,
+  revokeUserTokens,
+  setUserActive,
   unbanUser,
 } from "./auth-client";
 
@@ -104,6 +107,30 @@ describe("auth-client", () => {
       status: 0,
       message: "invalid auth service response",
     });
+  });
+
+  it("uses the management API for tombstone lookup, activation, and token revocation", async () => {
+    fetchMock.mockResolvedValue(okJson({ items: [], total: 0, limit: 1, offset: 0 }));
+    await findDeletedUserByUsername("admin");
+    const [deletedUrl, deletedInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(deletedUrl).toBe(
+      "http://auth.test:8082/auth/api/v1/users?deleted=true&username=admin&limit=1",
+    );
+    expect(deletedInit.headers).toMatchObject({ authorization: "Bearer service-token" });
+
+    fetchMock.mockResolvedValue(okJson(identity));
+    await setUserActive("s1", true);
+    const [activeUrl, activeInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(activeUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1");
+    expect(activeInit.method).toBe("PATCH");
+    expect(JSON.parse(String(activeInit.body))).toEqual({ isActive: true });
+
+    fetchMock.mockResolvedValue(okJson({ success: true }));
+    await revokeUserTokens("s1");
+    const [revokeUrl, revokeInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(revokeUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1/revoke-tokens");
+    expect(revokeInit.method).toBe("POST");
+    expect(revokeInit.headers).toMatchObject({ authorization: "Bearer service-token" });
   });
 
   it("lists and revokes sessions with the user access token", async () => {

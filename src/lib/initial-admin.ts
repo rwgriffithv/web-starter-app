@@ -1,16 +1,26 @@
-import { AuthServiceError, createUser, findUserByUsername, listUsers, resetUserPassword } from "./auth-client";
+import {
+  AuthServiceError,
+  createUser,
+  findDeletedUserByUsername,
+  findUserByUsername,
+  listUsers,
+  resetUserPassword,
+  revokeUserTokens,
+  setUserActive,
+} from "./auth-client";
 import { setUserRole } from "./db";
 
 /**
  * First-boot initialization (not a migration): if the auth service has no
  * accounts at all, create the first admin from env credentials and grant
  * this app's admin role. If the env username already exists, enforce it:
- * ensure its role row and reset its password to the env value (the auth
- * service's reset is idempotent, so a matching password changes nothing and
- * never revokes sessions). The deployment administrator owns ADMIN_USERNAME
- * and ADMIN_PASSWORD, so a demotion or password change of that account does
- * not stick across restarts. Other existing accounts are respected
- * untouched.
+ * reactivate only after revoking its sessions, reset its password to the env
+ * value, then ensure its admin role. The auth service's reset is idempotent,
+ * so a matching password changes nothing and never revokes sessions. A
+ * tombstone or active ban fails with instructions instead of being laundered;
+ * other existing accounts are respected untouched. The deployment
+ * administrator owns ADMIN_USERNAME and ADMIN_PASSWORD, so a demotion or
+ * password change of that account does not stick across restarts.
  */
 export type EnsureInitialAdminStatus =
   | "created"
@@ -31,6 +41,14 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Return the ban expiry when the ban is still in force, otherwise null. */
+function activeBanExpiry(bannedUntil: number | null): string | null {
+  if (bannedUntil === null || bannedUntil <= Math.floor(Date.now() / 1000)) {
+    return null;
+  }
+  return new Date(bannedUntil * 1000).toISOString();
+}
+
 /**
  * Make the env-configured admin's password authoritative. The auth service's
  * admin reset is idempotent: it only revokes sessions and audits when the
@@ -43,7 +61,7 @@ async function enforceAdminPassword(sub: string, username: string): Promise<void
   console.log(
     changed
       ? `[initial-admin] Reset "${username}" password to the .env.app value.`
-      : `[initial-admin] "${username}" exists; admin role and password already enforced.`,
+      : `[initial-admin] "${username}" password already matches the .env.app value.`,
   );
 }
 
@@ -73,10 +91,39 @@ export async function ensureInitialAdminWithRetry(
     try {
       const existing = await findUserByUsername(username);
       if (existing) {
-        setUserRole(existing.sub, "admin");
+        const bannedUntil = activeBanExpiry(existing.bannedUntil);
+        if (bannedUntil) {
+          console.error(
+            `[initial-admin] Cannot seed "${username}": the account is banned until ${bannedUntil}. ` +
+              "Unban it deliberately via the auth management API, then restart.",
+          );
+          return { status: "unavailable", username };
+        }
+        if (!existing.isActive) {
+          // Revoke before reactivation: deactivation does not bump the token
+          // version, so an unexpired access token would become valid again the
+          // moment the account is active. A failed revocation leaves it
+          // inactive, so the next run retries instead of silently restoring it.
+          await revokeUserTokens(existing.sub);
+          await setUserActive(existing.sub, true);
+          console.log(`[initial-admin] Reactivated "${username}"; existing sessions were revoked.`);
+        }
+        // Password before role: a rejected password policy must not grant
+        // admin, and the next run can reconcile an account left without it.
         await enforceAdminPassword(existing.sub, username);
+        setUserRole(existing.sub, "admin");
         return { status: "exists", username };
       }
+
+      const tombstone = await findDeletedUserByUsername(username);
+      if (tombstone) {
+        console.error(
+          `[initial-admin] Cannot seed "${username}": the username is held by a soft-deleted account. ` +
+            "Restore it or purge it deliberately via the auth management API, then restart.",
+        );
+        return { status: "unavailable", username };
+      }
+
       const total = (await listUsers(1, 0)).total;
       if (total > 0) {
         console.log(

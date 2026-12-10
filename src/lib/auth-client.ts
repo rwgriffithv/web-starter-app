@@ -382,6 +382,45 @@ export async function findUserByUsername(username: string): Promise<IdentityUser
   return result.items[0] ?? null;
 }
 
+/**
+ * Exact lookup among tombstones. A soft-deleted account keeps its username
+ * reserved, so the seed must refuse rather than silently create a new one.
+ */
+export async function findDeletedUserByUsername(username: string): Promise<IdentityUser | null> {
+  const result = await authFetch<IdentityList>(
+    `/auth/api/v1/users?deleted=true&username=${encodeURIComponent(username)}&limit=1`,
+    { service: true },
+    isIdentityList,
+  );
+  return result.items[0] ?? null;
+}
+
+/** Set active state through the management API (PATCH returns the identity). */
+export function setUserActive(sub: string, active: boolean): Promise<IdentityUser> {
+  return authFetch<IdentityUser>(
+    `/auth/api/v1/users/${encodeURIComponent(sub)}`,
+    {
+      method: "PATCH",
+      body: { isActive: active },
+      service: true,
+    },
+    isIdentityUser,
+  );
+}
+
+/** Bump token_version and revoke all refresh tokens for one account. */
+export function revokeUserTokens(sub: string): Promise<{ success: boolean }> {
+  return authFetch<{ success: boolean }>(
+    `/auth/api/v1/users/${encodeURIComponent(sub)}/revoke-tokens`,
+    {
+      method: "POST",
+      body: {},
+      service: true,
+    },
+    isSuccess,
+  );
+}
+
 export function getUser(sub: string): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
     `/auth/api/v1/users/${sub}`,

@@ -36,6 +36,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run build:seed
 
   e2e:
     # The only integration gate across the app, auth service, and media
@@ -44,8 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # The app bootstraps this first admin at startup, and Playwright signs
-      # in with the same credentials. CI has no .env.app, so provide both.
+      # The dev-only startup fallback bootstraps this first admin, and
+      # Playwright signs in with the same credentials. CI has no .env.app, so
+      # provide both.
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: admin-password
     steps:

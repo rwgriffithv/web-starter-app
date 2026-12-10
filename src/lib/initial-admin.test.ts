@@ -11,9 +11,12 @@ vi.mock("@/lib/auth-client", async () => {
   }
   return {
     createUser: vi.fn(),
+    findDeletedUserByUsername: vi.fn(),
     findUserByUsername: vi.fn(),
     listUsers: vi.fn(),
     resetUserPassword: vi.fn(),
+    revokeUserTokens: vi.fn(),
+    setUserActive: vi.fn(),
     AuthServiceError,
   };
 });
@@ -22,29 +25,39 @@ vi.mock("@/lib/db", () => ({ setUserRole: vi.fn() }));
 import {
   AuthServiceError,
   createUser,
+  findDeletedUserByUsername,
   findUserByUsername,
   listUsers,
   resetUserPassword,
+  revokeUserTokens,
+  setUserActive,
 } from "@/lib/auth-client";
 import { setUserRole } from "@/lib/db";
 import { ensureInitialAdminWithRetry } from "./initial-admin";
 
 const mockFind = vi.mocked(findUserByUsername);
+const mockFindDeleted = vi.mocked(findDeletedUserByUsername);
 const mockList = vi.mocked(listUsers);
 const mockCreate = vi.mocked(createUser);
 const mockSetRole = vi.mocked(setUserRole);
 const mockResetPassword = vi.mocked(resetUserPassword);
+const mockRevokeTokens = vi.mocked(revokeUserTokens);
+const mockSetActive = vi.mocked(setUserActive);
 
 const noSleep = async (): Promise<void> => {};
 
-function identity(sub: string, username: string) {
+function identity(
+  sub: string,
+  username: string,
+  overrides: { isActive?: boolean; bannedUntil?: number | null } = {},
+) {
   return {
     sub,
     username,
-    bannedUntil: null,
+    bannedUntil: overrides.bannedUntil ?? null,
     banReason: null,
     name: username,
-    isActive: true,
+    isActive: overrides.isActive ?? true,
     createdAt: "",
     updatedAt: "",
   };
@@ -52,6 +65,7 @@ function identity(sub: string, username: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFindDeleted.mockResolvedValue(null);
   vi.stubEnv("ADMIN_USERNAME", "admin");
   vi.stubEnv("ADMIN_PASSWORD", "s3cret-password");
   vi.stubEnv("ADMIN_NAME", "");
@@ -88,6 +102,76 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(mockResetPassword).toHaveBeenCalledWith("sub-9", "s3cret-password");
     expect(mockCreate).not.toHaveBeenCalled();
     expect(mockList).not.toHaveBeenCalled();
+  });
+
+  it("refuses to unban an actively banned configured account", async () => {
+    mockFind.mockResolvedValue(
+      identity("sub-9", "admin", { bannedUntil: Math.floor(Date.now() / 1000) + 3600 }),
+    );
+
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "unavailable",
+      username: "admin",
+    });
+    expect(mockResetPassword).not.toHaveBeenCalled();
+    expect(mockSetRole).not.toHaveBeenCalled();
+    expect(mockRevokeTokens).not.toHaveBeenCalled();
+    expect(mockSetActive).not.toHaveBeenCalled();
+  });
+
+  it("revokes before reactivating, then enforces the password and role", async () => {
+    mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
+    mockRevokeTokens.mockResolvedValue({ success: true });
+    mockSetActive.mockResolvedValue(identity("sub-9", "admin"));
+    mockResetPassword.mockResolvedValue({ success: true, changed: true });
+
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "exists",
+      username: "admin",
+    });
+
+    expect(mockRevokeTokens).toHaveBeenCalledWith("sub-9");
+    expect(mockSetActive).toHaveBeenCalledWith("sub-9", true);
+    expect(mockResetPassword).toHaveBeenCalledWith("sub-9", "s3cret-password");
+    expect(mockSetRole).toHaveBeenCalledWith("sub-9", "admin");
+
+    const revokeOrder = mockRevokeTokens.mock.invocationCallOrder[0];
+    const activateOrder = mockSetActive.mock.invocationCallOrder[0];
+    const resetOrder = mockResetPassword.mock.invocationCallOrder[0];
+    const roleOrder = mockSetRole.mock.invocationCallOrder[0];
+    expect(revokeOrder).toBeDefined();
+    expect(activateOrder).toBeDefined();
+    expect(resetOrder).toBeDefined();
+    expect(roleOrder).toBeDefined();
+    expect(revokeOrder!).toBeLessThan(activateOrder!);
+    expect(activateOrder!).toBeLessThan(resetOrder!);
+    expect(resetOrder!).toBeLessThan(roleOrder!);
+  });
+
+  it("leaves an inactive account inactive when revocation fails", async () => {
+    mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
+    mockRevokeTokens.mockRejectedValue(new Error("connect ECONNREFUSED"));
+
+    expect(await ensureInitialAdminWithRetry(2, 1, noSleep)).toEqual({
+      status: "unavailable",
+      username: "admin",
+    });
+    expect(mockSetActive).not.toHaveBeenCalled();
+    expect(mockResetPassword).not.toHaveBeenCalled();
+    expect(mockSetRole).not.toHaveBeenCalled();
+  });
+
+  it("refuses a username reserved by a soft-deleted account", async () => {
+    mockFind.mockResolvedValue(null);
+    mockFindDeleted.mockResolvedValue(identity("sub-old", "admin"));
+
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "unavailable",
+      username: "admin",
+    });
+    expect(mockList).not.toHaveBeenCalled();
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockSetRole).not.toHaveBeenCalled();
   });
 
   it("reports unavailable when the enforced password is rejected by policy", async () => {
