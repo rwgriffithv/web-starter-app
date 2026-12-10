@@ -163,12 +163,22 @@ a client-side text box anchored in the top quarter of the terminal, so the
 mobile keyboard cannot cover it: backspace edits locally, the arrow sends the
 box as one frame and exits the mode, and Enter sends the box plus a newline. The
 toggle is a client preference, not a server feature flag.
+
+A `Tabs` toggle opens a compact, horizontally scrolling row of the current tmux
+windows. Buttons show the tmux window index, the active window is highlighted,
+and `+` creates and selects a login-shell window in the workspace. The list
+comes from `GET /api/tabs`; selection uses stable tmux window IDs, and the
+browser never supplies a command or session name. Selecting, creating,
+`Escape`, or an outside click closes the popup; it is a snapshot taken on open
+and does not poll. OpenCode is launched as a normal command in any tab; there is
+no dedicated button, endpoint, or terminal target.
+
 Mobile responsiveness remains client-bound (DOM rendering, redraw volume, IME
 work, viewport churn, RTT), not server-bound. Real-device testing showed the
 current DOM renderer and compact render budget are sufficient for normal
 terminal output, so WebGL and a resize-handling rewrite are intentionally not
 adopted; the one pathological exception is the animated usage-limit upsell,
-handled as described below. The OpenCode toolbar and voice controls are always
+handled as described below. The tab switcher and voice controls are always
 part of the frontend; there is no backend feature flag or deployment variant
 that removes them. Voice is feature-detected and mostly
 client-side, with one read-only server assist: TTS subscribes to the TUI's
