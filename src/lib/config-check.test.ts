@@ -1,7 +1,19 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  checkConfiguration,
   extractComposeVars,
   extractGoEnvKeys,
   extractJsEnvKeys,
@@ -34,6 +46,18 @@ describe("parseExample", () => {
       "GENERATED",
     ]);
   });
+
+  it("accepts an export prefix", () => {
+    const parsed = parseExample(
+      [
+        "export EXPORTED=value",
+        "# export GENERATED=<openssl rand -hex 32>",
+      ].join("\n"),
+    );
+
+    expect(Object.fromEntries(parsed.active)).toEqual({ EXPORTED: "value" });
+    expect([...parsed.documented.keys()]).toEqual(["EXPORTED", "GENERATED"]);
+  });
 });
 
 describe("extractGoEnvKeys", () => {
@@ -44,6 +68,8 @@ describe("extractGoEnvKeys", () => {
         'host := stringEnv(getenv, "AUTH_HOST", "0.0.0.0")',
         'apiToken := strings.TrimSpace(getenv("AUTH_API_TOKEN"))',
         'return fmt.Errorf("AUTH_PORT must be a positive integer")',
+        '// port := intEnv(getenv, "IGNORED_PORT", 1)',
+        '/* host := stringEnv(getenv, "IGNORED_HOST", "") */',
       ].join("\n"),
     );
 
@@ -52,12 +78,14 @@ describe("extractGoEnvKeys", () => {
 });
 
 describe("extractJsEnvKeys", () => {
-  it("reads dot and bracket access", () => {
+  it("reads dot and bracket access and skips full-line comments", () => {
     const keys = extractJsEnvKeys(
       [
         "const a = process.env.ADMIN_USERNAME;",
         'const b = process.env["MEDIA_API_TOKEN"];',
         "const c = process.env[name];",
+        "// const d = process.env.IGNORED_DOT;",
+        "/* const e = process.env.IGNORED_BLOCK; */",
       ].join("\n"),
     );
 
@@ -66,12 +94,13 @@ describe("extractJsEnvKeys", () => {
 });
 
 describe("extractComposeVars", () => {
-  it("reads braced interpolation names", () => {
+  it("reads braced interpolation names and skips full-line comments", () => {
     const vars = extractComposeVars(
       [
-        "name: \"${DEPLOYMENT_NAME:?required}\"",
-        "image: \"${IMAGE_REGISTRY:-local}/app:latest\"",
+        'name: "${DEPLOYMENT_NAME:?required}"',
+        'image: "${IMAGE_REGISTRY:-local}/app:latest"',
         "port: ${PORT:-3000}",
+        '# legacy: "${IGNORED_VAR}"',
       ].join("\n"),
     );
 
@@ -94,3 +123,228 @@ describe("parser conformance fixture", () => {
     );
   });
 });
+
+describe("checkConfiguration", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), "config-check-"));
+    writeFixture(root, ".env.example", "");
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.example",
+      "DOMAIN=\nTUNNEL_TOKEN=\n",
+    );
+    writeFixture(root, "web-deploy-env/templates/.env.app.example", "");
+    writeFixture(root, "web-deploy-env/templates/.env.media.example", "");
+    writeFixture(root, "web-deploy-env/templates/.env.auth.example", "");
+    writeFixture(
+      root,
+      "agent-dev-env/remote-dev/.env.remote-dev.example",
+      [
+        "REMOTE_DEV_DOMAIN=",
+        "REMOTE_DEV_TUNNEL_TOKEN=",
+        "REMOTE_DEV_USERNAME=",
+        "REMOTE_DEV_PASSWORD=",
+        "",
+      ].join("\n"),
+    );
+    writeFixture(
+      root,
+      "web-deploy-env/templates/docker-compose.yml",
+      [
+        "services:",
+        "  app:",
+        "    environment:",
+        '      DOMAIN: "${DOMAIN}"',
+        '      TUNNEL_TOKEN: "${TUNNEL_TOKEN}"',
+        "",
+      ].join("\n"),
+    );
+    writeFixture(
+      root,
+      "agent-dev-env/remote-dev/docker-compose.yml",
+      [
+        "services:",
+        "  remote-dev:",
+        "    environment:",
+        '      REMOTE_DEV_DOMAIN: "${REMOTE_DEV_DOMAIN}"',
+        '      REMOTE_DEV_TUNNEL_TOKEN: "${REMOTE_DEV_TUNNEL_TOKEN}"',
+        '      REMOTE_DEV_USERNAME: "${REMOTE_DEV_USERNAME}"',
+        '      REMOTE_DEV_PASSWORD: "${REMOTE_DEV_PASSWORD}"',
+        "",
+      ].join("\n"),
+    );
+    for (const file of [
+      "web-deploy-env/auth-server/internal/config/config.go",
+      "web-deploy-env/media-server/internal/config/config.go",
+      "agent-dev-env/remote-dev/internal/config/config.go",
+    ]) {
+      writeFixture(root, file, "package config\n");
+    }
+    copyFixture(root, "scripts/testdata/env-grammar.env");
+    copyFixture(root, "scripts/testdata/env-grammar.expected");
+    copyFixture(root, "web-deploy-env/scripts/lib/env.sh");
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("passes a consistent tree", () => {
+    expect(checkConfiguration({ root, allowIncomplete: true })).toEqual({
+      errors: [],
+      warnings: [],
+    });
+  });
+
+  it("rejects a non-empty active template value", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.example",
+      "DOMAIN=example.com\nTUNNEL_TOKEN=\n",
+    );
+
+    expect(errorsFor(root)).toContain(
+      "web-deploy-env/templates/.env.example: active assignment DOMAIN must be empty in a committed template",
+    );
+  });
+
+  it("rejects a required key that is only documented in a comment", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.example",
+      "# DOMAIN=\nTUNNEL_TOKEN=\n",
+    );
+
+    expect(errorsFor(root)).toContain(
+      ".env: required key DOMAIN must be active and empty in web-deploy-env/templates/.env.example",
+    );
+  });
+
+  it("rejects an unknown key in a strict real env file", () => {
+    writeFixture(root, ".env.media", "MEDIA_UNKNOWN=value\n", 0o600);
+
+    expect(errorsFor(root)).toContain(
+      ".env.media: unknown key MEDIA_UNKNOWN in .env.media",
+    );
+  });
+
+  it("only warns about an unknown key in a non-strict env file", () => {
+    writeFixture(root, ".env.app", "APP_UNKNOWN=value\n", 0o600);
+
+    const result = checkConfiguration({ root, allowIncomplete: true });
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toContain(
+      ".env.app: unknown key APP_UNKNOWN in .env.app",
+    );
+  });
+
+  it("rejects a real env file with the wrong mode", () => {
+    writeFixture(root, ".env.media", "", 0o644);
+
+    expect(errorsFor(root)).toContain(
+      ".env.media: .env.media has mode 644; real env files must be 600",
+    );
+  });
+
+  it("rejects a real env file that Git does not ignore", () => {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    writeFixture(root, ".gitignore", "");
+    writeFixture(root, ".env.media", "", 0o600);
+
+    expect(errorsFor(root)).toContain(
+      ".env.media: .env.media is not ignored by Git",
+    );
+  });
+
+  it("rejects an undocumented Compose interpolation variable", () => {
+    appendFixture(
+      root,
+      "web-deploy-env/templates/docker-compose.yml",
+      '      LEAK: "${UNDOCUMENTED_VAR}"\n',
+    );
+
+    expect(errorsFor(root)).toContain(
+      "primary Compose: interpolation variable UNDOCUMENTED_VAR is not documented in web-deploy-env/templates/.env.example and is not an intentional exception",
+    );
+  });
+
+  it("rejects an undocumented Go service key", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/auth-server/internal/config/config.go",
+      'package config\n\nfunc load(getenv func(string) string) { _ = getenv("AUTH_UNKNOWN") }\n',
+    );
+
+    expect(errorsFor(root)).toContain(
+      "auth service: AUTH_UNKNOWN is read by web-deploy-env/auth-server/internal/config/config.go but is not documented in its examples and is not an intentional exception",
+    );
+  });
+
+  it("rejects an undocumented key read by next.config.mjs", () => {
+    writeFixture(
+      root,
+      "next.config.mjs",
+      "const value = process.env.APP_UNKNOWN;\n",
+    );
+
+    expect(errorsFor(root)).toContain(
+      "next.config.mjs: APP_UNKNOWN is read but is not documented in the app examples and is not an intentional exception",
+    );
+  });
+
+  it("rejects a documented key that no consumer reads", () => {
+    appendFixture(
+      root,
+      "web-deploy-env/templates/.env.auth.example",
+      "# AUTH_ORPHAN=value\n",
+    );
+
+    expect(errorsFor(root)).toContain(
+      "documented key AUTH_ORPHAN is not consumed by Compose, a service, or an intentional script-only exception",
+    );
+  });
+
+  it("reports parser keys the expected fixture does not contain", () => {
+    appendFixture(root, "scripts/testdata/env-grammar.env", "UNEXPECTED=value\n");
+
+    const errors = errorsFor(root);
+    expect(errors).toContain(
+      "parser conformance: Node parser returned unexpected key UNEXPECTED",
+    );
+    expect(errors).toContain(
+      "parser conformance: shell parser returned unexpected key UNEXPECTED",
+    );
+  });
+});
+
+function errorsFor(root: string): string[] {
+  return checkConfiguration({ root, allowIncomplete: true }).errors;
+}
+
+function writeFixture(
+  root: string,
+  relativePath: string,
+  contents: string,
+  mode?: number,
+): void {
+  const file = path.join(root, relativePath);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, contents);
+  if (mode !== undefined) chmodSync(file, mode);
+}
+
+function appendFixture(
+  root: string,
+  relativePath: string,
+  contents: string,
+): void {
+  appendFileSync(path.join(root, relativePath), contents);
+}
+
+function copyFixture(root: string, relativePath: string): void {
+  const destination = path.join(root, relativePath);
+  mkdirSync(path.dirname(destination), { recursive: true });
+  copyFileSync(path.resolve(relativePath), destination);
+}

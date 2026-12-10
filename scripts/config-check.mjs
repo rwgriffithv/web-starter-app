@@ -172,6 +172,8 @@ function isRecordedValueEmpty(raw) {
 
 /**
  * Parse an example file, preserving both active and commented assignments.
+ * An optional `export` prefix is accepted because the runtime shell loader
+ * accepts it.
  * @param {string} contents
  * @returns {{active: Map<string, string>, documented: Map<string, string[]>}}
  */
@@ -180,7 +182,9 @@ export function parseExample(contents) {
   const documented = new Map();
   for (const rawLine of contents.split("\n")) {
     const line = rawLine.replace(/\r$/, "");
-    const match = line.match(/^\s*(#)?\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+    const match = line.match(
+      /^\s*(#)?\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/,
+    );
     if (!match) continue;
     const commented = Boolean(match[1]);
     const key = match[2];
@@ -195,15 +199,31 @@ export function parseExample(contents) {
   return { active, documented };
 }
 
+// Full-line comments only. An inline comment that happens to contain a
+// reference is still counted; these extractors are a cheap heuristic for
+// configuration sources, not a language parser.
+function isSlashCommentLine(line) {
+  const trimmed = line.trimStart();
+  return (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/*") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("*/")
+  );
+}
+
 /**
  * Extract uppercase env-key string literals from a Go config file. Only lines
  * that call the known env helpers are considered, so error strings are ignored.
+ * Full-line comments are skipped; the helper is a source heuristic, not a Go
+ * parser.
  * @param {string} contents
  * @returns {string[]}
  */
 export function extractGoEnvKeys(contents) {
   const keys = new Set();
   for (const line of contents.split("\n")) {
+    if (isSlashCommentLine(line)) continue;
     if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv)\s*\(/.test(line)) {
       continue;
     }
@@ -217,29 +237,38 @@ export function extractGoEnvKeys(contents) {
 /**
  * Extract static process.env keys from JavaScript/TypeScript source.
  * Dynamic access such as process.env[name] is intentionally not guessed.
+ * Full-line comments are skipped; an inline commented-out read is still
+ * counted because the extractor does not parse JavaScript strings.
  * @param {string} contents
  * @returns {string[]}
  */
 export function extractJsEnvKeys(contents) {
   const keys = new Set();
-  for (const match of contents.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) {
-    keys.add(match[1]);
-  }
-  for (const match of contents.matchAll(/process\.env\[["']([A-Z][A-Z0-9_]*)["']\]/g)) {
-    keys.add(match[1]);
+  for (const line of contents.split("\n")) {
+    if (isSlashCommentLine(line)) continue;
+    for (const match of line.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) {
+      keys.add(match[1]);
+    }
+    for (const match of line.matchAll(/process\.env\[["']([A-Z][A-Z0-9_]*)["']\]/g)) {
+      keys.add(match[1]);
+    }
   }
   return [...keys].sort();
 }
 
 /**
- * Extract `${VAR...}` interpolation names from a Compose file.
+ * Extract `${VAR...}` interpolation names from a Compose file. Full-line YAML
+ * comments are skipped; an inline commented-out interpolation is still counted.
  * @param {string} contents
  * @returns {string[]}
  */
 export function extractComposeVars(contents) {
   const vars = new Set();
-  for (const match of contents.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}/g)) {
-    vars.add(match[1]);
+  for (const line of contents.split("\n")) {
+    if (line.trimStart().startsWith("#")) continue;
+    for (const match of line.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}/g)) {
+      vars.add(match[1]);
+    }
   }
   return [...vars].sort();
 }
@@ -419,6 +448,7 @@ function checkGoSource(root, contract, errors) {
 function collectJsSourceKeys(root) {
   const files = [
     ...walkFiles(path.join(root, "src"), isProductionJs),
+    path.join(root, "next.config.mjs"),
     path.join(root, "scripts/dev.mjs"),
     path.join(root, "playwright.config.ts"),
     path.join(root, "e2e/credentials.ts"),
@@ -443,7 +473,7 @@ function checkJsSources(root, allowed, errors) {
   }
 }
 
-function parseShellEnv(fixture) {
+function parseShellEnv(root, fixture) {
   const script = [
     'set -euo pipefail',
     'source "$ROOT/web-deploy-env/scripts/lib/env.sh"',
@@ -453,11 +483,11 @@ function parseShellEnv(fixture) {
     'done < "$FIXTURE"',
   ].join("\n");
   return execFileSync("bash", ["-c", script], {
-    cwd: REPO_ROOT,
+    cwd: root,
     encoding: "utf8",
     env: {
       ...process.env,
-      ROOT: REPO_ROOT,
+      ROOT: root,
       FIXTURE: fixture,
     },
   });
@@ -485,6 +515,25 @@ function parseExpected(contents) {
   return values;
 }
 
+function compareParsedMap(label, actual, expected, errors) {
+  for (const [key, value] of expected) {
+    if (actual.get(key) !== value) {
+      addIssue(
+        errors,
+        `parser conformance: ${label} parser returned ${JSON.stringify(actual.get(key))} for ${key}, expected ${JSON.stringify(value)}`,
+      );
+    }
+  }
+  for (const key of actual.keys()) {
+    if (!expected.has(key)) {
+      addIssue(
+        errors,
+        `parser conformance: ${label} parser returned unexpected key ${key}`,
+      );
+    }
+  }
+}
+
 function checkParserConformance(root, errors, warnings) {
   const fixture = path.join(root, ENV_GRAMMAR_FIXTURE);
   const expectedFile = path.join(root, ENV_GRAMMAR_EXPECTED);
@@ -500,25 +549,11 @@ function checkParserConformance(root, errors, warnings) {
 
   const expected = parseExpected(expectedContents);
   const nodeValues = new Map(Object.entries(parseEnvFile(fixture)));
-  for (const [key, value] of expected) {
-    if (nodeValues.get(key) !== value) {
-      addIssue(
-        errors,
-        `parser conformance: Node parser returned ${JSON.stringify(nodeValues.get(key))} for ${key}, expected ${JSON.stringify(value)}`,
-      );
-    }
-  }
+  compareParsedMap("Node", nodeValues, expected, errors);
 
   try {
-    const shellValues = parseTsv(parseShellEnv(fixture));
-    for (const [key, value] of expected) {
-      if (shellValues.get(key) !== value) {
-        addIssue(
-          errors,
-          `parser conformance: shell parser returned ${JSON.stringify(shellValues.get(key))} for ${key}, expected ${JSON.stringify(value)}`,
-        );
-      }
-    }
+    const shellValues = parseTsv(parseShellEnv(root, fixture));
+    compareParsedMap("shell", shellValues, expected, errors);
   } catch (error) {
     addIssue(
       warnings,

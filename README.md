@@ -120,7 +120,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run seed` | Run the seed command against the env in the current shell |
 | `npm run test:seed` | Run the compiled seed twice against a stub auth service (smoke test) |
 | `npm test` | Run unit tests (Vitest) |
-| `npm run config:check` | Validate env files, templates, Compose interpolation, and parser agreement |
+| `npm run config:check` | Validate env-file contracts: template shape, real-file mode/ignore state, Compose and source key coverage, and parser agreement |
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
 | `npm run lint` | ESLint |

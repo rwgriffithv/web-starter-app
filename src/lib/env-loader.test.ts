@@ -55,6 +55,15 @@ describe("parseEnvFile", () => {
   it("returns an empty record for a missing file", () => {
     expect(parseEnvFile(path.join(dir, "missing.env"))).toEqual({});
   });
+
+  it("uses the last assignment, including a later empty assignment", () => {
+    const file = envFile(
+      ".env",
+      "DUPLICATE=first\nDUPLICATE=second\nCLEARED=first\nCLEARED=\n",
+    );
+
+    expect(parseEnvFile(file)).toEqual({ DUPLICATE: "second", CLEARED: "" });
+  });
 });
 
 describe("withoutEmpty", () => {

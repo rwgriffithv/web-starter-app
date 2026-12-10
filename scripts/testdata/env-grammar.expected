@@ -8,3 +8,5 @@ EMPTY=
 COMMENT_ONLY=
 HASH=VAL#notcomment
 SPACES=value
+DUPLICATE=second
+CLEARED=
