@@ -153,7 +153,7 @@ const count = db.prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 
 
 ## Seeding
 
-Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. The first admin is created by the app at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, and the env-configured admin's role and password are enforced on every boot. There is no demo seed script: additional accounts are created from `/admin/users` or the auth management API.
+Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initial account content is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`): `deploy.sh` runs it after auth health and before the app starts, it creates the env-configured admin and its app role when auth is empty, and it enforces that named account on later runs. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`.
 
 ## Data Directory
 
@@ -170,3 +170,5 @@ The `data/` directory contains:
 Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, default `./backups`), outside the data root, and are gitignored.
 
 In production (Docker), each service mounts only its own directory: the app data root at `/app/data/app` (`${HOST_APP_DATA_DIR}:/app/data/app`), media at `/app/data/media`, and auth at `/app/data/auth`. Host paths and their defaults are documented in `web-deploy-env/README.md`.
+
+The opt-in remote-dev stack is separate: its auth DB lives under `agent-dev-env/data/auth`, deconflicted from this project's `./data` and gitignored by the submodule. See [remote-dev.md](remote-dev.md).

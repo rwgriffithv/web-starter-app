@@ -1,0 +1,143 @@
+# Auth Initialization
+
+- **Date:** 2026-12-10
+- **Scope:** First-account initialization for the demo web app and the
+  `agent-dev-env` remote-dev web app, including missing-database bootstrap and
+  host-persistent storage.
+
+## Context
+
+The two web apps share the same auth service and trust model but initialized
+accounts differently. The demo app seeded at startup from `.env.app`, which
+kept `ADMIN_PASSWORD` in the long-running web process and treated a seed
+failure as a warning. Remote-dev already used a one-shot `seed` job with
+fail-closed ordering, but stored its auth database outside the project, while
+the demo used `./data`. The result was two executors, two credential postures,
+and two storage stories for one shared procedure.
+
+The auth service owns identities and credentials; each app owns its roles. The
+remote-dev shell is a trusted local shell, not a sandboxed tenant: env files and
+project data are host-owned and readable by that shell. The storage split below
+is backup/reset hygiene, not a shell-compromise boundary.
+
+## Design Decisions
+
+### Four-stage procedure
+
+1. **Provision (host tooling):** create env files and empty, correctly-owned
+   data directories. Never create or write a database file.
+2. **Self-initialize (auth service):** create the current schema, seed missing
+   settings rows from `.env.auth`, and serve health. An empty directory is
+   valid.
+3. **Initialize the account (one-shot seed job):** after auth is healthy and
+   before the app serves, reconcile only the env-configured account through the
+   auth management API. The demo app also writes its app-owned `admin` role.
+   The job never opens the auth SQLite file.
+4. **Serve:** start the long-running app without the seed password in its
+   process environment.
+
+### One-shot init job, same image
+
+Both stacks use a one-shot job from the app release, run with
+`docker compose --profile seed run --rm`. `deploy.sh` and `remote-dev.sh up`
+start auth first, wait for health, run the seed, and only then start the app.
+A failed seed stops the start; no stopped seed container remains for the health
+wait. The demo job is compiled from `scripts/seed.ts` to `dist/scripts/seed.js`
+and reuses `src/lib/initial-admin.ts`; there is no second auth-call or role
+implementation.
+
+### Credential separation
+
+The demo app service loads `.env.app` for normal runtime values but Compose
+blanks `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_NAME`, so only the seed
+service receives the password. `AUTH_API_TOKEN` remains in the app because its
+admin UI uses the management API; that is an app capability, not a seed
+credential. Remote-dev already gave the long-running app no password,
+management token, signing secret, or tunnel token in its process environment
+(the mounted env file remains readable under the accepted trust model). Logs
+contain identifiers and outcomes, never passwords or tokens.
+
+`npm run dev` keeps a dev-only startup fallback in `src/instrumentation.ts`
+(with the dev-only password fallback in `scripts/dev.mjs`). Production never
+takes that path; the seed job fails closed.
+
+### Account policy
+
+- Create the configured account when auth has no accounts.
+- Enforce the configured account's password and app role on later seed runs.
+- Revoke tokens before reactivating an inactive account, because deactivation
+  does not bump `token_version`.
+- Enforce the password before granting the app role, so a rejected password
+  policy cannot leave a new admin behind.
+- Fail on an active ban or a soft-deleted username; never unban or restore
+  implicitly.
+- Leave other accounts untouched. The demo is multi-user: a missing configured
+  username with other accounts present is skipped, not renamed. Remote-dev owns
+  exactly one account, so it may rename the sole account in place (keeping its
+  `sub`) or refuse when several exist.
+- Empty `ADMIN_PASSWORD` skips the demo reconciliation; remote-dev requires its
+  password before `up`.
+
+### Storage deconfliction
+
+- Demo: `./data/` (`data/app`, `data/media`, `data/auth`), owned by the app
+  project.
+- Remote-dev: `agent-dev-env/data/auth`, owned by the remote-dev project. The
+  host script permits project-local paths only under
+  `agent-dev-env/data/<subdir>`, rejects `agent-dev-env/data` itself and the
+  primary app's `./data`, and still accepts a dedicated absolute path. The
+  remote auth DB is gitignored by `agent-dev-env/.gitignore` and backed up
+  manually; the demo auth DB is part of `backup.sh`.
+- `.opencode-state` is unchanged: it is shared OpenCode session data, not auth
+  data.
+
+### No migration
+
+**No migration. Old databases and configs are wiped.** The current schema is
+created fresh; there is no upgrade path, compatibility shim, old-data detection,
+or import. Migration remains temporary operator tooling outside the application
+lifecycle (`agent-dev-env/rules/migration-standards.md`).
+
+### Rule ownership
+
+`agent-dev-env/rules/seeding-standards.md` owns the general initialization and
+seeding standard: provisioning, idempotency, named-account enforcement,
+one-shot execution, credentials, failures, no migration, storage, testing, and
+documentation. `agent-dev-env/rules/database-standards.md` §8 stays limited to
+schema/settings self-initialization and links to it. Auth-server-specific usage
+guidance — management API, token model, admin bootstrap, recommended
+integration — remains in `web-deploy-env/docs/auth-server.md` as the single
+source of truth; this record links there instead of restating endpoints or
+env defaults.
+
+## Blueprint
+
+| Path | Role |
+|---|---|
+| `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
+| `src/lib/initial-admin.ts` | Shared reconciliation policy: create, ban/tombstone refusal, inactive revoke-then-reactivate, password before role. |
+| `src/lib/auth-client.ts` | Typed management helpers (`findDeletedUserByUsername`, `setUserActive`, `revokeUserTokens`). |
+| `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
+| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service; blanks `ADMIN_*` in the app; auth health gate. |
+| `web-deploy-env/scripts/deploy.sh` | Auth healthy → seed → app; fails closed. |
+| `agent-dev-env/scripts/remote-dev.sh` | Same auth → seed → stack order; project-local auth data path and guard. |
+| `agent-dev-env/remote-dev/docker-compose.yml` | Existing one-shot seed job; project-local auth volume comment. |
+| `agent-dev-env/rules/seeding-standards.md` | General rule; service docs own their concrete interfaces. |
+
+## Compliance
+
+- [x] Host tooling creates only directories and env; no database content.
+- [x] Auth service owns schema and settings self-initialization.
+- [x] Seed uses the auth management API, not direct SQL or password hashing.
+- [x] Seed is idempotent, env-driven, and touches only the configured account.
+- [x] Bans and tombstones fail with instructions; inactive accounts revoke
+  before reactivation; password is enforced before role.
+- [x] Seed runs after auth health and before the app; failure stops the deploy.
+- [x] Long-running demo app has `ADMIN_*` blanked; remote-dev app has no seed
+  secrets.
+- [x] Storage is project-local and deconflicted: `./data` vs
+  `agent-dev-env/data`.
+- [x] No migration, old-data detection, or compatibility shim.
+- [x] Dev startup fallback is development-only.
+- [x] General rule and auth-server docs have one owner each; no duplicated
+  endpoint or env lists.

@@ -88,16 +88,17 @@ immediately. That means the remote shell can read `.env*`, `data/`, and
 deployment config, including this stack's own secrets. This is the accepted
 trust model: the account is equivalent to a trusted local shell, not a
 sandboxed multi-tenant user. `.env.remote-dev` lives at the parent root for
-consistency with the other env files. The remote-dev auth database is the one
-exception kept outside the workspace (default
-`$HOME/.local/share/agent-dev-env/remote-dev/auth`) as cheap defense-in-depth;
-the script rejects a path inside the project root. That protects the DB file
-and backups, not the auth service: the remote-dev container shares the
-`backend` network with auth, and `.env.remote-dev` contains the management
-token and signing secret. A shell compromise can therefore manage accounts
-through the API or forge tokens without reading the DB file. Primary
-`data/auth` remains exposed, so this is not a host-wide auth isolation story.
-The app process shares the shell's UID and mount, so the seed-job split keeps
+consistency with the other env files. The remote-dev auth database defaults to
+`agent-dev-env/data/auth`, a project-local, gitignored root deconflicted from
+the primary app's `./data`; the script allows project-local paths only under
+`agent-dev-env/data/<subdir>` and still accepts a dedicated absolute path
+outside the project. The live-root shell can read the DB, but that is accepted:
+the remote-dev container shares the `backend` network with auth, and
+`.env.remote-dev` already contains the management token and signing secret, so
+a shell compromise can manage accounts through the API or forge tokens without
+reading the DB file. The placement is backup/reset hygiene, not a
+shell-compromise boundary. Primary `data/auth` is separate and untouched. The
+app process shares the shell's UID and mount, so the seed-job split keeps
 secrets out of its process environment, not out of its filesystem.
 
 ### Shared session data, per-container runtime state
@@ -230,9 +231,12 @@ intermittently unreachable while every container still reports healthy.
 - `documentation-standards.md`: component README is the usage source of truth;
   this record links rather than duplicates; no real domains, tokens,
   passwords, host paths, or logs.
-- `database-standards.md` / `migration-standards.md`: the reused auth service
-  owns and self-initializes its SQLite database; no new schema or migration in
-  the app lifecycle.
+- `database-standards.md` / `seeding-standards.md` /
+  `migration-standards.md`: the reused auth service owns and self-initializes
+  its SQLite database; the one-shot seed is idempotent, env-driven, and
+  fail-closed; no new schema or migration in the app lifecycle. Auth data is
+  project-local under `agent-dev-env/data`, deconflicted from the primary app's
+  `./data`.
 - `agent-artifacts.md`: implementation plan stays in ignored `docs/tmp/`; no
   scratch files are committed.
 - `git-workflow.md`: parent, submodule, and docs changes are separate commit

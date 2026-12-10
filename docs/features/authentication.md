@@ -32,7 +32,7 @@ Token formats, TTLs, rate limits, and password policy are the auth server's; its
 ### Roles (this app)
 
 - `user_roles(auth_sub, role)` in the app database is the only role store. Roles are `admin` (privileged) and `guest` (the default); a missing row means `guest`.
-- **First admin (enforced at startup):** at server startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`), if the auth service has no accounts, the app creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` and grants it the `admin` role (retrying while auth starts; compose also gates app start on auth health). If the env username already exists, its `admin` role and password are enforced **on every boot** via the auth service's idempotent admin reset (a mismatched password is reset to the env value, which revokes the old sessions; a matching one changes nothing) — the deployment administrator owns those env vars, so demoting that account or changing its password does not stick. No password configured → no creation, one warning. This is initialization, identical in dev and production.
+- **First admin (one-shot seed job):** production runs `dist/scripts/seed.js` from the app image after auth is healthy and before the app starts (`web-deploy-env/scripts/deploy.sh` → `docker compose --profile seed run --rm seed`). The job reuses `src/lib/initial-admin.ts`: if the auth service has no accounts, it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` and grants it the `admin` role. If the env username already exists, it enforces the password through the auth service's idempotent reset and then ensures the role; an inactive account is revoked before reactivation, and a banned or soft-deleted account fails with instructions instead of being restored. The long-running app has `ADMIN_*` blanked by Compose and never receives the password. `npm run dev` keeps a dev-only startup fallback (`src/instrumentation.ts`), so local work needs no separate job. No password configured → the seed skips and logs one warning.
 - `getCurrentUser()` returns the auth identity plus this app's role; `isAdmin()` checks `role === "admin"`.
 - **Verification demo (generic account token):** on `/admin/users` an admin can mint a one-time verification link per user (auth purpose `verify`, 1 hour). `/verify?token=…` renders a confirm form; submitting it posts the token server-side to the auth service's generic confirm endpoint, which consumes it once and returns the identity; the app then upserts `verified_identities` (shown as a `verified` badge). The effect is an upsert only so that a successful confirmation is idempotent. Confirmation is deliberately at-most-once: if the app's local write fails after the token is consumed, that token cannot be retried, and the app must log the failure and show a generic message telling the user to request a new verification link. The token travels in the URL (browser history) by design of link-based flows; the 1-hour TTL and single use bound the exposure.
 - Admin pages read identities from the auth service (management API) and join them with `user_roles` for badges/counts.
@@ -60,7 +60,8 @@ Logout: destroySession() → auth logout (revoke refresh family) + clear cookies
 
 | File | Role |
 |---|---|
-| `src/lib/auth-client.ts` | Server-only typed client for the auth service (login, refresh, logout, identity, management reads, config discovery) |
+| `src/lib/auth-client.ts` | Server-only typed client for the auth service (login, refresh, logout, identity, management reads/writes, config discovery) |
+| `scripts/seed.ts` (`dist/scripts/seed.js`) | One-shot production initialization entrypoint; calls `ensureInitialAdminWithRetry()` and exits non-zero on `unavailable` |
 | `src/lib/auth.ts` | Cookie handling, `getCurrentUser()`/`isAdmin()`, session refresh/revocation |
 | `src/lib/db.ts` (`user_roles`) | App-owned role assignments |
 | `src/app/login/actions.ts` | Server Action — calls the auth service, sets cookies |
@@ -74,7 +75,7 @@ Logout: destroySession() → auth logout (revoke refresh family) + clear cookies
 
 ### Admin Credentials
 
-The admin account is configured by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` (the dev runner defaults the password to `admin-password` when the file does not set it) and is enforced at startup. There are no demo guest accounts; create additional accounts from `/admin/users` or via the auth management API.
+The admin account is configured by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` (the dev runner defaults the password to `admin-password` when the file does not set it) and is enforced by the one-shot seed job in production or the dev startup fallback. There are no demo guest accounts; create additional accounts from `/admin/users` or via the auth management API.
 
 ## Access Control
 

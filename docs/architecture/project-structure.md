@@ -17,7 +17,7 @@ web-starter-app/
 │   └── auth/               # Auth service storage: auth.db
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── public/                 # Static assets served by Next.js
-├── scripts/                # Utility scripts (dev runner)
+├── scripts/                # Utility scripts (dev runner, one-shot seed entry)
 ├── src/                    # Application source code (Next.js App Router)
 │   ├── app/                # Pages, layouts, API routes
 │   ├── components/         # Reusable UI components
@@ -44,6 +44,7 @@ web-starter-app/
 ├── playwright.config.ts    # Playwright configuration
 ├── next.config.mjs         # Next.js configuration
 ├── tsconfig.json           # TypeScript strict-mode config
+├── tsconfig.seed.json      # CommonJS build for the production seed command (dist/)
 ├── package.json            # Dependencies and scripts
 ├── AGENTS.md               # Project agent instructions
 ├── LICENSE
@@ -57,11 +58,12 @@ web-starter-app/
 | `src/app/` | Next.js App Router pages and API routes (`layout.tsx`, `page.tsx`, `route.ts`) |
 | `src/components/` | Reusable client/server components with colocated `*.test.tsx` unit tests |
 | `src/lib/` | Server-only utilities (`db.ts`, `auth.ts`) with colocated unit tests |
-| `scripts/` | Utility scripts: the dev runner (`dev.mjs`) |
+| `scripts/` | Utility scripts: the dev runner (`dev.mjs`) and the one-shot seed entry (`seed.ts`) |
 | `docs/architecture/` | ADRs and design records for architectural decisions |
 | `docs/features/` | Feature specifications (auth, admin, health, error handling) |
 | `e2e/` | Playwright E2E specs (`*.spec.ts`) |
 | `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db`) |
+| `dist/` | Compiled one-shot seed command copied into the app image (gitignored build artifact) |
 | `backups/` | Backup archives written by `backup.sh` (gitignored) |
 
 Architecture documents are named `<kebab-case-topic>.md`; do not prefix the

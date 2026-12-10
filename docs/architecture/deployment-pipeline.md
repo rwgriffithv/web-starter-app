@@ -57,8 +57,8 @@ Idempotent project bootstrapping. Must run on the host after `setup-host.sh`.
 Deployment (runtime only)
 web-deploy-ts-base (Node.js 22 + system libs)
     └── web-deploy-env/templates/Dockerfile.ts
-        ├── build stage: npm ci --ignore-scripts + npm run build
-        └── prod stage: standalone output + public/, runs node server.js
+        ├── build stage: npm ci --ignore-scripts + npm run build + optional build:seed
+        └── prod stage: standalone output + public/ + dist/, runs node server.js
 
 web-deploy-go-base (Debian slim + UID 1000, no Node, no Go toolchain)
     └── Go service images (templates/Dockerfile.go, media-server/Dockerfile)
@@ -81,7 +81,7 @@ Development, compilation, and verification happen inside the devcontainer. The i
 
 ### First-Boot Initialization
 
-Tables are auto-created on first database connection, and the essential first admin is created by the app at startup (`src/instrumentation.ts` → `src/lib/initial-admin.ts`) when the auth service has no accounts yet, using `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env.app` (no password configured → no admin is created and a warning is logged). The env-configured admin's role and password are enforced on every boot. Compose starts the app after a healthy auth service; startup retries cover transient unavailability. This is initialization, identical in dev and production — there is no seeding step in `setup.sh` or `deploy.sh`.
+Tables are auto-created on first database connection. In production, `deploy.sh` starts auth first, waits for health, then runs the app image's one-shot seed command (`dist/scripts/seed.js`, compiled from `scripts/seed.ts`) before starting the rest of the stack. The seed reuses `src/lib/initial-admin.ts`: it creates the env-configured first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.app` when auth has no accounts, then enforces that named account (password, active state, app role). No password configured means no creation and a warning; banned or soft-deleted accounts fail instead of being restored. A seed failure stops the deploy. The long-running app has `ADMIN_*` blanked by Compose. Local `npm run dev` keeps a dev-only startup fallback (`src/instrumentation.ts`). This is initialization, not migration — see `agent-dev-env/rules/seeding-standards.md`.
 
 Directory creation for all three services remains `bootstrap.sh`'s job.
 
@@ -101,13 +101,17 @@ The dev server supports:
 Before deploying, verify the production build inside the devcontainer:
 
 ```bash
-npm run build      # next build — compiles all routes, resolves imports
+npm run build       # next build — compiles all routes, resolves imports
+npm run build:seed  # tsc — compiles the one-shot seed command to dist/
 ```
 
 The build output shows:
 - Each route and its size (static vs dynamic)
 - First Load JS bundle size
 - Any compilation warnings or errors
+
+The Docker build runs both commands; `dist/scripts/seed.js` is copied into the
+production image for the compose `seed` service.
 
 ### Type Checking
 
@@ -121,7 +125,7 @@ This catches type errors that the Next.js build might not surface (e.g., in `.ts
 
 ### Database Verification
 
-Verify the database schema and the app-initialized admin:
+Verify the database schema and the initialized admin (after the dev fallback or a seed run):
 
 ```bash
 sqlite3 data/app/sqlite/dev.db ".tables"          # Should show: site_config  user_roles  verified_identities
@@ -162,8 +166,9 @@ TUNNEL_TOKEN=
 | 2. Derive identity | Derives `DEPLOYMENT_NAME` and writes it to `.env` |
 | 3. Detect Compose | Requires the `docker compose` v2 plugin |
 | 4. Build images | Runs `docker compose build` with BuildKit inline cache (`--pull` / `--no-cache` only when requested) |
-| 5. Start services | Runs `docker compose up -d` (detached) |
-| 6. Health check | Polls `docker compose ps` for up to 90 seconds; healthchecked services must be `healthy`, others `running` |
+| 5. Auth + seed | Starts auth with `up -d --wait --wait-timeout 120 auth`, then runs `docker compose --profile seed run --rm seed`; failure stops the deploy |
+| 6. Start services | Runs `docker compose up -d` (detached) |
+| 7. Health check | Polls `docker compose ps --all` for up to 90 seconds; healthchecked services must be `healthy`, others `running` |
 
 ### Docker Compose Services
 
@@ -200,7 +205,7 @@ docker compose exec app node -e "fetch('http://127.0.0.1:'+(process.env.PORT||30
 
 Synced from `web-deploy-env/templates/Dockerfile.ts` (symlink by default, copy with `--copy`); that file is the authoritative build definition. Both stages use registry-relative base names (defaults live in `web-deploy-env/templates/.env.example`):
 
-- **build** (`${IMAGE_REGISTRY}/${APP_DEV_BASE_IMAGE}`) — copies the package manifests, runs `npm ci --ignore-scripts`, copies the app, then `npm run build`.
+- **build** (`${IMAGE_REGISTRY}/${APP_DEV_BASE_IMAGE}`) — copies the package manifests, runs `npm ci --ignore-scripts`, copies the app, runs `npm run build`, then `npm run build:seed --if-present` so apps with a seed command emit `dist/`.
 - **prod** (`${IMAGE_REGISTRY}/${APP_PROD_BASE_IMAGE}`) — copies the standalone `.next` output, static assets, and `public/`, runs as the `developer` user, and starts with `node server.js` on `PORT` (default 3000).
 
 The final image contains no source code and no dev dependencies.
@@ -266,7 +271,7 @@ Schedule it on the host (for example via cron) as part of normal operations.
 - [ ] Host setup complete (`./web-deploy-env/scripts/setup-host.sh`)
 - [ ] Submodules initialized (`git submodule update --init --recursive`)
 - [ ] `.env` file configured with `DOMAIN` and `TUNNEL_TOKEN`
-- [ ] Application builds in devcontainer (`npm run build`)
+- [ ] Application builds in devcontainer (`npm run build` and `npm run build:seed`)
 - [ ] Type check passes (`npm run typecheck`)
 - [ ] Deploy from host (`./deploy.sh`)
 - [ ] Verify health endpoint

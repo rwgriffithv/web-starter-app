@@ -14,6 +14,7 @@ deployment via Cloudflare Tunnel + Caddy.
 | Need | Read |
 |---|---|
 | Setup, commands, testing, deployment, customization | [`README.md`](README.md) |
+| First-account initialization and seed-job procedure | [`docs/architecture/auth-initialization.md`](docs/architecture/auth-initialization.md) |
 | Project-specific rules (architecture, framework conventions) | [`rules/`](rules/) — shared-rule loading policy in [`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md) |
 | Deployment infrastructure authority | [`web-deploy-env/README.md`](web-deploy-env/README.md) and its `docs/` |
 | Agent tooling and shared engineering rules | [`agent-dev-env/README.md`](agent-dev-env/README.md) |
@@ -41,9 +42,11 @@ the details.
   authorization.
 - **Service tokens and signing secrets stay server-side.** The media/auth
   management APIs are backend-only; Caddy does not expose them.
-- **No migrations, seed scripts, or compatibility shims in the app lifecycle.**
-  The parent project owns migration tooling; see
-  `agent-dev-env/rules/migration-standards.md`.
+- **No migrations, data-seeding scripts, or compatibility shims in the app
+  lifecycle.** Idempotent first-account initialization from env is not a
+  migration: it is a one-shot job governed by
+  `agent-dev-env/rules/seeding-standards.md`. The parent project owns migration
+  tooling; see `agent-dev-env/rules/migration-standards.md`.
 
 ## Submodules
 
