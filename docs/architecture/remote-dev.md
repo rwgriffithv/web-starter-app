@@ -40,6 +40,11 @@ single configured account before the long-running app starts. `up` is the only
 path that runs it: credential rotation is `down`, edit `.env.remote-dev`, `up`,
 so the app reads the new configuration in the same start.
 
+The seed is lifecycle reconciliation, not a security boundary: a shell that can
+read the management token in `.env.remote-dev` can call the same API directly.
+The seed exists to keep the persistent account, rename, and rotation state
+consistent.
+
 A changed username renames that account in place (keeping its `sub`, and any
 downstream role assignments keyed by it) rather than creating a second one, and
 revokes its tokens so an existing
@@ -50,9 +55,10 @@ alongside the configured one are warned about but left untouched (they cannot
 sign in because the app accepts only the configured username). Seed fails on a
 deliberate ban or soft-delete instead of laundering it, and resets the password
 only when the value changes. The long-running app receives the domain,
-username, auth URL, terminal settings, and log level, but never the password,
-management token, signing secret, or tunnel token. Compose owns the exact
-environment list.
+username, auth URL, terminal settings, and log level as environment variables,
+but never the password, management token, signing secret, or tunnel token in
+its process environment. The mounted env file is still readable by the app
+process. Compose owns the exact environment list.
 
 ### Password authentication, no edge IdP
 
@@ -85,8 +91,14 @@ sandboxed multi-tenant user. `.env.remote-dev` lives at the parent root for
 consistency with the other env files. The remote-dev auth database is the one
 exception kept outside the workspace (default
 `$HOME/.local/share/agent-dev-env/remote-dev/auth`) as cheap defense-in-depth;
-the script rejects a path inside the project root. Primary `data/auth` remains
-exposed, so this is not a complete isolation story.
+the script rejects a path inside the project root. That protects the DB file
+and backups, not the auth service: the remote-dev container shares the
+`backend` network with auth, and `.env.remote-dev` contains the management
+token and signing secret. A shell compromise can therefore manage accounts
+through the API or forge tokens without reading the DB file. Primary
+`data/auth` remains exposed, so this is not a host-wide auth isolation story.
+The app process shares the shell's UID and mount, so the seed-job split keeps
+secrets out of its process environment, not out of its filesystem.
 
 ### Shared session data, per-container runtime state
 
