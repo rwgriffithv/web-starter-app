@@ -11,6 +11,8 @@ export function logServerFailure(operation: string, error: unknown): void {
  */
 export function logOriginRejection(operation: string, request: Request): void {
   const origin = request.headers.get("origin") ?? "missing";
+  const host = request.headers.get("host") ?? "missing";
+  const forwardedHost = request.headers.get("x-forwarded-host") ?? "missing";
   let requestOrigin = "invalid";
   try {
     requestOrigin = new URL(request.url).origin;
@@ -18,6 +20,7 @@ export function logOriginRejection(operation: string, request: Request): void {
     // Keep the invalid marker; the request URL is diagnostic only.
   }
   console.warn(
-    `[server] ${operation} rejected cross-origin request: origin=${origin} request_origin=${requestOrigin}`,
+    `[server] ${operation} rejected cross-origin request: origin=${origin} ` +
+      `host=${host} forwarded_host=${forwardedHost} request_origin=${requestOrigin}`,
   );
 }
