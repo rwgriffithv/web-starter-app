@@ -23,7 +23,9 @@ const GIF_REJECTED =
 function uploadErrorMessage(error: MediaServiceError): string {
   switch (error.status) {
     case 0:
-      return "The media service did not respond in time. The upload may have completed; refresh to check.";
+      return error.timedOut
+        ? "The media service did not respond in time. The upload may have completed; refresh to check."
+        : "The media service is unavailable. Try again shortly.";
     case 413:
       return "The file is too large.";
     case 415:

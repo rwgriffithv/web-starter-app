@@ -11,11 +11,13 @@ vi.mock("@/lib/media-client", () => {
   class MediaServiceError extends Error {
     readonly status: number;
     readonly body: string;
-    constructor(status: number, body: string) {
+    readonly timedOut: boolean;
+    constructor(status: number, body: string, options: { timedOut?: boolean } = {}) {
       super(`Media service request failed (${status}): ${body}`);
       this.name = "MediaServiceError";
       this.status = status;
       this.body = body;
+      this.timedOut = options.timedOut ?? false;
     }
   }
   return {
@@ -189,6 +191,29 @@ describe("POST /api/admin/media/upload", () => {
     const response = await POST(uploadRequest());
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "upload_failed" });
+  });
+
+  it("reports an unavailable media service without claiming a timeout", async () => {
+    mockUploadMedia.mockRejectedValue(
+      new MediaServiceError(0, "media service unavailable"),
+    );
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: "The media service is unavailable. Try again shortly.",
+    });
+  });
+
+  it("marks a timed-out upload as possibly completed", async () => {
+    mockUploadMedia.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error:
+        "The media service did not respond in time. The upload may have completed; refresh to check.",
+    });
   });
 
   it("propagates media service 4xx responses as validation errors", async () => {
