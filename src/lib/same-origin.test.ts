@@ -46,6 +46,41 @@ describe("isCrossOriginRequest", () => {
     ).toBe(false);
   });
 
+  it("prefers the forwarded public host over an internal Host", () => {
+    expect(
+      isCrossOriginRequest(
+        request("http://0.0.0.0:3000/api/media", {
+          origin: "https://app.example.test",
+          host: "app:3000",
+          forwardedHost: "app.example.test",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects when the forwarded host differs from Origin even if Host matches", () => {
+    expect(
+      isCrossOriginRequest(
+        request("http://0.0.0.0:3000/api/media", {
+          origin: "https://app.example.test",
+          host: "app.example.test",
+          forwardedHost: "evil.example",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("compares host names case-insensitively", () => {
+    expect(
+      isCrossOriginRequest(
+        request("http://0.0.0.0:3000/api/media", {
+          origin: "https://APP.EXAMPLE.TEST",
+          forwardedHost: "App.Example.Test",
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("allows non-browser clients that omit Origin", () => {
     expect(isCrossOriginRequest(request("http://app.example.test/api/media"))).toBe(
       false,
@@ -89,6 +124,14 @@ describe("isCrossOriginRequest", () => {
     expect(
       isCrossOriginRequest(
         request("http://app.example.test/api/media", { origin: "null" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects an Origin that has no host", () => {
+    expect(
+      isCrossOriginRequest(
+        request("http://app.example.test/api/media", { origin: "file:///tmp/a" }),
       ),
     ).toBe(true);
   });
