@@ -16,6 +16,11 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const NODE_DOCKERFILE = path.join(REPO_ROOT, "web-deploy-env", "Dockerfile.ts-base");
 
 function readText(file) {
+  if (!fs.existsSync(file)) {
+    throw new Error(
+      `missing ${path.relative(REPO_ROOT, file)}; run "git submodule update --init --recursive"`,
+    );
+  }
   return fs.readFileSync(file, "utf8");
 }
 
@@ -84,4 +89,9 @@ function main() {
   console.log(`Node version check passed: v${nvmrc} on Debian 13 (trixie).`);
 }
 
-main();
+try {
+  main();
+} catch (error) {
+  console.error(`error: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+}
