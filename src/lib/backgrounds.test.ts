@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./media-client", () => ({
   deleteMediaReference: vi.fn(),
   getMediaReference: vi.fn(),
+  MEDIA_READ_TIMEOUT_MS: 3000,
   mediaReferenceNamespace: vi.fn(),
   publicMediaUrl: vi.fn((mediaId: string, file: string) => `/media/public/${mediaId}/${file}`),
   putMediaReference: vi.fn(),
@@ -98,11 +99,18 @@ describe("getBackground", () => {
       kind: "image",
       mime: "image/png",
     });
-    expect(mockGetReference).toHaveBeenCalledWith("web-starter-app", HOME_BACKGROUND_KEY);
+    expect(mockGetReference).toHaveBeenCalledWith("web-starter-app", HOME_BACKGROUND_KEY, {
+      timeoutMs: 3000,
+    });
   });
 
   it("returns null on a missing reference or service error", async () => {
     mockGetReference.mockRejectedValue(new Error("media down"));
+    await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
+  });
+
+  it("returns null when the read exceeds its budget", async () => {
+    mockGetReference.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
   });
 
@@ -195,7 +203,9 @@ describe("privateBackgroundUrls", () => {
       privateBackgroundUrls({ mediaId: HASH, file: "lg.webp", kind: "image", mime: "image/png" }),
     ).resolves.toEqual({ url: "/media/private/signed", posterUrl: null });
     expect(mockSignMediaUrl).toHaveBeenCalledTimes(1);
-    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "lg.webp");
+    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "lg.webp", undefined, {
+      timeoutMs: 3000,
+    });
   });
 
   it("signs a video and its poster independently", async () => {
@@ -215,8 +225,12 @@ describe("privateBackgroundUrls", () => {
       url: "/media/private/original.mp4",
       posterUrl: "/media/private/poster.webp",
     });
-    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "original.mp4");
-    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "poster.webp");
+    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "original.mp4", undefined, {
+      timeoutMs: 3000,
+    });
+    expect(mockSignMediaUrl).toHaveBeenCalledWith(HASH, "poster.webp", undefined, {
+      timeoutMs: 3000,
+    });
   });
 
   it("keeps the video when only the poster signing fails", async () => {

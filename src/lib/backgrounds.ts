@@ -1,6 +1,7 @@
 import {
   deleteMediaReference,
   getMediaReference,
+  MEDIA_READ_TIMEOUT_MS,
   mediaReferenceNamespace,
   publicMediaUrl,
   putMediaReference,
@@ -49,7 +50,9 @@ export function parseBackgroundPayload(value: unknown): BackgroundPayload | null
 
 export async function getBackground(key: string): Promise<BackgroundMedia | null> {
   try {
-    const { ref } = await getMediaReference(mediaReferenceNamespace(), key);
+    const { ref } = await getMediaReference(mediaReferenceNamespace(), key, {
+      timeoutMs: MEDIA_READ_TIMEOUT_MS,
+    });
     if (!MEDIA_ID_PATTERN.test(ref.assetId)) return null;
     const payload = parseBackgroundPayload(ref.payload);
     if (!payload) return null;
@@ -103,8 +106,10 @@ export async function privateBackgroundUrls(
 ): Promise<PrivateBackgroundUrls> {
   if (!media) return { url: null, posterUrl: null };
   const [video, poster] = await Promise.allSettled([
-    signMediaUrl(media.mediaId, media.file),
-    media.kind === "video" ? signMediaUrl(media.mediaId, POSTER_FILE) : Promise.resolve(null),
+    signMediaUrl(media.mediaId, media.file, undefined, { timeoutMs: MEDIA_READ_TIMEOUT_MS }),
+    media.kind === "video"
+      ? signMediaUrl(media.mediaId, POSTER_FILE, undefined, { timeoutMs: MEDIA_READ_TIMEOUT_MS })
+      : Promise.resolve(null),
   ]);
   return {
     url: video.status === "fulfilled" ? video.value.url : null,

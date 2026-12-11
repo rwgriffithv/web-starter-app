@@ -1,15 +1,31 @@
 import { getAllUserRoles } from "@/lib/db";
 import { countUsableAdmins } from "@/lib/admin-roster";
 import { getStats, listUsers } from "@/lib/auth-client";
+import { getMediaStats } from "@/lib/media-client";
 import { Header } from "@/components/header";
+
+function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
 
 export default async function AdminDashboardPage() {
   const roles = getAllUserRoles();
-  const [stats, recentUsers, admins] = await Promise.all([
-    getStats(),
-    listUsers(5),
-    countUsableAdmins(),
+  // Auth data is required; media stats are optional and bounded in the client,
+  // so a slow or unavailable media service cannot block or fail the dashboard.
+  const [authData, mediaResults] = await Promise.all([
+    Promise.all([getStats(), listUsers(5), countUsableAdmins()]),
+    Promise.allSettled([getMediaStats()]),
   ]);
+  const [stats, recentUsers, admins] = authData;
+  const [mediaResult] = mediaResults;
+  const mediaStats = mediaResult?.status === "fulfilled" ? mediaResult.value : null;
   const totalUsers = stats.users.total;
 
   return (
@@ -27,6 +43,26 @@ export default async function AdminDashboardPage() {
         <div className="stat-card">
           <div className="value">{recentUsers.items.length}</div>
           <div className="label">Recent Users</div>
+        </div>
+      </div>
+
+      <h2 style={{ fontSize: "1rem", fontWeight: 600, margin: "1.5rem 0 0.75rem" }}>Media Service</h2>
+      <div className="stats">
+        <div className="stat-card" title="storage.media: assets kept live by a reference">
+          <div className="value">{mediaStats ? mediaStats.storage.media : "—"}</div>
+          <div className="label">Referenced Media</div>
+        </div>
+        <div className="stat-card" title="storage.assets: all asset rows, referenced or not">
+          <div className="value">{mediaStats ? mediaStats.storage.assets : "—"}</div>
+          <div className="label">Total Assets</div>
+        </div>
+        <div className="stat-card">
+          <div className="value">{mediaStats ? formatBytes(mediaStats.storage.bytes) : "—"}</div>
+          <div className="label">Storage Used</div>
+        </div>
+        <div className="stat-card">
+          <div className="value">{mediaStats ? mediaStats.references : "—"}</div>
+          <div className="label">References</div>
         </div>
       </div>
 

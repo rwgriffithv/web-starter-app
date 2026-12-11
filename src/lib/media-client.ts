@@ -14,6 +14,13 @@ import {
 export type MediaKind = "image" | "video" | "audio" | "document";
 export type MediaVisibility = "public" | "private";
 
+/** Shared budget for interactive reads (stats, backgrounds, signed URLs). */
+export const MEDIA_READ_TIMEOUT_MS = 3000;
+
+export interface MediaRequestOptions {
+  timeoutMs?: number;
+}
+
 export interface MediaMetadata {
   id: string;
   blobId: string;
@@ -363,8 +370,16 @@ function referencePath(namespace: string, key: string): string {
   return `/media/api/v1/refs/${encodeURIComponent(namespace)}/${encodeURIComponent(key)}`;
 }
 
-export function getMediaReference(namespace: string, key: string): Promise<MediaReferenceResponse> {
-  return mediaFetch<MediaReferenceResponse>(referencePath(namespace, key), {}, isMediaReferenceResponse);
+export function getMediaReference(
+  namespace: string,
+  key: string,
+  options: MediaRequestOptions = {},
+): Promise<MediaReferenceResponse> {
+  return mediaFetch<MediaReferenceResponse>(
+    referencePath(namespace, key),
+    { ...options },
+    isMediaReferenceResponse,
+  );
 }
 
 export function putMediaReference(
@@ -405,12 +420,18 @@ export function createUploadGrant(maxBytes?: number, ttl?: number): Promise<Uplo
   );
 }
 
-export function signMediaUrl(mediaId: string, file: string, ttl?: number): Promise<SignedMediaUrl> {
+export function signMediaUrl(
+  mediaId: string,
+  file: string,
+  ttl?: number,
+  options: MediaRequestOptions = {},
+): Promise<SignedMediaUrl> {
   return mediaFetch<SignedMediaUrl>(
     `/media/api/v1/media/${mediaId}/sign`,
     {
       method: "POST",
       body: JSON.stringify({ file, ttl }),
+      ...options,
     },
     isSignedMediaUrl,
   );
@@ -455,12 +476,10 @@ export function updateMediaSettings(patch: Record<string, number>): Promise<Sett
   );
 }
 
-const MEDIA_STATS_TIMEOUT_MS = 3000;
-
 export function getMediaStats(): Promise<MediaStats> {
   return mediaFetch<MediaStats>(
     "/media/api/v1/stats",
-    { timeoutMs: MEDIA_STATS_TIMEOUT_MS },
+    { timeoutMs: MEDIA_READ_TIMEOUT_MS },
     isMediaStats,
   );
 }
