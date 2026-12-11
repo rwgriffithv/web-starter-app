@@ -40,6 +40,23 @@ Keep related code close to its route:
 - `components/` → shared UI components
 - route-specific components, styles, and tests should be colocated where practical
 
+## 1.4 Optional Data and Streaming
+
+- Primary page data may block the first render. Optional sections must not
+  block indefinitely: use a short bound, and stream them in a `Suspense`
+  boundary when the bound is long enough to be noticeable.
+- Isolate optional data with either a caught, bounded await that renders a
+  local unavailable state, or a `Suspense` boundary around an async Server
+  Component.
+- Never let a failed optional call reach the route error boundary; catch it in
+  the component or helper that owns the section.
+- Keep the page a Server Component. Do not add `"use client"` only to handle a
+  loading or error state.
+- A route-level `loading.tsx` is a coarse fallback; add a nested boundary when
+  only one section is slow.
+- Match the `Suspense` fallback to the final section's dimensions to avoid
+  layout shift.
+
 ---
 
 # 2. Data Mutation & Server Actions
