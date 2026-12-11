@@ -4,18 +4,32 @@ export function logServerFailure(operation: string, error: unknown): void {
   console.warn(`[server] ${operation} failed: ${detail}`);
 }
 
+const MAX_LOG_VALUE_LENGTH = 200;
+
+/**
+ * Header values are untrusted. Keep them single-line and bounded so a client
+ * cannot inject log entries or write unbounded data through them.
+ */
+function logValue(value: string | null): string {
+  if (value === null) return "missing";
+  const singleLine = value.replace(/[\u0000-\u001f\u007f]/g, "?");
+  return singleLine.length > MAX_LOG_VALUE_LENGTH
+    ? `${singleLine.slice(0, MAX_LOG_VALUE_LENGTH)}...`
+    : singleLine;
+}
+
 /**
  * Explain a rejected Origin without logging cookies, bodies, or query values.
  * Useful when a reverse proxy terminates TLS and the app sees a different
  * scheme than the browser.
  */
 export function logOriginRejection(operation: string, request: Request): void {
-  const origin = request.headers.get("origin") ?? "missing";
-  const host = request.headers.get("host") ?? "missing";
-  const forwardedHost = request.headers.get("x-forwarded-host") ?? "missing";
+  const origin = logValue(request.headers.get("origin"));
+  const host = logValue(request.headers.get("host"));
+  const forwardedHost = logValue(request.headers.get("x-forwarded-host"));
   let requestOrigin = "invalid";
   try {
-    requestOrigin = new URL(request.url).origin;
+    requestOrigin = logValue(new URL(request.url).origin);
   } catch {
     // Keep the invalid marker; the request URL is diagnostic only.
   }
