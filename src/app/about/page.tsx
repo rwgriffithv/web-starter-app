@@ -29,8 +29,8 @@ export default function AboutPage() {
           </p>
           <p style={{ marginBottom: "1rem", color: "var(--color-muted)" }}>
             Authentication is delegated to the shared auth service, which manages
-            accounts, passwords, opaque sessions, and short-lived JWKS-verified
-            access tokens with immediate revocation. This app stores only the
+            accounts, passwords, opaque sessions with immediate revocation, and
+            short-lived JWKS-verified access tokens. This app stores only the
             identity subject plus its own role assignments in
             <strong>user_roles</strong>, and enforces admin access with an
             <strong> isAdmin()</strong> check in the admin layout.
