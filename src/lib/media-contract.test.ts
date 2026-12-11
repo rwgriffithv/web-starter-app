@@ -291,6 +291,32 @@ describe("media capability contract", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("fails before registration when a required purpose is absent", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(contract));
+    await expect(
+      registerMediaCapabilityContract({
+        appClientId: "app",
+        appClientKind: "first_party",
+        requiredPurposes: [MEDIA_PURPOSE_READ_ASSET, MEDIA_PURPOSE_UPLOAD],
+        retry: { attempts: 1 },
+      }),
+    ).rejects.toThrow("media contract is missing required purpose(s): media_upload");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails before registration when the contract audience is unexpected", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ...contract, audience: "other" }));
+    await expect(
+      registerMediaCapabilityContract({
+        appClientId: "app",
+        appClientKind: "first_party",
+        expectedAudience: "media",
+        retry: { attempts: 1 },
+      }),
+    ).rejects.toThrow('media contract audience "other" does not match expected "media"');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("adds a service client to service minters", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(contract))

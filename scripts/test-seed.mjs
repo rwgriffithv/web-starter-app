@@ -11,6 +11,46 @@ const MEDIA_TOKEN = "seed-test-media-token";
 const USERNAME = "admin";
 const PASSWORD = "seed-test-password";
 const PURPOSE = "media_read_asset";
+const PURPOSE_DEFINITIONS = [
+  {
+    name: PURPOSE,
+    description: "Read one asset.",
+    claimSchema: {
+      required: ["asset_id"],
+      properties: { asset_id: { type: "string", pattern: "^[a-f0-9]{64}$" } },
+    },
+  },
+  {
+    name: "media_read_reference",
+    description: "Read a referenced asset.",
+    claimSchema: {
+      required: ["namespace", "key"],
+      properties: {
+        namespace: { type: "string" },
+        key: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "media_read_namespace",
+    description: "Read assets in a namespace.",
+    claimSchema: {
+      required: ["namespace"],
+      properties: { namespace: { type: "string" } },
+    },
+  },
+  {
+    name: "media_upload",
+    description: "Upload an asset.",
+    claimSchema: {
+      required: ["max_bytes", "visibility"],
+      properties: {
+        max_bytes: { type: "integer", minimum: 1 },
+        visibility: { type: "string", enum: ["public", "private"] },
+      },
+    },
+  },
+];
 const SEED_ENTRYPOINT = path.resolve("dist/scripts/seed.js");
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-starter-seed-"));
 const dbPath = path.join(tempDir, "app.db");
@@ -30,22 +70,15 @@ let port = 0;
 const contract = {
   version: 1,
   audience: "media",
-  purposes: [
-    {
-      name: PURPOSE,
-      description: "Read one asset.",
-      audience: "media",
-      defaultTtlSeconds: 600,
-      maxTtlSeconds: 3600,
-      claimSchema: {
-        required: ["asset_id"],
-        properties: { asset_id: { type: "string", pattern: "^[a-f0-9]{64}$" } },
-      },
-      revocable: false,
-      requireIntrospection: false,
-      maxMintsPerMinute: 6000,
-    },
-  ],
+  purposes: PURPOSE_DEFINITIONS.map((purpose) => ({
+    ...purpose,
+    audience: "media",
+    defaultTtlSeconds: 600,
+    maxTtlSeconds: 3600,
+    revocable: false,
+    requireIntrospection: false,
+    maxMintsPerMinute: 6000,
+  })),
 };
 
 function now() {
@@ -419,9 +452,11 @@ async function main() {
     assert.deepEqual(client?.audiences, ["app"]);
     assert.deepEqual(client?.scopes, {});
     assert.equal(contractCalls, 1, "first run should fetch the contract once");
-    assert.equal(purposeWrites, 1, "first run should create one purpose");
-    assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app"]);
-    assert.deepEqual(purposes.get(PURPOSE)?.serviceMinters, []);
+    assert.equal(purposeWrites, PURPOSE_DEFINITIONS.length, "first run should create every purpose");
+    for (const purpose of PURPOSE_DEFINITIONS) {
+      assert.deepEqual(purposes.get(purpose.name)?.sessionMinters, ["app"]);
+      assert.deepEqual(purposes.get(purpose.name)?.serviceMinters, []);
+    }
 
     const db = new Database(dbPath, { readonly: true });
     try {
@@ -448,7 +483,11 @@ async function main() {
     assert.equal(passwordChanges, 0, "second run must not change the password");
     assert.equal(users.size, 1, "second run must not add accounts");
     assert.equal(clientCalls, 1, "second run must not re-upsert an existing client");
-    assert.equal(purposeWrites, 1, "second run must not rewrite a compatible purpose");
+    assert.equal(
+      purposeWrites,
+      PURPOSE_DEFINITIONS.length,
+      "second run must not rewrite compatible purposes",
+    );
     assert.equal(minterWrites, 0, "second run must leave an already-authorized minter alone");
 
     purposes.get(PURPOSE).sessionMinters.push("operator");
@@ -457,7 +496,11 @@ async function main() {
       unioned.includes("[media-contract] Contract v1 is registered"),
       `minter union run did not report compatibility:\n${unioned}`,
     );
-    assert.equal(minterWrites, 1, "configured minters should update the union once");
+    assert.equal(
+      minterWrites,
+      PURPOSE_DEFINITIONS.length,
+      "configured minters should update the union once per purpose",
+    );
     assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app", "operator", "partner"]);
 
     purposes.get(PURPOSE).audience = "wrong";
@@ -479,7 +522,11 @@ async function main() {
       `missing ADMIN_PASSWORD should skip account creation:\n${noPassword}`,
     );
     assert.equal(clientCalls, 1, "missing password still registers the client");
-    assert.equal(purposeWrites, 1, "missing password still registers the contract");
+    assert.equal(
+      purposeWrites,
+      PURPOSE_DEFINITIONS.length,
+      "missing password still registers the contract",
+    );
     assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app"]);
 
     const mediaTokenCalls = contractCalls;

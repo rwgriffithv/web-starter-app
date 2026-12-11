@@ -355,6 +355,10 @@ export interface RegisterMediaCapabilityContractOptions {
   additionalServiceMinters?: string[];
   /** Present only in deployments where a purpose requires introspection. */
   verifierClientSecret?: string | null;
+  /** Deployment-specific assertion; fails the seed before registration. */
+  expectedAudience?: string;
+  /** Purposes this consumer requires; fails the seed if media omits one. */
+  requiredPurposes?: readonly string[];
   retry?: RetryOptions;
   logger?: Pick<Console, "log" | "warn">;
 }
@@ -374,6 +378,22 @@ async function registerMediaContractOnce(
   }
 
   const contract = await getMediaCapabilityContract();
+  const expectedAudience = options.expectedAudience?.trim();
+  if (expectedAudience && contract.audience !== expectedAudience) {
+    throw new MediaContractError(
+      0,
+      `media contract audience "${contract.audience}" does not match expected "${expectedAudience}"`,
+    );
+  }
+  const missingPurposes = (options.requiredPurposes ?? []).filter(
+    (name) => !contract.purposes.some((purpose) => purpose.name === name),
+  );
+  if (missingPurposes.length > 0) {
+    throw new MediaContractError(
+      0,
+      `media contract is missing required purpose(s): ${missingPurposes.join(", ")}`,
+    );
+  }
   if (
     contract.purposes.some((purpose) => purpose.requireIntrospection) &&
     !(options.verifierClientSecret ?? "").trim()

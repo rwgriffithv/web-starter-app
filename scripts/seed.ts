@@ -3,7 +3,13 @@ import {
   configuredClientId,
 } from "../src/lib/auth-client";
 import { ensureFirstPartyClient, ensureInitialAdminWithRetry } from "../src/lib/initial-admin";
-import { registerMediaCapabilityContract } from "../src/lib/media-contract";
+import {
+  MEDIA_PURPOSE_READ_ASSET,
+  MEDIA_PURPOSE_READ_NAMESPACE,
+  MEDIA_PURPOSE_READ_REFERENCE,
+  MEDIA_PURPOSE_UPLOAD,
+  registerMediaCapabilityContract,
+} from "../src/lib/media-contract";
 
 const HEALTH_ATTEMPTS = 30;
 const HEALTH_DELAY_MS = 1000;
@@ -64,6 +70,13 @@ async function main(): Promise<void> {
     additionalSessionMinters: envList("MEDIA_CAPABILITY_SESSION_MINTERS"),
     additionalServiceMinters: envList("MEDIA_CAPABILITY_SERVICE_MINTERS"),
     verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET ?? null,
+    expectedAudience: "media",
+    requiredPurposes: [
+      MEDIA_PURPOSE_READ_ASSET,
+      MEDIA_PURPOSE_READ_REFERENCE,
+      MEDIA_PURPOSE_READ_NAMESPACE,
+      MEDIA_PURPOSE_UPLOAD,
+    ],
   });
   console.log(
     `[seed] media capability contract: ${registration.created.length} created, ` +
