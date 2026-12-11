@@ -164,22 +164,25 @@ describe("media-client", () => {
     expect((error as MediaServiceError).message).toContain("media service timeout");
   });
 
-  it("bounds interactive settings reads", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse({ settings: {}, definitions: [], variants: [] }),
-    );
+  it("bounds interactive reads to 3 seconds", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ settings: {}, definitions: [], variants: [] }))
+      .mockResolvedValueOnce(jsonResponse(stats));
     await getMediaSettings();
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(init.signal).toBeInstanceOf(AbortSignal);
+    await getMediaStats();
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([3_000, 3_000]);
+    timeout.mockRestore();
   });
 
-  it("applies a default budget to ordinary mutations", async () => {
+  it("applies a 10-second default to ordinary mutations", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     fetchMock.mockResolvedValue(
       jsonResponse({ token: "grant", maxBytes: 100, exp: 1, uploadUrl: "/media/uploads" }),
     );
     await createUploadGrant();
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    timeout.mockRestore();
   });
 
   it("maps a malformed JSON body to a typed invalid-response error", async () => {
