@@ -64,7 +64,7 @@ Usage: setup.sh [options]
 
 Options:
   --force         Pass --force to all submodule scripts, overwriting existing
-                  templates/configs (never env files)
+                  templates/configs and rebuilding base images (never env files)
   --deploy-only   Only set up host and bootstrap for deployment (skip agent/dev setup)
   --check         Verify the toolkit contract (stage scripts exist and are executable)
                   without running anything or touching state

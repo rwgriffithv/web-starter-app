@@ -26,7 +26,8 @@ jobs:
   images:
     # Build the two images that are not covered by the web-deploy-env image
     # job: the production app image and the agent/devcontainer image. Local
-    # images are :latest only; this job is the Docker-level gate for both.
+    # base and agent images are :latest only; the app image uses a CI-only test
+    # tag.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
