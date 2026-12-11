@@ -146,7 +146,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 
 ### Application
 
-A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication is delegated to the shared auth service (`web-deploy-env/auth-server/`): per-user scrypt passwords, login rate limits, an opaque revocable session credential, and short-lived Ed25519 access tokens verified through JWKS. This app stores only the identity `sub` plus its own role assignments (`user_roles`). See [docs/features/authentication.md](docs/features/authentication.md) and [web-deploy-env/docs/auth-server.md](web-deploy-env/docs/auth-server.md).
+A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication is delegated to the shared auth service (`web-deploy-env/auth-server/`): per-user Argon2id passwords, login rate limits, an opaque revocable session credential, and short-lived Ed25519 access tokens verified through JWKS. This app stores only the identity `sub` plus its own role assignments (`user_roles`). See [docs/features/authentication.md](docs/features/authentication.md) and [web-deploy-env/docs/auth-server.md](web-deploy-env/docs/auth-server.md).
 
 ### Deployment
 
