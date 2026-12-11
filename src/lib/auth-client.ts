@@ -548,9 +548,13 @@ export function revokeUserTokens(sub: string): Promise<SuccessResult> {
   );
 }
 
+function userPath(sub: string): string {
+  return `/auth/api/v1/users/${encodeURIComponent(sub)}`;
+}
+
 export function getUser(sub: string): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
-    `/auth/api/v1/users/${sub}`,
+    userPath(sub),
     { service: true },
     isIdentityUser,
   );
@@ -577,7 +581,7 @@ export function createUser(input: CreateUserInput): Promise<IdentityUser> {
 /** Soft-delete at the auth service (also revokes all of the user's tokens). */
 export function deleteUser(sub: string): Promise<SuccessResult> {
   return authFetch<SuccessResult>(
-    `/auth/api/v1/users/${sub}`,
+    userPath(sub),
     {
       method: "DELETE",
       service: true,
@@ -589,7 +593,7 @@ export function deleteUser(sub: string): Promise<SuccessResult> {
 /** Hard-delete an already soft-deleted account (frees the username). */
 export function purgeUser(sub: string): Promise<DeleteUserResult> {
   return authFetch<DeleteUserResult>(
-    `/auth/api/v1/users/${sub}?purge=true`,
+    `${userPath(sub)}?purge=true`,
     {
       method: "DELETE",
       service: true,
@@ -607,7 +611,7 @@ export function resetUserPassword(
   password: string,
 ): Promise<ChangedResult> {
   return authFetch<ChangedResult>(
-    `/auth/api/v1/users/${sub}/password`,
+    `${userPath(sub)}/password`,
     {
       method: "POST",
       body: { password },
@@ -664,7 +668,7 @@ export interface BanUserInput {
 /** Ban (block) a user without deleting them. Timed bans lift automatically. */
 export function banUser(sub: string, input: BanUserInput): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
-    `/auth/api/v1/users/${sub}/ban`,
+    `${userPath(sub)}/ban`,
     {
       method: "POST",
       body: input,
@@ -676,7 +680,7 @@ export function banUser(sub: string, input: BanUserInput): Promise<IdentityUser>
 
 export function unbanUser(sub: string): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
-    `/auth/api/v1/users/${sub}/unban`,
+    `${userPath(sub)}/unban`,
     {
       method: "POST",
       body: {},
@@ -695,7 +699,7 @@ export interface IssuedAccountToken {
 /** Mint a one-time account token for an app-defined purpose (the app delivers it). */
 export function issueAccountToken(sub: string, purpose: string, ttlSeconds?: number): Promise<IssuedAccountToken> {
   return authFetch<IssuedAccountToken>(
-    `/auth/api/v1/users/${sub}/tokens`,
+    `${userPath(sub)}/tokens`,
     {
       method: "POST",
       body: ttlSeconds === undefined ? { purpose } : { purpose, ttlSeconds },

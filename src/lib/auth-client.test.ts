@@ -11,9 +11,11 @@ import {
   getStats,
   getUser,
   introspect,
+  issueAccountToken,
   listSessions,
   login,
   purgeUser,
+  resetUserPassword,
   revokeSession,
   revokeUserTokens,
   setUserActive,
@@ -149,6 +151,38 @@ describe("auth-client", () => {
     expect(deleteUrl).toBe("http://auth.test:8082/auth/api/v1/users/s1");
     expect(deleteInit.method).toBe("DELETE");
     expect(deleteInit.headers).toMatchObject({ authorization: "Bearer service-token" });
+  });
+
+  it("encodes every management path segment", async () => {
+    const sub = "a/b?c#d";
+    const encoded = "a%2Fb%3Fc%23d";
+    fetchMock
+      .mockResolvedValueOnce(okJson(identity))
+      .mockResolvedValueOnce(okJson({ success: true }))
+      .mockResolvedValueOnce(okJson({ success: true, purged: true }))
+      .mockResolvedValueOnce(okJson({ success: true, changed: true }))
+      .mockResolvedValueOnce(okJson(identity))
+      .mockResolvedValueOnce(okJson(identity))
+      .mockResolvedValueOnce(okJson({ token: "t", expiresAt: 1, purpose: "verify" }));
+
+    await getUser(sub);
+    await deleteUser(sub);
+    await purgeUser(sub);
+    await resetUserPassword(sub, "password123");
+    await banUser(sub, { durationSeconds: 60 });
+    await unbanUser(sub);
+    await issueAccountToken(sub, "verify");
+
+    const urls = fetchMock.mock.calls.map(([url]) => url);
+    expect(urls).toEqual([
+      `http://auth.test:8082/auth/api/v1/users/${encoded}`,
+      `http://auth.test:8082/auth/api/v1/users/${encoded}`,
+      `http://auth.test:8082/auth/api/v1/users/${encoded}?purge=true`,
+      `http://auth.test:8082/auth/api/v1/users/${encoded}/password`,
+      `http://auth.test:8082/auth/api/v1/users/${encoded}/ban`,
+      `http://auth.test:8082/auth/api/v1/users/${encoded}/unban`,
+      `http://auth.test:8082/auth/api/v1/users/${encoded}/tokens`,
+    ]);
   });
 
   it("banUser and unbanUser call the management ban endpoints with the service token", async () => {
