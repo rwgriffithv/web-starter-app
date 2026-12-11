@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { MediaBackground } from "@/components/media-background";
-import { ADMIN_BACKGROUND_KEY, getBackground, privateBackgroundUrls } from "@/lib/backgrounds";
-import { isAdmin } from "@/lib/auth";
+import { ADMIN_BACKGROUND_KEY, getBackground } from "@/lib/backgrounds";
+import { getSessionToken, isAdmin } from "@/lib/auth";
+import { privateBackgroundUrls } from "@/lib/private-backgrounds";
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -12,7 +13,10 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
   if (!(await isAdmin())) redirect("/login");
 
   const background = await getBackground(ADMIN_BACKGROUND_KEY);
-  const { url: backgroundUrl, posterUrl } = await privateBackgroundUrls(background);
+  const { url: backgroundUrl, posterUrl } = await privateBackgroundUrls(
+    background,
+    await getSessionToken(),
+  );
 
   return (
     <>
@@ -28,6 +32,7 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
           <Link href="/admin/sessions">Sessions</Link>
           <Link href="/admin/auth">Auth</Link>
           <Link href="/admin/media">Media</Link>
+          <Link href="/admin/media/library">Library</Link>
           <Link href="/admin/settings">Settings</Link>
         </aside>
         <main className="admin-main">{children}</main>

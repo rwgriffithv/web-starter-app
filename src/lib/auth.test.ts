@@ -15,6 +15,7 @@ import {
   destroySession,
   forwardedClientIp,
   getCurrentUser,
+  getSessionToken,
   isAdmin,
   setSessionCookie,
 } from "./auth";
@@ -112,6 +113,18 @@ describe("getCurrentUser", () => {
     mockGetCurrentSession.mockRejectedValue(new Error("invalid_session"));
     expect(await getCurrentUser()).toBeNull();
     expect(await isAdmin()).toBe(false);
+  });
+});
+
+describe("getSessionToken", () => {
+  it("returns the HttpOnly cookie value for server-side capability requests", async () => {
+    jar.set(SESSION_COOKIE, "session-token");
+    await expect(getSessionToken()).resolves.toBe("session-token");
+    expect(mockGetCurrentSession).not.toHaveBeenCalled();
+  });
+
+  it("returns null when there is no session", async () => {
+    await expect(getSessionToken()).resolves.toBeNull();
   });
 });
 

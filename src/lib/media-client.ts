@@ -14,7 +14,7 @@ import {
 export type MediaKind = "image" | "video" | "audio" | "document";
 export type MediaVisibility = "public" | "private";
 
-/** Shared budget for interactive reads (stats, settings, backgrounds, signed URLs). */
+/** Shared budget for interactive reads (stats, settings, references, capabilities). */
 export const MEDIA_READ_TIMEOUT_MS = 3000;
 
 /** Default budget for ordinary media mutations and non-interactive reads. */
@@ -74,17 +74,11 @@ export interface DeleteReferenceResult {
   success: boolean;
 }
 
-export interface UploadGrant {
-  token: string;
-  maxBytes: number;
-  exp: number;
-  uploadUrl: string;
-}
-
-export interface SignedMediaUrl {
-  url: string;
-  exp: number;
-  ttl: number;
+export interface MediaReferenceList {
+  items: MediaReferenceResponse[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface MediaList {
@@ -208,19 +202,14 @@ function isDeleteReferenceResult(value: unknown): value is DeleteReferenceResult
   return isRecord(value) && isBoolean(value.success);
 }
 
-function isUploadGrant(value: unknown): value is UploadGrant {
-  if (!isRecord(value)) return false;
+function isMediaReferenceList(value: unknown): value is MediaReferenceList {
   return (
-    isString(value.token) &&
-    isFiniteNumber(value.maxBytes) &&
-    isFiniteNumber(value.exp) &&
-    isString(value.uploadUrl)
+    isRecord(value) &&
+    isArrayOf(value.items, isMediaReferenceResponse) &&
+    isFiniteNumber(value.total) &&
+    isFiniteNumber(value.limit) &&
+    isFiniteNumber(value.offset)
   );
-}
-
-function isSignedMediaUrl(value: unknown): value is SignedMediaUrl {
-  if (!isRecord(value)) return false;
-  return isString(value.url) && isFiniteNumber(value.exp) && isFiniteNumber(value.ttl);
 }
 
 function isMediaList(value: unknown): value is MediaList {
@@ -415,6 +404,38 @@ function referencePath(namespace: string, key: string): string {
   return `/media/api/v1/refs/${encodeURIComponent(namespace)}/${encodeURIComponent(key)}`;
 }
 
+export function getMediaAsset(
+  mediaId: string,
+  options: MediaRequestOptions = {},
+): Promise<MediaMetadata> {
+  return mediaFetch<MediaMetadata>(
+    `/media/api/v1/media/${encodeURIComponent(mediaId)}`,
+    { ...options },
+    isMediaMetadata,
+  );
+}
+
+/**
+ * List reference/asset pairs in one namespace with an exact key prefix. This is
+ * management metadata for parent-owned library pages; the media capability
+ * still authorizes each actual read.
+ */
+export function listMediaReferences(
+  namespace: string,
+  prefix?: string,
+  options: MediaRequestOptions & { limit?: number; offset?: number } = {},
+): Promise<MediaReferenceList> {
+  const params = new URLSearchParams({ namespace });
+  if (prefix !== undefined) params.set("prefix", prefix);
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.offset !== undefined) params.set("offset", String(options.offset));
+  return mediaFetch<MediaReferenceList>(
+    `/media/api/v1/refs?${params.toString()}`,
+    { timeoutMs: options.timeoutMs ?? MEDIA_READ_TIMEOUT_MS },
+    isMediaReferenceList,
+  );
+}
+
 export function getMediaReference(
   namespace: string,
   key: string,
@@ -460,34 +481,6 @@ export async function deleteMediaReference(
     }
     throw error;
   }
-}
-
-export function createUploadGrant(maxBytes?: number, ttl?: number): Promise<UploadGrant> {
-  return mediaFetch<UploadGrant>(
-    "/media/api/v1/upload-grants",
-    {
-      method: "POST",
-      body: JSON.stringify({ maxBytes, ttl }),
-    },
-    isUploadGrant,
-  );
-}
-
-export function signMediaUrl(
-  mediaId: string,
-  file: string,
-  ttl?: number,
-  options: MediaRequestOptions = {},
-): Promise<SignedMediaUrl> {
-  return mediaFetch<SignedMediaUrl>(
-    `/media/api/v1/media/${mediaId}/sign`,
-    {
-      method: "POST",
-      body: JSON.stringify({ file, ttl }),
-      ...options,
-    },
-    isSignedMediaUrl,
-  );
 }
 
 export function listMedia(options: { limit?: number; offset?: number; kind?: MediaKind; visibility?: MediaVisibility } = {}): Promise<MediaList> {

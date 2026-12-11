@@ -49,7 +49,7 @@ test.describe("media backgrounds", () => {
     await expect(homeAfter.locator(".media-background-preview")).toHaveCount(0, { timeout: 15000 });
   });
 
-  test("admin uploads a private admin background served through a signed URL", async ({ page, browser }) => {
+  test("admin uploads a private admin background served through a read capability", async ({ page, browser }) => {
     await login(page);
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
@@ -60,15 +60,15 @@ test.describe("media backgrounds", () => {
     await page.goto("/admin");
     const background = page.locator(".media-background");
     await expect(background).toBeVisible();
-    await expect(background).toHaveCSS("background-image", /\/media\/private\/.*exp=\d+&sig=/);
+    await expect(background).toHaveCSS("background-image", /\/media\/private\/.*cap=/);
 
     const stored = await page.evaluate(async () => {
       const response = await fetch("/admin/media");
       return response.text();
     });
-    const signed = stored.match(/\/media\/private\/[^")\s]+/)?.[0] ?? "";
-    expect(signed).not.toBe("");
-    const unsigned = signed.replace(/\?.*$/, "");
+    const privateUrl = stored.match(/\/media\/private\/[^")\s]+/)?.[0] ?? "";
+    expect(privateUrl).toContain("cap=");
+    const unsigned = privateUrl.replace(/\?.*$/, "");
     const direct = await page.request.get(unsigned);
     expect(direct.status()).toBe(401);
 

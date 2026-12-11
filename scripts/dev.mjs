@@ -39,13 +39,15 @@ const mediaRoot = path.resolve("data", "media");
 const mediaEnv = {
   ...loadEnv([".env", ".env.media"], {
     MEDIA_API_TOKEN: "dev-media-token",
-    MEDIA_SIGNING_SECRET: "dev-media-secret",
     // Dev-only: the full E2E suite runs in parallel against one media
     // service, so its server-side reads exceed the production-shaped
     // per-IP internal API limit. Real deployments seed this from
     // .env.media instead.
     MEDIA_RATE_LIMIT_API: "1000",
   }),
+  // Deployment files use container paths and Compose hostnames; local dev
+  // always reaches auth over loopback. Only the shell can override this URL.
+  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
   // The Go service runs with the module as cwd, and deployment files use
   // container paths; pin the local roots to this project's media/.
   MEDIA_DATA_DIR: process.env.MEDIA_DATA_DIR || mediaRoot,
@@ -63,6 +65,10 @@ const authEnv = {
     // the database is wiped and recreated.
     AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
     AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
+    // Dev-only: parallel E2E mints media capabilities from the same client.
+    // Seeded once; an existing data/auth DB keeps its stored value until it is
+    // wiped and recreated.
+    AUTH_CAPABILITY_MINT_RATE_LIMIT_PER_CLIENT: "6000",
   }),
   AUTH_DATA_DIR: process.env.AUTH_DATA_DIR || authRoot,
   AUTH_DB_PATH: process.env.AUTH_DB_PATH || path.join(authRoot, "db", "auth.db"),

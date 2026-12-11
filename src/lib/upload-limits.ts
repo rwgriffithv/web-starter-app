@@ -18,10 +18,10 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-// Per-user cap on minted upload grants, independent of the media server's
+// Per-user cap on minted upload capabilities, independent of the media server's
 // per-IP limits (which see every request as the app's single IP).
-export function checkUploadGrantLimit(userSub: string, now = Date.now()): UploadLimitResult {
-  const limit = positiveInt(process.env.MEDIA_UPLOAD_GRANTS_PER_USER, 10);
+export function checkUploadCapabilityLimit(userSub: string, now = Date.now()): UploadLimitResult {
+  const limit = positiveInt(process.env.MEDIA_UPLOAD_CAPABILITIES_PER_USER, 10);
   const windowMs = positiveInt(process.env.MEDIA_UPLOAD_WINDOW_MS, 60_000);
 
   if (windows.size >= MAX_ENTRIES) {
@@ -59,6 +59,6 @@ export function checkUploadGrantLimit(userSub: string, now = Date.now()): Upload
   };
 }
 
-export function resetUploadGrantLimits(): void {
+export function resetUploadCapabilityLimits(): void {
   windows.clear();
 }

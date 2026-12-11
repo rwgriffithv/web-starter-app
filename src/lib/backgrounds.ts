@@ -6,7 +6,6 @@ import {
   mediaReferenceNamespace,
   publicMediaUrl,
   putMediaReference,
-  signMediaUrl,
   type VariantConfig,
 } from "./media-client";
 import { logServerFailure } from "./observability";
@@ -157,33 +156,4 @@ export function pickImageVariantFile(variants: VariantConfig[]): string | null {
 export function publicPosterUrl(media: BackgroundMedia | null): string | null {
   if (!media || media.kind !== "video") return null;
   return publicMediaUrl(media.mediaId, POSTER_FILE);
-}
-
-export interface PrivateBackgroundUrls {
-  url: string | null;
-  posterUrl: string | null;
-}
-
-// Signs the video and its poster independently: a poster failure must not stop
-// the video from playing, and a missing media service means no background.
-export async function privateBackgroundUrls(
-  media: BackgroundMedia | null,
-): Promise<PrivateBackgroundUrls> {
-  if (!media) return { url: null, posterUrl: null };
-  const [video, poster] = await Promise.allSettled([
-    signMediaUrl(media.mediaId, media.file, undefined, { timeoutMs: MEDIA_READ_TIMEOUT_MS }),
-    media.kind === "video"
-      ? signMediaUrl(media.mediaId, POSTER_FILE, undefined, { timeoutMs: MEDIA_READ_TIMEOUT_MS })
-      : Promise.resolve(null),
-  ]);
-  if (video.status === "rejected") {
-    logServerFailure("background video signing", video.reason);
-  }
-  if (poster.status === "rejected") {
-    logServerFailure("background poster signing", poster.reason);
-  }
-  return {
-    url: video.status === "fulfilled" ? video.value.url : null,
-    posterUrl: poster.status === "fulfilled" && poster.value ? poster.value.url : null,
-  };
 }

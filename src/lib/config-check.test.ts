@@ -299,6 +299,14 @@ describe("checkConfiguration", () => {
     );
   });
 
+  it("rejects removed media signing-secret keys with a removal instruction", () => {
+    writeFixture(root, ".env.media", "MEDIA_SIGNING_SECRET=old\n", 0o600);
+
+    expect(errorsFor(root)).toContain(
+      ".env.media: MEDIA_SIGNING_SECRET is removed; delete it from .env.media. Media verifies auth-issued capabilities and has no signing secret.",
+    );
+  });
+
   it("only warns about an unknown key in a non-strict env file", () => {
     writeFixture(root, ".env.app", "APP_UNKNOWN=value\n", 0o600);
 

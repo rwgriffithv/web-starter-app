@@ -54,8 +54,7 @@ function toAppUser(identity: IdentityUser): AppUser {
 // resolve the user, but this makes it one auth-service call per request and
 // never shares a result across requests.
 export const getCurrentUser = cache(async (): Promise<AppUser | null> => {
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
+  const token = await getSessionToken();
   if (!token) return null;
   try {
     const current = await getCurrentSession(token);
@@ -64,6 +63,16 @@ export const getCurrentUser = cache(async (): Promise<AppUser | null> => {
     return null;
   }
 });
+
+/**
+ * The opaque session credential from the app's HttpOnly cookie. Server-only:
+ * never pass this to a Client Component, and never expose it to browser
+ * JavaScript. Used when the app server requests a scoped capability from auth.
+ */
+export async function getSessionToken(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(SESSION_COOKIE)?.value ?? null;
+}
 
 export async function isAdmin(): Promise<boolean> {
   const user = await getCurrentUser();

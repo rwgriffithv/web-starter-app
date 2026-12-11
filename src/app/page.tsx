@@ -45,7 +45,7 @@ export default async function HomePage() {
           </div>
           <div className="card">
             <h3>Content-Addressed Media Server</h3>
-            <p>Image derivatives, resumable tus uploads, and signed private reads from a dedicated media service.</p>
+            <p>Image derivatives, resumable tus uploads, and capability-gated private reads from a dedicated media service.</p>
           </div>
           <div className="card">
             <h3>Hardened Docker Deployment</h3>

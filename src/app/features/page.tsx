@@ -6,7 +6,7 @@ const features = [
   { title: "Token-Based Authentication", desc: "Shared Go auth service issues opaque sessions with immediate revocation and short-lived JWKS-verified access tokens; the app stores only the identity subject." },
   { title: "Basic RBAC", desc: "Admin routes gated by isAdmin() in the layout; per-user role assignments live in user_roles." },
   { title: "Admin Dashboard", desc: "User management, role assignment, media and auth views, and usage statistics." },
-  { title: "Content-Addressed Media", desc: "Dedicated Go media service for originals, image derivatives, resumable tus uploads, and signed private reads." },
+  { title: "Content-Addressed Media", desc: "Dedicated Go media service for originals, image derivatives, resumable tus uploads, and capability-gated private reads." },
   { title: "Isolated Service Data", desc: "Each container mounts only its own data directory; app, media, and auth never share a volume." },
   { title: "Hardened Containers", desc: "No published ports, read-only root filesystems, dropped capabilities, no-new-privileges, and an internal-only backend network." },
   { title: "Caddy Security Gateway", desc: "Cloudflare terminates TLS at the edge; Caddy injects HSTS, CSP, and frame/content-type headers and bridges both networks." },

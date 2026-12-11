@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createUploadGrant,
   deleteMedia,
   deleteMediaReference,
+  getMediaAsset,
   getMediaReference,
   getMediaSettings,
   getMediaStats,
   listMedia,
+  listMediaReferences,
   MediaServiceError,
   mediaReferenceNamespace,
   mediaUploadTimeoutMs,
   publicMediaUrl,
   putMediaReference,
-  signMediaUrl,
   uploadMedia,
 } from "./media-client";
 
@@ -108,16 +108,29 @@ describe("media-client", () => {
     expect(mediaReferenceNamespace()).toBe("other-app");
   });
 
-  it("creates upload grants with the service token", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse({ token: "grant", maxBytes: 100, exp: 1, uploadUrl: "/media/uploads" }),
-    );
-    const grant = await createUploadGrant(100, 300);
-    expect(grant.token).toBe("grant");
+  it("reads one asset by id with the service token", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(metadata()));
+    const result = await getMediaAsset("a".repeat(64));
+    expect(result.id).toBe("a".repeat(64));
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("http://media.test:8081/media/api/v1/upload-grants");
+    expect(url).toBe(`http://media.test:8081/media/api/v1/media/${"a".repeat(64)}`);
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer test-token");
-    expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
+  });
+
+  it("lists references with an exact prefix and pagination", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ items: [referenceResponse()], total: 1, limit: 10, offset: 0 }),
+    );
+    const result = await listMediaReferences("web-starter-app", "library:", {
+      limit: 10,
+      offset: 0,
+    });
+    expect(result.total).toBe(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://media.test:8081/media/api/v1/refs?namespace=web-starter-app&prefix=library%3A&limit=10&offset=0",
+    );
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("omits the JSON content-type on body-less requests", async () => {
@@ -177,10 +190,8 @@ describe("media-client", () => {
 
   it("applies a 10-second default to ordinary mutations", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
-    fetchMock.mockResolvedValue(
-      jsonResponse({ token: "grant", maxBytes: 100, exp: 1, uploadUrl: "/media/uploads" }),
-    );
-    await createUploadGrant();
+    fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
+    await putMediaReference("web-starter-app", "home_background", "a".repeat(64), {});
     expect(timeout).toHaveBeenCalledWith(10_000);
     timeout.mockRestore();
   });
@@ -366,7 +377,7 @@ describe("media-client", () => {
 
   it("surfaces service errors", async () => {
     fetchMock.mockResolvedValue(new Response("nope", { status: 401 }));
-    await expect(signMediaUrl("abc", "original.png")).rejects.toThrow("401");
+    await expect(getMediaAsset("abc")).rejects.toThrow("401");
   });
 
   it("requires a token", async () => {

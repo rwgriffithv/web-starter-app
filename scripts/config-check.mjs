@@ -111,8 +111,8 @@ const SOURCE_CONTRACTS = [
       "web-deploy-env/templates/.env.media.example",
       "web-deploy-env/templates/.env.example",
     ],
-    // Compose owns the container paths.
-    allow: ["MEDIA_DATA_DIR", "MEDIA_DB_PATH", "MEDIA_TUS_DIR"],
+    // Compose owns the container paths and the backend auth origin.
+    allow: ["MEDIA_DATA_DIR", "MEDIA_DB_PATH", "MEDIA_TUS_DIR", "AUTH_SERVICE_URL"],
   },
   {
     name: "remote-dev service",
@@ -362,7 +362,10 @@ function checkRealFile(root, contract, documented, allowIncomplete, errors, warn
   const parsed = parseEnvFile(file);
   for (const key of Object.keys(parsed)) {
     if (documented.has(key)) continue;
-    const message = `${contract.name}: unknown key ${key} in ${contract.real}`;
+    const message =
+      key === "MEDIA_SIGNING_SECRET"
+        ? `${contract.name}: MEDIA_SIGNING_SECRET is removed; delete it from ${contract.real}. Media verifies auth-issued capabilities and has no signing secret.`
+        : `${contract.name}: unknown key ${key} in ${contract.real}`;
     if (contract.strictUnknown) {
       addIssue(errors, message);
     } else {
