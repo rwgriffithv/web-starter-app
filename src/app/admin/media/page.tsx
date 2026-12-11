@@ -9,7 +9,7 @@ import {
   publicPosterUrl,
 } from "@/lib/backgrounds";
 import { getMediaSettings, publicMediaUrl, type MediaSettings } from "@/lib/media-client";
-import { logOptionalFailure } from "@/lib/observability";
+import { logServerFailure } from "@/lib/observability";
 import { ClearBackgroundForm, MediaSettingsForm } from "./media-forms";
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm";
@@ -25,7 +25,7 @@ export default async function AdminMediaPage() {
   try {
     mediaSettings = await getMediaSettings();
   } catch (error) {
-    logOptionalFailure("media settings read", error);
+    logServerFailure("media settings read", error);
     mediaSettings = null;
   }
 

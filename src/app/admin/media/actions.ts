@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
 import { ADMIN_BACKGROUND_KEY, HOME_BACKGROUND_KEY, setBackground } from "@/lib/backgrounds";
 import { getMediaSettings, MediaServiceError, updateMediaSettings } from "@/lib/media-client";
-import { logOptionalFailure } from "@/lib/observability";
+import { logServerFailure } from "@/lib/observability";
 import type { ActionState } from "@/components/admin/form";
 
 const AMBIGUOUS_TIMEOUT =
@@ -14,7 +14,7 @@ function failure(error: unknown, fallback: string): ActionState {
   if (error instanceof MediaServiceError && error.timedOut) {
     return { success: false, error: AMBIGUOUS_TIMEOUT };
   }
-  logOptionalFailure("media action", error);
+  logServerFailure("media action", error);
   return { success: false, error: fallback };
 }
 
@@ -24,7 +24,7 @@ async function settingsApplied(patch: Record<string, number>): Promise<boolean> 
     return Object.entries(patch).every(([key, value]) => current.settings[key] === value);
   } catch (error) {
     // A read that also fails cannot confirm the write.
-    logOptionalFailure("media settings confirmation", error);
+    logServerFailure("media settings confirmation", error);
     return false;
   }
 }

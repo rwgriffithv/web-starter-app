@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
 import { updateAuthSettings } from "@/lib/auth-client";
-import { logOptionalFailure } from "@/lib/observability";
+import { logServerFailure } from "@/lib/observability";
 import type { ActionState } from "@/components/admin/form";
 
 export async function saveAuthSettings(
@@ -34,7 +34,7 @@ export async function saveAuthSettings(
     revalidatePath("/admin/auth");
     return { success: true };
   } catch (error) {
-    logOptionalFailure("auth settings update", error);
+    logServerFailure("auth settings update", error);
     return { success: false, error: "Failed to update auth settings." };
   }
 }

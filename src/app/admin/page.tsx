@@ -2,7 +2,7 @@ import { getUserRoles } from "@/lib/db";
 import { countUsableAdmins } from "@/lib/admin-roster";
 import { getStats, listUsers } from "@/lib/auth-client";
 import { getMediaStats } from "@/lib/media-client";
-import { logOptionalFailure } from "@/lib/observability";
+import { logServerFailure } from "@/lib/observability";
 import { Header } from "@/components/header";
 
 function formatBytes(bytes: number): string {
@@ -27,7 +27,7 @@ export default async function AdminDashboardPage() {
   const roles = getUserRoles(recentUsers.items.map((user) => user.sub));
   const [mediaResult] = mediaResults;
   if (mediaResult?.status === "rejected") {
-    logOptionalFailure("dashboard media stats", mediaResult.reason);
+    logServerFailure("dashboard media stats", mediaResult.reason);
   }
   const mediaStats = mediaResult?.status === "fulfilled" ? mediaResult.value : null;
   const totalUsers = stats.users.total;

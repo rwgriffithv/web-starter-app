@@ -15,7 +15,7 @@ import {
   mediaUploadTimeoutMs,
   uploadMedia,
 } from "@/lib/media-client";
-import { logOptionalFailure } from "@/lib/observability";
+import { logServerFailure } from "@/lib/observability";
 
 const GIF_REJECTED =
   "GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.";
@@ -73,7 +73,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const filename = url.searchParams.get("filename") || "background";
   const settings = await getMediaSettings().catch((error: unknown) => {
-    logOptionalFailure("upload settings read", error);
+    logServerFailure("upload settings read", error);
     return null;
   });
 
@@ -128,7 +128,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       const status = error.status >= 400 && error.status < 500 ? error.status : 502;
       return NextResponse.json({ error: uploadErrorMessage(error) }, { status });
     }
-    logOptionalFailure("background upload", error);
+    logServerFailure("background upload", error);
     return NextResponse.json({ error: "upload_failed" }, { status: 502 });
   }
 }
