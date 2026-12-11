@@ -228,9 +228,13 @@ SEED_ENV_EXAMPLE="$PWD/.env.seed.example"
 [[ -f "$APP_ENV_EXAMPLE" && -f "$SEED_ENV_EXAMPLE" ]] \
     || fail "Missing .env.example or .env.seed.example."
 
+# Committed shared library; plain ShellCheck cannot follow it.
 # shellcheck source=web-deploy-env/scripts/lib/env.sh
+# shellcheck disable=SC1091
 source "web-deploy-env/scripts/lib/env.sh"
+# Committed shared library; plain ShellCheck cannot follow it.
 # shellcheck source=web-deploy-env/scripts/lib/env-init.sh
+# shellcheck disable=SC1091
 source "web-deploy-env/scripts/lib/env-init.sh"
 
 append_missing_env_keys "$APP_ENV_EXAMPLE" "$APP_ENV_FILE"
