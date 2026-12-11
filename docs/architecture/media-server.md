@@ -107,7 +107,7 @@ a media **reference** through the API, never stores an asset id in
 
 Verification (2026-12-11): `go test ./...` in `go-authkit` and `auth-server`;
 `go test -race ./...` in `media-server`; app lint, typecheck, test typecheck,
-345 unit tests, config check, seed smoke test, production build; Playwright media
+347 unit tests, config check, seed smoke test, production build; Playwright media
 backgrounds and library specs on fresh auth/media/app databases (all four
 purposes exercised, including tus upload/finalize).
 
