@@ -115,7 +115,7 @@ export function AuthSettingsForm({ authSettings }: { authSettings: AuthSettings 
       ))}
 
       <button type="submit" className="btn btn-primary" disabled={pending}>
-        Save auth settings
+        Save
       </button>
       <ActionMessage state={state} />
       {state?.success && (

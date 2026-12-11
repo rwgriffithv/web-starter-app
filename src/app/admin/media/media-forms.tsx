@@ -60,7 +60,7 @@ export function MediaSettingsForm({ mediaSettings }: { mediaSettings: MediaSetti
         ))}
       </div>
       <button type="submit" className="btn btn-primary" style={{ marginTop: "0.75rem" }} disabled={pending}>
-        Save limits
+        Save
       </button>
       <ActionMessage state={state} />
     </form>
