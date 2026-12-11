@@ -56,7 +56,7 @@ describe("saveAuthSettings", () => {
     expect(mockUpdateAuthSettings).not.toHaveBeenCalled();
   });
 
-  it("rejects an empty patch and surfaces service errors", async () => {
+  it("rejects an empty patch and maps service errors to a generic message", async () => {
     mockIsAdmin.mockResolvedValue(true);
     expect(await saveAuthSettings(null, formData({ other: "x" }))).toEqual({
       success: false,
@@ -64,8 +64,11 @@ describe("saveAuthSettings", () => {
     });
 
     mockUpdateAuthSettings.mockRejectedValue(new Error("invalid_setting: token_ttl_seconds (60-3600)"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(
       await saveAuthSettings(null, formData({ setting_token_ttl_seconds: "7200" })),
-    ).toEqual({ success: false, error: "invalid_setting: token_ttl_seconds (60-3600)" });
+    ).toEqual({ success: false, error: "Failed to update auth settings." });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("auth settings update"));
+    warn.mockRestore();
   });
 });
