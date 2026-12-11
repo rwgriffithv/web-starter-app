@@ -7,6 +7,8 @@ import {
   createUser,
   deleteUser,
   findDeletedUserByUsername,
+  getAuthConfig,
+  getAuthSettings,
   getIdentity,
   getStats,
   getUser,
@@ -89,6 +91,26 @@ describe("auth-client", () => {
     expect(error).toBeInstanceOf(AuthServiceError);
     expect((error as AuthServiceError).status).toBe(0);
     expect((error as AuthServiceError).message).toBe("auth service unavailable");
+  });
+
+  it("bounds optional auth reads to 3 seconds", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock
+      .mockResolvedValueOnce(
+        okJson({
+          passwordMinLength: 8,
+          accessTtlSeconds: 1,
+          refreshTtlSeconds: 2,
+          tokenTtlSeconds: 3,
+        }),
+      )
+      .mockResolvedValueOnce(okJson({ settings: {}, definitions: [] }));
+
+    await getAuthConfig();
+    await getAuthSettings();
+
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([3_000, 3_000]);
+    timeout.mockRestore();
   });
 
   it("maps a response-body read failure to an auth error", async () => {

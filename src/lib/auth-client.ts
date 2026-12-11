@@ -1,6 +1,8 @@
 const DEFAULT_AUTH_SERVICE_URL = "http://auth:8082";
 const AUTH_REQUEST_TIMEOUT_MS = 15_000;
 const AUTH_HEALTH_TIMEOUT_MS = 10_000;
+/** Optional admin-page reads fail fast instead of holding a hint for 15 s. */
+const AUTH_OPTIONAL_READ_TIMEOUT_MS = 3_000;
 
 import {
   isArrayOf,
@@ -622,7 +624,11 @@ export function resetUserPassword(
 }
 
 export function getAuthConfig(): Promise<AuthConfig> {
-  return authFetch<AuthConfig>("/auth/api/v1/config", {}, isAuthConfig);
+  return authFetch<AuthConfig>(
+    "/auth/api/v1/config",
+    { timeoutMs: AUTH_OPTIONAL_READ_TIMEOUT_MS },
+    isAuthConfig,
+  );
 }
 
 export interface SettingDefinition {
@@ -642,7 +648,7 @@ export interface AuthSettings {
 export function getAuthSettings(): Promise<AuthSettings> {
   return authFetch<AuthSettings>(
     "/auth/api/v1/settings",
-    { service: true },
+    { service: true, timeoutMs: AUTH_OPTIONAL_READ_TIMEOUT_MS },
     isAuthSettings,
   );
 }
