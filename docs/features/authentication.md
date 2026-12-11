@@ -127,13 +127,21 @@ The admin account is configured by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.se
 
 Admin routes are protected at the layout level in `src/app/admin/layout.tsx` via `isAdmin()`, which resolves the session through the auth service and the role from `user_roles`. This is a server-side redirect: unauthorised requests never receive admin content.
 
+### Same-origin API checks
+
+Server Actions use Next.js's built-in Origin check. The cookie-authenticated media POST route handlers call `src/lib/same-origin.ts` explicitly because route handlers do not get that protection.
+
+The check compares the browser's `Origin` host to the public request host: `X-Forwarded-Host` first, then `Host`, then `request.url`. It cannot use `request.url` alone because the standalone server builds it from `HOSTNAME`/`PORT` (`http://0.0.0.0:3000`), not the public `Host`. The scheme is deliberately ignored: Cloudflare terminates TLS and Caddy forwards HTTP, so the browser sends `https://<host>` while the app sees `http://<host>`. Caddy sets `X-Forwarded-Host` from `Host` and discards client values (this deployment configures no trusted proxies); see [`web-deploy-env/docs/client-ip.md`](../../web-deploy-env/docs/client-ip.md).
+
+A missing `Origin` is allowed so server-to-server calls work; a foreign, `null`, or hostless Origin is rejected. This is CSRF defense only. Authorization still comes from the session cookie and `isAdmin()`. Rejection logs include the Origin and host values with control characters stripped and length clamped; cookies, bodies, and query strings are never logged.
+
 ## Known Limits & Design Boundaries
 
 | Issue | Current state | Recommendation |
 |---|---|---|
 | MFA / passkeys | **Deliberately not chosen for now** — future support is an option if a deployment needs it, not a promise (see the auth-server doc): more advanced features needing enrollment/recovery UX and (for passkeys) platform authenticator + mobile-app support, disproportionate for this framework today | Revisit only with explicit direction; the login→token-issuance seam is where a second factor would slot in |
 | No refresh token | An expired session requires signing in again. This is intentional: the session is the root credential and the app holds no second credential to rotate. | Adjust the auth service's session TTL settings if users need longer sessions; do not reintroduce app-held refresh tokens |
-| CSRF | Server Actions' same-origin default, the `SameSite=Lax` `__Host-` cookie, and an explicit same-host `Origin` check on cookie-authenticated POST route handlers (scheme is ignored because TLS terminates at the edge) | Keep the Origin check on any new cookie-authenticated API route |
+| CSRF | Server Actions' same-origin default, the `SameSite=Lax` `__Host-` cookie, and an explicit same-host `Origin` check on cookie-authenticated POST route handlers (see [Same-origin API checks](#same-origin-api-checks)) | Keep the Origin check on any new cookie-authenticated API route |
 | Account lifecycle | Accounts are managed via the auth management API / admin UI; no public sign-up | Keep it that way unless the product needs self-service registration |
 
 ## Breaking Change Note
