@@ -119,9 +119,9 @@ export async function ensureInitialAdminWithRetry(
     );
     return { status: "skipped-no-password", username };
   }
-  if (!configuredUsername && process.env.NODE_ENV === "production") {
+  if (!configuredUsername && process.env.NODE_ENV !== "development") {
     console.error(
-      "[initial-admin] ADMIN_USERNAME is not set; refusing to seed an account in production. " +
+      "[initial-admin] ADMIN_USERNAME is not set; refusing to seed an account. " +
         "Set ADMIN_USERNAME in .env.seed.",
     );
     return { status: "unavailable", username: "" };

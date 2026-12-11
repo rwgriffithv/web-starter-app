@@ -103,7 +103,8 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(mockFind).not.toHaveBeenCalled();
   });
 
-  it("uses the dev-only default when ADMIN_USERNAME is missing outside production", async () => {
+  it("uses the dev-only default when ADMIN_USERNAME is missing in development", async () => {
+    vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("ADMIN_USERNAME", "");
     mockFind.mockResolvedValue(null);
     mockList.mockResolvedValue({ items: [], total: 0, limit: 1, offset: 0 });
