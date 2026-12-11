@@ -7,7 +7,9 @@ import {
   getMediaSettings,
   getMediaStats,
   listMedia,
+  MediaServiceError,
   mediaReferenceNamespace,
+  mediaUploadTimeoutMs,
   publicMediaUrl,
   putMediaReference,
   signMediaUrl,
@@ -156,7 +158,108 @@ describe("media-client", () => {
 
   it("maps a media timeout to a typed service error", async () => {
     fetchMock.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
-    await expect(getMediaStats()).rejects.toThrow("media service timeout");
+    const error = await getMediaStats().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MediaServiceError);
+    expect((error as MediaServiceError).timedOut).toBe(true);
+    expect((error as MediaServiceError).message).toContain("media service timeout");
+  });
+
+  it("bounds interactive settings reads", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ settings: {}, definitions: [], variants: [] }),
+    );
+    await getMediaSettings();
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("applies a default budget to ordinary mutations", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ token: "grant", maxBytes: 100, exp: 1, uploadUrl: "/media/uploads" }),
+    );
+    await createUploadGrant();
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("maps a malformed JSON body to a typed invalid-response error", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+      text: async () => "",
+    });
+    await expect(getMediaStats()).rejects.toMatchObject({
+      name: "MediaServiceError",
+      status: 0,
+      message: expect.stringContaining("invalid media service response"),
+      timedOut: false,
+    });
+  });
+
+  it("maps a body-read timeout to a typed timeout error", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new DOMException("timed out", "TimeoutError");
+      },
+      text: async () => "",
+    });
+    const error = await getMediaStats().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MediaServiceError);
+    expect((error as MediaServiceError).timedOut).toBe(true);
+    expect((error as MediaServiceError).message).toContain("media service timeout");
+  });
+
+  it("keeps the status when a non-2xx body cannot be read", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({}),
+      text: async () => {
+        throw new Error("body read failed");
+      },
+    });
+    await expect(getMediaStats()).rejects.toMatchObject({
+      name: "MediaServiceError",
+      status: 503,
+      body: "response body unreadable",
+    });
+  });
+
+  it("treats an absent asset or reference delete as success", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: "not_found" }, 404));
+    await expect(deleteMedia("missing")).resolves.toEqual({ success: true, purged: false });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: "not_found" }, 404));
+    await expect(deleteMediaReference("ns", "key")).resolves.toEqual({ success: true });
+  });
+
+  it("derives an upload budget at least as large as the server floor", () => {
+    expect(mediaUploadTimeoutMs(100)).toBe(600_000);
+    expect(mediaUploadTimeoutMs(1000)).toBeGreaterThan(600_000);
+  });
+
+  it("sends an explicit upload budget", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(metadata()));
+    await uploadMedia(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1]));
+          controller.close();
+        },
+      }),
+      {
+        filename: "x.png",
+        contentType: "image/png",
+        visibility: "public",
+        timeoutMs: 1234,
+      },
+    );
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("reads a reference with encoded path segments", async () => {

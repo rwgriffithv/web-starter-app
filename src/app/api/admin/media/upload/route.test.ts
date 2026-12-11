@@ -22,6 +22,7 @@ vi.mock("@/lib/media-client", () => {
     MediaServiceError,
     deleteMedia: vi.fn(),
     getMediaSettings: vi.fn(),
+    mediaUploadTimeoutMs: vi.fn(() => 600_000),
     uploadMedia: vi.fn(),
   };
 });

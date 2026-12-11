@@ -12,6 +12,7 @@ import {
   MediaServiceError,
   deleteMedia,
   getMediaSettings,
+  mediaUploadTimeoutMs,
   uploadMedia,
 } from "@/lib/media-client";
 
@@ -76,6 +77,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       contentType,
       visibility: target === "admin" ? "private" : "public",
       allowedKinds: ["image", "video"],
+      timeoutMs: mediaUploadTimeoutMs(settings?.settings.max_upload_mb ?? 100),
     });
     if (media.kind !== "image" && media.kind !== "video") {
       await deleteMedia(media.id).catch(() => undefined);

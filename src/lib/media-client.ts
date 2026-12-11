@@ -14,8 +14,24 @@ import {
 export type MediaKind = "image" | "video" | "audio" | "document";
 export type MediaVisibility = "public" | "private";
 
-/** Shared budget for interactive reads (stats, backgrounds, signed URLs). */
+/** Shared budget for interactive reads (stats, settings, backgrounds, signed URLs). */
 export const MEDIA_READ_TIMEOUT_MS = 3000;
+
+/** Default budget for ordinary media mutations and non-interactive reads. */
+export const MEDIA_MUTATION_TIMEOUT_MS = 10_000;
+
+/** Minimum budget for a streamed upload; the route can derive a larger one. */
+export const MEDIA_UPLOAD_TIMEOUT_MS = 10 * 60_000;
+
+// Match the media server's read-timeout floor (256 KiB/s) so a slow but valid
+// upload is not aborted earlier than the service itself would give up.
+const MIN_UPLOAD_BYTES_PER_SECOND = 256 * 1024;
+
+export function mediaUploadTimeoutMs(maxUploadMb: number): number {
+  const bytes = Math.max(1, maxUploadMb) * 1024 * 1024;
+  const derived = Math.ceil((bytes / MIN_UPLOAD_BYTES_PER_SECOND) * 1000);
+  return Math.max(MEDIA_UPLOAD_TIMEOUT_MS, derived);
+}
 
 export interface MediaRequestOptions {
   timeoutMs?: number;
@@ -311,12 +327,14 @@ function apiToken(): string {
 export class MediaServiceError extends Error {
   readonly status: number;
   readonly body: string;
+  readonly timedOut: boolean;
 
-  constructor(status: number, body: string) {
+  constructor(status: number, body: string, options: { timedOut?: boolean } = {}) {
     super(`Media service request failed (${status}): ${body}`);
     this.name = "MediaServiceError";
     this.status = status;
     this.body = body;
+    this.timedOut = options.timedOut ?? false;
   }
 }
 
@@ -325,6 +343,20 @@ type Guard<T> = (value: unknown) => value is T;
 interface MediaFetchInit extends RequestInit {
   /** Abort the request after this many milliseconds. */
   timeoutMs?: number;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+}
+
+function mediaBodyError(error: unknown): MediaServiceError {
+  if (error instanceof SyntaxError) {
+    return new MediaServiceError(0, "invalid media service response");
+  }
+  const timedOut = isTimeoutError(error);
+  return new MediaServiceError(0, timedOut ? "media service timeout" : "media service unavailable", {
+    timedOut,
+  });
 }
 
 async function mediaFetch<T>(path: string, init: MediaFetchInit, guard: Guard<T>): Promise<T> {
@@ -340,16 +372,29 @@ async function mediaFetch<T>(path: string, init: MediaFetchInit, guard: Guard<T>
         ...requestInit.headers,
       },
       cache: "no-store",
-      ...(timeoutMs !== undefined ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+      signal: AbortSignal.timeout(timeoutMs ?? MEDIA_MUTATION_TIMEOUT_MS),
     });
   } catch (error) {
-    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
-    throw new MediaServiceError(0, timedOut ? "media service timeout" : "media service unavailable");
+    const timedOut = isTimeoutError(error);
+    throw new MediaServiceError(0, timedOut ? "media service timeout" : "media service unavailable", {
+      timedOut,
+    });
   }
   if (!response.ok) {
-    throw new MediaServiceError(response.status, await response.text());
+    let body = "response body unreadable";
+    try {
+      body = await response.text();
+    } catch {
+      // Keep the status and the generic marker; the body is diagnostic only.
+    }
+    throw new MediaServiceError(response.status, body);
   }
-  const payload: unknown = await response.json();
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw mediaBodyError(error);
+  }
   if (!guard(payload)) {
     throw new MediaServiceError(0, "invalid media service response");
   }
@@ -398,15 +443,23 @@ export function putMediaReference(
   );
 }
 
-export function deleteMediaReference(
+export async function deleteMediaReference(
   namespace: string,
   key: string,
 ): Promise<DeleteReferenceResult> {
-  return mediaFetch<DeleteReferenceResult>(
-    referencePath(namespace, key),
-    { method: "DELETE" },
-    isDeleteReferenceResult,
-  );
+  try {
+    return await mediaFetch<DeleteReferenceResult>(
+      referencePath(namespace, key),
+      { method: "DELETE" },
+      isDeleteReferenceResult,
+    );
+  } catch (error) {
+    // Deleting an absent reference is the same end state.
+    if (error instanceof MediaServiceError && error.status === 404) {
+      return { success: true };
+    }
+    throw error;
+  }
 }
 
 export function createUploadGrant(maxBytes?: number, ttl?: number): Promise<UploadGrant> {
@@ -453,16 +506,28 @@ export function listMedia(options: { limit?: number; offset?: number; kind?: Med
 
 // Deletes an unreferenced asset. Normal replacement/deletion is a reference
 // operation; this is cleanup for rejected uploads or failed reference writes.
-export function deleteMedia(mediaId: string): Promise<DeleteMediaResult> {
-  return mediaFetch<DeleteMediaResult>(
-    `/media/api/v1/media/${mediaId}`,
-    { method: "DELETE" },
-    isDeleteMediaResult,
-  );
+export async function deleteMedia(mediaId: string): Promise<DeleteMediaResult> {
+  try {
+    return await mediaFetch<DeleteMediaResult>(
+      `/media/api/v1/media/${mediaId}`,
+      { method: "DELETE" },
+      isDeleteMediaResult,
+    );
+  } catch (error) {
+    // A retry after a lost response is the same end state.
+    if (error instanceof MediaServiceError && error.status === 404) {
+      return { success: true, purged: false };
+    }
+    throw error;
+  }
 }
 
 export function getMediaSettings(): Promise<MediaSettings> {
-  return mediaFetch<MediaSettings>("/media/api/v1/settings", {}, isMediaSettings);
+  return mediaFetch<MediaSettings>(
+    "/media/api/v1/settings",
+    { timeoutMs: MEDIA_READ_TIMEOUT_MS },
+    isMediaSettings,
+  );
 }
 
 export function updateMediaSettings(patch: Record<string, number>): Promise<SettingsUpdateResult> {
@@ -489,24 +554,29 @@ export interface UploadMediaOptions {
   contentType: string;
   visibility: MediaVisibility;
   allowedKinds?: MediaKind[];
+  timeoutMs?: number;
 }
 
 export function uploadMedia(
   body: ReadableStream<Uint8Array>,
   options: UploadMediaOptions,
 ): Promise<MediaMetadata> {
+  const { timeoutMs, ...uploadOptions } = options;
   const init = {
     method: "POST",
     headers: {
-      "content-type": options.contentType,
+      "content-type": uploadOptions.contentType,
       // HTTP header values are ByteStrings. Base64url carries the UTF-8 name
       // through the app/Go boundary without relying on proxy charset handling.
-      "x-filename-b64": Buffer.from(options.filename, "utf8").toString("base64url"),
-      "x-visibility": options.visibility,
-      ...(options.allowedKinds ? { "x-allowed-kinds": options.allowedKinds.join(",") } : {}),
+      "x-filename-b64": Buffer.from(uploadOptions.filename, "utf8").toString("base64url"),
+      "x-visibility": uploadOptions.visibility,
+      ...(uploadOptions.allowedKinds
+        ? { "x-allowed-kinds": uploadOptions.allowedKinds.join(",") }
+        : {}),
     },
     body,
     duplex: "half",
-  } as RequestInit & { duplex: "half" };
+    timeoutMs: timeoutMs ?? MEDIA_UPLOAD_TIMEOUT_MS,
+  } as RequestInit & { duplex: "half"; timeoutMs: number };
   return mediaFetch<MediaMetadata>("/media/api/v1/media", init, isMediaMetadata);
 }
