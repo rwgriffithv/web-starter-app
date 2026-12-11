@@ -37,7 +37,7 @@ import {
   upsertClient,
 } from "@/lib/auth-client";
 import { setUserRole } from "@/lib/db";
-import { ensureInitialAdminWithRetry } from "./initial-admin";
+import { ensureFirstPartyClient, ensureInitialAdminWithRetry } from "./initial-admin";
 
 const mockClientId = vi.mocked(configuredClientId);
 const mockFind = vi.mocked(findUserByUsername);
@@ -115,6 +115,18 @@ describe("ensureInitialAdminWithRetry", () => {
       password: "s3cret-password",
     });
     expect(mockSetRole).toHaveBeenCalledWith("sub-1", "admin");
+  });
+
+  it("registers the first-party client independently of account seeding", async () => {
+    await ensureFirstPartyClient();
+    expect(mockFindClient).toHaveBeenCalledWith("app");
+    expect(mockUpsertClient).toHaveBeenCalledWith("app", {
+      name: "Web app",
+      kind: "first_party",
+      enabled: true,
+      audiences: ["app"],
+      scopes: {},
+    });
   });
 
   it("leaves an existing operator-managed client untouched", async () => {

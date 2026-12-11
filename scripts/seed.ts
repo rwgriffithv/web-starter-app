@@ -1,11 +1,22 @@
-import { checkHealth } from "../src/lib/auth-client";
-import { ensureInitialAdminWithRetry } from "../src/lib/initial-admin";
+import {
+  checkHealth,
+  configuredClientId,
+} from "../src/lib/auth-client";
+import { ensureFirstPartyClient, ensureInitialAdminWithRetry } from "../src/lib/initial-admin";
+import { registerMediaCapabilityContract } from "../src/lib/media-contract";
 
 const HEALTH_ATTEMPTS = 30;
 const HEALTH_DELAY_MS = 1000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function envList(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
 }
 
 /**
@@ -33,16 +44,32 @@ async function waitForAuth(): Promise<void> {
 }
 
 /**
- * One-shot account initialization. Runs from the app image after auth is
- * healthy and before the new app release starts (see
+ * One-shot account and media-contract initialization. Runs from the app image
+ * after auth and media are healthy and before the new app release starts (see
  * web-deploy-env/scripts/deploy.sh).
- * It reuses the same reconciliation function as the dev-only startup fallback;
- * there is no second implementation of the auth calls or role mapping.
+ *
+ * Client registration, account reconciliation, and contract registration are
+ * separate steps. A deployment without ADMIN_PASSWORD still registers the
+ * client and the media contract; only first-admin creation is skipped.
  */
 async function main(): Promise<void> {
   await waitForAuth();
+  await ensureFirstPartyClient();
   const result = await ensureInitialAdminWithRetry();
   console.log(`[seed] ${result.status}: ${result.username}`);
+
+  const registration = await registerMediaCapabilityContract({
+    appClientId: configuredClientId(),
+    appClientKind: "first_party",
+    additionalSessionMinters: envList("MEDIA_CAPABILITY_SESSION_MINTERS"),
+    additionalServiceMinters: envList("MEDIA_CAPABILITY_SERVICE_MINTERS"),
+    verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET ?? null,
+  });
+  console.log(
+    `[seed] media capability contract: ${registration.created.length} created, ` +
+      `${registration.existing.length} already compatible`,
+  );
+
   if (result.status === "unavailable") {
     process.exitCode = 1;
   }

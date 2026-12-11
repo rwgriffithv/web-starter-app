@@ -13,6 +13,7 @@ import {
   isNumberRecord,
   isRecord,
   isString,
+  type JsonRecord,
 } from "./guards";
 
 /** Identity claims owned by the auth service. Roles are the app's own data. */
@@ -76,6 +77,64 @@ export interface AccessTokenResult {
   scopes: string[];
   sessionId: string;
 }
+
+/** A scoped, short-lived credential issued by auth for a resource service. */
+export interface CapabilityResult {
+  token: string;
+  jti: string;
+  expiresAt: number;
+  purpose: string;
+  audience: string;
+  sub: string;
+}
+
+/**
+ * A purpose as stored by auth. `claimSchema` is parsed at this boundary: the
+ * service returns the canonical schema as a JSON string.
+ */
+export interface CapabilityPurpose {
+  name: string;
+  audience: string;
+  description: string;
+  defaultTtlSeconds: number;
+  maxTtlSeconds: number;
+  claimSchema: JsonRecord;
+  revocable: boolean;
+  requireIntrospection: boolean;
+  maxMintsPerMinute: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  serviceMinters: string[];
+  sessionMinters: string[];
+}
+
+export interface UpsertCapabilityPurposeInput {
+  audience: string;
+  description?: string;
+  defaultTtlSeconds: number;
+  maxTtlSeconds: number;
+  claimSchema: JsonRecord;
+  revocable: boolean;
+  requireIntrospection: boolean;
+  maxMintsPerMinute: number;
+  enabled: boolean;
+  serviceMinters: string[];
+  sessionMinters: string[];
+}
+
+export interface CapabilityPurposeMinters {
+  serviceMinters: string[];
+  sessionMinters: string[];
+}
+
+export interface MintCapabilityOptions {
+  timeoutMs?: number;
+}
+
+type CapabilityPurposeWire = Omit<CapabilityPurpose, "claimSchema"> & {
+  claimSchema: string;
+};
 
 export interface SessionList {
   items: SessionSummary[];
@@ -238,6 +297,55 @@ function isAccessTokenResult(value: unknown): value is AccessTokenResult {
     isStringArray(value.scopes) &&
     isString(value.sessionId)
   );
+}
+
+function isCapabilityResult(value: unknown): value is CapabilityResult {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.token) &&
+    isString(value.jti) &&
+    isFiniteNumber(value.expiresAt) &&
+    isString(value.purpose) &&
+    isString(value.audience) &&
+    isString(value.sub)
+  );
+}
+
+function isCapabilityPurposeWire(value: unknown): value is CapabilityPurposeWire {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.name) &&
+    isString(value.audience) &&
+    isString(value.description) &&
+    isFiniteNumber(value.defaultTtlSeconds) &&
+    isFiniteNumber(value.maxTtlSeconds) &&
+    isString(value.claimSchema) &&
+    isBoolean(value.revocable) &&
+    isBoolean(value.requireIntrospection) &&
+    isFiniteNumber(value.maxMintsPerMinute) &&
+    isBoolean(value.enabled) &&
+    isString(value.createdAt) &&
+    isString(value.updatedAt) &&
+    isStringArray(value.serviceMinters) &&
+    isStringArray(value.sessionMinters)
+  );
+}
+
+function parseClaimSchema(raw: string): JsonRecord {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new AuthServiceError(0, "invalid auth service response");
+  }
+  if (!isRecord(parsed)) {
+    throw new AuthServiceError(0, "invalid auth service response");
+  }
+  return parsed;
+}
+
+function capabilityPurposeFromWire(wire: CapabilityPurposeWire): CapabilityPurpose {
+  return { ...wire, claimSchema: parseClaimSchema(wire.claimSchema) };
 }
 
 function isIdentityList(value: unknown): value is IdentityList {
@@ -566,7 +674,14 @@ export function revokeOtherSessions(sessionToken: string): Promise<SuccessResult
   );
 }
 
-/** Mint an audience/scope access token from the current session. */
+/**
+ * Mint an audience/scope access token from the current session.
+ *
+ * This is a worked example of auth-server's access-token flow for a non-media
+ * audience. Media authorization uses capabilities; see
+ * `media-capabilities.ts` and `mintCapability`. Do not request a media
+ * audience or use an access token as a media credential.
+ */
 export function mintAccessToken(
   sessionToken: string,
   audience: string,
@@ -582,6 +697,96 @@ export function mintAccessToken(
     },
     isAccessTokenResult,
   );
+}
+
+/**
+ * Request a scoped capability from auth for a session minter. Auth is the only
+ * signer; "mint" here means request issuance, not sign locally.
+ */
+export function mintCapability(
+  sessionToken: string,
+  purpose: string,
+  claims: JsonRecord,
+  ttlSeconds?: number,
+  options: MintCapabilityOptions = {},
+): Promise<CapabilityResult> {
+  return authFetch<CapabilityResult>(
+    "/auth/api/v1/capabilities",
+    {
+      method: "POST",
+      body: ttlSeconds === undefined ? { purpose, claims } : { purpose, claims, ttlSeconds },
+      sessionToken,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    },
+    isCapabilityResult,
+  );
+}
+
+/** Read a registered purpose; null when the deployment has not registered it. */
+export async function getCapabilityPurpose(name: string): Promise<CapabilityPurpose | null> {
+  try {
+    const wire = await authFetch<CapabilityPurposeWire>(
+      `/auth/api/v1/admin/capability-purposes/${encodeURIComponent(name)}`,
+      { service: true },
+      isCapabilityPurposeWire,
+    );
+    return capabilityPurposeFromWire(wire);
+  } catch (error) {
+    if (error instanceof AuthServiceError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** Create or update an operator-owned capability purpose (seed/management). */
+export async function upsertCapabilityPurpose(
+  name: string,
+  input: UpsertCapabilityPurposeInput,
+): Promise<CapabilityPurpose> {
+  const wire = await authFetch<CapabilityPurposeWire>(
+    `/auth/api/v1/admin/capability-purposes/${encodeURIComponent(name)}`,
+    { method: "PUT", body: input, service: true },
+    isCapabilityPurposeWire,
+  );
+  return capabilityPurposeFromWire(wire);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+/**
+ * Add minters without removing any existing one. Auth's minter endpoint
+ * replaces the set, so this is a read-modify-write union: run deployment seeds
+ * serially to avoid losing a concurrent addition.
+ */
+export async function addCapabilityPurposeMinters(
+  name: string,
+  additions: CapabilityPurposeMinters,
+): Promise<CapabilityPurpose> {
+  const current = await getCapabilityPurpose(name);
+  if (!current) {
+    throw new AuthServiceError(404, "not_found");
+  }
+  const serviceMinters = uniqueStrings([...current.serviceMinters, ...additions.serviceMinters]);
+  const sessionMinters = uniqueStrings([...current.sessionMinters, ...additions.sessionMinters]);
+  if (
+    serviceMinters.length === current.serviceMinters.length &&
+    sessionMinters.length === current.sessionMinters.length
+  ) {
+    return current;
+  }
+  const wire = await authFetch<CapabilityPurposeWire>(
+    `/auth/api/v1/admin/capability-purposes/${encodeURIComponent(name)}/minters`,
+    {
+      method: "PUT",
+      body: { serviceMinters, sessionMinters },
+      service: true,
+    },
+    isCapabilityPurposeWire,
+  );
+  return capabilityPurposeFromWire(wire);
 }
 
 /**

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AuthServiceError,
   BannedLoginError,
+  addCapabilityPurposeMinters,
   banUser,
   checkHealth,
   configuredClientId,
@@ -11,6 +12,7 @@ import {
   findDeletedUserByUsername,
   getAuthConfig,
   getAuthSettings,
+  getCapabilityPurpose,
   getCurrentSession,
   getStats,
   getUser,
@@ -21,6 +23,7 @@ import {
   login,
   logout,
   mintAccessToken,
+  mintCapability,
   purgeUser,
   resetUserPassword,
   revokeOtherSessions,
@@ -29,6 +32,7 @@ import {
   revokeUserSessions,
   setUserActive,
   unbanUser,
+  upsertCapabilityPurpose,
   upsertClient,
 } from "./auth-client";
 
@@ -547,5 +551,177 @@ describe("auth-client", () => {
     await expect(listUsers(5, 0)).resolves.toEqual(page);
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://auth.test:8082/auth/api/v1/admin/users?limit=5&offset=0");
+  });
+
+  it("requests a scoped capability with the session token", async () => {
+    fetchMock.mockResolvedValue(
+      okJson({
+        token: "capability-jwt",
+        jti: "jti-1",
+        expiresAt: 1893456000,
+        purpose: "media_read_asset",
+        audience: "media",
+        sub: "user:s1",
+      }),
+    );
+    await expect(
+      mintCapability(
+        "session-token",
+        "media_read_asset",
+        { asset_id: "a".repeat(64) },
+        120,
+        { timeoutMs: 2500 },
+      ),
+    ).resolves.toEqual({
+      token: "capability-jwt",
+      jti: "jti-1",
+      expiresAt: 1893456000,
+      purpose: "media_read_asset",
+      audience: "media",
+      sub: "user:s1",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://auth.test:8082/auth/api/v1/capabilities");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ authorization: "Bearer session-token" });
+    expect(JSON.parse(String(init.body))).toEqual({
+      purpose: "media_read_asset",
+      claims: { asset_id: "a".repeat(64) },
+      ttlSeconds: 120,
+    });
+  });
+
+  it("rejects a malformed capability response", async () => {
+    fetchMock.mockResolvedValue(okJson({ token: "jwt", purpose: "media_read_asset" }));
+    await expect(
+      mintCapability("session-token", "media_read_asset", { asset_id: "a".repeat(64) }),
+    ).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "invalid auth service response",
+    });
+  });
+
+  const purposeWire = {
+    name: "media_read_asset",
+    audience: "media",
+    description: "Read an asset.",
+    defaultTtlSeconds: 600,
+    maxTtlSeconds: 3600,
+    claimSchema: JSON.stringify({
+      required: ["asset_id"],
+      properties: { asset_id: { type: "string", pattern: "^[a-f0-9]{64}$" } },
+    }),
+    revocable: false,
+    requireIntrospection: false,
+    maxMintsPerMinute: 6000,
+    enabled: true,
+    createdAt: "2026-12-11T00:00:00Z",
+    updatedAt: "2026-12-11T00:00:00Z",
+    serviceMinters: [],
+    sessionMinters: ["app"],
+  };
+
+  it("reads a purpose and parses its canonical claim schema", async () => {
+    fetchMock.mockResolvedValue(okJson(purposeWire));
+    await expect(getCapabilityPurpose("media_read_asset")).resolves.toMatchObject({
+      name: "media_read_asset",
+      claimSchema: {
+        required: ["asset_id"],
+        properties: { asset_id: { type: "string", pattern: "^[a-f0-9]{64}$" } },
+      },
+      sessionMinters: ["app"],
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://auth.test:8082/auth/api/v1/admin/capability-purposes/media_read_asset",
+    );
+    expect(init.headers).toMatchObject({ authorization: "Bearer service-token" });
+  });
+
+  it("returns null for an absent purpose and rejects an invalid schema string", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: async () => JSON.stringify({ error: "not_found" }),
+      json: async () => ({ error: "not_found" }),
+    });
+    await expect(getCapabilityPurpose("media_read_asset")).resolves.toBeNull();
+
+    fetchMock.mockResolvedValue(okJson({ ...purposeWire, claimSchema: "not-json" }));
+    await expect(getCapabilityPurpose("media_read_asset")).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "invalid auth service response",
+    });
+  });
+
+  it("upserts a purpose with an object claim schema", async () => {
+    fetchMock.mockResolvedValue(okJson(purposeWire));
+    const input = {
+      audience: "media",
+      description: "Read an asset.",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: {
+        required: ["asset_id"],
+        properties: { asset_id: { type: "string", pattern: "^[a-f0-9]{64}$" } },
+      },
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 6000,
+      enabled: true,
+      serviceMinters: [],
+      sessionMinters: ["app"],
+    };
+    await expect(upsertCapabilityPurpose("media_read_asset", input)).resolves.toMatchObject({
+      name: "media_read_asset",
+      claimSchema: input.claimSchema,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://auth.test:8082/auth/api/v1/admin/capability-purposes/media_read_asset",
+    );
+    expect(init.method).toBe("PUT");
+    expect(init.headers).toMatchObject({ authorization: "Bearer service-token" });
+    expect(JSON.parse(String(init.body))).toEqual(input);
+  });
+
+  it("adds minters as a union and leaves compatible sets untouched", async () => {
+    fetchMock.mockResolvedValueOnce(
+      okJson({ ...purposeWire, sessionMinters: ["app", "reports"], serviceMinters: ["worker"] }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      okJson({
+        ...purposeWire,
+        sessionMinters: ["app", "reports", "partner"],
+        serviceMinters: ["worker", "cleanup"],
+      }),
+    );
+
+    await addCapabilityPurposeMinters("media_read_asset", {
+      sessionMinters: ["app", "partner"],
+      serviceMinters: ["cleanup"],
+    });
+
+    const [putUrl, putInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(putUrl).toBe(
+      "http://auth.test:8082/auth/api/v1/admin/capability-purposes/media_read_asset/minters",
+    );
+    expect(putInit.method).toBe("PUT");
+    expect(JSON.parse(String(putInit.body))).toEqual({
+      sessionMinters: ["app", "reports", "partner"],
+      serviceMinters: ["worker", "cleanup"],
+    });
+
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValueOnce(
+      okJson({ ...purposeWire, sessionMinters: ["app", "reports"] }),
+    );
+    await addCapabilityPurposeMinters("media_read_asset", {
+      sessionMinters: ["app"],
+      serviceMinters: [],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

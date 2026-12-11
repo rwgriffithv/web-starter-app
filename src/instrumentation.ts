@@ -7,6 +7,36 @@
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.NODE_ENV === "production") return;
-  const { ensureInitialAdminWithRetry } = await import("./lib/initial-admin");
+  const { ensureFirstPartyClient, ensureInitialAdminWithRetry } = await import("./lib/initial-admin");
   await ensureInitialAdminWithRetry();
+
+  // Account seeding stays independent: a media outage or contract drift logs a
+  // warning instead of blocking the dev server. Private capability reads fail
+  // closed until the shared deployment seed registers the contract and minter.
+  try {
+    const { configuredClientId } = await import("./lib/auth-client");
+    const { registerMediaCapabilityContract } = await import("./lib/media-contract");
+    await ensureFirstPartyClient();
+    await registerMediaCapabilityContract({
+      appClientId: configuredClientId(),
+      appClientKind: "first_party",
+      additionalSessionMinters: (process.env.MEDIA_CAPABILITY_SESSION_MINTERS ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0),
+      additionalServiceMinters: (process.env.MEDIA_CAPABILITY_SERVICE_MINTERS ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0),
+      verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET ?? null,
+      retry: { attempts: 10, delayMs: 1000 },
+    });
+  } catch (error) {
+    console.warn(
+      "[instrumentation] media capability registration failed; private media reads " +
+        `will fail closed until the seed succeeds: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+    );
+  }
 }

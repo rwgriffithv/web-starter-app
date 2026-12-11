@@ -58,8 +58,12 @@ function activeBanExpiry(bannedUntil: number | null): string | null {
  * unknown clients, so a fresh auth database needs this before the first
  * account can sign in. Once created, the client belongs to the operator: a
  * deploy must not re-enable it, change its audiences, or overwrite its scopes.
+ *
+ * Exported for the seed job so client registration is independent of account
+ * seeding (for example, a deployment without ADMIN_PASSWORD still needs the
+ * client to exist before the media contract adds it as a minter).
  */
-async function ensureFirstPartyClient(): Promise<void> {
+export async function ensureFirstPartyClient(): Promise<void> {
   const clientId = configuredClientId();
   const configuredAudiences = process.env.AUTH_CLIENT_AUDIENCES?.split(",")
     .map((value) => value.trim())

@@ -6,20 +6,47 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 
-const TOKEN = "seed-test-token";
+const AUTH_TOKEN = "seed-test-token";
+const MEDIA_TOKEN = "seed-test-media-token";
 const USERNAME = "admin";
 const PASSWORD = "seed-test-password";
+const PURPOSE = "media_read_asset";
 const SEED_ENTRYPOINT = path.resolve("dist/scripts/seed.js");
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-starter-seed-"));
 const dbPath = path.join(tempDir, "app.db");
 
 const users = new Map();
+const purposes = new Map();
 let nextSub = 1;
 let createCalls = 0;
 let passwordChanges = 0;
 let clientCalls = 0;
-let lastClient = null;
+let client = null;
+let contractCalls = 0;
+let purposeWrites = 0;
+let minterWrites = 0;
 let port = 0;
+
+const contract = {
+  version: 1,
+  audience: "media",
+  purposes: [
+    {
+      name: PURPOSE,
+      description: "Read one asset.",
+      audience: "media",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: {
+        required: ["asset_id"],
+        properties: { asset_id: { type: "string", pattern: "^[a-f0-9]{64}$" } },
+      },
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 6000,
+    },
+  ],
+};
 
 function now() {
   return new Date().toISOString();
@@ -39,13 +66,46 @@ function identity(user) {
   };
 }
 
+function clientWire(input) {
+  return {
+    clientId: input.clientId,
+    name: input.name,
+    kind: input.kind,
+    enabled: input.enabled,
+    canIntrospect: false,
+    createdAt: now(),
+    updatedAt: now(),
+    audiences: input.audiences ?? [],
+    scopes: input.scopes ?? {},
+  };
+}
+
+function purposeWire(purpose) {
+  return {
+    name: purpose.name,
+    audience: purpose.audience,
+    description: purpose.description ?? "",
+    defaultTtlSeconds: purpose.defaultTtlSeconds,
+    maxTtlSeconds: purpose.maxTtlSeconds,
+    claimSchema: JSON.stringify(purpose.claimSchema),
+    revocable: purpose.revocable,
+    requireIntrospection: purpose.requireIntrospection,
+    maxMintsPerMinute: purpose.maxMintsPerMinute,
+    enabled: true,
+    createdAt: now(),
+    updatedAt: now(),
+    serviceMinters: [...purpose.serviceMinters],
+    sessionMinters: [...purpose.sessionMinters],
+  };
+}
+
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
 }
 
-function requireServiceToken(req, res) {
-  if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+function requireToken(req, res, token) {
+  if (req.headers.authorization !== `Bearer ${token}`) {
     send(res, 401, { error: "unauthorized" });
     return false;
   }
@@ -61,28 +121,84 @@ function route(req, res, url, body) {
     send(res, 200, { status: "ok" });
     return;
   }
-  if (!requireServiceToken(req, res)) return;
+  if (req.method === "GET" && url.pathname === "/media/api/v1/capability-contract") {
+    contractCalls += 1;
+    if (!requireToken(req, res, MEDIA_TOKEN)) return;
+    send(res, 200, contract);
+    return;
+  }
+  if (!requireToken(req, res, AUTH_TOKEN)) return;
 
-  if (req.method === "PUT" && url.pathname.startsWith("/auth/api/v1/admin/clients/")) {
-    const clientId = decodeURIComponent(url.pathname.split("/").pop() ?? "");
-    if (!clientId) {
-      send(res, 400, { error: "invalid_client_id" });
+  const clientMatch = url.pathname.match(/^\/auth\/api\/v1\/admin\/clients\/([^/]+)$/);
+  if (clientMatch) {
+    const clientId = decodeURIComponent(clientMatch[1]);
+    if (req.method === "GET") {
+      if (!client || client.clientId !== clientId) {
+        send(res, 404, { error: "not_found" });
+        return;
+      }
+      send(res, 200, client);
       return;
     }
-    clientCalls += 1;
-    lastClient = { clientId, ...body };
-    send(res, 200, {
-      clientId,
-      name: body.name,
-      kind: body.kind,
-      enabled: body.enabled,
-      canIntrospect: false,
-      createdAt: now(),
-      updatedAt: now(),
-      audiences: body.audiences ?? [],
-      scopes: body.scopes ?? {},
-    });
-    return;
+    if (req.method === "PUT") {
+      if (!clientId) {
+        send(res, 400, { error: "invalid_client_id" });
+        return;
+      }
+      clientCalls += 1;
+      client = clientWire({ clientId, ...body });
+      send(res, 200, client);
+      return;
+    }
+  }
+
+  const purposeMatch = url.pathname.match(
+    /^\/auth\/api\/v1\/admin\/capability-purposes\/([^/]+)(\/minters)?$/,
+  );
+  if (purposeMatch) {
+    const name = decodeURIComponent(purposeMatch[1]);
+    const suffix = purposeMatch[2] ?? "";
+    if (req.method === "GET" && suffix === "") {
+      const stored = purposes.get(name);
+      if (!stored) {
+        send(res, 404, { error: "not_found" });
+        return;
+      }
+      send(res, 200, stored);
+      return;
+    }
+    if (req.method === "PUT" && suffix === "") {
+      purposeWrites += 1;
+      const stored = purposeWire({
+        name,
+        audience: body.audience,
+        description: body.description,
+        defaultTtlSeconds: body.defaultTtlSeconds,
+        maxTtlSeconds: body.maxTtlSeconds,
+        claimSchema: body.claimSchema,
+        revocable: body.revocable,
+        requireIntrospection: body.requireIntrospection,
+        maxMintsPerMinute: body.maxMintsPerMinute,
+        sessionMinters: body.sessionMinters ?? [],
+        serviceMinters: body.serviceMinters ?? [],
+      });
+      purposes.set(name, stored);
+      send(res, 200, stored);
+      return;
+    }
+    if (req.method === "PUT" && suffix === "/minters") {
+      const stored = purposes.get(name);
+      if (!stored) {
+        send(res, 404, { error: "not_found" });
+        return;
+      }
+      minterWrites += 1;
+      stored.sessionMinters = [...(body.sessionMinters ?? [])];
+      stored.serviceMinters = [...(body.serviceMinters ?? [])];
+      stored.updatedAt = now();
+      send(res, 200, stored);
+      return;
+    }
   }
 
   if (req.method === "GET" && url.pathname === "/auth/api/v1/admin/users") {
@@ -140,16 +256,16 @@ function route(req, res, url, body) {
     return;
   }
 
-  const match = url.pathname.match(
+  const userMatch = url.pathname.match(
     /^\/auth\/api\/v1\/admin\/users\/([^/]+)(\/password|\/sessions\/revoke-all)?$/,
   );
-  if (match) {
-    const user = findUser(decodeURIComponent(match[1]));
+  if (userMatch) {
+    const user = findUser(decodeURIComponent(userMatch[1]));
     if (!user) {
       send(res, 404, { error: "not_found" });
       return;
     }
-    const suffix = match[2] ?? "";
+    const suffix = userMatch[2] ?? "";
     if (req.method === "POST" && suffix === "/password") {
       const password = String(body.password ?? "");
       if (password.length < 8) {
@@ -208,7 +324,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-function runSeed() {
+function runSeed(envOverrides = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SEED_ENTRYPOINT], {
       cwd: process.cwd(),
@@ -217,10 +333,13 @@ function runSeed() {
         NODE_ENV: "production",
         DATABASE_URL: `file:${dbPath}`,
         AUTH_SERVICE_URL: `http://127.0.0.1:${port}`,
-        AUTH_API_TOKEN: TOKEN,
+        MEDIA_SERVICE_URL: `http://127.0.0.1:${port}`,
+        AUTH_API_TOKEN: AUTH_TOKEN,
+        MEDIA_API_TOKEN: MEDIA_TOKEN,
         ADMIN_USERNAME: USERNAME,
         ADMIN_PASSWORD: PASSWORD,
         ADMIN_NAME: "Admin",
+        ...envOverrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -239,18 +358,31 @@ function runSeed() {
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
-      const output = `${stdout}\n${stderr}`;
-      if (code !== 0) {
-        reject(
-          new Error(
-            `seed entrypoint failed (status ${code}, signal ${signal ?? "none"}):\n${output}`,
-          ),
-        );
-        return;
-      }
-      resolve(output);
+      resolve({ code, signal, output: `${stdout}\n${stderr}` });
     });
   });
+}
+
+async function runSeedOk(envOverrides = {}) {
+  const result = await runSeed(envOverrides);
+  if (result.code !== 0) {
+    throw new Error(
+      `seed entrypoint failed (status ${result.code}, signal ${result.signal ?? "none"}):\n${result.output}`,
+    );
+  }
+  return result.output;
+}
+
+function resetAuthState() {
+  users.clear();
+  purposes.clear();
+  client = null;
+  nextSub = 1;
+  createCalls = 0;
+  passwordChanges = 0;
+  clientCalls = 0;
+  purposeWrites = 0;
+  minterWrites = 0;
 }
 
 async function main() {
@@ -268,20 +400,28 @@ async function main() {
   port = address.port;
 
   try {
-    const first = await runSeed();
+    const first = await runSeedOk();
     assert.ok(
       first.includes("[seed] created: admin"),
       `first run did not create the admin:\n${first}`,
+    );
+    assert.ok(
+      first.includes("[media-contract] Registered purpose"),
+      `first run did not register the media contract:\n${first}`,
     );
     assert.equal(createCalls, 1, "first run should create exactly one account");
     assert.equal(passwordChanges, 0, "first run should not reset a password");
     assert.equal(users.size, 1, "first run should leave exactly one account");
     assert.equal(clientCalls, 1, "first run should register the first-party client");
-    assert.equal(lastClient?.clientId, "app", "default client id should be app");
-    assert.equal(lastClient?.kind, "first_party");
-    assert.equal(lastClient?.enabled, true);
-    assert.deepEqual(lastClient?.audiences, ["app"]);
-    assert.deepEqual(lastClient?.scopes, {});
+    assert.equal(client?.clientId, "app", "default client id should be app");
+    assert.equal(client?.kind, "first_party");
+    assert.equal(client?.enabled, true);
+    assert.deepEqual(client?.audiences, ["app"]);
+    assert.deepEqual(client?.scopes, {});
+    assert.equal(contractCalls, 1, "first run should fetch the contract once");
+    assert.equal(purposeWrites, 1, "first run should create one purpose");
+    assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app"]);
+    assert.deepEqual(purposes.get(PURPOSE)?.serviceMinters, []);
 
     const db = new Database(dbPath, { readonly: true });
     try {
@@ -295,7 +435,7 @@ async function main() {
       db.close();
     }
 
-    const second = await runSeed();
+    const second = await runSeedOk();
     assert.ok(
       second.includes("[seed] exists: admin"),
       `second run did not reconcile the existing admin:\n${second}`,
@@ -307,10 +447,54 @@ async function main() {
     assert.equal(createCalls, 1, "second run must not create another account");
     assert.equal(passwordChanges, 0, "second run must not change the password");
     assert.equal(users.size, 1, "second run must not add accounts");
-    assert.equal(clientCalls, 2, "second run must re-upsert the same client idempotently");
+    assert.equal(clientCalls, 1, "second run must not re-upsert an existing client");
+    assert.equal(purposeWrites, 1, "second run must not rewrite a compatible purpose");
+    assert.equal(minterWrites, 0, "second run must leave an already-authorized minter alone");
+
+    purposes.get(PURPOSE).sessionMinters.push("operator");
+    const unioned = await runSeedOk({ MEDIA_CAPABILITY_SESSION_MINTERS: "partner" });
+    assert.ok(
+      unioned.includes("[media-contract] Contract v1 is registered"),
+      `minter union run did not report compatibility:\n${unioned}`,
+    );
+    assert.equal(minterWrites, 1, "configured minters should update the union once");
+    assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app", "operator", "partner"]);
+
+    purposes.get(PURPOSE).audience = "wrong";
+    const drift = await runSeed();
+    assert.notEqual(drift.code, 0, "media-owned drift must fail the seed");
+    assert.match(drift.output, /media_read_asset/);
+    assert.match(drift.output, /audience expected "media", got "wrong"/);
+    assert.equal(
+      purposes.get(PURPOSE).audience,
+      "wrong",
+      "the seed must not rewrite an operator-owned drifting purpose",
+    );
+    purposes.get(PURPOSE).audience = "media";
+
+    resetAuthState();
+    const noPassword = await runSeedOk({ ADMIN_PASSWORD: "" });
+    assert.ok(
+      noPassword.includes("[seed] skipped-no-password: admin"),
+      `missing ADMIN_PASSWORD should skip account creation:\n${noPassword}`,
+    );
+    assert.equal(clientCalls, 1, "missing password still registers the client");
+    assert.equal(purposeWrites, 1, "missing password still registers the contract");
+    assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app"]);
+
+    const mediaTokenCalls = contractCalls;
+    const missingToken = await runSeed({ MEDIA_API_TOKEN: "" });
+    assert.notEqual(missingToken.code, 0, "missing MEDIA_API_TOKEN must fail the seed");
+    assert.match(missingToken.output, /MEDIA_API_TOKEN is not configured/);
+    assert.equal(
+      contractCalls,
+      mediaTokenCalls,
+      "missing MEDIA_API_TOKEN must fail before a contract request",
+    );
 
     console.log(
-      "seed entrypoint smoke test passed: client registration + two runs, one account, admin role, no duplicate work.",
+      "seed entrypoint smoke test passed: client, first admin, contract create/reuse, " +
+        "minter union, drift failure, missing-password contract registration, missing media token.",
     );
   } finally {
     server.closeAllConnections?.();
