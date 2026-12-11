@@ -188,7 +188,7 @@ describe("POST /api/admin/media/upload", () => {
     mockUploadMedia.mockRejectedValue(new Error("media down"));
     const response = await POST(uploadRequest());
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ error: "media down" });
+    expect(await response.json()).toEqual({ error: "upload_failed" });
   });
 
   it("propagates media service 4xx responses as validation errors", async () => {

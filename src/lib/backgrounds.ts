@@ -9,6 +9,7 @@ import {
   signMediaUrl,
   type VariantConfig,
 } from "./media-client";
+import { logOptionalFailure } from "./observability";
 
 export type BackgroundKind = "image" | "video";
 
@@ -58,9 +59,10 @@ export async function getBackground(key: string): Promise<BackgroundMedia | null
     const payload = parseBackgroundPayload(ref.payload);
     if (!payload) return null;
     return { mediaId: ref.assetId, ...payload };
-  } catch {
+  } catch (error) {
     // A missing reference, unavailable service, or malformed payload all mean
-    // "no background": pages must still render.
+    // "no background": pages must still render. Keep one diagnostic signal.
+    logOptionalFailure("background read", error);
     return null;
   }
 }
@@ -165,6 +167,12 @@ export async function privateBackgroundUrls(
       ? signMediaUrl(media.mediaId, POSTER_FILE, undefined, { timeoutMs: MEDIA_READ_TIMEOUT_MS })
       : Promise.resolve(null),
   ]);
+  if (video.status === "rejected") {
+    logOptionalFailure("background video signing", video.reason);
+  }
+  if (poster.status === "rejected") {
+    logOptionalFailure("background poster signing", poster.reason);
+  }
   return {
     url: video.status === "fulfilled" ? video.value.url : null,
     posterUrl: poster.status === "fulfilled" && poster.value ? poster.value.url : null,

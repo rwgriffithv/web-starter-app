@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { isFiniteNumber, isRecord } from "@/lib/guards";
 import { createUploadGrant } from "@/lib/media-client";
+import { logOptionalFailure } from "@/lib/observability";
 import { checkUploadGrantLimit } from "@/lib/upload-limits";
 
 interface UploadGrantBody {
@@ -48,9 +49,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const grant = await createUploadGrant(body.maxBytes, body.ttl);
     return NextResponse.json(grant);
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "upload_grant_failed" },
-      { status: 502 },
-    );
+    logOptionalFailure("upload grant", error);
+    return NextResponse.json({ error: "upload_grant_failed" }, { status: 502 });
   }
 }

@@ -94,6 +94,6 @@ describe("POST /api/media/upload-grant", () => {
     mockCreateUploadGrant.mockRejectedValue(new Error("media down"));
     const response = await POST(request());
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ error: "media down" });
+    expect(await response.json()).toEqual({ error: "upload_grant_failed" });
   });
 });

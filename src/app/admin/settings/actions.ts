@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
 import { SITE_NAME_MAX_LENGTH } from "@/lib/config";
 import { setSiteConfig } from "@/lib/site-config";
+import { logOptionalFailure } from "@/lib/observability";
 import type { ActionState } from "@/components/admin/form";
 
 export async function updateSiteName(
@@ -22,9 +23,7 @@ export async function updateSiteName(
     revalidatePath("/admin/settings");
     return { success: true };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to save the site name.",
-    };
+    logOptionalFailure("site name update", error);
+    return { success: false, error: "Failed to save the site name." };
   }
 }

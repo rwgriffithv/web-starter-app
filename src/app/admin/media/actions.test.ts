@@ -99,7 +99,7 @@ describe("media admin actions", () => {
     mockUpdateMediaSettings.mockRejectedValue(new Error("media down"));
     expect(
       await saveMediaSettings(null, formData({ setting_rate_limit_public: "500" })),
-    ).toEqual({ success: false, error: "media down" });
+    ).toEqual({ success: false, error: "Failed to update media settings." });
   });
 
   it("treats a timed-out settings write as success when the read matches", async () => {

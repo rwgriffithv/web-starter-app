@@ -1,12 +1,14 @@
 import { Header } from "@/components/header";
 import { getAuthSettings, type AuthSettings } from "@/lib/auth-client";
+import { logOptionalFailure } from "@/lib/observability";
 import { AuthSettingsForm } from "./auth-settings-form";
 
 export default async function AdminAuthPage() {
   let authSettings: AuthSettings | null = null;
   try {
     authSettings = await getAuthSettings();
-  } catch {
+  } catch (error) {
+    logOptionalFailure("auth settings read", error);
     authSettings = null;
   }
 

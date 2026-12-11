@@ -15,12 +15,15 @@ import {
   mediaUploadTimeoutMs,
   uploadMedia,
 } from "@/lib/media-client";
+import { logOptionalFailure } from "@/lib/observability";
 
 const GIF_REJECTED =
   "GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.";
 
 function uploadErrorMessage(error: MediaServiceError): string {
   switch (error.status) {
+    case 0:
+      return "The media service did not respond in time. The upload may have completed; refresh to check.";
     case 413:
       return "The file is too large.";
     case 415:
@@ -67,7 +70,10 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const filename = url.searchParams.get("filename") || "background";
-  const settings = await getMediaSettings().catch(() => null);
+  const settings = await getMediaSettings().catch((error: unknown) => {
+    logOptionalFailure("upload settings read", error);
+    return null;
+  });
 
   try {
     // The media server sniffs the real type; restrict it to what a background
@@ -120,9 +126,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       const status = error.status >= 400 && error.status < 500 ? error.status : 502;
       return NextResponse.json({ error: uploadErrorMessage(error) }, { status });
     }
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "upload_failed" },
-      { status: 502 },
-    );
+    logOptionalFailure("background upload", error);
+    return NextResponse.json({ error: "upload_failed" }, { status: 502 });
   }
 }

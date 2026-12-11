@@ -49,14 +49,14 @@ describe("general settings actions", () => {
     expect(mockSetSiteConfig).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces database errors", async () => {
+  it("maps database errors to a generic message", async () => {
     mockIsAdmin.mockResolvedValue(true);
     mockSetSiteConfig.mockImplementation(() => {
       throw new Error("db down");
     });
     expect(await updateSiteName(null, formData({ siteName: "x" }))).toEqual({
       success: false,
-      error: "db down",
+      error: "Failed to save the site name.",
     });
   });
 });
