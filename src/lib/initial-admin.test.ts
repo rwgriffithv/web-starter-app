@@ -103,6 +103,17 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(mockFind).not.toHaveBeenCalled();
   });
 
+  it("fails closed when both credentials are missing in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ADMIN_USERNAME", "");
+    vi.stubEnv("ADMIN_PASSWORD", "");
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "unavailable",
+      username: "",
+    });
+    expect(mockFind).not.toHaveBeenCalled();
+  });
+
   it("uses the dev-only default when ADMIN_USERNAME is missing in development", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("ADMIN_USERNAME", "");

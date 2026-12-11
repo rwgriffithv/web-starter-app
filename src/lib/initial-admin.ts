@@ -111,14 +111,6 @@ export async function ensureInitialAdminWithRetry(
   sleepFn: (ms: number) => Promise<void> = sleep,
 ): Promise<EnsureInitialAdminResult> {
   const configuredUsername = process.env.ADMIN_USERNAME?.trim();
-  const username = configuredUsername || "admin";
-  if (!process.env.ADMIN_PASSWORD) {
-    console.warn(
-      "[initial-admin] ADMIN_PASSWORD is not set; skipping first-admin creation. " +
-        "Set ADMIN_USERNAME/ADMIN_PASSWORD in .env.seed (or create the first account via the auth management API).",
-    );
-    return { status: "skipped-no-password", username };
-  }
   if (!configuredUsername && process.env.NODE_ENV !== "development") {
     console.error(
       "[initial-admin] ADMIN_USERNAME is not set; refusing to seed an account. " +
@@ -126,10 +118,18 @@ export async function ensureInitialAdminWithRetry(
     );
     return { status: "unavailable", username: "" };
   }
+  const username = configuredUsername || "admin";
   if (!configuredUsername) {
     console.warn(
       '[initial-admin] ADMIN_USERNAME is not set; using the dev-only default "admin".',
     );
+  }
+  if (!process.env.ADMIN_PASSWORD) {
+    console.warn(
+      "[initial-admin] ADMIN_PASSWORD is not set; skipping first-admin creation. " +
+        "Set ADMIN_USERNAME/ADMIN_PASSWORD in .env.seed (or create the first account via the auth management API).",
+    );
+    return { status: "skipped-no-password", username };
   }
   if (!process.env.AUTH_API_TOKEN) {
     // Local misconfiguration: retrying cannot fix it, unlike a service outage.
