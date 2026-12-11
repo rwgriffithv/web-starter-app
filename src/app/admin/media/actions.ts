@@ -3,11 +3,27 @@
 import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
 import { ADMIN_BACKGROUND_KEY, HOME_BACKGROUND_KEY, setBackground } from "@/lib/backgrounds";
-import { updateMediaSettings } from "@/lib/media-client";
+import { getMediaSettings, MediaServiceError, updateMediaSettings } from "@/lib/media-client";
 import type { ActionState } from "@/components/admin/form";
 
+const AMBIGUOUS_TIMEOUT =
+  "The media service timed out. The change may have been applied; refresh to check.";
+
 function failure(error: unknown, fallback: string): ActionState {
+  if (error instanceof MediaServiceError && error.timedOut) {
+    return { success: false, error: AMBIGUOUS_TIMEOUT };
+  }
   return { success: false, error: error instanceof Error ? error.message : fallback };
+}
+
+async function settingsApplied(patch: Record<string, number>): Promise<boolean> {
+  try {
+    const current = await getMediaSettings();
+    return Object.entries(patch).every(([key, value]) => current.settings[key] === value);
+  } catch {
+    // A read that also fails cannot confirm the write.
+    return false;
+  }
 }
 
 export async function clearBackground(
@@ -59,6 +75,10 @@ export async function saveMediaSettings(
     revalidatePath("/admin/media");
     return { success: true };
   } catch (error) {
+    if (error instanceof MediaServiceError && error.timedOut && (await settingsApplied(patch))) {
+      revalidatePath("/admin/media");
+      return { success: true };
+    }
     return failure(error, "Failed to update media settings.");
   }
 }

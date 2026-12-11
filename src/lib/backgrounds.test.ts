@@ -1,14 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./media-client", () => ({
-  deleteMediaReference: vi.fn(),
-  getMediaReference: vi.fn(),
-  MEDIA_READ_TIMEOUT_MS: 3000,
-  mediaReferenceNamespace: vi.fn(),
-  publicMediaUrl: vi.fn((mediaId: string, file: string) => `/media/public/${mediaId}/${file}`),
-  putMediaReference: vi.fn(),
-  signMediaUrl: vi.fn(),
-}));
+vi.mock("./media-client", () => {
+  class MediaServiceError extends Error {
+    readonly status: number;
+    readonly body: string;
+    readonly timedOut: boolean;
+    constructor(status: number, body: string, options: { timedOut?: boolean } = {}) {
+      super(`Media service request failed (${status}): ${body}`);
+      this.name = "MediaServiceError";
+      this.status = status;
+      this.body = body;
+      this.timedOut = options.timedOut ?? false;
+    }
+  }
+  return {
+    deleteMediaReference: vi.fn(),
+    getMediaReference: vi.fn(),
+    MEDIA_READ_TIMEOUT_MS: 3000,
+    MediaServiceError,
+    mediaReferenceNamespace: vi.fn(),
+    publicMediaUrl: vi.fn((mediaId: string, file: string) => `/media/public/${mediaId}/${file}`),
+    putMediaReference: vi.fn(),
+    signMediaUrl: vi.fn(),
+  };
+});
 
 import {
   ADMIN_BACKGROUND_KEY,
@@ -23,6 +38,7 @@ import {
 import {
   deleteMediaReference,
   getMediaReference,
+  MediaServiceError,
   mediaReferenceNamespace,
   putMediaReference,
   signMediaUrl,
@@ -163,6 +179,60 @@ describe("setBackground", () => {
         mime: "image/png",
       }),
     ).rejects.toThrow("media down");
+  });
+
+  it("treats a timed-out reference write as success when the read matches", async () => {
+    mockPutReference.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetReference.mockResolvedValue(
+      referenceResponse({ file: "lg.webp", kind: "image", mime: "image/png" }),
+    );
+    await expect(
+      setBackground(HOME_BACKGROUND_KEY, {
+        mediaId: HASH,
+        file: "lg.webp",
+        kind: "image",
+        mime: "image/png",
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rethrows a timed-out reference write when the read does not match", async () => {
+    mockPutReference.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetReference.mockResolvedValue(
+      referenceResponse({ file: "other.webp", kind: "image", mime: "image/png" }),
+    );
+    await expect(
+      setBackground(HOME_BACKGROUND_KEY, {
+        mediaId: HASH,
+        file: "lg.webp",
+        kind: "image",
+        mime: "image/png",
+      }),
+    ).rejects.toBeInstanceOf(MediaServiceError);
+  });
+
+  it("treats a timed-out reference delete as success when the reference is absent", async () => {
+    mockDeleteReference.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetReference.mockRejectedValue(new MediaServiceError(404, "not_found"));
+    await expect(setBackground(ADMIN_BACKGROUND_KEY, null)).resolves.toBeUndefined();
+  });
+
+  it("rethrows a timed-out reference delete when the reference is still present", async () => {
+    mockDeleteReference.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetReference.mockResolvedValue(
+      referenceResponse({ file: "lg.webp", kind: "image", mime: "image/png" }),
+    );
+    await expect(setBackground(ADMIN_BACKGROUND_KEY, null)).rejects.toBeInstanceOf(
+      MediaServiceError,
+    );
   });
 });
 

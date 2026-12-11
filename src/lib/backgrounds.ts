@@ -2,6 +2,7 @@ import {
   deleteMediaReference,
   getMediaReference,
   MEDIA_READ_TIMEOUT_MS,
+  MediaServiceError,
   mediaReferenceNamespace,
   publicMediaUrl,
   putMediaReference,
@@ -64,19 +65,72 @@ export async function getBackground(key: string): Promise<BackgroundMedia | null
   }
 }
 
+function payloadFor(value: BackgroundMedia): BackgroundPayload {
+  return { file: value.file, kind: value.kind, mime: value.mime };
+}
+
+async function referenceMatches(
+  namespace: string,
+  key: string,
+  value: BackgroundMedia,
+): Promise<boolean> {
+  try {
+    const { ref } = await getMediaReference(namespace, key, {
+      timeoutMs: MEDIA_READ_TIMEOUT_MS,
+    });
+    if (ref.assetId !== value.mediaId) return false;
+    const payload = parseBackgroundPayload(ref.payload);
+    if (!payload) return false;
+    const expected = payloadFor(value);
+    return (
+      payload.file === expected.file &&
+      payload.kind === expected.kind &&
+      payload.mime === expected.mime
+    );
+  } catch {
+    // A read that also fails cannot confirm the write.
+    return false;
+  }
+}
+
+async function referenceAbsent(namespace: string, key: string): Promise<boolean> {
+  try {
+    await getMediaReference(namespace, key, { timeoutMs: MEDIA_READ_TIMEOUT_MS });
+    return false;
+  } catch (error) {
+    return error instanceof MediaServiceError && error.status === 404;
+  }
+}
+
 // Setting a background replaces the reference atomically. Setting null removes
 // it; the media service unreferences the asset and retention takes over.
+//
+// A timeout is not proof that the write failed. Both branches reconcile with a
+// short read so a committed write whose response was lost is reported as
+// success instead of prompting a retry.
 export async function setBackground(key: string, value: BackgroundMedia | null): Promise<void> {
   const namespace = mediaReferenceNamespace();
   if (value === null) {
-    await deleteMediaReference(namespace, key);
+    try {
+      await deleteMediaReference(namespace, key);
+    } catch (error) {
+      if (error instanceof MediaServiceError && error.timedOut && (await referenceAbsent(namespace, key))) {
+        return;
+      }
+      throw error;
+    }
     return;
   }
-  await putMediaReference(namespace, key, value.mediaId, {
-    file: value.file,
-    kind: value.kind,
-    mime: value.mime,
-  });
+
+  const payload = payloadFor(value);
+  try {
+    await putMediaReference(namespace, key, value.mediaId, payload);
+  } catch (error) {
+    if (error instanceof MediaServiceError && error.timedOut && (await referenceMatches(namespace, key, value))) {
+      return;
+    }
+    throw error;
+  }
 }
 
 // Backgrounds prefer the largest derivative at or below the display width.

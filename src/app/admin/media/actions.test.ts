@@ -6,16 +6,35 @@ vi.mock("@/lib/backgrounds", () => ({
   HOME_BACKGROUND_KEY: "home_background",
   setBackground: vi.fn(),
 }));
-vi.mock("@/lib/media-client", () => ({ updateMediaSettings: vi.fn() }));
+vi.mock("@/lib/media-client", () => {
+  class MediaServiceError extends Error {
+    readonly status: number;
+    readonly body: string;
+    readonly timedOut: boolean;
+    constructor(status: number, body: string, options: { timedOut?: boolean } = {}) {
+      super(`Media service request failed (${status}): ${body}`);
+      this.name = "MediaServiceError";
+      this.status = status;
+      this.body = body;
+      this.timedOut = options.timedOut ?? false;
+    }
+  }
+  return {
+    getMediaSettings: vi.fn(),
+    MediaServiceError,
+    updateMediaSettings: vi.fn(),
+  };
+});
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { isAdmin } from "@/lib/auth";
 import { ADMIN_BACKGROUND_KEY, setBackground } from "@/lib/backgrounds";
-import { updateMediaSettings } from "@/lib/media-client";
+import { getMediaSettings, MediaServiceError, updateMediaSettings } from "@/lib/media-client";
 import { clearBackground, saveMediaSettings } from "./actions";
 
 const mockIsAdmin = vi.mocked(isAdmin);
 const mockSetBackground = vi.mocked(setBackground);
+const mockGetMediaSettings = vi.mocked(getMediaSettings);
 const mockUpdateMediaSettings = vi.mocked(updateMediaSettings);
 
 function formData(entries: Record<string, string>): FormData {
@@ -81,5 +100,38 @@ describe("media admin actions", () => {
     expect(
       await saveMediaSettings(null, formData({ setting_rate_limit_public: "500" })),
     ).toEqual({ success: false, error: "media down" });
+  });
+
+  it("treats a timed-out settings write as success when the read matches", async () => {
+    mockIsAdmin.mockResolvedValue(true);
+    mockUpdateMediaSettings.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetMediaSettings.mockResolvedValue({
+      settings: { rate_limit_public: 500 },
+      definitions: [],
+      variants: [],
+    });
+    expect(
+      await saveMediaSettings(null, formData({ setting_rate_limit_public: "500" })),
+    ).toEqual({ success: true });
+  });
+
+  it("reports an ambiguous timeout when the settings read does not match", async () => {
+    mockIsAdmin.mockResolvedValue(true);
+    mockUpdateMediaSettings.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetMediaSettings.mockResolvedValue({
+      settings: { rate_limit_public: 100 },
+      definitions: [],
+      variants: [],
+    });
+    expect(
+      await saveMediaSettings(null, formData({ setting_rate_limit_public: "500" })),
+    ).toEqual({
+      success: false,
+      error: "The media service timed out. The change may have been applied; refresh to check.",
+    });
   });
 });
