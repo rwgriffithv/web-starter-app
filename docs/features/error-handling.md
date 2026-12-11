@@ -43,6 +43,7 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /verify              →  One-time verification page
 /admin               →  Admin dashboard
 /admin/users         →  User management
+/admin/users/deleted →  Deleted accounts and permanent delete
 /admin/sessions      →  Active sessions and refresh controls
 /admin/auth          →  Auth runtime settings
 /admin/media         →  Media backgrounds and limits

@@ -47,7 +47,8 @@ User submits username + password (LoginForm)
   Server Action: login()  (src/app/login/actions.ts)
     ├─ authClient.login(identifier, password)  →  POST auth:${AUTH_PORT:-8082}/auth/api/v1/login
     │     ├─ 401 → "Invalid username or password."
-    │     ├─ 403 → "This account is disabled."
+    │     ├─ 403 account_banned → "This account is banned…" (with the expiry when provided)
+    │     ├─ 403 other → "This account is disabled."
     │     └─ 429 → "Too many sign-in attempts…"
     ├─ setSessionCookies(pair)  →  session + refresh_token cookies
     └─ redirect /admin

@@ -52,8 +52,11 @@ export async function GET(): Promise<NextResponse> {
 The health check performs a minimal SQL query (`SELECT 1`) to confirm:
 
 1. The database file exists and can be opened
-2. The WAL mode is not corrupted
+2. The connection accepts a trivial query
 3. The query execution path is functional
+
+`SELECT 1` does not run a WAL or integrity check. Use `PRAGMA integrity_check`
+or `PRAGMA wal_checkpoint` separately if that level of verification is needed.
 
 ## Usage
 

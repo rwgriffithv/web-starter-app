@@ -40,13 +40,26 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
 
 The main dashboard page (`src/app/admin/page.tsx`) renders:
 
-**Stats Cards** — Three summary metrics from the database:
+**Stats Cards** — Three summary metrics:
 
 | Metric | Query |
 |---|---|
 | Total Users | Auth service stats (`GET /auth/api/v1/stats`) |
 | Usable Admins | `countUsableAdmins()` — local admin rows resolved against live, active, unbanned auth identities |
 | Recent Users | Count of last 5 users from the auth service |
+
+**Media Service Cards** — Four additional cards from `getMediaStats()`:
+
+| Metric | Source |
+|---|---|
+| Referenced Media | `storage.media` — assets kept live by a reference |
+| Total Assets | `storage.assets` — all asset rows, referenced or not |
+| Storage Used | `storage.bytes`, formatted as bytes |
+| References | `references` |
+
+The media read is bounded by `MEDIA_READ_TIMEOUT_MS` (3 seconds) and settled
+with `Promise.allSettled`, so an unavailable media service renders `—` on those
+four cards without blocking the auth data.
 
 **Recent Users Table** — The 5 most recently created users, showing:
 
@@ -55,9 +68,9 @@ The main dashboard page (`src/app/admin/page.tsx`) renders:
 | Username | `user.username` |
 | Name | `user.name` |
 | Role | Badge with admin/guest styling |
-| Joined | Formatted date from `user.created_at` |
+| Joined | Formatted date from `user.createdAt` |
 
-Identities and stats are fetched from the auth service over HTTP in the Server Component; roles are read from the local `user_roles` table.
+Identities and stats are fetched from the auth service over HTTP in the Server Component; roles are read from the local `user_roles` table. Media stats are optional and fetched independently.
 
 ### `/admin/users` — User Management
 
