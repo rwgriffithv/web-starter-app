@@ -133,7 +133,7 @@ Admin routes are protected at the layout level in `src/app/admin/layout.tsx` via
 |---|---|---|
 | MFA / passkeys | **Deliberately not chosen for now** — future support is an option if a deployment needs it, not a promise (see the auth-server doc): more advanced features needing enrollment/recovery UX and (for passkeys) platform authenticator + mobile-app support, disproportionate for this framework today | Revisit only with explicit direction; the login→token-issuance seam is where a second factor would slot in |
 | No refresh token | An expired session requires signing in again. This is intentional: the session is the root credential and the app holds no second credential to rotate. | Adjust the auth service's session TTL settings if users need longer sessions; do not reintroduce app-held refresh tokens |
-| CSRF | Server Actions' same-origin default, the `SameSite=Lax` `__Host-` cookie, and an explicit `Origin` check on cookie-authenticated POST route handlers | Keep the Origin check on any new cookie-authenticated API route |
+| CSRF | Server Actions' same-origin default, the `SameSite=Lax` `__Host-` cookie, and an explicit same-host `Origin` check on cookie-authenticated POST route handlers (scheme is ignored because TLS terminates at the edge) | Keep the Origin check on any new cookie-authenticated API route |
 | Account lifecycle | Accounts are managed via the auth management API / admin UI; no public sign-up | Keep it that way unless the product needs self-service registration |
 
 ## Breaking Change Note
