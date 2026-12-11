@@ -4,10 +4,10 @@
  * the URL can be `http://0.0.0.0:3000` behind Caddy.
  *
  * `X-Forwarded-Host` is Caddy's assertion of the original Host. This deployment
- * configures no trusted proxies, so Caddy replaces any client-supplied value,
- * and `templates/Caddyfile` sets it explicitly on the app route. Fall back to
- * `Host` for direct and local requests. This mirrors Next.js's own Server
- * Action Origin check; see `node_modules/next/dist/server/base-server.js`
+ * configures no trusted proxies, so Caddy replaces any client-supplied value
+ * with the request Host. Fall back to `Host` for direct and local requests.
+ * This mirrors Next.js's own Server Action Origin check; see
+ * `node_modules/next/dist/server/base-server.js`
  * (`req.headers['x-forwarded-host'] ??= req.headers['host']`).
  */
 function publicHost(request: Request): string | null {
