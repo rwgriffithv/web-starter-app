@@ -1,11 +1,22 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { AuthServiceError, login as authLogin } from "@/lib/auth-client";
+import { AuthServiceError, BannedLoginError, login as authLogin } from "@/lib/auth-client";
 import { destroySession, forwardedClientIp, setSessionCookies } from "@/lib/auth";
 import { getUserRole } from "@/lib/db";
 
 interface LoginState { error?: string }
+
+function bannedLoginMessage(bannedUntil: number | null): string {
+  if (bannedUntil === null) {
+    return "This account is banned. Please contact an administrator.";
+  }
+  const date = new Date(bannedUntil * 1000);
+  if (Number.isNaN(date.getTime())) {
+    return "This account is banned. Please contact an administrator.";
+  }
+  return `This account is banned until ${date.toISOString().slice(0, 10)}. Please contact an administrator.`;
+}
 
 export async function login(prevState: LoginState | null, formData: FormData): Promise<LoginState> {
   const username = formData.get("username");
@@ -21,6 +32,9 @@ export async function login(prevState: LoginState | null, formData: FormData): P
     if (error instanceof AuthServiceError) {
       if (error.status === 429) {
         return { error: "Too many sign-in attempts. Please try again shortly." };
+      }
+      if (error instanceof BannedLoginError) {
+        return { error: bannedLoginMessage(error.bannedUntil) };
       }
       if (error.status === 403 && error.message === "account_banned") {
         return { error: "This account is banned. Please contact an administrator." };

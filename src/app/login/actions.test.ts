@@ -16,11 +16,19 @@ vi.mock("@/lib/auth-client", async () => {
       this.status = status;
     }
   }
-  return { login: vi.fn(), AuthServiceError };
+  class BannedLoginError extends AuthServiceError {
+    readonly bannedUntil: number | null;
+    constructor(status: number, message: string, bannedUntil: number | null) {
+      super(status, message);
+      this.name = "BannedLoginError";
+      this.bannedUntil = bannedUntil;
+    }
+  }
+  return { login: vi.fn(), AuthServiceError, BannedLoginError };
 });
 
 import { redirect } from "next/navigation";
-import { AuthServiceError, login as authLogin } from "@/lib/auth-client";
+import { AuthServiceError, BannedLoginError, login as authLogin } from "@/lib/auth-client";
 import { setSessionCookies } from "@/lib/auth";
 import { getUserRole } from "@/lib/db";
 import { login } from "./actions";
@@ -48,6 +56,9 @@ const pair = {
     isActive: true,
     createdAt: "",
     updatedAt: "",
+    bannedUntil: null,
+    banReason: null,
+    deletedAt: null,
   },
 };
 
@@ -85,6 +96,13 @@ describe("login action", () => {
     mockAuthLogin.mockRejectedValue(new AuthServiceError(403, "account_banned"));
     expect(await login(null, formData({ username: "laura", password: "password123" }))).toEqual({
       error: "This account is banned. Please contact an administrator.",
+    });
+  });
+
+  it("includes the ban expiry when the error carries one", async () => {
+    mockAuthLogin.mockRejectedValue(new BannedLoginError(403, "account_banned", 1893456000));
+    expect(await login(null, formData({ username: "laura", password: "password123" }))).toEqual({
+      error: "This account is banned until 2030-01-01. Please contact an administrator.",
     });
   });
 
