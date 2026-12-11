@@ -21,7 +21,10 @@ vi.mock("@/lib/media-capabilities", () => ({
 }));
 vi.mock("@/lib/media-client", () => ({ getMediaSettings: vi.fn() }));
 vi.mock("@/lib/upload-limits", () => ({ checkUploadCapabilityLimit: vi.fn() }));
-vi.mock("@/lib/observability", () => ({ logServerFailure: vi.fn() }));
+vi.mock("@/lib/observability", () => ({
+  logOriginRejection: vi.fn(),
+  logServerFailure: vi.fn(),
+}));
 
 import { AuthServiceError } from "@/lib/auth-client";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";

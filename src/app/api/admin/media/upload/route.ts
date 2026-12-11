@@ -15,7 +15,7 @@ import {
   mediaUploadTimeoutMs,
   uploadMedia,
 } from "@/lib/media-client";
-import { logServerFailure } from "@/lib/observability";
+import { logOriginRejection, logServerFailure } from "@/lib/observability";
 import { isCrossOriginRequest } from "@/lib/same-origin";
 
 const GIF_REJECTED =
@@ -54,6 +54,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (isCrossOriginRequest(request)) {
+    logOriginRejection("background upload", request);
     return NextResponse.json({ error: "cross_origin_request" }, { status: 403 });
   }
 

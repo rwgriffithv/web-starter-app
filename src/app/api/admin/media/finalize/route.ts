@@ -13,7 +13,7 @@ import {
   putMediaReference,
 } from "@/lib/media-client";
 import { libraryReferenceKey } from "@/lib/media-library";
-import { logServerFailure } from "@/lib/observability";
+import { logOriginRejection, logServerFailure } from "@/lib/observability";
 import { isCrossOriginRequest } from "@/lib/same-origin";
 
 const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
@@ -51,6 +51,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (isCrossOriginRequest(request)) {
+    logOriginRejection("library finalize", request);
     return NextResponse.json({ error: "cross_origin_request" }, { status: 403 });
   }
 

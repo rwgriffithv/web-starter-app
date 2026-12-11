@@ -24,7 +24,10 @@ vi.mock("@/lib/media-client", () => {
 vi.mock("@/lib/media-library", () => ({
   libraryReferenceKey: (assetId: string) => `library:${assetId}`,
 }));
-vi.mock("@/lib/observability", () => ({ logServerFailure: vi.fn() }));
+vi.mock("@/lib/observability", () => ({
+  logOriginRejection: vi.fn(),
+  logServerFailure: vi.fn(),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { revalidatePath } from "next/cache";

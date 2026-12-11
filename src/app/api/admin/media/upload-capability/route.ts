@@ -4,7 +4,7 @@ import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import { isFiniteNumber, isRecord, isString } from "@/lib/guards";
 import { mintMediaUploadCapability, MediaCapabilityError } from "@/lib/media-capabilities";
 import { getMediaSettings, type MediaKind } from "@/lib/media-client";
-import { logServerFailure } from "@/lib/observability";
+import { logOriginRejection, logServerFailure } from "@/lib/observability";
 import { isCrossOriginRequest } from "@/lib/same-origin";
 import { checkUploadCapabilityLimit } from "@/lib/upload-limits";
 
@@ -64,6 +64,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (isCrossOriginRequest(request)) {
+    logOriginRejection("upload capability", request);
     return NextResponse.json({ error: "cross_origin_request" }, { status: 403 });
   }
 
