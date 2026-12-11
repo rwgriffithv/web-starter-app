@@ -59,13 +59,6 @@ export function getAllUserRoles(): Record<string, AppRole> {
   return Object.fromEntries(rows.map((row) => [row.auth_sub, row.role]));
 }
 
-export function countAdminRoles(): number {
-  const row = getDb()
-    .prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 'admin'")
-    .get() as { count: number };
-  return row.count;
-}
-
 /** App-owned record that an identity proved control of a one-time token. */
 export interface IdentityVerification {
   authSub: string;
