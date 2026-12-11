@@ -28,8 +28,11 @@ const identity = {
   username: "admin",
   name: "Admin",
   isActive: true,
+  bannedUntil: null,
+  banReason: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
+  deletedAt: null,
 };
 
 beforeEach(() => {
@@ -79,6 +82,8 @@ describe("getCurrentUser", () => {
       sub: "sub-1",
       username: "admin",
       name: "Admin",
+      bannedUntil: null,
+      banReason: null,
       role: "admin",
       createdAt: identity.createdAt,
     });

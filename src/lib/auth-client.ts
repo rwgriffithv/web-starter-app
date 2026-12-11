@@ -23,8 +23,8 @@ export interface IdentityUser {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
-  /** Set only for tombstones returned by the deleted-accounts listing. */
-  deletedAt?: string | null;
+  /** Null for live accounts; set for tombstones returned by the deleted listing. */
+  deletedAt: string | null;
 }
 
 export interface AuthConfig {
@@ -62,9 +62,48 @@ export interface IdentityList {
   offset: number;
 }
 
+export interface CountPair {
+  total: number;
+  active: number;
+}
+
+export interface AuthCounterSnapshot {
+  requests: number;
+  logins: number;
+  loginFailures: number;
+  refreshes: number;
+  rateLimited: number;
+}
+
 export interface AuthStats {
-  users: { total: number; active: number };
-  refreshTokens: { total: number; active: number };
+  uptimeSeconds: number;
+  counters: AuthCounterSnapshot;
+  users: CountPair;
+  refreshTokens: CountPair;
+  settings: Record<string, number>;
+}
+
+export interface MeResponse {
+  user: IdentityUser;
+  expiresAt: number;
+}
+
+export interface SuccessResult {
+  success: boolean;
+}
+
+export interface ChangedResult {
+  success: boolean;
+  changed: boolean;
+}
+
+export interface DeleteUserResult {
+  success: boolean;
+  purged: boolean;
+}
+
+export interface SettingsUpdateResult {
+  settings: Record<string, number>;
 }
 
 export interface AuthHealth {
@@ -76,6 +115,7 @@ export interface IntrospectionResult {
   sub?: string;
   username?: string;
   name?: string;
+  expiresAt?: number;
 }
 
 function isIdentityUser(value: unknown): value is IdentityUser {
@@ -89,7 +129,7 @@ function isIdentityUser(value: unknown): value is IdentityUser {
     isString(value.updatedAt) &&
     isNullableNumber(value.bannedUntil) &&
     isNullableString(value.banReason) &&
-    (value.deletedAt === undefined || isNullableString(value.deletedAt))
+    isNullableString(value.deletedAt)
   );
 }
 
@@ -156,20 +196,39 @@ function isAuthSettings(value: unknown): value is AuthSettings {
   return isNumberRecord(value.settings) && isArrayOf(value.definitions, isSettingDefinition);
 }
 
-function isSuccess(value: unknown): value is { success: boolean } {
+function isCountPair(value: unknown): value is CountPair {
+  return isRecord(value) && isFiniteNumber(value.total) && isFiniteNumber(value.active);
+}
+
+function isAuthCounterSnapshot(value: unknown): value is AuthCounterSnapshot {
+  if (!isRecord(value)) return false;
+  return (
+    isFiniteNumber(value.requests) &&
+    isFiniteNumber(value.logins) &&
+    isFiniteNumber(value.loginFailures) &&
+    isFiniteNumber(value.refreshes) &&
+    isFiniteNumber(value.rateLimited)
+  );
+}
+
+function isSuccessResult(value: unknown): value is SuccessResult {
   return isRecord(value) && isBoolean(value.success);
 }
 
-function isPasswordResetResult(value: unknown): value is { success: boolean; changed: boolean } {
+function isChangedResult(value: unknown): value is ChangedResult {
   return isRecord(value) && isBoolean(value.success) && isBoolean(value.changed);
 }
 
-function isSettingsResponse(value: unknown): value is { settings: Record<string, number> } {
+function isDeleteUserResult(value: unknown): value is DeleteUserResult {
+  return isRecord(value) && isBoolean(value.success) && isBoolean(value.purged);
+}
+
+function isSettingsUpdateResult(value: unknown): value is SettingsUpdateResult {
   return isRecord(value) && isNumberRecord(value.settings);
 }
 
-function isIdentityResponse(value: unknown): value is { user: IdentityUser } {
-  return isRecord(value) && isIdentityUser(value.user);
+function isMeResponse(value: unknown): value is MeResponse {
+  return isRecord(value) && isIdentityUser(value.user) && isFiniteNumber(value.expiresAt);
 }
 
 function isIssuedAccountToken(value: unknown): value is IssuedAccountToken {
@@ -187,16 +246,17 @@ function isIntrospectionResult(value: unknown): value is IntrospectionResult {
   for (const key of ["sub", "username", "name"] as const) {
     if (value[key] !== undefined && !isString(value[key])) return false;
   }
-  return true;
+  return value.expiresAt === undefined || isFiniteNumber(value.expiresAt);
 }
 
 function isAuthStats(value: unknown): value is AuthStats {
-  if (!isRecord(value) || !isRecord(value.users) || !isRecord(value.refreshTokens)) return false;
+  if (!isRecord(value)) return false;
   return (
-    isFiniteNumber(value.users.total) &&
-    isFiniteNumber(value.users.active) &&
-    isFiniteNumber(value.refreshTokens.total) &&
-    isFiniteNumber(value.refreshTokens.active)
+    isFiniteNumber(value.uptimeSeconds) &&
+    isAuthCounterSnapshot(value.counters) &&
+    isCountPair(value.users) &&
+    isCountPair(value.refreshTokens) &&
+    isNumberRecord(value.settings)
   );
 }
 
@@ -206,11 +266,26 @@ function isAuthHealth(value: unknown): value is AuthHealth {
 
 export class AuthServiceError extends Error {
   readonly status: number;
+  /** Parsed JSON error body, when the service returned one. */
+  readonly details?: unknown;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, details?: unknown) {
     super(message);
     this.name = "AuthServiceError";
     this.status = status;
+    this.details = details;
+  }
+}
+
+/** A 403 from login that carries the ban expiry. */
+export class BannedLoginError extends AuthServiceError {
+  /** Unix seconds; null when the service did not include an expiry. */
+  readonly bannedUntil: number | null;
+
+  constructor(status: number, message: string, bannedUntil: number | null) {
+    super(status, message);
+    this.name = "BannedLoginError";
+    this.bannedUntil = bannedUntil;
   }
 }
 
@@ -288,13 +363,15 @@ async function authFetch<T>(
       throw new AuthServiceError(0, "auth service unavailable");
     }
     let message = text;
+    let details: unknown;
     try {
       const parsed: unknown = JSON.parse(text);
+      details = parsed;
       if (isRecord(parsed) && isString(parsed.error)) message = parsed.error;
     } catch {
       // Keep the raw body as the message.
     }
-    throw new AuthServiceError(response.status, message);
+    throw new AuthServiceError(response.status, message, details);
   }
   let payload: unknown;
   try {
@@ -313,16 +390,31 @@ export function checkHealth(): Promise<AuthHealth> {
   return authFetch<AuthHealth>("/healthz", { timeoutMs: AUTH_HEALTH_TIMEOUT_MS }, isAuthHealth);
 }
 
-export function login(identifier: string, password: string, clientIp?: string): Promise<TokenPair> {
-  return authFetch<TokenPair>(
-    "/auth/api/v1/login",
-    {
-      method: "POST",
-      body: { identifier, password },
-      ...(clientIp ? { clientIp } : {}),
-    },
-    isTokenPair,
-  );
+export async function login(
+  identifier: string,
+  password: string,
+  clientIp?: string,
+): Promise<TokenPair> {
+  try {
+    return await authFetch<TokenPair>(
+      "/auth/api/v1/login",
+      {
+        method: "POST",
+        body: { identifier, password },
+        ...(clientIp ? { clientIp } : {}),
+      },
+      isTokenPair,
+    );
+  } catch (error) {
+    if (error instanceof AuthServiceError && error.status === 403 && error.message === "account_banned") {
+      const bannedUntil =
+        isRecord(error.details) && isFiniteNumber(error.details.bannedUntil)
+          ? error.details.bannedUntil
+          : null;
+      throw new BannedLoginError(error.status, error.message, bannedUntil);
+    }
+    throw error;
+  }
 }
 
 export function refreshTokens(refreshToken: string, clientIp?: string): Promise<TokenPair> {
@@ -337,14 +429,14 @@ export function refreshTokens(refreshToken: string, clientIp?: string): Promise<
   );
 }
 
-export function logout(refreshToken: string): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>(
+export function logout(refreshToken: string): Promise<SuccessResult> {
+  return authFetch<SuccessResult>(
     "/auth/api/v1/logout",
     {
       method: "POST",
       body: { refreshToken },
     },
-    isSuccess,
+    isSuccessResult,
   );
 }
 
@@ -361,19 +453,19 @@ export function listSessions(accessToken: string): Promise<SessionList> {
 export function revokeSession(
   accessToken: string,
   familyId: string,
-): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>(
+): Promise<SuccessResult> {
+  return authFetch<SuccessResult>(
     `/auth/api/v1/sessions/${encodeURIComponent(familyId)}`,
     { method: "DELETE", accessToken },
-    isSuccess,
+    isSuccessResult,
   );
 }
 
 export async function getIdentity(accessToken: string): Promise<IdentityUser> {
-  const result = await authFetch<{ user: IdentityUser }>(
+  const result = await authFetch<MeResponse>(
     "/auth/api/v1/me",
     { accessToken },
-    isIdentityResponse,
+    isMeResponse,
   );
   return result.user;
 }
@@ -444,15 +536,15 @@ export function setUserActive(sub: string, active: boolean): Promise<IdentityUse
 }
 
 /** Bump token_version and revoke all refresh tokens for one account. */
-export function revokeUserTokens(sub: string): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>(
+export function revokeUserTokens(sub: string): Promise<SuccessResult> {
+  return authFetch<SuccessResult>(
     `/auth/api/v1/users/${encodeURIComponent(sub)}/revoke-tokens`,
     {
       method: "POST",
       body: {},
       service: true,
     },
-    isSuccess,
+    isSuccessResult,
   );
 }
 
@@ -483,26 +575,26 @@ export function createUser(input: CreateUserInput): Promise<IdentityUser> {
 }
 
 /** Soft-delete at the auth service (also revokes all of the user's tokens). */
-export function deleteUser(sub: string): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>(
+export function deleteUser(sub: string): Promise<SuccessResult> {
+  return authFetch<SuccessResult>(
     `/auth/api/v1/users/${sub}`,
     {
       method: "DELETE",
       service: true,
     },
-    isSuccess,
+    isSuccessResult,
   );
 }
 
 /** Hard-delete an already soft-deleted account (frees the username). */
-export function purgeUser(sub: string): Promise<{ success: boolean }> {
-  return authFetch<{ success: boolean }>(
+export function purgeUser(sub: string): Promise<DeleteUserResult> {
+  return authFetch<DeleteUserResult>(
     `/auth/api/v1/users/${sub}?purge=true`,
     {
       method: "DELETE",
       service: true,
     },
-    isSuccess,
+    isDeleteUserResult,
   );
 }
 
@@ -513,15 +605,15 @@ export function purgeUser(sub: string): Promise<{ success: boolean }> {
 export function resetUserPassword(
   sub: string,
   password: string,
-): Promise<{ success: boolean; changed: boolean }> {
-  return authFetch<{ success: boolean; changed: boolean }>(
+): Promise<ChangedResult> {
+  return authFetch<ChangedResult>(
     `/auth/api/v1/users/${sub}/password`,
     {
       method: "POST",
       body: { password },
       service: true,
     },
-    isPasswordResetResult,
+    isChangedResult,
   );
 }
 
@@ -551,15 +643,15 @@ export function getAuthSettings(): Promise<AuthSettings> {
   );
 }
 
-export function updateAuthSettings(patch: Record<string, number>): Promise<{ settings: Record<string, number> }> {
-  return authFetch<{ settings: Record<string, number> }>(
+export function updateAuthSettings(patch: Record<string, number>): Promise<SettingsUpdateResult> {
+  return authFetch<SettingsUpdateResult>(
     "/auth/api/v1/settings",
     {
       method: "PATCH",
       body: patch,
       service: true,
     },
-    isSettingsResponse,
+    isSettingsUpdateResult,
   );
 }
 

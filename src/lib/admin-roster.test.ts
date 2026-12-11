@@ -20,6 +20,7 @@ function identity(overrides: Partial<IdentityUser> = {}): IdentityUser {
     banReason: null,
     createdAt: "",
     updatedAt: "",
+    deletedAt: null,
     ...overrides,
   };
 }

@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AuthServiceError,
+  BannedLoginError,
   banUser,
   checkHealth,
   createUser,
   deleteUser,
   findDeletedUserByUsername,
+  getIdentity,
+  getStats,
+  introspect,
   listSessions,
   login,
+  purgeUser,
   revokeSession,
   revokeUserTokens,
   setUserActive,
@@ -42,6 +47,15 @@ const identity = {
   updatedAt: "",
   bannedUntil: null,
   banReason: null,
+  deletedAt: null,
+};
+
+const fullStats = {
+  uptimeSeconds: 42,
+  counters: { requests: 1, logins: 2, loginFailures: 3, refreshes: 4, rateLimited: 5 },
+  users: { total: 10, active: 9 },
+  refreshTokens: { total: 8, active: 7 },
+  settings: { password_min_length: 12 },
 };
 
 const tokenPair = {
@@ -237,5 +251,67 @@ describe("auth-client", () => {
       status: 0,
       message: "auth service unavailable",
     });
+  });
+
+  it("validates the full stats envelope", async () => {
+    fetchMock.mockResolvedValue(okJson(fullStats));
+    await expect(getStats()).resolves.toEqual(fullStats);
+
+    const withoutCounters = { ...fullStats, counters: undefined };
+    fetchMock.mockResolvedValue(okJson(withoutCounters));
+    await expect(getStats()).rejects.toMatchObject({
+      status: 0,
+      message: "invalid auth service response",
+    });
+  });
+
+  it("validates the introspection expiry when present", async () => {
+    fetchMock.mockResolvedValue(
+      okJson({ active: true, sub: "s1", username: "alice", name: "", expiresAt: 123 }),
+    );
+    await expect(introspect("access-token")).resolves.toMatchObject({
+      name: "",
+      expiresAt: 123,
+    });
+
+    fetchMock.mockResolvedValue(okJson({ active: true, expiresAt: "soon" }));
+    await expect(introspect("access-token")).rejects.toMatchObject({ status: 0 });
+  });
+
+  it("returns the purge branch metadata", async () => {
+    fetchMock.mockResolvedValue(okJson({ success: true, purged: true }));
+    await expect(purgeUser("s1")).resolves.toEqual({ success: true, purged: true });
+  });
+
+  it("validates the me envelope before unwrapping the user", async () => {
+    fetchMock.mockResolvedValue(okJson({ user: identity, expiresAt: 123 }));
+    await expect(getIdentity("access-token")).resolves.toEqual(identity);
+
+    fetchMock.mockResolvedValue(okJson({ user: identity }));
+    await expect(getIdentity("access-token")).rejects.toMatchObject({ status: 0 });
+  });
+
+  it("surfaces bannedUntil on a banned login", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ error: "account_banned", bannedUntil: 1893456000 }),
+      json: async () => ({ error: "account_banned", bannedUntil: 1893456000 }),
+    });
+    const error = await login("alice", "password123").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BannedLoginError);
+    expect((error as BannedLoginError).bannedUntil).toBe(1893456000);
+  });
+
+  it("leaves bannedUntil null when the ban body omits it", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ error: "account_banned" }),
+      json: async () => ({ error: "account_banned" }),
+    });
+    const error = await login("alice", "password123").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BannedLoginError);
+    expect((error as BannedLoginError).bannedUntil).toBeNull();
   });
 });

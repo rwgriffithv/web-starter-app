@@ -189,7 +189,7 @@ describe("admin user actions", () => {
       throw new Error("database is locked");
     });
     mockDeleteUser.mockResolvedValue({ success: true });
-    mockPurgeUser.mockResolvedValue({ success: true });
+    mockPurgeUser.mockResolvedValue({ success: true, purged: true });
 
     expect(await createUserAction(null, formData(validCreate))).toEqual({
       success: false,

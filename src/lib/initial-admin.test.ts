@@ -60,6 +60,7 @@ function identity(
     isActive: overrides.isActive ?? true,
     createdAt: "",
     updatedAt: "",
+    deletedAt: null,
   };
 }
 
