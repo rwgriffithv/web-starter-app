@@ -103,7 +103,7 @@ jobs:
           cache: npm
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.4"
+          go-version-file: web-deploy-env/auth-server/go.mod
           cache: false
       - name: Install libvips (media-server cgo build)
         run: sudo apt-get update && sudo apt-get install -y libvips-dev pkg-config
