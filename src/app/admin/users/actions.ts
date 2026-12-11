@@ -16,6 +16,7 @@ import {
   type IdentityUser,
 } from "@/lib/auth-client";
 import { countUsableAdmins, isUsableIdentity } from "@/lib/admin-roster";
+import { logServerFailure } from "@/lib/observability";
 import {
   deleteIdentityVerification,
   deleteUserRole,
@@ -104,8 +105,9 @@ export async function createUserAction(
   let passwordMinLength: number | null = null;
   try {
     passwordMinLength = (await getAuthConfig()).passwordMinLength;
-  } catch {
+  } catch (error) {
     // Let the auth service enforce its policy if the config read fails.
+    logServerFailure("auth config read", error);
   }
   if (passwordMinLength !== null && password.length < passwordMinLength) {
     return {

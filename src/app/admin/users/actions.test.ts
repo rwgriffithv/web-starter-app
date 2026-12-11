@@ -156,6 +156,18 @@ describe("admin user actions", () => {
     expect(mockSetUserRole).toHaveBeenCalledWith("new-sub", "guest");
   });
 
+  it("creates the user when the optional auth config read fails", async () => {
+    mockGetAuthConfig.mockRejectedValue(new Error("auth down"));
+    mockCreateUser.mockResolvedValue(
+      identity({ sub: "new-sub", username: "newbie", name: "New User" }),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await createUserAction(null, formData(validCreate))).toEqual({ success: true });
+    expect(mockCreateUser).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("auth config read"));
+    warn.mockRestore();
+  });
+
   it("creates an admin when the admin role is chosen, including email-shaped usernames", async () => {
     mockCreateUser.mockResolvedValue(
       identity({ sub: "new-sub", username: "boss@example.com", name: "Boss" }),

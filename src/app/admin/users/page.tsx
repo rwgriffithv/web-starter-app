@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getUserRoles, getVerifiedIdentities } from "@/lib/db";
 import { getAuthConfig, listUsers } from "@/lib/auth-client";
 import { getCurrentUser } from "@/lib/auth";
+import { logServerFailure } from "@/lib/observability";
 import { Header } from "@/components/header";
 import { BanControls, CreateUserForm, RemoveUserForm, VerificationLinkForm } from "./user-forms";
 import { PaginationNav } from "./pagination-nav";
@@ -32,8 +33,9 @@ export default async function AdminUsersPage({
   let passwordMinLength: number | null = null;
   try {
     passwordMinLength = (await getAuthConfig()).passwordMinLength;
-  } catch {
+  } catch (error) {
     // The auth service enforces the policy; without it, omit the local hint.
+    logServerFailure("auth config read", error);
   }
 
   return (
