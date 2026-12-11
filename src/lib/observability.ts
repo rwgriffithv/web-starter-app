@@ -12,7 +12,7 @@ const MAX_LOG_VALUE_LENGTH = 200;
  */
 function logValue(value: string | null): string {
   if (value === null) return "missing";
-  const singleLine = value.replace(/[\u0000-\u001f\u007f]/g, "?");
+  const singleLine = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?");
   return singleLine.length > MAX_LOG_VALUE_LENGTH
     ? `${singleLine.slice(0, MAX_LOG_VALUE_LENGTH)}...`
     : singleLine;

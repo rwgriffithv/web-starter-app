@@ -47,14 +47,15 @@ describe("logOriginRejection", () => {
       "test",
       fakeRequest({
         origin: "https://app.example.test\nforged",
-        host: "app.example.test\tforged",
+        host: "app.example.test\tforged\u2028also-forged",
       }),
     );
 
     const line = loggedLine(warn);
     expect(line).toContain("origin=https://app.example.test?forged");
-    expect(line).toContain("host=app.example.test?forged");
+    expect(line).toContain("host=app.example.test?forged?also-forged");
     expect(line).not.toContain("\n");
+    expect(line).not.toContain("\u2028");
   });
 
   it("clamps long header values", () => {
