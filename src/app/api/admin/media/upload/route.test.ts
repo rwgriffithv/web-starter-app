@@ -86,6 +86,21 @@ describe("POST /api/admin/media/upload", () => {
     expect((await POST(uploadRequest())).status).toBe(401);
   });
 
+  it("rejects a cross-origin browser upload", async () => {
+    const request = new Request(
+      "http://localhost/api/admin/media/upload?target=home",
+      {
+        method: "POST",
+        headers: { "content-type": "image/png", origin: "https://evil.example" },
+        body: new Uint8Array([1, 2, 3]),
+      },
+    );
+    const response = await POST(request);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "cross_origin_request" });
+    expect(mockUploadMedia).not.toHaveBeenCalled();
+  });
+
   it("validates the target and content type", async () => {
     expect((await POST(uploadRequest("other"))).status).toBe(400);
     expect((await POST(uploadRequest("home", "application/pdf"))).status).toBe(415);

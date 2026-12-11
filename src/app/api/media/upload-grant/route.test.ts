@@ -53,6 +53,21 @@ describe("POST /api/media/upload-grant", () => {
     expect(mockCreateUploadGrant).not.toHaveBeenCalled();
   });
 
+  it("rejects a cross-origin browser request", async () => {
+    mockGetCurrentUser.mockResolvedValue(user);
+    const response = await POST(
+      new Request("http://localhost/api/media/upload-grant", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://evil.example" },
+        body: "{}",
+      }),
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "cross_origin_request" });
+    expect(mockCheckUploadGrantLimit).not.toHaveBeenCalled();
+    expect(mockCreateUploadGrant).not.toHaveBeenCalled();
+  });
+
   it("returns 429 with Retry-After when the per-user limit is hit", async () => {
     mockGetCurrentUser.mockResolvedValue(user);
     mockCheckUploadGrantLimit.mockReturnValue({

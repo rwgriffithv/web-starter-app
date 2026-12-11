@@ -16,6 +16,7 @@ import {
   uploadMedia,
 } from "@/lib/media-client";
 import { logServerFailure } from "@/lib/observability";
+import { isCrossOriginRequest } from "@/lib/same-origin";
 
 const GIF_REJECTED =
   "GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.";
@@ -51,6 +52,9 @@ function uploadErrorMessage(error: MediaServiceError): string {
 export async function POST(request: Request): Promise<NextResponse> {
   if (!(await isAdmin())) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  if (isCrossOriginRequest(request)) {
+    return NextResponse.json({ error: "cross_origin_request" }, { status: 403 });
   }
 
   const url = new URL(request.url);

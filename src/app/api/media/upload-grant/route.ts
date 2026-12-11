@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { isFiniteNumber, isRecord } from "@/lib/guards";
 import { createUploadGrant } from "@/lib/media-client";
 import { logServerFailure } from "@/lib/observability";
+import { isCrossOriginRequest } from "@/lib/same-origin";
 import { checkUploadGrantLimit } from "@/lib/upload-limits";
 
 interface UploadGrantBody {
@@ -21,6 +22,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   // guests must not be able to mint writes against the shared media service.
   if (!user || user.role !== "admin") {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  if (isCrossOriginRequest(request)) {
+    return NextResponse.json({ error: "cross_origin_request" }, { status: 403 });
   }
 
   const limit = checkUploadGrantLimit(user.sub);
