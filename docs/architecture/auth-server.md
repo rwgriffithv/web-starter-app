@@ -36,8 +36,10 @@ adopted.
 - **Short-lived access tokens, JWKS verification.** Server-to-server callers mint
   an EdDSA (Ed25519) JWT from the current session with
   `POST /auth/api/v1/sessions/current/access-tokens`, bound to one audience and
-  a scope set. The auth service owns the private keys; verifiers fetch the
-  public JWKS (`GET /auth/api/v1/jwks.json`, publicly proxied by Caddy at
+  a scope set. Scope sets are bounded (32 per token and per client audience) so
+  a derived credential cannot become an unbounded query or header payload. The
+  auth service owns the private keys; verifiers fetch the public JWKS
+  (`GET /auth/api/v1/jwks.json`, publicly proxied by Caddy at
   `/.well-known/jwks.json`) and validate locally. No app shares a signing
   secret.
 - **Capability tokens for non-session operations.** The purpose registry binds
