@@ -5,6 +5,7 @@ import {
   deleteMediaReference,
   getMediaReference,
   getMediaSettings,
+  getMediaStats,
   listMedia,
   mediaReferenceNamespace,
   publicMediaUrl,
@@ -71,6 +72,29 @@ function referenceResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const stats = {
+  uptimeSeconds: 10,
+  counters: {
+    requests: 1,
+    rateLimited: 2,
+    overloaded: 3,
+    uploadsCompleted: 4,
+    transforms: 5,
+  },
+  storage: { bytes: 100, media: 2, assets: 3, variants: 4 },
+  settings: { max_upload_mb: 100 },
+  maintenance: {
+    lastRunAt: null,
+    lastSuccessAt: "2026-12-10T00:00:00Z",
+    runs: 1,
+    failures: 0,
+    missingFiles: 0,
+  },
+  pendingFileDeletions: 1,
+  references: 2,
+  missingFiles: 0,
+};
+
 describe("media-client", () => {
   it("builds public media URLs", () => {
     expect(publicMediaUrl("abc", "thumb.avif")).toBe("/media/public/abc/thumb.avif");
@@ -96,11 +120,30 @@ describe("media-client", () => {
 
   it("omits the JSON content-type on body-less requests", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ success: true, purged: false }));
-    await deleteMedia("abc");
+    await expect(deleteMedia("abc")).resolves.toEqual({ success: true, purged: false });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://media.test:8081/media/api/v1/media/abc");
     expect(init.method).toBe("DELETE");
     expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
+  });
+
+  it("parses the full media stats envelope with a bounded signal", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(stats));
+    await expect(getMediaStats()).resolves.toEqual(stats);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://media.test:8081/media/api/v1/stats");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("rejects stats without counters", async () => {
+    const withoutCounters = { ...stats, counters: undefined };
+    fetchMock.mockResolvedValue(jsonResponse(withoutCounters));
+    await expect(getMediaStats()).rejects.toThrow("invalid media service response");
+  });
+
+  it("maps a media timeout to a typed service error", async () => {
+    fetchMock.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+    await expect(getMediaStats()).rejects.toThrow("media service timeout");
   });
 
   it("reads a reference with encoded path segments", async () => {

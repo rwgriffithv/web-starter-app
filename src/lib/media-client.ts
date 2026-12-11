@@ -70,6 +70,52 @@ export interface MediaList {
   offset: number;
 }
 
+export interface DeleteMediaResult {
+  success: boolean;
+  purged: boolean;
+}
+
+export interface SettingsUpdateResult {
+  settings: Record<string, number>;
+}
+
+// The wire names are intentionally inverted: media is the referenced-asset
+// count (the admin UI's "media" gauge) and assets is the total asset-row count.
+export interface MediaStorageStats {
+  bytes: number;
+  media: number;
+  assets: number;
+  variants: number;
+}
+
+export interface MediaCounters {
+  requests: number;
+  rateLimited: number;
+  overloaded: number;
+  uploadsCompleted: number;
+  transforms: number;
+}
+
+export interface MediaMaintenance {
+  lastRunAt: string | null;
+  lastSuccessAt: string | null;
+  lastError?: string;
+  runs: number;
+  failures: number;
+  missingFiles: number;
+}
+
+export interface MediaStats {
+  uptimeSeconds: number;
+  counters: MediaCounters;
+  storage: MediaStorageStats;
+  settings: Record<string, number>;
+  maintenance: MediaMaintenance;
+  pendingFileDeletions: number;
+  references: number;
+  missingFiles: number;
+}
+
 export interface MediaSettingDefinition {
   key: string;
   label: string;
@@ -188,12 +234,59 @@ function isMediaSettings(value: unknown): value is MediaSettings {
   );
 }
 
-function isDeleteResult(value: unknown): value is { success: boolean; purged: boolean } {
+function isDeleteMediaResult(value: unknown): value is DeleteMediaResult {
   return isRecord(value) && isBoolean(value.success) && isBoolean(value.purged);
 }
 
-function isSettingsResponse(value: unknown): value is { settings: Record<string, number> } {
+function isSettingsUpdateResult(value: unknown): value is SettingsUpdateResult {
   return isRecord(value) && isNumberRecord(value.settings);
+}
+
+function isMediaStorageStats(value: unknown): value is MediaStorageStats {
+  if (!isRecord(value)) return false;
+  return (
+    isFiniteNumber(value.bytes) &&
+    isFiniteNumber(value.media) &&
+    isFiniteNumber(value.assets) &&
+    isFiniteNumber(value.variants)
+  );
+}
+
+function isMediaCounters(value: unknown): value is MediaCounters {
+  if (!isRecord(value)) return false;
+  return (
+    isFiniteNumber(value.requests) &&
+    isFiniteNumber(value.rateLimited) &&
+    isFiniteNumber(value.overloaded) &&
+    isFiniteNumber(value.uploadsCompleted) &&
+    isFiniteNumber(value.transforms)
+  );
+}
+
+function isMediaMaintenance(value: unknown): value is MediaMaintenance {
+  if (!isRecord(value)) return false;
+  return (
+    isNullableString(value.lastRunAt) &&
+    isNullableString(value.lastSuccessAt) &&
+    (value.lastError === undefined || isString(value.lastError)) &&
+    isFiniteNumber(value.runs) &&
+    isFiniteNumber(value.failures) &&
+    isFiniteNumber(value.missingFiles)
+  );
+}
+
+function isMediaStats(value: unknown): value is MediaStats {
+  if (!isRecord(value)) return false;
+  return (
+    isFiniteNumber(value.uptimeSeconds) &&
+    isMediaCounters(value.counters) &&
+    isMediaStorageStats(value.storage) &&
+    isNumberRecord(value.settings) &&
+    isMediaMaintenance(value.maintenance) &&
+    isFiniteNumber(value.pendingFileDeletions) &&
+    isFiniteNumber(value.references) &&
+    isFiniteNumber(value.missingFiles)
+  );
 }
 
 function serviceUrl(): string {
@@ -222,16 +315,30 @@ export class MediaServiceError extends Error {
 
 type Guard<T> = (value: unknown) => value is T;
 
-async function mediaFetch<T>(path: string, init: RequestInit, guard: Guard<T>): Promise<T> {
-  const response = await fetch(`${serviceUrl()}${path}`, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${apiToken()}`,
-      ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
-      ...init.headers,
-    },
-    cache: "no-store",
-  });
+interface MediaFetchInit extends RequestInit {
+  /** Abort the request after this many milliseconds. */
+  timeoutMs?: number;
+}
+
+async function mediaFetch<T>(path: string, init: MediaFetchInit, guard: Guard<T>): Promise<T> {
+  const { timeoutMs, ...requestInit } = init;
+  const token = apiToken();
+  let response: Response;
+  try {
+    response = await fetch(`${serviceUrl()}${path}`, {
+      ...requestInit,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(requestInit.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...requestInit.headers,
+      },
+      cache: "no-store",
+      ...(timeoutMs !== undefined ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    });
+  } catch (error) {
+    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+    throw new MediaServiceError(0, timedOut ? "media service timeout" : "media service unavailable");
+  }
   if (!response.ok) {
     throw new MediaServiceError(response.status, await response.text());
   }
@@ -325,11 +432,11 @@ export function listMedia(options: { limit?: number; offset?: number; kind?: Med
 
 // Deletes an unreferenced asset. Normal replacement/deletion is a reference
 // operation; this is cleanup for rejected uploads or failed reference writes.
-export function deleteMedia(mediaId: string): Promise<{ success: boolean; purged: boolean }> {
-  return mediaFetch<{ success: boolean; purged: boolean }>(
+export function deleteMedia(mediaId: string): Promise<DeleteMediaResult> {
+  return mediaFetch<DeleteMediaResult>(
     `/media/api/v1/media/${mediaId}`,
     { method: "DELETE" },
-    isDeleteResult,
+    isDeleteMediaResult,
   );
 }
 
@@ -337,14 +444,24 @@ export function getMediaSettings(): Promise<MediaSettings> {
   return mediaFetch<MediaSettings>("/media/api/v1/settings", {}, isMediaSettings);
 }
 
-export function updateMediaSettings(patch: Record<string, number>): Promise<{ settings: Record<string, number> }> {
-  return mediaFetch<{ settings: Record<string, number> }>(
+export function updateMediaSettings(patch: Record<string, number>): Promise<SettingsUpdateResult> {
+  return mediaFetch<SettingsUpdateResult>(
     "/media/api/v1/settings",
     {
       method: "PATCH",
       body: JSON.stringify(patch),
     },
-    isSettingsResponse,
+    isSettingsUpdateResult,
+  );
+}
+
+const MEDIA_STATS_TIMEOUT_MS = 3000;
+
+export function getMediaStats(): Promise<MediaStats> {
+  return mediaFetch<MediaStats>(
+    "/media/api/v1/stats",
+    { timeoutMs: MEDIA_STATS_TIMEOUT_MS },
+    isMediaStats,
   );
 }
 
