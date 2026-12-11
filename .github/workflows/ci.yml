@@ -69,9 +69,10 @@ jobs:
           submodules: recursive
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm run check:node
       - run: npm run config:check -- --allow-incomplete
       - run: npm run lint
       - run: npm run typecheck
@@ -99,7 +100,7 @@ jobs:
           submodules: recursive
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - uses: actions/setup-go@v5
         with:

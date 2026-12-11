@@ -13,7 +13,8 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 
 | Layer | Technology | Provided By |
 |---|---|---|
-| **Application** | Next.js 16 (App Router), TypeScript strict | Parent project |
+| **Application** | Next.js 16 (App Router), TypeScript 6 strict | Parent project |
+| **Runtime** | Node.js 26.15.0 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, access/refresh tokens); app owns roles | `web-deploy-env` + parent client |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
@@ -74,6 +75,10 @@ npm run dev
 
 ### Quick Start
 
+Host-only npm commands require Node `26.15.0` (`.nvmrc`); `npm ci` fails on the
+wrong major because `engines.node` is enforced by `.npmrc`. Run
+`npm run check:node` to verify the host, CI, and container pins agree.
+
 ```bash
 npm run dev        # Next.js dev server (PORT, default 3000, HMR)
 npm test           # Vitest unit tests
@@ -129,6 +134,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run typecheck` | TypeScript strict-mode check |
 | `npm run typecheck:test` | TypeScript check for tests and test helpers |
 | `npm run lint` | ESLint |
+| `npm run check:node` | Verify `.nvmrc`, `engines`, `.npmrc`, `@types/node`, the base-image pin, and the running Node version |
 | `./deploy.sh` | Build, run the one-shot seed job, and deploy via Docker |
 | `./down.sh` | Stop all services |
 | `./backup.sh` | Back up app, media, and auth data |
@@ -191,7 +197,8 @@ See the deployment checklist in [web-deploy-env/README.md](web-deploy-env/README
 - **Security advisories:** apply immediately. Run `npm audit --omit=dev` and patch the affected chain.
 - **Patch/minor:** refresh monthly. Run `npm outdated`, update compatible versions, then verify.
 - **Majors:** evaluate quarterly (or when required by a security fix) and upgrade one package at a time.
-- After any update, run the full verification matrix: `npm run lint`, `npm run typecheck`, `npm run typecheck:test`, `npm test`, `npm run build`, `npm run build:seed && npm run test:seed`, `npm audit --omit=dev`, and `npm run test:e2e` when UI behavior is affected.
+- After any update, run the full verification matrix: `npm run check:node`, `npm run lint`, `npm run typecheck`, `npm run typecheck:test`, `npm test`, `npm run build`, `npm run build:seed && npm run test:seed`, `npm audit --omit=dev`, and `npm run test:e2e` when UI behavior is affected.
+- TypeScript is pinned to `6.0.3`: the installed `eslint-config-next` / `typescript-eslint` chain requires `<6.1.0`, and TypeScript 7.0 has no compiler API for ESLint. Revisit TypeScript 7 when the lint chain and compiler API support it; do not add a side-by-side alias first.
 - When shell scripts change, also run `shellcheck -x` on them (provided by the devcontainer; enforced in the toolkit CI).
 
 ### Submodule Updates

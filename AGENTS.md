@@ -14,6 +14,7 @@ deployment via Cloudflare Tunnel + Caddy.
 | Need | Read |
 |---|---|
 | Setup, commands, testing, deployment, customization | [`README.md`](README.md) |
+| Node runtime pins, Debian bases, and the TypeScript compatibility boundary | [`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md) |
 | First-account initialization and seed-job procedure | [`docs/architecture/auth-initialization.md`](docs/architecture/auth-initialization.md) |
 | Project-specific rules (architecture, framework conventions) | [`rules/`](rules/) — shared-rule loading policy in [`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md) |
 | Deployment infrastructure authority | [`web-deploy-env/README.md`](web-deploy-env/README.md) and its `docs/` |
@@ -40,6 +41,10 @@ the details.
 - **Server Actions** live in dedicated `actions.ts` files with `"use server"`,
   return structured `{ success, data?, error? }` results, and re-check
   authorization.
+- **Node `26.15.0` on Debian 13 is pinned; TypeScript is `6.0.3`.** `.nvmrc`,
+  `package.json` `engines`, and the `web-deploy-env` base must agree. Run
+  `npm run check:node`; do not add a Node 22/bookworm fallback or a TS 7 alias
+  before the ESLint chain supports it.
 - **Service tokens and signing secrets stay server-side.** The media/auth
   management APIs are backend-only; Caddy does not expose them.
 - **No migrations, data-seeding scripts, or compatibility shims in the app

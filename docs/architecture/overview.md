@@ -1,6 +1,6 @@
 # Architecture Overview
 
-- **Date:** 2026-06-29
+- **Date:** 2026-12-11
 - **Scope:** Full-stack architecture of the web-starter-app project
 
 ## Design Philosophy
@@ -35,8 +35,9 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 
 | Layer | Technology | Purpose |
 |---|---|---|
+| Runtime | Node.js 26.15.0 on Debian 13 (trixie) | Pinned host/CI/container runtime (see [node-runtime.md](node-runtime.md)) |
 | Framework | Next.js (App Router) | Server-first React, file-based routing |
-| Language | TypeScript (strict) | Type safety with no `any` |
+| Language | TypeScript 6 (strict) | Type safety with no `any`; TS 7 awaits ESLint/compiler support |
 | Database | better-sqlite3 (WAL mode) | Synchronous SQLite with concurrent read performance |
 | Styling | Plain CSS (custom properties) | Zero-dependency, themeable via `:root` variables |
 | Proxy | Caddy (alpine) | Reverse proxy, security headers, media routing |

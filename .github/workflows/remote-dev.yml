@@ -28,7 +28,7 @@ jobs:
           cache-dependency-path: agent-dev-env/remote-dev/go.sum
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - name: Format
         run: test -z "$(gofmt -l .)"
       - name: Vet

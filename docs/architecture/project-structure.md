@@ -1,6 +1,6 @@
 # Project Structure
 
-- **Date:** 2026-06-30
+- **Date:** 2026-12-11
 - **Scope:** Directory-level overview with key file annotations
 
 ## Directory Tree
@@ -31,6 +31,8 @@ web-starter-app/
 ├── .env.media              # Media service values (gitignored; created by bootstrap)
 ├── .env.auth               # Auth service values (gitignored; created by bootstrap)
 ├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)
+├── .npmrc                  # npm engine-strict install guard
+├── .nvmrc                  # Host/CI Node pin (26.15.0)
 ├── .dockerignore           # Synced from web-deploy-env/templates/.dockerignore
 ├── Dockerfile              # Synced from web-deploy-env/templates/Dockerfile.ts
 ├── docker-compose.yml      # Synced from web-deploy-env/templates/
@@ -45,7 +47,7 @@ web-starter-app/
 ├── playwright.config.ts    # Playwright configuration
 ├── next.config.mjs         # Next.js configuration
 ├── tsconfig.json           # TypeScript strict-mode config
-├── tsconfig.seed.json      # CommonJS build for the production seed command (dist/)
+├── tsconfig.seed.json      # Node16-resolution build for the production seed command (dist/)
 ├── package.json            # Dependencies and scripts
 ├── AGENTS.md               # Project agent instructions
 ├── LICENSE
@@ -59,7 +61,7 @@ web-starter-app/
 | `src/app/` | Next.js App Router pages and API routes (`layout.tsx`, `page.tsx`, `route.ts`) |
 | `src/components/` | Reusable client/server components with colocated `*.test.tsx` unit tests |
 | `src/lib/` | Server-only utilities (`db.ts`, `auth.ts`) with colocated unit tests |
-| `scripts/` | Utility scripts: the dev runner (`dev.mjs`) and the one-shot seed entry (`seed.ts`) |
+| `scripts/` | Utility scripts: the dev runner (`dev.mjs`), the Node pin checker (`check-node-version.mjs`), and the one-shot seed entry (`seed.ts`) |
 | `docs/architecture/` | ADRs and design records for architectural decisions |
 | `docs/features/` | Feature specifications (auth, admin, health, error handling) |
 | `e2e/` | Playwright E2E specs (`*.spec.ts`) |
