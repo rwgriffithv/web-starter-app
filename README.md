@@ -16,7 +16,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | **Application** | Next.js 16 (App Router), TypeScript 6 strict | Parent project |
 | **Runtime** | Node.js 26.15.0 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
-| **Auth** | Shared auth service (accounts, password login, access/refresh tokens); app owns roles | `web-deploy-env` + parent client |
+| **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
@@ -146,7 +146,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 
 ### Application
 
-A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication is delegated to the shared auth service (`web-deploy-env/auth-server/`): per-user scrypt passwords, login rate limits, and access/refresh tokens with immediate revocation. This app stores only the identity `sub` plus its own role assignments (`user_roles`). See [docs/features/authentication.md](docs/features/authentication.md) and [web-deploy-env/docs/auth-server.md](web-deploy-env/docs/auth-server.md).
+A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication is delegated to the shared auth service (`web-deploy-env/auth-server/`): per-user scrypt passwords, login rate limits, an opaque revocable session credential, and short-lived Ed25519 access tokens verified through JWKS. This app stores only the identity `sub` plus its own role assignments (`user_roles`). See [docs/features/authentication.md](docs/features/authentication.md) and [web-deploy-env/docs/auth-server.md](web-deploy-env/docs/auth-server.md).
 
 ### Deployment
 

@@ -4,7 +4,7 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
   destroySession: vi.fn(),
   forwardedClientIp: vi.fn().mockResolvedValue("203.0.113.7"),
-  setSessionCookies: vi.fn(),
+  setSessionCookie: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ getUserRole: vi.fn() }));
 vi.mock("@/lib/auth-client", async () => {
@@ -24,17 +24,23 @@ vi.mock("@/lib/auth-client", async () => {
       this.bannedUntil = bannedUntil;
     }
   }
-  return { login: vi.fn(), AuthServiceError, BannedLoginError };
+  return {
+    login: vi.fn(),
+    configuredClientId: vi.fn(() => "app"),
+    AuthServiceError,
+    BannedLoginError,
+  };
 });
 
 import { redirect } from "next/navigation";
 import { AuthServiceError, BannedLoginError, login as authLogin } from "@/lib/auth-client";
-import { setSessionCookies } from "@/lib/auth";
+import { destroySession, setSessionCookie } from "@/lib/auth";
 import { getUserRole } from "@/lib/db";
-import { login } from "./actions";
+import { login, logout } from "./actions";
 
 const mockAuthLogin = vi.mocked(authLogin);
-const mockSetSessionCookies = vi.mocked(setSessionCookies);
+const mockSetSessionCookie = vi.mocked(setSessionCookie);
+const mockDestroySession = vi.mocked(destroySession);
 const mockGetUserRole = vi.mocked(getUserRole);
 const mockRedirect = vi.mocked(redirect);
 
@@ -44,11 +50,18 @@ function formData(entries: Record<string, string>): FormData {
   return data;
 }
 
-const pair = {
-  accessToken: "access",
-  accessExpiresAt: 9999999999,
-  refreshToken: "refresh",
-  refreshExpiresAt: 9999999999,
+const result = {
+  sessionToken: "session-token",
+  session: {
+    id: "sess-1",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lastSeenAt: "2026-01-01T00:00:00.000Z",
+    idleExpiresAt: 9999999999,
+    absoluteExpiresAt: 9999999999,
+    clientId: "app",
+    userAgent: null,
+    clientIp: null,
+  },
   user: {
     sub: "sub-1",
     username: "admin",
@@ -82,7 +95,14 @@ describe("login action", () => {
     expect(await login(null, formData({ username: "admin", password: "wrong" }))).toEqual({
       error: "Invalid username or password.",
     });
-    expect(mockSetSessionCookies).not.toHaveBeenCalled();
+    expect(mockSetSessionCookie).not.toHaveBeenCalled();
+  });
+
+  it("explains an unregistered first-party client", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(401, "invalid_client"));
+    expect(await login(null, formData({ username: "admin", password: "password123" }))).toEqual({
+      error: "Sign-in is not configured for this app. Contact an administrator.",
+    });
   });
 
   it("maps a 429 to a rate-limit message", async () => {
@@ -106,20 +126,48 @@ describe("login action", () => {
     });
   });
 
-  it("sets both cookies and sends admins to the dashboard", async () => {
-    mockAuthLogin.mockResolvedValue(pair);
+  it("maps a disabled account to a disabled message", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(403, "account_disabled"));
+    expect(await login(null, formData({ username: "laura", password: "password123" }))).toEqual({
+      error: "This account is disabled.",
+    });
+  });
+
+  it("sets one session cookie and sends admins to the dashboard", async () => {
+    mockAuthLogin.mockResolvedValue(result);
     mockGetUserRole.mockReturnValue("admin");
     await login(null, formData({ username: "admin", password: "password123" }));
-    expect(mockAuthLogin).toHaveBeenCalledWith("admin", "password123", "203.0.113.7");
-    expect(mockSetSessionCookies).toHaveBeenCalledWith(pair);
+    expect(mockAuthLogin).toHaveBeenCalledWith(
+      "admin",
+      "password123",
+      "app",
+      "203.0.113.7",
+    );
+    expect(mockSetSessionCookie).toHaveBeenCalledWith(
+      "session-token",
+      result.session.absoluteExpiresAt,
+    );
+    expect(mockDestroySession).not.toHaveBeenCalled();
     expect(mockRedirect).toHaveBeenCalledWith("/admin");
   });
 
   it("sends non-admins back to the site", async () => {
-    mockAuthLogin.mockResolvedValue(pair);
+    mockAuthLogin.mockResolvedValue(result);
     mockGetUserRole.mockReturnValue("guest");
     await login(null, formData({ username: "guest", password: "password123" }));
-    expect(mockSetSessionCookies).toHaveBeenCalledWith(pair);
+    expect(mockSetSessionCookie).toHaveBeenCalledWith(
+      "session-token",
+      result.session.absoluteExpiresAt,
+    );
+    expect(mockRedirect).toHaveBeenCalledWith("/");
+  });
+});
+
+describe("logout action", () => {
+  it("revokes the current session and returns to the site", async () => {
+    mockDestroySession.mockResolvedValue();
+    await logout();
+    expect(mockDestroySession).toHaveBeenCalled();
     expect(mockRedirect).toHaveBeenCalledWith("/");
   });
 });

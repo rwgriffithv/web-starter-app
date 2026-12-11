@@ -3,7 +3,7 @@ import { Header } from "@/components/header";
 const features = [
   { title: "Server-First App Router", desc: "React Server Components by default; Client Components only at interactive leaves, mutations through Server Actions." },
   { title: "Strict TypeScript", desc: "Strict-mode TypeScript throughout, with typed SQLite row interfaces and no any type." },
-  { title: "Token-Based Authentication", desc: "Shared Go auth service issues access and refresh tokens with immediate revocation; the app stores only the identity subject." },
+  { title: "Token-Based Authentication", desc: "Shared Go auth service issues opaque sessions and short-lived JWKS-verified access tokens with immediate revocation; the app stores only the identity subject." },
   { title: "Basic RBAC", desc: "Admin routes gated by isAdmin() in the layout; per-user role assignments live in user_roles." },
   { title: "Admin Dashboard", desc: "User management, role assignment, media and auth views, and usage statistics." },
   { title: "Content-Addressed Media", desc: "Dedicated Go media service for originals, image derivatives, resumable tus uploads, and signed private reads." },

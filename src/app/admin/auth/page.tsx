@@ -14,12 +14,12 @@ export default async function AdminAuthPage() {
 
   return (
     <>
-      <Header title="Auth Settings" description="Runtime auth policy (token lifetimes, password minimum, rate limits)." />
+      <Header title="Auth Settings" description="Runtime auth policy (session/token lifetimes, password minimum, clock skew)." />
       {authSettings ? (
         <>
           <p style={{ fontSize: "0.85rem", color: "var(--color-muted)", marginBottom: "1rem" }}>
-            Changes apply immediately to newly issued tokens and new login attempts;
-            already-issued tokens keep the lifetimes they were minted with.
+            Changes apply immediately to new logins and newly minted tokens;
+            existing sessions and tokens keep the lifetimes they were issued with.
           </p>
           <AuthSettingsForm authSettings={authSettings} />
         </>

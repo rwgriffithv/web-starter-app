@@ -2,16 +2,17 @@ import net from "node:net";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import {
-  getIdentity,
+  getCurrentSession,
   logout as authLogout,
-  refreshTokens,
   type IdentityUser,
-  type TokenPair,
 } from "./auth-client";
 import { getUserRole, type AppRole } from "./db";
 
-export const ACCESS_COOKIE = "session";
-const REFRESH_COOKIE = "refresh_token";
+/**
+ * One opaque auth session credential. The `__Host-` prefix requires Secure,
+ * Path=/, and no Domain; it also prevents a subdomain from setting the cookie.
+ */
+export const SESSION_COOKIE = "__Host-app_session";
 
 /** The signed-in user as this app sees them: auth identity + app-owned role. */
 export interface AppUser {
@@ -54,10 +55,11 @@ function toAppUser(identity: IdentityUser): AppUser {
 // never shares a result across requests.
 export const getCurrentUser = cache(async (): Promise<AppUser | null> => {
   const store = await cookies();
-  const token = store.get(ACCESS_COOKIE)?.value;
+  const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   try {
-    return toAppUser(await getIdentity(token));
+    const current = await getCurrentSession(token);
+    return toAppUser(current.user);
   } catch {
     return null;
   }
@@ -68,54 +70,37 @@ export async function isAdmin(): Promise<boolean> {
   return user?.role === "admin";
 }
 
-/** Persist a token pair from the auth service as httpOnly cookies. */
-export async function setSessionCookies(pair: TokenPair): Promise<void> {
+/** Persist the opaque session token as the app's only auth cookie. */
+export async function setSessionCookie(
+  sessionToken: string,
+  absoluteExpiresAt: number,
+): Promise<void> {
   const store = await cookies();
   const now = Math.floor(Date.now() / 1000);
-  store.set(ACCESS_COOKIE, pair.accessToken, {
+  store.set(SESSION_COOKIE, sessionToken, {
     httpOnly: true,
     secure: true,
     sameSite: "lax",
     path: "/",
-    maxAge: Math.max(pair.accessExpiresAt - now, 0),
+    maxAge: Math.max(absoluteExpiresAt - now, 0),
   });
-  store.set(REFRESH_COOKIE, pair.refreshToken, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: Math.max(pair.refreshExpiresAt - now, 0),
-  });
-}
-
-/**
- * Rotate the refresh token and rewrite both cookies. Only callable from
- * Server Actions / route handlers (cookie writes are rejected in RSC).
- */
-export async function refreshSession(): Promise<boolean> {
-  const store = await cookies();
-  const refreshToken = store.get(REFRESH_COOKIE)?.value;
-  if (!refreshToken) return false;
-  try {
-    const pair = await refreshTokens(refreshToken, await forwardedClientIp());
-    await setSessionCookies(pair);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export async function destroySession(): Promise<void> {
   const store = await cookies();
-  const refreshToken = store.get(REFRESH_COOKIE)?.value;
-  if (refreshToken) {
+  const token = store.get(SESSION_COOKIE)?.value;
+  if (token) {
     try {
-      await authLogout(refreshToken);
+      await authLogout(token);
     } catch {
-      // Best effort: clearing the cookies below still ends the local session.
+      // Best effort: clearing the cookie below still ends the local session.
     }
   }
-  const cleared = { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/", maxAge: 0 };
-  store.set(ACCESS_COOKIE, "", cleared);
-  store.set(REFRESH_COOKIE, "", cleared);
+  store.set(SESSION_COOKIE, "", {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
 }

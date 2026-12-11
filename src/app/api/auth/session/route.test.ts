@@ -1,22 +1,46 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
-vi.mock("@/lib/auth", () => ({ ACCESS_COOKIE: "session" }));
-vi.mock("@/lib/auth-client", () => ({ introspect: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ SESSION_COOKIE: "__Host-app_session" }));
+vi.mock("@/lib/auth-client", () => ({ getCurrentSession: vi.fn() }));
 vi.mock("@/lib/db", () => ({ getUserRole: vi.fn() }));
 
 import { cookies } from "next/headers";
-import { introspect } from "@/lib/auth-client";
+import { getCurrentSession } from "@/lib/auth-client";
 import { getUserRole } from "@/lib/db";
 import { GET } from "./route";
 
 const mockCookies = vi.mocked(cookies);
-const mockIntrospect = vi.mocked(introspect);
+const mockGetCurrentSession = vi.mocked(getCurrentSession);
 const mockGetUserRole = vi.mocked(getUserRole);
+
+const user = {
+  sub: "sub-1",
+  username: "admin",
+  name: "Admin",
+  isActive: true,
+  bannedUntil: null,
+  banReason: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  deletedAt: null,
+};
+
+const session = {
+  id: "sess-1",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  lastSeenAt: "2026-01-01T00:00:00.000Z",
+  idleExpiresAt: 1893456000,
+  absoluteExpiresAt: 1893459600,
+  clientId: "app",
+  userAgent: null,
+  clientIp: null,
+};
 
 function setCookieToken(token: string | undefined): void {
   mockCookies.mockResolvedValue({
-    get: (name: string) => (name === "session" && token ? { name, value: token } : undefined),
+    get: (name: string) =>
+      name === "__Host-app_session" && token ? { name, value: token } : undefined,
   } as never);
 }
 
@@ -25,35 +49,36 @@ beforeEach(() => {
 });
 
 describe("GET /api/auth/session", () => {
-  it("reports unauthenticated without a cookie and never calls introspect", async () => {
+  it("reports unauthenticated without a cookie and never calls the auth service", async () => {
     setCookieToken(undefined);
     const response = await GET();
     expect(await response.json()).toEqual({ authenticated: false });
-    expect(mockIntrospect).not.toHaveBeenCalled();
+    expect(mockGetCurrentSession).not.toHaveBeenCalled();
   });
 
-  it("reports an active admin session via introspection + app role", async () => {
-    setCookieToken("access-1");
-    mockIntrospect.mockResolvedValue({ active: true, sub: "sub-1", username: "admin" });
+  it("reports an active admin session via the current-session lookup + app role", async () => {
+    setCookieToken("session-token");
+    mockGetCurrentSession.mockResolvedValue({ session, user });
     mockGetUserRole.mockReturnValue("admin");
     const response = await GET();
     expect(await response.json()).toEqual({ authenticated: true, username: "admin", isAdmin: true });
+    expect(mockGetCurrentSession).toHaveBeenCalledWith("session-token");
   });
 
   it("reports a guest session as authenticated non-admin", async () => {
-    setCookieToken("access-1");
-    mockIntrospect.mockResolvedValue({ active: true, sub: "sub-2", username: "alice" });
+    setCookieToken("session-token");
+    mockGetCurrentSession.mockResolvedValue({
+      session,
+      user: { ...user, sub: "sub-2", username: "alice" },
+    });
     mockGetUserRole.mockReturnValue("guest");
     const response = await GET();
     expect(await response.json()).toEqual({ authenticated: true, username: "alice", isAdmin: false });
   });
 
-  it("reports revoked tokens and service failures as unauthenticated", async () => {
-    setCookieToken("access-1");
-    mockIntrospect.mockResolvedValue({ active: false });
-    expect(await (await GET()).json()).toEqual({ authenticated: false });
-
-    mockIntrospect.mockRejectedValue(new Error("auth down"));
+  it("reports an expired or revoked session and service failures as unauthenticated", async () => {
+    setCookieToken("session-token");
+    mockGetCurrentSession.mockRejectedValue(new Error("invalid_session"));
     expect(await (await GET()).json()).toEqual({ authenticated: false });
   });
 });

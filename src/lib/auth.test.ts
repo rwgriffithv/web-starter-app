@@ -2,22 +2,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("@/lib/auth-client", () => ({
-  getIdentity: vi.fn(),
+  getCurrentSession: vi.fn(),
   logout: vi.fn(),
-  refreshTokens: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ getUserRole: vi.fn() }));
 
 import { cookies, headers } from "next/headers";
-import { getIdentity, logout, refreshTokens } from "@/lib/auth-client";
+import { getCurrentSession, logout } from "@/lib/auth-client";
 import { getUserRole } from "@/lib/db";
-import { destroySession, forwardedClientIp, getCurrentUser, isAdmin, refreshSession, setSessionCookies } from "./auth";
+import {
+  SESSION_COOKIE,
+  destroySession,
+  forwardedClientIp,
+  getCurrentUser,
+  isAdmin,
+  setSessionCookie,
+} from "./auth";
 
 const mockCookies = vi.mocked(cookies);
 const mockHeaders = vi.mocked(headers);
-const mockGetIdentity = vi.mocked(getIdentity);
+const mockGetCurrentSession = vi.mocked(getCurrentSession);
 const mockLogout = vi.mocked(logout);
-const mockRefreshTokens = vi.mocked(refreshTokens);
 const mockGetUserRole = vi.mocked(getUserRole);
 
 let jar: Map<string, string>;
@@ -33,6 +38,17 @@ const identity = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
+};
+
+const session = {
+  id: "sess-1",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  lastSeenAt: "2026-01-01T00:00:00.000Z",
+  idleExpiresAt: 1893456000,
+  absoluteExpiresAt: 1893459600,
+  clientId: "app",
+  userAgent: null,
+  clientIp: null,
 };
 
 beforeEach(() => {
@@ -70,12 +86,12 @@ describe("forwardedClientIp", () => {
 describe("getCurrentUser", () => {
   it("returns null without a session cookie and never calls the auth service", async () => {
     expect(await getCurrentUser()).toBeNull();
-    expect(mockGetIdentity).not.toHaveBeenCalled();
+    expect(mockGetCurrentSession).not.toHaveBeenCalled();
   });
 
   it("maps the auth identity plus the app-owned role", async () => {
-    jar.set("session", "access-token");
-    mockGetIdentity.mockResolvedValue(identity);
+    jar.set(SESSION_COOKIE, "session-token");
+    mockGetCurrentSession.mockResolvedValue({ session, user: identity });
     mockGetUserRole.mockReturnValue("admin");
 
     expect(await getCurrentUser()).toEqual({
@@ -87,56 +103,67 @@ describe("getCurrentUser", () => {
       role: "admin",
       createdAt: identity.createdAt,
     });
-    expect(mockGetIdentity).toHaveBeenCalledWith("access-token");
+    expect(mockGetCurrentSession).toHaveBeenCalledWith("session-token");
     expect(mockGetUserRole).toHaveBeenCalledWith("sub-1");
   });
 
-  it("returns null when the auth service rejects the token", async () => {
-    jar.set("session", "revoked-token");
-    mockGetIdentity.mockRejectedValue(new Error("invalid_access_token"));
+  it("returns null when the auth service rejects the session", async () => {
+    jar.set(SESSION_COOKIE, "revoked-session");
+    mockGetCurrentSession.mockRejectedValue(new Error("invalid_session"));
     expect(await getCurrentUser()).toBeNull();
     expect(await isAdmin()).toBe(false);
   });
 });
 
 describe("session cookies", () => {
-  it("setSessionCookies writes httpOnly access and refresh cookies", async () => {
+  it("writes the single opaque session cookie with the Host prefix rules", async () => {
     const now = Math.floor(Date.now() / 1000);
-    await setSessionCookies({
-      accessToken: "a",
-      accessExpiresAt: now + 3600,
-      refreshToken: "r",
-      refreshExpiresAt: now + 86400,
-      user: identity,
-    });
-    expect(setSpy).toHaveBeenCalledWith("session", "a", expect.objectContaining({ httpOnly: true, maxAge: expect.any(Number) }));
-    expect(setSpy).toHaveBeenCalledWith("refresh_token", "r", expect.objectContaining({ httpOnly: true }));
+    await setSessionCookie("session-token", now + 3600);
+
+    expect(setSpy).toHaveBeenCalledWith(
+      SESSION_COOKIE,
+      "session-token",
+      expect.objectContaining({
+        httpOnly: true,
+        secure: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: expect.any(Number),
+      }),
+    );
+    const [, , options] = setSpy.mock.calls[0] as [string, string, { maxAge: number }];
+    expect(options.maxAge).toBeGreaterThan(3500);
+    expect(options.maxAge).toBeLessThanOrEqual(3600);
   });
 
-  it("refreshSession forwards the client IP and rewrites both cookies", async () => {
-    jar.set("refresh_token", "refresh-1");
-    setRequestHeaders({ "cf-connecting-ip": "203.0.113.7" });
-    const now = Math.floor(Date.now() / 1000);
-    mockRefreshTokens.mockResolvedValue({
-      accessToken: "a2",
-      accessExpiresAt: now + 3600,
-      refreshToken: "r2",
-      refreshExpiresAt: now + 86400,
-      user: identity,
-    });
-    expect(await refreshSession()).toBe(true);
-    expect(mockRefreshTokens).toHaveBeenCalledWith("refresh-1", "203.0.113.7");
-    expect(setSpy).toHaveBeenCalledWith("session", "a2", expect.objectContaining({ httpOnly: true }));
-    expect(setSpy).toHaveBeenCalledWith("refresh_token", "r2", expect.objectContaining({ httpOnly: true }));
+  it("never writes a negative maxAge for an already-expired session", async () => {
+    await setSessionCookie("session-token", 1);
+    const [, , options] = setSpy.mock.calls[0] as [string, string, { maxAge: number }];
+    expect(options.maxAge).toBe(0);
   });
 
-  it("destroySession revokes the refresh token and clears both cookies", async () => {
-    jar.set("refresh_token", "refresh-1");
+  it("destroySession revokes the current session and clears the cookie", async () => {
+    jar.set(SESSION_COOKIE, "session-token");
     mockLogout.mockResolvedValue({ success: true });
     await destroySession();
-    expect(mockLogout).toHaveBeenCalledWith("refresh-1");
-    expect(setSpy).toHaveBeenCalledWith("session", "", expect.objectContaining({ maxAge: 0 }));
-    expect(setSpy).toHaveBeenCalledWith("refresh_token", "", expect.objectContaining({ maxAge: 0 }));
-    expect(mockRefreshTokens).not.toHaveBeenCalled();
+    expect(mockLogout).toHaveBeenCalledWith("session-token");
+    expect(setSpy).toHaveBeenCalledWith(
+      SESSION_COOKIE,
+      "",
+      expect.objectContaining({ httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 0 }),
+    );
+  });
+
+  it("clears the cookie even when the auth service is unavailable", async () => {
+    jar.set(SESSION_COOKIE, "session-token");
+    mockLogout.mockRejectedValue(new Error("auth down"));
+    await expect(destroySession()).resolves.toBeUndefined();
+    expect(setSpy).toHaveBeenCalledWith(SESSION_COOKIE, "", expect.objectContaining({ maxAge: 0 }));
+  });
+
+  it("clears the cookie without calling the auth service when no session is present", async () => {
+    await destroySession();
+    expect(mockLogout).not.toHaveBeenCalled();
+    expect(setSpy).toHaveBeenCalledWith(SESSION_COOKIE, "", expect.objectContaining({ maxAge: 0 }));
   });
 });

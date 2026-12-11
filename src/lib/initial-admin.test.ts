@@ -10,13 +10,14 @@ vi.mock("@/lib/auth-client", async () => {
     }
   }
   return {
+    configuredClientId: vi.fn(() => "app"),
     createUser: vi.fn(),
     findDeletedUserByUsername: vi.fn(),
     findUserByUsername: vi.fn(),
     listUsers: vi.fn(),
     resetUserPassword: vi.fn(),
-    revokeUserTokens: vi.fn(),
     setUserActive: vi.fn(),
+    upsertClient: vi.fn(),
     AuthServiceError,
   };
 });
@@ -24,25 +25,27 @@ vi.mock("@/lib/db", () => ({ setUserRole: vi.fn() }));
 
 import {
   AuthServiceError,
+  configuredClientId,
   createUser,
   findDeletedUserByUsername,
   findUserByUsername,
   listUsers,
   resetUserPassword,
-  revokeUserTokens,
   setUserActive,
+  upsertClient,
 } from "@/lib/auth-client";
 import { setUserRole } from "@/lib/db";
 import { ensureInitialAdminWithRetry } from "./initial-admin";
 
+const mockClientId = vi.mocked(configuredClientId);
 const mockFind = vi.mocked(findUserByUsername);
 const mockFindDeleted = vi.mocked(findDeletedUserByUsername);
 const mockList = vi.mocked(listUsers);
 const mockCreate = vi.mocked(createUser);
 const mockSetRole = vi.mocked(setUserRole);
 const mockResetPassword = vi.mocked(resetUserPassword);
-const mockRevokeTokens = vi.mocked(revokeUserTokens);
 const mockSetActive = vi.mocked(setUserActive);
+const mockUpsertClient = vi.mocked(upsertClient);
 
 const noSleep = async (): Promise<void> => {};
 
@@ -67,6 +70,18 @@ function identity(
 beforeEach(() => {
   vi.clearAllMocks();
   mockFindDeleted.mockResolvedValue(null);
+  mockClientId.mockReturnValue("app");
+  mockUpsertClient.mockResolvedValue({
+    clientId: "app",
+    name: "Web app",
+    kind: "first_party",
+    enabled: true,
+    canIntrospect: false,
+    createdAt: "",
+    updatedAt: "",
+    audiences: ["app"],
+    scopes: {},
+  });
   vi.stubEnv("ADMIN_USERNAME", "admin");
   vi.stubEnv("ADMIN_PASSWORD", "s3cret-password");
   vi.stubEnv("ADMIN_NAME", "");
@@ -85,6 +100,11 @@ describe("ensureInitialAdminWithRetry", () => {
 
     const result = await ensureInitialAdminWithRetry(3, 1, noSleep);
     expect(result).toEqual({ status: "created", username: "admin" });
+    expect(mockUpsertClient).toHaveBeenCalledWith("app", expect.objectContaining({
+      kind: "first_party",
+      enabled: true,
+      audiences: ["app"],
+    }));
     expect(mockCreate).toHaveBeenCalledWith({
       username: "admin",
       name: "Admin",
@@ -161,13 +181,11 @@ describe("ensureInitialAdminWithRetry", () => {
     });
     expect(mockResetPassword).not.toHaveBeenCalled();
     expect(mockSetRole).not.toHaveBeenCalled();
-    expect(mockRevokeTokens).not.toHaveBeenCalled();
     expect(mockSetActive).not.toHaveBeenCalled();
   });
 
-  it("revokes, enforces the password, reactivates, then grants the role", async () => {
+  it("enforces the password, reactivates, then grants the role", async () => {
     mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
-    mockRevokeTokens.mockResolvedValue({ success: true });
     mockSetActive.mockResolvedValue(identity("sub-9", "admin"));
     mockResetPassword.mockResolvedValue({ success: true, changed: true });
 
@@ -176,47 +194,28 @@ describe("ensureInitialAdminWithRetry", () => {
       username: "admin",
     });
 
-    expect(mockRevokeTokens).toHaveBeenCalledWith("sub-9");
     expect(mockSetActive).toHaveBeenCalledWith("sub-9", true);
     expect(mockResetPassword).toHaveBeenCalledWith("sub-9", "s3cret-password");
     expect(mockSetRole).toHaveBeenCalledWith("sub-9", "admin");
 
-    const revokeOrder = mockRevokeTokens.mock.invocationCallOrder[0];
-    const activateOrder = mockSetActive.mock.invocationCallOrder[0];
     const resetOrder = mockResetPassword.mock.invocationCallOrder[0];
+    const activateOrder = mockSetActive.mock.invocationCallOrder[0];
     const roleOrder = mockSetRole.mock.invocationCallOrder[0];
-    expect(revokeOrder).toBeDefined();
-    expect(activateOrder).toBeDefined();
     expect(resetOrder).toBeDefined();
+    expect(activateOrder).toBeDefined();
     expect(roleOrder).toBeDefined();
-    expect(revokeOrder!).toBeLessThan(resetOrder!);
     expect(resetOrder!).toBeLessThan(activateOrder!);
     expect(activateOrder!).toBeLessThan(roleOrder!);
   });
 
-  it("leaves an inactive account inactive when revocation fails", async () => {
-    mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
-    mockRevokeTokens.mockRejectedValue(new Error("connect ECONNREFUSED"));
-
-    expect(await ensureInitialAdminWithRetry(2, 1, noSleep)).toEqual({
-      status: "unavailable",
-      username: "admin",
-    });
-    expect(mockSetActive).not.toHaveBeenCalled();
-    expect(mockResetPassword).not.toHaveBeenCalled();
-    expect(mockSetRole).not.toHaveBeenCalled();
-  });
-
   it("leaves an inactive account inactive when password enforcement fails", async () => {
     mockFind.mockResolvedValue(identity("sub-9", "admin", { isActive: false }));
-    mockRevokeTokens.mockResolvedValue({ success: true });
     mockResetPassword.mockRejectedValue(new AuthServiceError(400, "password_too_short"));
 
     expect(await ensureInitialAdminWithRetry(2, 1, noSleep)).toEqual({
       status: "unavailable",
       username: "admin",
     });
-    expect(mockRevokeTokens).toHaveBeenCalledWith("sub-9");
     expect(mockResetPassword).toHaveBeenCalledWith("sub-9", "s3cret-password");
     expect(mockSetActive).not.toHaveBeenCalled();
     expect(mockSetRole).not.toHaveBeenCalled();

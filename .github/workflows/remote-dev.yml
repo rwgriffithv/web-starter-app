@@ -80,7 +80,7 @@ jobs:
           REMOTE_DEV_USERNAME: ci@example.com
           REMOTE_DEV_PASSWORD: ci-example-password
           REMOTE_DEV_TUNNEL_TOKEN: ci-tunnel-token
-          REMOTE_DEV_AUTH_SIGNING_SECRET: ci-signing-secret
+          REMOTE_DEV_AUTH_CLIENT_ID: ci-remote-dev
           REMOTE_DEV_AUTH_API_TOKEN: ci-management-token
           REMOTE_DEV_AUTH_DATA_DIR: /tmp/remote-dev-auth
           REMOTE_DEV_WORKSPACE_DIR: ${{ github.workspace }}

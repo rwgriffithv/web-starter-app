@@ -31,26 +31,50 @@ export interface IdentityUser {
 
 export interface AuthConfig {
   passwordMinLength: number;
+  sessionIdleTtlSeconds: number;
+  sessionAbsoluteTtlSeconds: number;
   accessTtlSeconds: number;
-  refreshTtlSeconds: number;
   tokenTtlSeconds: number;
+  issuer: string;
+  jwksUrl: string;
 }
 
-export interface TokenPair {
-  accessToken: string;
-  accessExpiresAt: number;
-  refreshToken: string;
-  refreshExpiresAt: number;
+/** Session metadata returned by login and current-session reads. */
+export interface SessionInfo {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string;
+  idleExpiresAt: number;
+  absoluteExpiresAt: number;
+  clientId: string;
+  userAgent: string | null;
+  clientIp: string | null;
+}
+
+/** A session row as listed to a user or administrator. */
+export interface SessionSummary extends SessionInfo {
+  revokedAt: string | null;
+  revokeReason: string | null;
+  current: boolean;
+}
+
+export interface LoginResult {
+  sessionToken: string;
+  session: SessionInfo;
   user: IdentityUser;
 }
 
-/** One active refresh family ("session") for the signed-in identity. */
-export interface SessionSummary {
-  familyId: string;
-  jti: string;
-  createdAt: string;
+export interface CurrentSession {
+  session: SessionInfo;
+  user: IdentityUser;
+}
+
+export interface AccessTokenResult {
+  token: string;
   expiresAt: number;
-  tokenVersion: number;
+  audience: string;
+  scopes: string[];
+  sessionId: string;
 }
 
 export interface SessionList {
@@ -73,7 +97,9 @@ export interface AuthCounterSnapshot {
   requests: number;
   logins: number;
   loginFailures: number;
-  refreshes: number;
+  sessionLookups: number;
+  accessTokens: number;
+  capabilities: number;
   rateLimited: number;
 }
 
@@ -81,13 +107,10 @@ export interface AuthStats {
   uptimeSeconds: number;
   counters: AuthCounterSnapshot;
   users: CountPair;
-  refreshTokens: CountPair;
+  sessions: CountPair;
+  clients: CountPair;
+  purposes: CountPair;
   settings: Record<string, number>;
-}
-
-export interface MeResponse {
-  user: IdentityUser;
-  expiresAt: number;
 }
 
 export interface SuccessResult {
@@ -112,12 +135,25 @@ export interface AuthHealth {
   status: string;
 }
 
-export interface IntrospectionResult {
-  active: boolean;
-  sub?: string;
-  username?: string;
-  name?: string;
-  expiresAt?: number;
+export interface AuthClient {
+  clientId: string;
+  name: string;
+  kind: "first_party" | "service";
+  enabled: boolean;
+  canIntrospect: boolean;
+  createdAt: string;
+  updatedAt: string;
+  audiences: string[];
+  scopes: Record<string, string[]>;
+}
+
+export interface UpsertClientInput {
+  name: string;
+  kind: "first_party" | "service";
+  enabled: boolean;
+  canIntrospect?: boolean;
+  audiences: string[];
+  scopes: Record<string, string[]>;
 }
 
 function isIdentityUser(value: unknown): value is IdentityUser {
@@ -135,30 +171,64 @@ function isIdentityUser(value: unknown): value is IdentityUser {
   );
 }
 
-function isTokenPair(value: unknown): value is TokenPair {
+function isStringArray(value: unknown): value is string[] {
+  return isArrayOf(value, isString);
+}
+
+function isScopeMap(value: unknown): value is Record<string, string[]> {
   if (!isRecord(value)) return false;
+  return Object.values(value).every(isStringArray);
+}
+
+function hasSessionInfoFields(value: Record<string, unknown>): boolean {
   return (
-    isString(value.accessToken) &&
-    isFiniteNumber(value.accessExpiresAt) &&
-    isString(value.refreshToken) &&
-    isFiniteNumber(value.refreshExpiresAt) &&
-    isIdentityUser(value.user)
+    isString(value.id) &&
+    isString(value.createdAt) &&
+    isString(value.lastSeenAt) &&
+    isFiniteNumber(value.idleExpiresAt) &&
+    isFiniteNumber(value.absoluteExpiresAt) &&
+    isString(value.clientId) &&
+    isNullableString(value.userAgent) &&
+    isNullableString(value.clientIp)
   );
 }
 
+function isSessionInfo(value: unknown): value is SessionInfo {
+  return isRecord(value) && hasSessionInfoFields(value);
+}
+
 function isSessionSummary(value: unknown): value is SessionSummary {
-  if (!isRecord(value)) return false;
+  if (!isRecord(value) || !hasSessionInfoFields(value)) return false;
   return (
-    isString(value.familyId) &&
-    isString(value.jti) &&
-    isString(value.createdAt) &&
-    isFiniteNumber(value.expiresAt) &&
-    isFiniteNumber(value.tokenVersion)
+    isNullableString(value.revokedAt) &&
+    isNullableString(value.revokeReason) &&
+    isBoolean(value.current)
   );
 }
 
 function isSessionList(value: unknown): value is SessionList {
   return isRecord(value) && isArrayOf(value.items, isSessionSummary);
+}
+
+function isLoginResult(value: unknown): value is LoginResult {
+  if (!isRecord(value)) return false;
+  return isString(value.sessionToken) && isSessionInfo(value.session) && isIdentityUser(value.user);
+}
+
+function isCurrentSession(value: unknown): value is CurrentSession {
+  if (!isRecord(value)) return false;
+  return isSessionInfo(value.session) && isIdentityUser(value.user);
+}
+
+function isAccessTokenResult(value: unknown): value is AccessTokenResult {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.token) &&
+    isFiniteNumber(value.expiresAt) &&
+    isString(value.audience) &&
+    isStringArray(value.scopes) &&
+    isString(value.sessionId)
+  );
 }
 
 function isIdentityList(value: unknown): value is IdentityList {
@@ -175,9 +245,12 @@ function isAuthConfig(value: unknown): value is AuthConfig {
   if (!isRecord(value)) return false;
   return (
     isFiniteNumber(value.passwordMinLength) &&
+    isFiniteNumber(value.sessionIdleTtlSeconds) &&
+    isFiniteNumber(value.sessionAbsoluteTtlSeconds) &&
     isFiniteNumber(value.accessTtlSeconds) &&
-    isFiniteNumber(value.refreshTtlSeconds) &&
-    isFiniteNumber(value.tokenTtlSeconds)
+    isFiniteNumber(value.tokenTtlSeconds) &&
+    isString(value.issuer) &&
+    isString(value.jwksUrl)
   );
 }
 
@@ -208,7 +281,9 @@ function isAuthCounterSnapshot(value: unknown): value is AuthCounterSnapshot {
     isFiniteNumber(value.requests) &&
     isFiniteNumber(value.logins) &&
     isFiniteNumber(value.loginFailures) &&
-    isFiniteNumber(value.refreshes) &&
+    isFiniteNumber(value.sessionLookups) &&
+    isFiniteNumber(value.accessTokens) &&
+    isFiniteNumber(value.capabilities) &&
     isFiniteNumber(value.rateLimited)
   );
 }
@@ -229,10 +304,6 @@ function isSettingsUpdateResult(value: unknown): value is SettingsUpdateResult {
   return isRecord(value) && isNumberRecord(value.settings);
 }
 
-function isMeResponse(value: unknown): value is MeResponse {
-  return isRecord(value) && isIdentityUser(value.user) && isFiniteNumber(value.expiresAt);
-}
-
 function isIssuedAccountToken(value: unknown): value is IssuedAccountToken {
   if (!isRecord(value)) return false;
   return isString(value.token) && isFiniteNumber(value.expiresAt) && isString(value.purpose);
@@ -243,12 +314,19 @@ function isConfirmedAccountToken(value: unknown): value is ConfirmedAccountToken
   return isString(value.sub) && isString(value.username) && isString(value.purpose);
 }
 
-function isIntrospectionResult(value: unknown): value is IntrospectionResult {
-  if (!isRecord(value) || !isBoolean(value.active)) return false;
-  for (const key of ["sub", "username", "name"] as const) {
-    if (value[key] !== undefined && !isString(value[key])) return false;
-  }
-  return value.expiresAt === undefined || isFiniteNumber(value.expiresAt);
+function isAuthClient(value: unknown): value is AuthClient {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.clientId) &&
+    isString(value.name) &&
+    (value.kind === "first_party" || value.kind === "service") &&
+    isBoolean(value.enabled) &&
+    isBoolean(value.canIntrospect) &&
+    isString(value.createdAt) &&
+    isString(value.updatedAt) &&
+    isStringArray(value.audiences) &&
+    isScopeMap(value.scopes)
+  );
 }
 
 function isAuthStats(value: unknown): value is AuthStats {
@@ -257,7 +335,9 @@ function isAuthStats(value: unknown): value is AuthStats {
     isFiniteNumber(value.uptimeSeconds) &&
     isAuthCounterSnapshot(value.counters) &&
     isCountPair(value.users) &&
-    isCountPair(value.refreshTokens) &&
+    isCountPair(value.sessions) &&
+    isCountPair(value.clients) &&
+    isCountPair(value.purposes) &&
     isNumberRecord(value.settings)
   );
 }
@@ -303,17 +383,22 @@ function apiToken(): string {
   return token;
 }
 
+/** The first-party client this app logs in as. */
+export function configuredClientId(): string {
+  return process.env.AUTH_CLIENT_ID?.trim() || "app";
+}
+
 interface AuthFetchInit {
   method?: string;
   body?: unknown;
-  /** Attach the shared service token (management/introspection calls). */
+  /** Attach the shared service token (management calls). */
   service?: boolean;
-  /** Attach a user access token (/me calls). */
-  accessToken?: string;
+  /** Attach a user session token (self-service calls). */
+  sessionToken?: string;
   /**
-   * Client IP to assert to a backend-only service (login/refresh), derived
-   * from the edge header by the app. Services trust it only from a private
-   * peer; it is never read from a browser-supplied value.
+   * Client IP to assert to a backend-only service (login/password-reset
+   * confirmation), derived from the edge header by the app. Services trust it
+   * only from a private peer; it is never read from a browser-supplied value.
    */
   clientIp?: string;
   /** Abort the request after this many milliseconds. */
@@ -338,8 +423,8 @@ async function authFetch<T>(
   if (init.service) {
     headers.authorization = `Bearer ${apiToken()}`;
   }
-  if (init.accessToken) {
-    headers.authorization = `Bearer ${init.accessToken}`;
+  if (init.sessionToken) {
+    headers.authorization = `Bearer ${init.sessionToken}`;
   }
   if (init.clientIp) {
     headers["x-client-ip"] = init.clientIp;
@@ -395,17 +480,18 @@ export function checkHealth(): Promise<AuthHealth> {
 export async function login(
   identifier: string,
   password: string,
+  clientId: string = configuredClientId(),
   clientIp?: string,
-): Promise<TokenPair> {
+): Promise<LoginResult> {
   try {
-    return await authFetch<TokenPair>(
-      "/auth/api/v1/login",
+    return await authFetch<LoginResult>(
+      "/auth/api/v1/sessions",
       {
         method: "POST",
-        body: { identifier, password },
+        body: { identifier, password, clientId },
         ...(clientIp ? { clientIp } : {}),
       },
-      isTokenPair,
+      isLoginResult,
     );
   } catch (error) {
     if (error instanceof AuthServiceError && error.status === 403 && error.message === "account_banned") {
@@ -419,74 +505,91 @@ export async function login(
   }
 }
 
-export function refreshTokens(refreshToken: string, clientIp?: string): Promise<TokenPair> {
-  return authFetch<TokenPair>(
-    "/auth/api/v1/refresh",
-    {
-      method: "POST",
-      body: { refreshToken },
-      ...(clientIp ? { clientIp } : {}),
-    },
-    isTokenPair,
-  );
-}
-
-export function logout(refreshToken: string): Promise<SuccessResult> {
+/** Revoke the current session. Idempotent. */
+export function logout(sessionToken: string): Promise<SuccessResult> {
   return authFetch<SuccessResult>(
-    "/auth/api/v1/logout",
-    {
-      method: "POST",
-      body: { refreshToken },
-    },
+    "/auth/api/v1/sessions/current",
+    { method: "DELETE", sessionToken },
     isSuccessResult,
   );
 }
 
-/** List the signed-in user's active refresh families. */
-export function listSessions(accessToken: string): Promise<SessionList> {
+/** Validate/touch the current session and return the identity. */
+export function getCurrentSession(sessionToken: string): Promise<CurrentSession> {
+  return authFetch<CurrentSession>(
+    "/auth/api/v1/sessions/current",
+    { sessionToken },
+    isCurrentSession,
+  );
+}
+
+/** List the signed-in user's active sessions. */
+export function listSessions(sessionToken: string): Promise<SessionList> {
   return authFetch<SessionList>(
     "/auth/api/v1/sessions",
-    { accessToken },
+    { sessionToken },
     isSessionList,
   );
 }
 
-/** Revoke one of the signed-in user's sessions by refresh family. */
+/** Revoke one of the signed-in user's sessions by public session id. */
 export function revokeSession(
-  accessToken: string,
-  familyId: string,
+  sessionToken: string,
+  sessionId: string,
 ): Promise<SuccessResult> {
   return authFetch<SuccessResult>(
-    `/auth/api/v1/sessions/${encodeURIComponent(familyId)}`,
-    { method: "DELETE", accessToken },
+    `/auth/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE", sessionToken },
     isSuccessResult,
   );
 }
 
-export async function getIdentity(accessToken: string): Promise<IdentityUser> {
-  const result = await authFetch<MeResponse>(
-    "/auth/api/v1/me",
-    { accessToken },
-    isMeResponse,
+/** Revoke every session except the current one. */
+export function revokeOtherSessions(sessionToken: string): Promise<SuccessResult> {
+  return authFetch<SuccessResult>(
+    "/auth/api/v1/sessions/revoke-others",
+    { method: "POST", body: {}, sessionToken },
+    isSuccessResult,
   );
-  return result.user;
 }
 
-export function introspect(accessToken: string): Promise<IntrospectionResult> {
-  return authFetch<IntrospectionResult>(
-    "/auth/api/v1/introspect",
+/** Mint an audience/scope access token from the current session. */
+export function mintAccessToken(
+  sessionToken: string,
+  audience: string,
+  scopes: string[],
+  ttlSeconds?: number,
+): Promise<AccessTokenResult> {
+  return authFetch<AccessTokenResult>(
+    "/auth/api/v1/sessions/current/access-tokens",
     {
       method: "POST",
-      body: { accessToken },
+      body: ttlSeconds === undefined ? { audience, scopes } : { audience, scopes, ttlSeconds },
+      sessionToken,
+    },
+    isAccessTokenResult,
+  );
+}
+
+/**
+ * Register or update a client. Used by the one-shot seed to register this
+ * app's first-party client idempotently.
+ */
+export function upsertClient(clientId: string, input: UpsertClientInput): Promise<AuthClient> {
+  return authFetch<AuthClient>(
+    `/auth/api/v1/admin/clients/${encodeURIComponent(clientId)}`,
+    {
+      method: "PUT",
+      body: input,
       service: true,
     },
-    isIntrospectionResult,
+    isAuthClient,
   );
 }
 
 export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {
   return authFetch<IdentityList>(
-    `/auth/api/v1/users?limit=${limit}&offset=${offset}`,
+    `/auth/api/v1/admin/users?limit=${limit}&offset=${offset}`,
     { service: true },
     isIdentityList,
   );
@@ -495,7 +598,7 @@ export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {
 /** Tombstones: soft-deleted accounts whose usernames are still reserved. */
 export function listDeletedUsers(limit = 50, offset = 0): Promise<IdentityList> {
   return authFetch<IdentityList>(
-    `/auth/api/v1/users?deleted=true&limit=${limit}&offset=${offset}`,
+    `/auth/api/v1/admin/users?deleted=true&limit=${limit}&offset=${offset}`,
     { service: true },
     isIdentityList,
   );
@@ -504,7 +607,7 @@ export function listDeletedUsers(limit = 50, offset = 0): Promise<IdentityList> 
 /** Exact username lookup via the management list filter (case-insensitive). */
 export async function findUserByUsername(username: string): Promise<IdentityUser | null> {
   const result = await authFetch<IdentityList>(
-    `/auth/api/v1/users?username=${encodeURIComponent(username)}&limit=1`,
+    `/auth/api/v1/admin/users?username=${encodeURIComponent(username)}&limit=1`,
     { service: true },
     isIdentityList,
   );
@@ -517,7 +620,7 @@ export async function findUserByUsername(username: string): Promise<IdentityUser
  */
 export async function findDeletedUserByUsername(username: string): Promise<IdentityUser | null> {
   const result = await authFetch<IdentityList>(
-    `/auth/api/v1/users?deleted=true&username=${encodeURIComponent(username)}&limit=1`,
+    `/auth/api/v1/admin/users?deleted=true&username=${encodeURIComponent(username)}&limit=1`,
     { service: true },
     isIdentityList,
   );
@@ -527,7 +630,7 @@ export async function findDeletedUserByUsername(username: string): Promise<Ident
 /** Set active state through the management API (PATCH returns the identity). */
 export function setUserActive(sub: string, active: boolean): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
-    `/auth/api/v1/users/${encodeURIComponent(sub)}`,
+    `/auth/api/v1/admin/users/${encodeURIComponent(sub)}`,
     {
       method: "PATCH",
       body: { isActive: active },
@@ -537,21 +640,35 @@ export function setUserActive(sub: string, active: boolean): Promise<IdentityUse
   );
 }
 
-/** Bump token_version and revoke all refresh tokens for one account. */
-export function revokeUserTokens(sub: string): Promise<SuccessResult> {
+function userPath(sub: string): string {
+  return `/auth/api/v1/admin/users/${encodeURIComponent(sub)}`;
+}
+
+/** Admin view of another user's sessions (management credential). */
+export function listUserSessions(sub: string): Promise<SessionList> {
+  return authFetch<SessionList>(
+    `${userPath(sub)}/sessions`,
+    { service: true },
+    isSessionList,
+  );
+}
+
+/** Admin revocation of one session belonging to another user. */
+export function revokeUserSession(sub: string, sessionId: string): Promise<SuccessResult> {
   return authFetch<SuccessResult>(
-    `/auth/api/v1/users/${encodeURIComponent(sub)}/revoke-tokens`,
-    {
-      method: "POST",
-      body: {},
-      service: true,
-    },
+    `${userPath(sub)}/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE", service: true },
     isSuccessResult,
   );
 }
 
-function userPath(sub: string): string {
-  return `/auth/api/v1/users/${encodeURIComponent(sub)}`;
+/** Admin sign-out of every session belonging to another user. */
+export function revokeUserSessions(sub: string): Promise<SuccessResult> {
+  return authFetch<SuccessResult>(
+    `${userPath(sub)}/sessions/revoke-all`,
+    { method: "POST", body: {}, service: true },
+    isSuccessResult,
+  );
 }
 
 export function getUser(sub: string): Promise<IdentityUser> {
@@ -570,7 +687,7 @@ export interface CreateUserInput {
 
 export function createUser(input: CreateUserInput): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
-    "/auth/api/v1/users",
+    "/auth/api/v1/admin/users",
     {
       method: "POST",
       body: input,
@@ -580,7 +697,7 @@ export function createUser(input: CreateUserInput): Promise<IdentityUser> {
   );
 }
 
-/** Soft-delete at the auth service (also revokes all of the user's tokens). */
+/** Soft-delete at the auth service (also revokes all of the user's sessions). */
 export function deleteUser(sub: string): Promise<SuccessResult> {
   return authFetch<SuccessResult>(
     userPath(sub),
@@ -605,8 +722,8 @@ export function purgeUser(sub: string): Promise<DeleteUserResult> {
 }
 
 /**
- * Admin password reset (validates policy, bumps token_version, revokes
- * sessions). Idempotent: `changed` is false when the password already matched.
+ * Admin password reset (validates policy, revokes sessions when changed).
+ * Idempotent: `changed` is false when the password already matched.
  */
 export function resetUserPassword(
   sub: string,
@@ -625,7 +742,7 @@ export function resetUserPassword(
 
 export function getAuthConfig(): Promise<AuthConfig> {
   return authFetch<AuthConfig>(
-    "/auth/api/v1/config",
+    "/config",
     { timeoutMs: AUTH_OPTIONAL_READ_TIMEOUT_MS },
     isAuthConfig,
   );
@@ -647,7 +764,7 @@ export interface AuthSettings {
 
 export function getAuthSettings(): Promise<AuthSettings> {
   return authFetch<AuthSettings>(
-    "/auth/api/v1/settings",
+    "/auth/api/v1/admin/settings",
     { service: true, timeoutMs: AUTH_OPTIONAL_READ_TIMEOUT_MS },
     isAuthSettings,
   );
@@ -655,7 +772,7 @@ export function getAuthSettings(): Promise<AuthSettings> {
 
 export function updateAuthSettings(patch: Record<string, number>): Promise<SettingsUpdateResult> {
   return authFetch<SettingsUpdateResult>(
-    "/auth/api/v1/settings",
+    "/auth/api/v1/admin/settings",
     {
       method: "PATCH",
       body: patch,
@@ -705,7 +822,7 @@ export interface IssuedAccountToken {
 /** Mint a one-time account token for an app-defined purpose (the app delivers it). */
 export function issueAccountToken(sub: string, purpose: string, ttlSeconds?: number): Promise<IssuedAccountToken> {
   return authFetch<IssuedAccountToken>(
-    `${userPath(sub)}/tokens`,
+    `${userPath(sub)}/account-tokens`,
     {
       method: "POST",
       body: ttlSeconds === undefined ? { purpose } : { purpose, ttlSeconds },
@@ -732,7 +849,7 @@ export function confirmAccountToken(
   clientIp?: string,
 ): Promise<ConfirmedAccountToken> {
   return authFetch<ConfirmedAccountToken>(
-    "/auth/api/v1/tokens/confirm",
+    "/auth/api/v1/admin/account-tokens/confirm",
     {
       method: "POST",
       body: { token, purpose },
@@ -744,5 +861,5 @@ export function confirmAccountToken(
 }
 
 export function getStats(): Promise<AuthStats> {
-  return authFetch<AuthStats>("/auth/api/v1/stats", { service: true }, isAuthStats);
+  return authFetch<AuthStats>("/auth/api/v1/admin/stats", { service: true }, isAuthStats);
 }

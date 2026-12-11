@@ -40,8 +40,8 @@ export default async function HomePage() {
             <p>App Router, Server Components, and Server Actions with strict TypeScript from UI to database.</p>
           </div>
           <div className="card">
-            <h3>Token-Based Authentication</h3>
-            <p>Password login, access and refresh tokens, instant revocation, and rate limits from the shared auth service. The app owns roles only.</p>
+            <h3>Session-Based Authentication</h3>
+            <p>Password login, an opaque revocable session cookie, short-lived Ed25519 access tokens, and rate limits from the shared auth service. The app owns roles only.</p>
           </div>
           <div className="card">
             <h3>Content-Addressed Media Server</h3>

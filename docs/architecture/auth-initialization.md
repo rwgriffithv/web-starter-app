@@ -30,9 +30,10 @@ is backup/reset hygiene, not a shell-compromise boundary.
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
 3. **Initialize the account (one-shot seed job):** after auth is healthy and
-   before the new app release serves, reconcile only the env-configured account
-   through the auth management API. The demo app also writes its app-owned
-   `admin` role. The job never opens the auth SQLite file.
+   before the new app release serves, register the app's first-party client and
+   reconcile only the env-configured account through the auth management API.
+   The demo app also writes its app-owned `admin` role. The job never opens the
+   auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
@@ -54,9 +55,12 @@ implementation.
 The demo app service loads only `.env.app` for normal runtime values. The
 one-shot seed service loads `.env.app` plus `.env.seed`; `.env.seed` is the only
 file containing `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_NAME`, so the
-long-running app never receives them. There is no entrypoint filter and no
-credential marker. `AUTH_API_TOKEN` remains in the app because its admin UI uses
-the management API; that is an app capability, not a seed credential.
+long-running app never receives them. `AUTH_CLIENT_ID` and its optional
+`AUTH_CLIENT_AUDIENCES` live in `.env.app` because both the app (login) and the
+seed (client registration) need the same client identity. There is no entrypoint
+filter and no credential marker. `AUTH_API_TOKEN` remains in the app because its
+admin UI uses the management API; that is an app capability, not a seed
+credential.
 Remote-dev already gave the long-running app no password, management token,
 signing secret, or tunnel token in its process environment (the mounted env file
 remains readable under the accepted trust model). Logs contain identifiers and
@@ -69,15 +73,20 @@ seed job fails closed.
 
 ### Account policy
 
+- Register this app's first-party client idempotently before any login can
+  succeed. `PUT /admin/clients/{AUTH_CLIENT_ID}` carries the client name, kind
+  `first_party`, enabled state, allowed audiences, and scopes. Login rejects an
+  unknown or disabled client.
 - Create the configured account when auth has no accounts.
 - Enforce the configured account's password and app role on later seed runs.
-- For an inactive account, revoke tokens, enforce the password, and only then
-  reactivate it: deactivation does not bump `token_version`, and a rejected
+- For an inactive account, enforce the password (the auth reset revokes sessions
+  when the password actually changes) and only then reactivate it: a rejected
   password must not leave the account active with its old credential.
 - Enforce the password before granting the app role, so a rejected password
   policy cannot leave a new admin behind.
 - Fail on an active ban or a soft-deleted username; never unban or restore
-  implicitly.
+  implicitly. A ban revokes sessions, so reactivation never revives old
+  credentials.
 - Leave other accounts untouched. The demo is multi-user: a missing configured
   username with other accounts present is skipped, not renamed. Remote-dev owns
   exactly one account, so it may rename the sole account in place (keeping its
@@ -128,8 +137,8 @@ env defaults.
 | Path | Role |
 |---|---|
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
-| `src/lib/initial-admin.ts` | Shared reconciliation policy: create, ban/tombstone refusal, inactive revoke → password → reactivate → role. |
-| `src/lib/auth-client.ts` | Typed management helpers (`findDeletedUserByUsername`, `setUserActive`, `revokeUserTokens`). |
+| `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client registration, create, ban/tombstone refusal, password → reactivate → role. |
+| `src/lib/auth-client.ts` | Typed management helpers (`upsertClient`, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth health gate. |
 | `web-deploy-env/scripts/deploy.sh` | Auth healthy → seed → app; fails closed. |
@@ -141,11 +150,13 @@ env defaults.
 
 - [x] Host tooling creates only directories and env; no database content.
 - [x] Auth service owns schema and settings self-initialization.
-- [x] Seed uses the auth management API for auth data and the app's own data
-  layer for its role; no direct auth SQL or password hashing.
-- [x] Seed is idempotent, env-driven, and touches only the configured account.
-- [x] Bans and tombstones fail with instructions; inactive accounts revoke,
-  enforce the password, then reactivate; password is enforced before role.
+- [x] Seed registers the first-party client and uses the auth management API
+  for auth data and the app's own data layer for its role; no direct auth SQL
+  or password hashing.
+- [x] Seed is idempotent, env-driven, and touches only the configured client and
+  account.
+- [x] Bans and tombstones fail with instructions; inactive accounts enforce the
+  password, then reactivate; password is enforced before role.
 - [x] Seed runs after auth health and before the new app release; failure stops
   the new release and leaves any previous release running.
 - [x] Long-running demo app loads only `.env.app`; the seed job loads

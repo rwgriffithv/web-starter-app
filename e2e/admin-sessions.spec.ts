@@ -11,7 +11,7 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/admin/);
 }
 
-test("admin sessions page probes and refreshes the session", async ({ page }) => {
+test("admin sessions page probes the current session", async ({ page }) => {
   await login(page);
   await page.goto("/admin/sessions");
   await expect(page.getByRole("heading", { name: "Sessions" })).toBeVisible();
@@ -19,9 +19,8 @@ test("admin sessions page probes and refreshes the session", async ({ page }) =>
   await page.getByRole("button", { name: "Check session" }).click();
   await expect(page.getByText(`Authenticated as ${ADMIN_USERNAME} (admin).`)).toBeVisible();
 
-  await page.getByRole("button", { name: "Refresh session" }).click();
-  await expect(page.getByText(/Session refreshed/)).toBeVisible();
-
-  // The list comes from the auth service; the admin's own session must be there.
+  // The list comes from the auth service; the admin's own session must be
+  // marked current.
   await expect(page.locator("table")).toBeVisible();
+  await expect(page.getByText("current", { exact: true })).toBeVisible();
 });

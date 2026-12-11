@@ -111,17 +111,24 @@ const validCreate = {
   password: "password123",
 };
 
+function authConfig(passwordMinLength = 8) {
+  return {
+    passwordMinLength,
+    sessionIdleTtlSeconds: 3600,
+    sessionAbsoluteTtlSeconds: 86400,
+    accessTtlSeconds: 28800,
+    tokenTtlSeconds: 3600,
+    issuer: "https://auth.test",
+    jwksUrl: "https://auth.test/.well-known/jwks.json",
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockSetUserRole.mockReset();
   mockGetCurrentUser.mockResolvedValue(adminActor);
   mockCountUsableAdmins.mockResolvedValue(2);
-  mockGetAuthConfig.mockResolvedValue({
-    passwordMinLength: 8,
-    accessTtlSeconds: 28800,
-    refreshTtlSeconds: 2592000,
-    tokenTtlSeconds: 3600,
-  });
+  mockGetAuthConfig.mockResolvedValue(authConfig());
   mockGetUser.mockResolvedValue(identity());
 });
 
@@ -215,12 +222,7 @@ describe("admin user actions", () => {
   });
 
   it("uses the auth service's runtime password minimum", async () => {
-    mockGetAuthConfig.mockResolvedValue({
-      passwordMinLength: 12,
-      accessTtlSeconds: 28800,
-      refreshTtlSeconds: 2592000,
-      tokenTtlSeconds: 3600,
-    });
+    mockGetAuthConfig.mockResolvedValue(authConfig(12));
     expect(
       await createUserAction(null, formData({ ...validCreate, password: "elevenchars" })),
     ).toEqual({ success: false, error: "Password must be at least 12 characters." });
@@ -238,12 +240,7 @@ describe("admin user actions", () => {
   });
 
   it("maps password_too_short with the configured minimum", async () => {
-    mockGetAuthConfig.mockResolvedValue({
-      passwordMinLength: 12,
-      accessTtlSeconds: 28800,
-      refreshTtlSeconds: 2592000,
-      tokenTtlSeconds: 3600,
-    });
+    mockGetAuthConfig.mockResolvedValue(authConfig(12));
     mockCreateUser.mockRejectedValue(new AuthServiceError(400, "password_too_short"));
     expect(await createUserAction(null, formData(validCreate))).toEqual({
       success: false,

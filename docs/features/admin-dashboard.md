@@ -1,6 +1,6 @@
 # Admin Dashboard
 
-- **Date:** 2026-06-29 (updated 2026-12-06)
+- **Date:** 2026-12-11
 - **Scope:** Admin panel routes, sidebar layout, and page descriptions
 
 ## Overview
@@ -44,7 +44,7 @@ The main dashboard page (`src/app/admin/page.tsx`) renders:
 
 | Metric | Query |
 |---|---|
-| Total Users | Auth service stats (`GET /auth/api/v1/stats`) |
+| Total Users | Auth service stats (`GET /auth/api/v1/admin/stats`) |
 | Usable Admins | `countUsableAdmins()` — local admin rows resolved against live, active, unbanned auth identities |
 | Recent Users | Count of last 5 users from the auth service |
 
@@ -74,15 +74,25 @@ Identities and stats are fetched from the auth service over HTTP in the Server C
 
 ### `/admin/users` — User Management
 
-Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) ordered by creation date (descending), plus a create-user form (username, name, password; role defaults to `guest`) and per-row Ban/Unban, Verification link, and Remove actions. Mutations are Server Actions (`actions.ts`) that re-check `isAdmin()`; the account is created/deleted/banned in the auth service and the app role is written/removed in `user_roles`. Removing your own account or the last usable admin is refused (banned, inactive, and deleted identities do not count as usable), and the row shows an inline explanation on the disabled self-action controls; other rule failures render the Server Action error next to the button. Removal is a soft delete: the username stays reserved and the account moves to `/admin/users/deleted`, where an admin can **Delete permanently** to free the username (the create form explains the reservation). Bans are always timed (1 hour/24 hours/7 days/30 days). A `verified` badge marks identities that confirmed a one-time verification link (see [authentication.md](authentication.md)).
+Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) ordered by creation date (descending), plus a create-user form (username, name, password; role defaults to `guest`) and per-row Sessions link, Ban/Unban, Verification link, and Remove actions. Mutations are Server Actions (`actions.ts`) that re-check `isAdmin()`; the account is created/deleted/banned in the auth service and the app role is written/removed in `user_roles`. Removing your own account or the last usable admin is refused (banned, inactive, and deleted identities do not count as usable), and the row shows an inline explanation on the disabled self-action controls; other rule failures render the Server Action error next to the button. Removal is a soft delete: the username stays reserved and the account moves to `/admin/users/deleted`, where an admin can **Delete permanently** to free the username (the create form explains the reservation). Bans are always timed (1 hour/24 hours/7 days/30 days) and revoke the account's sessions immediately. A `verified` badge marks identities that confirmed a one-time verification link (see [authentication.md](authentication.md)).
+
+### `/admin/users/[sub]/sessions` — Another User's Sessions
+
+Lists one account's active sessions (`getUser`, `listUserSessions`) with public
+session ID, client, created, last seen, idle/absolute expiry, client IP, and
+user agent. Server Actions (`[sub]/sessions/actions.ts`) re-check `isAdmin()`:
+one session is revoked with `DELETE /auth/api/v1/admin/users/{sub}/sessions/{id}`,
+and **Sign out everywhere** calls
+`POST /auth/api/v1/admin/users/{sub}/sessions/revoke-all`. Tokens never reach
+browser JavaScript.
 
 ### `/admin/auth` — Auth Runtime Settings
 
-Editable auth policy (`src/app/admin/auth/page.tsx`) backed by the auth service settings API: token lifetimes, password minimum length, rate limits, and audit retention. The form groups the service-defined settings by area (token lifetimes, password policy, rate limits, audit) and re-checks `isAdmin()` before saving; already-issued tokens keep their minted lifetimes.
+Editable auth policy (`src/app/admin/auth/page.tsx`) backed by the auth service settings API: session idle/absolute lifetimes, access/capability/account-token lifetimes, session last-seen interval, clock skew, and password minimum length. The form renders the service-defined settings and re-checks `isAdmin()` before saving; already-issued sessions and tokens keep their original lifetimes.
 
 ### `/admin/sessions` — Sessions
 
-Active sessions for the signed-in admin (`src/app/admin/sessions/page.tsx`), listed from `GET /auth/api/v1/sessions` and revoked with `DELETE /auth/api/v1/sessions/:familyId` through a Server Action that re-checks `isAdmin()`. A client panel calls `GET /api/auth/session` (introspection probe) and `POST /api/auth/refresh` (rotate both cookies) so the app's session routes are exercised without exposing tokens to the browser.
+Active sessions for the signed-in admin (`src/app/admin/sessions/page.tsx`), listed from `GET /auth/api/v1/sessions` with public session ID, client, created, last seen, idle/absolute expiry, and a current marker. Revoke one with `DELETE /auth/api/v1/sessions/{id}` or **Sign out other sessions** with `POST /auth/api/v1/sessions/revoke-others`; every action re-checks `isAdmin()`. A client panel calls `GET /api/auth/session` (current-session probe) so the app's session route is exercised without exposing tokens to the browser.
 
 ### `/admin/media` — Media
 
@@ -105,7 +115,8 @@ General configuration (`src/app/admin/settings/page.tsx`):
 admin/layout.tsx          ← Server Component (guard + sidebar)
   ├── admin/page.tsx      ← Server Component (stats + recent users)
   ├── admin/users/page.tsx ← Server Component (user list + actions)
-  ├── admin/sessions/page.tsx ← Server Component (session list + client controls)
+  ├── admin/users/[sub]/sessions/page.tsx ← Server Component (another user's sessions)
+  ├── admin/sessions/page.tsx ← Server Component (session list + client probe)
   ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
   ├── admin/media/page.tsx ← Server Component (media settings + client forms)
   └── admin/settings/page.tsx ← Server Component (general settings + client form)

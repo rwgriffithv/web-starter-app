@@ -17,6 +17,8 @@ const users = new Map();
 let nextSub = 1;
 let createCalls = 0;
 let passwordChanges = 0;
+let clientCalls = 0;
+let lastClient = null;
 let port = 0;
 
 function now() {
@@ -61,7 +63,29 @@ function route(req, res, url, body) {
   }
   if (!requireServiceToken(req, res)) return;
 
-  if (req.method === "GET" && url.pathname === "/auth/api/v1/users") {
+  if (req.method === "PUT" && url.pathname.startsWith("/auth/api/v1/admin/clients/")) {
+    const clientId = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+    if (!clientId) {
+      send(res, 400, { error: "invalid_client_id" });
+      return;
+    }
+    clientCalls += 1;
+    lastClient = { clientId, ...body };
+    send(res, 200, {
+      clientId,
+      name: body.name,
+      kind: body.kind,
+      enabled: body.enabled,
+      canIntrospect: false,
+      createdAt: now(),
+      updatedAt: now(),
+      audiences: body.audiences ?? [],
+      scopes: body.scopes ?? {},
+    });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/auth/api/v1/admin/users") {
     const deleted = url.searchParams.get("deleted") === "true";
     const username = url.searchParams.get("username");
     const limit = Number(url.searchParams.get("limit") ?? "50");
@@ -81,7 +105,7 @@ function route(req, res, url, body) {
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/auth/api/v1/users") {
+  if (req.method === "POST" && url.pathname === "/auth/api/v1/admin/users") {
     createCalls += 1;
     const username = String(body.username ?? "").trim();
     const name = String(body.name ?? "").trim();
@@ -117,7 +141,7 @@ function route(req, res, url, body) {
   }
 
   const match = url.pathname.match(
-    /^\/auth\/api\/v1\/users\/([^/]+)(\/password|\/revoke-tokens)?$/,
+    /^\/auth\/api\/v1\/admin\/users\/([^/]+)(\/password|\/sessions\/revoke-all)?$/,
   );
   if (match) {
     const user = findUser(decodeURIComponent(match[1]));
@@ -142,7 +166,7 @@ function route(req, res, url, body) {
       send(res, 200, { success: true, changed: true });
       return;
     }
-    if (req.method === "POST" && suffix === "/revoke-tokens") {
+    if (req.method === "POST" && suffix === "/sessions/revoke-all") {
       send(res, 200, { success: true });
       return;
     }
@@ -252,6 +276,12 @@ async function main() {
     assert.equal(createCalls, 1, "first run should create exactly one account");
     assert.equal(passwordChanges, 0, "first run should not reset a password");
     assert.equal(users.size, 1, "first run should leave exactly one account");
+    assert.equal(clientCalls, 1, "first run should register the first-party client");
+    assert.equal(lastClient?.clientId, "app", "default client id should be app");
+    assert.equal(lastClient?.kind, "first_party");
+    assert.equal(lastClient?.enabled, true);
+    assert.deepEqual(lastClient?.audiences, ["app"]);
+    assert.deepEqual(lastClient?.scopes, {});
 
     const db = new Database(dbPath, { readonly: true });
     try {
@@ -277,9 +307,10 @@ async function main() {
     assert.equal(createCalls, 1, "second run must not create another account");
     assert.equal(passwordChanges, 0, "second run must not change the password");
     assert.equal(users.size, 1, "second run must not add accounts");
+    assert.equal(clientCalls, 2, "second run must re-upsert the same client idempotently");
 
     console.log(
-      "seed entrypoint smoke test passed: two runs, one account, admin role, no duplicate work.",
+      "seed entrypoint smoke test passed: client registration + two runs, one account, admin role, no duplicate work.",
     );
   } finally {
     server.closeAllConnections?.();

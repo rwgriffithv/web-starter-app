@@ -40,6 +40,11 @@ const mediaEnv = {
   ...loadEnv([".env", ".env.media"], {
     MEDIA_API_TOKEN: "dev-media-token",
     MEDIA_SIGNING_SECRET: "dev-media-secret",
+    // Dev-only: the full E2E suite runs in parallel against one media
+    // service, so its server-side reads exceed the production-shaped
+    // per-IP internal API limit. Real deployments seed this from
+    // .env.media instead.
+    MEDIA_RATE_LIMIT_API: "1000",
   }),
   // The Go service runs with the module as cwd, and deployment files use
   // container paths; pin the local roots to this project's media/.
@@ -52,7 +57,6 @@ const authRoot = path.resolve("data", "auth");
 const authEnv = {
   ...loadEnv([".env", ".env.auth"], {
     AUTH_API_TOKEN: "dev-auth-token",
-    AUTH_SIGNING_SECRET: "dev-auth-secret",
     // Dev-only: parallel E2E suites exceed production-shaped login limits
     // from loopback. Real deployments seed these from .env.auth instead.
     // Seeded once: an existing data/auth DB keeps its stored values until

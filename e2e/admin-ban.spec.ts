@@ -36,7 +36,7 @@ test("admin bans a user (timed), the user cannot sign in, and unban restores acc
   // The banned user gets the banned message at sign-in.
   const banned = await browser.newPage();
   await loginAs(banned, username, password);
-  await expect(banned.getByText("This account is banned. Please contact an administrator.")).toBeVisible();
+  await expect(banned.getByText(/This account is banned/)).toBeVisible();
   await banned.close();
 
   // Unban restores sign-in (guest lands back on the login form, no error).

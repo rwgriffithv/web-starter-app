@@ -1,12 +1,13 @@
 import {
   AuthServiceError,
+  configuredClientId,
   createUser,
   findDeletedUserByUsername,
   findUserByUsername,
   listUsers,
   resetUserPassword,
-  revokeUserTokens,
   setUserActive,
+  upsertClient,
 } from "./auth-client";
 import { setUserRole } from "./db";
 
@@ -14,8 +15,8 @@ import { setUserRole } from "./db";
  * First-boot initialization (not a migration): if the auth service has no
  * accounts at all, create the first admin from env credentials and grant
  * this app's admin role. If the env username already exists, enforce it:
- * revoke its sessions if inactive, reset its password to the env value, and
- * only then reactivate it and ensure its admin role. The auth service's reset
+ * reset its password (which revokes sessions when it changes), then reactivate
+ * it and ensure its admin role. The auth service's reset
  * is idempotent, so a matching password changes nothing and never revokes
  * sessions. A
  * tombstone or active ban fails with instructions instead of being laundered;
@@ -51,6 +52,31 @@ function activeBanExpiry(bannedUntil: number | null): string | null {
 }
 
 /**
+ * Register this app's first-party client. Login rejects unknown clients, so a
+ * fresh auth database needs this before the first account can sign in. The
+ * upsert is idempotent and safe to re-run on every deploy.
+ */
+async function ensureFirstPartyClient(): Promise<void> {
+  const clientId = configuredClientId();
+  const configuredAudiences = process.env.AUTH_CLIENT_AUDIENCES?.split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  const audiences = configuredAudiences && configuredAudiences.length > 0
+    ? configuredAudiences
+    : [clientId];
+  await upsertClient(clientId, {
+    name: process.env.APP_NAME?.trim() || "Web app",
+    kind: "first_party",
+    enabled: true,
+    audiences,
+    // The BFF only needs login/session today. Add per-audience scopes here
+    // before minting access tokens for a resource service.
+    scopes: {},
+  });
+  console.log(`[initial-admin] Registered first-party client "${clientId}".`);
+}
+
+/**
  * Make the env-configured admin's password authoritative. The auth service's
  * admin reset is idempotent: it only revokes sessions and audits when the
  * password actually changes, so calling it repeatedly is safe.
@@ -66,7 +92,7 @@ async function enforceAdminPassword(sub: string, username: string): Promise<void
   );
 }
 
-type SeedOperation = "lookup" | "create" | "reactivate" | "password" | "role";
+type SeedOperation = "client" | "lookup" | "create" | "reactivate" | "password" | "role";
 
 /** Explain a non-transient rejection without blaming the wrong credential. */
 function rejectionMessage(
@@ -75,15 +101,17 @@ function rejectionMessage(
   username: string,
 ): string {
   const action =
-    operation === "create"
-      ? "First-admin creation"
-      : operation === "password"
-        ? "Password enforcement"
-        : operation === "reactivate"
-          ? "Account reactivation"
-          : operation === "role"
-            ? "Role assignment"
-            : "Seed account lookup";
+    operation === "client"
+      ? "First-party client registration"
+      : operation === "create"
+        ? "First-admin creation"
+        : operation === "password"
+          ? "Password enforcement"
+          : operation === "reactivate"
+            ? "Account reactivation"
+            : operation === "role"
+              ? "Role assignment"
+              : "Seed account lookup";
   const prefix =
     `[initial-admin] ${action} for "${username}" was rejected ` +
     `(${error.status}: ${error.message}); `;
@@ -95,6 +123,9 @@ function rejectionMessage(
   }
   if (error.status === 429) {
     return `${prefix}the auth service is rate-limiting requests; wait and rerun the seed.`;
+  }
+  if (operation === "client") {
+    return `${prefix}check AUTH_CLIENT_ID and AUTH_CLIENT_AUDIENCES.`;
   }
   if (operation === "password") {
     return `${prefix}check ADMIN_PASSWORD against the auth service password policy.`;
@@ -141,8 +172,10 @@ export async function ensureInitialAdminWithRetry(
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    let operation: SeedOperation = "lookup";
+    let operation: SeedOperation = "client";
     try {
+      await ensureFirstPartyClient();
+      operation = "lookup";
       const existing = await findUserByUsername(username);
       if (existing) {
         const bannedUntil = activeBanExpiry(existing.bannedUntil);
@@ -153,24 +186,15 @@ export async function ensureInitialAdminWithRetry(
           );
           return { status: "unavailable", username };
         }
-        if (!existing.isActive) {
-          // Revoke before reactivation: deactivation does not bump the token
-          // version, so an unexpired access token would become valid again the
-          // moment the account is active. A failed revocation leaves it
-          // inactive, so the next run retries instead of silently restoring it.
-          operation = "reactivate";
-          await revokeUserTokens(existing.sub);
-        }
         // Enforce the password before reactivation and role: a rejected policy
         // must not leave the account active with the old credential, and it
-        // must not grant admin. The next run can reconcile a still-inactive
-        // account.
+        // must not grant admin. Deactivation already revoked sessions.
         operation = "password";
         await enforceAdminPassword(existing.sub, username);
         if (!existing.isActive) {
           operation = "reactivate";
           await setUserActive(existing.sub, true);
-          console.log(`[initial-admin] Reactivated "${username}"; existing sessions were revoked.`);
+          console.log(`[initial-admin] Reactivated "${username}".`);
         }
         operation = "role";
         setUserRole(existing.sub, "admin");

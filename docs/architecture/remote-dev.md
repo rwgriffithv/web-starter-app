@@ -2,7 +2,7 @@
 
 ## Date
 
-2026-12-08
+2026-12-11
 
 ## Context
 
@@ -34,12 +34,12 @@ tmux; the shell and any OpenCode TUI survive.
 
 ### One shipped account, one seed job
 
-The stack runs its own auth container with its own SQLite database, signing
-secret, and management token. A one-shot `seed` job creates or reconciles the
-single configured account before the long-running app is started or restarted.
-`up` is the only path that runs it: credential rotation is `down`, edit
-`.env.remote-dev`, `up`, so the app reads the new configuration in the same
-start or restart.
+The stack runs its own auth container with its own SQLite database, key
+directory, and management token. A one-shot `seed` job registers the
+`remote-dev` first-party client and creates or reconciles the single configured
+account before the long-running app is started or restarted. `up` is the only
+path that runs it: credential rotation is `down`, edit `.env.remote-dev`, `up`,
+so the app reads the new configuration in the same start or restart.
 
 The seed is lifecycle reconciliation, not a security boundary: a shell that can
 read the management token in `.env.remote-dev` can call the same API directly.
@@ -48,35 +48,36 @@ consistent.
 
 A changed username renames that account in place (keeping its `sub`, and any
 downstream role assignments keyed by it) rather than creating a second one, and
-revokes its tokens so an existing
-browser cookie cannot continue the session under the new name. A changed
-password invalidates outstanding tokens. If the configured name is absent and
+revokes its sessions first so an existing browser cookie cannot continue under
+the new name. A changed
+password invalidates outstanding sessions. If the configured name is absent and
 several accounts exist, seed refuses rather than guessing, and extra accounts
 alongside the configured one are warned about but left untouched (they cannot
 sign in because the app accepts only the configured username). Seed fails on a
 deliberate ban or soft-delete instead of laundering it, and resets the password
 only when the value changes. The long-running app receives the domain,
-username, auth URL, terminal settings, and log level as environment variables,
-but never the password, management token, signing secret, or tunnel token in
-its process environment. The mounted env file is still readable by the app
-process. Compose owns the exact environment list.
+username, auth client ID, auth URL, terminal settings, and log level as
+environment variables, but never the password, management token, signing key,
+or tunnel token in its process environment. The mounted env file is still
+readable by the app process. Compose owns the exact environment list.
 
 ### Password authentication, no edge IdP
 
-The browser authenticates with username + password. The app sets
-`__Host-rd_access` / `__Host-rd_refresh` (`Secure`, `HttpOnly`,
-`SameSite=Lax`), enforces a double-submit CSRF token and Origin checks, and
-compares the auth identity to the configured account case-insensitively. The
-Origin check accepts the configured `https://<domain>` and, because Chromium
-serializes form-navigation POSTs as `Origin: null`, that literal value only
-when `Sec-Fetch-Site: same-origin` is present (browser-set, page script cannot
-forge it); a missing or foreign Origin is rejected. `Referrer-Policy` is
+The browser authenticates with username + password. The app sets one
+`__Host-rd_session` cookie (`Secure`, `HttpOnly`, `SameSite=Lax`), enforces a
+double-submit CSRF token and Origin checks, and compares the auth identity to
+the configured account case-insensitively. The Origin check accepts the
+configured `https://<domain>` and, because Chromium serializes
+form-navigation POSTs as `Origin: null`, that literal value only when
+`Sec-Fetch-Site: same-origin` is present (browser-set, page script cannot forge
+it); a missing or foreign Origin is rejected. `Referrer-Policy` is
 `same-origin` rather than `no-referrer` so the browser sends a real Origin;
 both keep the URL off cross-origin requests. Live
-WebSockets recheck `/me` every five minutes: a wrong-account identity closes
-with `4004`, while a rejected access token (expired or revoked) closes with
-`4003` and the browser reconnects; the refresh either rotates the cookie pair
-once or fails and `/login` takes over. Cloudflare
+WebSockets recheck `GET /sessions/current` every five minutes: a wrong-account
+identity closes with `4004`, while a rejected session (expired or revoked)
+closes with `4003` and the browser reconnects; a reconnect resolves the same
+session cookie and `/login` takes over on `401`/`403`. There is no refresh token
+or refresh step. Cloudflare
 Access is not used: the perimeter is the tunnel plus the app login. Deep-link /
 single-use token login was considered and rejected because it adds a second
 bearer surface and does not remove the account password; see the plan's
@@ -95,9 +96,10 @@ the primary app's `./data`; the script allows project-local paths only under
 `agent-dev-env/data/<subdir>` and still accepts a dedicated absolute path
 outside the project. The live-root shell can read the DB, but that is accepted:
 the remote-dev container shares the `backend` network with auth, and
-`.env.remote-dev` already contains the management token and signing secret, so
-a shell compromise can manage accounts through the API or forge tokens without
-reading the DB file. The placement is backup/reset hygiene, not a
+`.env.remote-dev` already contains the management token while the auth data
+directory contains the generated signing keys, so a shell compromise can manage
+accounts through the API or forge tokens without reading the DB file. The
+placement is backup/reset hygiene, not a
 shell-compromise boundary. Primary `data/auth` is separate and untouched. The
 app process shares the shell's UID and mount, so the seed-job split keeps
 secrets out of its process environment, not out of its filesystem.

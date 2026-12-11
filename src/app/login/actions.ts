@@ -1,8 +1,13 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { AuthServiceError, BannedLoginError, login as authLogin } from "@/lib/auth-client";
-import { destroySession, forwardedClientIp, setSessionCookies } from "@/lib/auth";
+import {
+  AuthServiceError,
+  BannedLoginError,
+  configuredClientId,
+  login as authLogin,
+} from "@/lib/auth-client";
+import { destroySession, forwardedClientIp, setSessionCookie } from "@/lib/auth";
 import { getUserRole } from "@/lib/db";
 
 interface LoginState { error?: string }
@@ -25,9 +30,14 @@ export async function login(prevState: LoginState | null, formData: FormData): P
     return { error: "Invalid username or password." };
   }
 
-  let pair;
+  let result;
   try {
-    pair = await authLogin(username, password, await forwardedClientIp());
+    result = await authLogin(
+      username,
+      password,
+      configuredClientId(),
+      await forwardedClientIp(),
+    );
   } catch (error) {
     if (error instanceof AuthServiceError) {
       if (error.status === 429) {
@@ -42,6 +52,9 @@ export async function login(prevState: LoginState | null, formData: FormData): P
       if (error.status === 403) {
         return { error: "This account is disabled." };
       }
+      if (error.status === 401 && error.message === "invalid_client") {
+        return { error: "Sign-in is not configured for this app. Contact an administrator." };
+      }
       if (error.status === 401) {
         return { error: "Invalid username or password." };
       }
@@ -49,10 +62,10 @@ export async function login(prevState: LoginState | null, formData: FormData): P
     return { error: "Sign-in is unavailable right now. Please try again later." };
   }
 
-  await setSessionCookies(pair);
+  await setSessionCookie(result.sessionToken, result.session.absoluteExpiresAt);
   // Admins land in the dashboard; everyone else returns to the site, where the
   // header shows their account and a sign-out action.
-  redirect(getUserRole(pair.user.sub) === "admin" ? "/admin" : "/");
+  redirect(getUserRole(result.user.sub) === "admin" ? "/admin" : "/");
 }
 
 export async function logout(): Promise<never> {

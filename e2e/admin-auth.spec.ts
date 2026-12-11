@@ -31,7 +31,7 @@ test("login with invalid credentials shows error", async ({ page }) => {
 test("admin dashboard shows stats and user table", async ({ page }) => {
   await login(page);
   const statCards = page.locator(".stat-card");
-  await expect(statCards).toHaveCount(3);
+  await expect(statCards).toHaveCount(7);
   await expect(page.locator("table")).toBeVisible();
 });
 

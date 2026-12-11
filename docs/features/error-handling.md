@@ -44,13 +44,13 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /admin               →  Admin dashboard
 /admin/users         →  User management
 /admin/users/deleted →  Deleted accounts and permanent delete
-/admin/sessions      →  Active sessions and refresh controls
+/admin/users/[sub]/sessions → Another user's active sessions
+/admin/sessions      →  Active sessions and session probe
 /admin/auth          →  Auth runtime settings
 /admin/media         →  Media backgrounds and limits
 /admin/settings      →  General settings
 /api/health          →  Health check
-/api/auth/refresh    →  Rotate session cookies
-/api/auth/session    →  Session probe
+/api/auth/session    →  Current-session probe
 /api/media/upload-grant   →  Admin tus upload grant
 /api/admin/media/upload   →  Admin background upload
 /anything-else       →  404

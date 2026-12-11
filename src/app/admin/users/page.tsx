@@ -76,6 +76,12 @@ export default async function AdminUsersPage({
                 <td>{new Date(u.createdAt).toLocaleDateString()}</td>
                 <td>
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                    <Link
+                      className="btn btn-outline"
+                      href={`/admin/users/${encodeURIComponent(u.sub)}/sessions`}
+                    >
+                      Sessions
+                    </Link>
                     <BanControls
                       sub={u.sub}
                       username={u.username}
