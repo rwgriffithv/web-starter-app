@@ -1,5 +1,5 @@
 import { getUser, type IdentityUser } from "./auth-client";
-import { getAllUserRoles } from "./db";
+import { getAdminRoles } from "./db";
 
 /** A local admin row is usable only when the identity can still recover the app. */
 export function isUsableIdentity(
@@ -26,10 +26,7 @@ export function isUsableIdentity(
 export async function countUsableAdmins(
   nowSeconds: number = Math.floor(Date.now() / 1000),
 ): Promise<number> {
-  const roles = getAllUserRoles();
-  const adminSubs = Object.entries(roles)
-    .filter(([, role]) => role === "admin")
-    .map(([sub]) => sub);
+  const adminSubs = Object.keys(getAdminRoles());
   if (adminSubs.length === 0) return 0;
 
   const results = await Promise.allSettled(adminSubs.map((sub) => getUser(sub)));

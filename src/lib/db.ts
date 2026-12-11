@@ -54,8 +54,26 @@ export function deleteUserRole(authSub: string): void {
   getDb().prepare("DELETE FROM user_roles WHERE auth_sub = ?").run(authSub);
 }
 
-export function getAllUserRoles(): Record<string, AppRole> {
-  const rows = getDb().prepare("SELECT auth_sub, role FROM user_roles").all() as RoleRow[];
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+/** Roles for the identities visible on one page, not the whole table. */
+export function getUserRoles(authSubs: string[]): Record<string, AppRole> {
+  if (authSubs.length === 0) return {};
+  const rows = getDb()
+    .prepare(
+      `SELECT auth_sub, role FROM user_roles WHERE auth_sub IN (${placeholders(authSubs.length)})`,
+    )
+    .all(...authSubs) as RoleRow[];
+  return Object.fromEntries(rows.map((row) => [row.auth_sub, row.role]));
+}
+
+/** Admin rows only; used by the last-admin guard, not for page badges. */
+export function getAdminRoles(): Record<string, AppRole> {
+  const rows = getDb()
+    .prepare("SELECT auth_sub, role FROM user_roles WHERE role = 'admin'")
+    .all() as RoleRow[];
   return Object.fromEntries(rows.map((row) => [row.auth_sub, row.role]));
 }
 
@@ -87,10 +105,14 @@ export function deleteIdentityVerification(authSub: string): void {
   getDb().prepare("DELETE FROM verified_identities WHERE auth_sub = ?").run(authSub);
 }
 
-export function getVerifiedIdentities(): Record<string, string> {
+/** Verifications for the identities visible on one page, not the whole table. */
+export function getVerifiedIdentities(authSubs: string[]): Record<string, string> {
+  if (authSubs.length === 0) return {};
   const rows = getDb()
-    .prepare("SELECT auth_sub, verified_at FROM verified_identities")
-    .all() as VerificationRow[];
+    .prepare(
+      `SELECT auth_sub, verified_at FROM verified_identities WHERE auth_sub IN (${placeholders(authSubs.length)})`,
+    )
+    .all(...authSubs) as VerificationRow[];
   return Object.fromEntries(rows.map((row) => {
     const verification = toVerification(row);
     return [verification.authSub, verification.verifiedAt];

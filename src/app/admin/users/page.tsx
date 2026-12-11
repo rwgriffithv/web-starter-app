@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getAllUserRoles, getVerifiedIdentities } from "@/lib/db";
+import { getUserRoles, getVerifiedIdentities } from "@/lib/db";
 import { getAuthConfig, listUsers } from "@/lib/auth-client";
 import { getCurrentUser } from "@/lib/auth";
 import { Header } from "@/components/header";
@@ -14,8 +14,6 @@ export default async function AdminUsersPage({
 }) {
   const requestedPage = parsePageParam((await searchParams).page);
   const currentUser = await getCurrentUser();
-  const roles = getAllUserRoles();
-  const verified = getVerifiedIdentities();
 
   const firstFetch = await listUsers(USERS_PAGE_SIZE, offsetForPage(requestedPage));
   const total = firstFetch.total;
@@ -24,6 +22,9 @@ export default async function AdminUsersPage({
     page === requestedPage
       ? firstFetch
       : await listUsers(USERS_PAGE_SIZE, offsetForPage(page));
+  const visibleSubs = users.items.map((user) => user.sub);
+  const roles = getUserRoles(visibleSubs);
+  const verified = getVerifiedIdentities(visibleSubs);
   const totalPages = pageCount(total);
   const from = total === 0 ? 0 : offsetForPage(page) + 1;
   const to = offsetForPage(page) + users.items.length;

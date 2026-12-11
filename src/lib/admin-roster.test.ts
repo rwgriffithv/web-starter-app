@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./auth-client", () => ({ getUser: vi.fn() }));
-vi.mock("./db", () => ({ getAllUserRoles: vi.fn() }));
+vi.mock("./db", () => ({ getAdminRoles: vi.fn() }));
 
 import { getUser, type IdentityUser } from "./auth-client";
-import { getAllUserRoles } from "./db";
+import { getAdminRoles } from "./db";
 import { countUsableAdmins } from "./admin-roster";
 
 const mockGetUser = vi.mocked(getUser);
-const mockGetAllUserRoles = vi.mocked(getAllUserRoles);
+const mockGetAdminRoles = vi.mocked(getAdminRoles);
 
 function identity(overrides: Partial<IdentityUser> = {}): IdentityUser {
   return {
@@ -31,7 +31,7 @@ beforeEach(() => {
 
 describe("countUsableAdmins", () => {
   it("counts only live, active, unbanned admins", async () => {
-    mockGetAllUserRoles.mockReturnValue({ a: "admin", b: "admin", c: "guest", d: "admin" });
+    mockGetAdminRoles.mockReturnValue({ a: "admin", b: "admin", d: "admin" });
     mockGetUser.mockImplementation(async (sub: string) => {
       if (sub === "a") return identity({ sub: "a" });
       if (sub === "b") return identity({ sub: "b", isActive: false });
@@ -44,19 +44,19 @@ describe("countUsableAdmins", () => {
   });
 
   it("does not count banned admins once the ban lifts", async () => {
-    mockGetAllUserRoles.mockReturnValue({ a: "admin" });
+    mockGetAdminRoles.mockReturnValue({ a: "admin" });
     mockGetUser.mockResolvedValue(identity({ bannedUntil: 999 }));
     expect(await countUsableAdmins(1000)).toBe(1);
   });
 
   it("fails closed when an identity lookup fails", async () => {
-    mockGetAllUserRoles.mockReturnValue({ a: "admin", b: "admin" });
+    mockGetAdminRoles.mockReturnValue({ a: "admin", b: "admin" });
     mockGetUser.mockRejectedValueOnce(new Error("404")).mockResolvedValueOnce(identity({ sub: "b" }));
     expect(await countUsableAdmins(1000)).toBe(1);
   });
 
   it("returns zero without calling the auth service when no admin rows exist", async () => {
-    mockGetAllUserRoles.mockReturnValue({ guest: "guest" });
+    mockGetAdminRoles.mockReturnValue({});
     expect(await countUsableAdmins()).toBe(0);
     expect(mockGetUser).not.toHaveBeenCalled();
   });
