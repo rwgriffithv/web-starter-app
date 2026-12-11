@@ -34,19 +34,21 @@ or bookworm fallback: a stale image is rebuilt or fails closed.
 - `.nvmrc` is the parent host/CI pin; CI uses `node-version-file: .nvmrc`.
 - `web-deploy-env/Dockerfile.ts-base` owns `NODE_VERSION`, the container pin.
 - `package.json` `engines.node` and `.npmrc` `engine-strict=true` make a
-  wrong-major install fail instead of warn.
+  wrong-major install fail instead of warn. The pins are build inputs; local
+  images are still `:latest` only.
 - `@types/node` stays on the Node 26 major; it need not match the runtime's
   patch version.
 - `npm run check:node` verifies the pin agreement and the running runtime. It
   deliberately does not parse CI YAML or other repositories.
 
-### Version-tagged local bases
+### Latest-only local bases
 
-`bootstrap.sh` reads `NODE_VERSION`, builds the TypeScript and dev bases as
-`:node-<version>`, and re-points `:latest` at that tag. A missing version tag
-forces a rebuild, so a Node bump cannot silently reuse an old base. The agent
-image follows the same tag from the web-deploy base. Non-Node Dockerfile
-changes still require an explicit `--force` rebuild.
+Local images use `:latest` only. There are no image version tags and no release
+process. `bootstrap.sh` builds the TypeScript, Go, dev, and agent images when
+they are missing and skips existing images unless `--force` is passed. Pulling
+toolkit updates is a manual operation: review the changes and run
+`bootstrap.sh --force` so every base is rebuilt from the current Dockerfiles.
+Without `--force`, a changed Dockerfile does not affect an existing image.
 
 ### Devcontainer fails closed
 
@@ -85,10 +87,10 @@ or the compiler API ships.
 | `web-deploy-env/Dockerfile.dev-base`, `Dockerfile.go-base` | trixie Go builder and runtime |
 | `web-deploy-env/templates/Dockerfile.go-service` | trixie auth builder |
 | `web-deploy-env/media-server/Dockerfile` | `libvips42t64` runtime |
-| `web-deploy-env/scripts/bootstrap.sh` | `:node-<version>` base tags |
+| `web-deploy-env/scripts/bootstrap.sh` | `:latest` local base rebuilds |
 | `agent-dev-env/.devcontainer/base/Dockerfile` | trixie t64 browser libraries |
 | `agent-dev-env/.devcontainer/base/configure.sh` | Node runtime guard and summary |
-| `agent-dev-env/scripts/bootstrap.sh` | Agent `:node-<version>` tag |
+| `agent-dev-env/scripts/bootstrap.sh` | `:latest` agent image rebuild |
 | `agent-dev-env/remote-dev/Dockerfile` | trixie Go builder |
 
 ## Compliance
@@ -99,8 +101,8 @@ or the compiler API ships.
 - [x] TypeScript `6.0.3` passes lint, both typechecks, the production build,
   and the seed build/smoke test.
 - [x] Every Debian base and Go builder uses trixie; media uses `libvips42t64`.
-- [x] Local bases and the agent image carry a `:node-<version>` tag and rebuild
-  when it is missing.
+- [x] Local images are `:latest` only; `bootstrap.sh --force` rebuilds them
+  after toolkit updates, with no image version tags or release process.
 - [x] The devcontainer runtime check fails on a version mismatch.
 - [x] Docker-only image verification is recorded as CI-only when no Docker host
   is available.

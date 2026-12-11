@@ -209,9 +209,13 @@ See the deployment checklist in [web-deploy-env/README.md](web-deploy-env/README
 git submodule update --remote agent-dev-env web-deploy-env
 ./web-deploy-env/scripts/setup-host.sh     # host only
 ./agent-dev-env/scripts/setup-host.sh      # host only
-./web-deploy-env/scripts/bootstrap.sh       # builds the shared base images
-./agent-dev-env/scripts/bootstrap.sh
+./web-deploy-env/scripts/bootstrap.sh --force  # rebuild the shared base images
+./agent-dev-env/scripts/bootstrap.sh --force
 ```
+
+Local toolkit images are `:latest` only; there is no image version tag or
+release process. Pulling an update is manual: review the changes and run the
+bootstraps with `--force` so Dockerfile changes are applied.
 
 Review each submodule's `TODO.md` for outstanding items. Toolkit changes are made and committed in the submodule's own repository first; the parent then records the new SHA. The parent never patches submodule files in place or depends on uncommitted submodule edits. The authoritative task tracking for submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
 

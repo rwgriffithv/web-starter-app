@@ -45,6 +45,9 @@ the details.
   `package.json` `engines`, and the `web-deploy-env` base must agree. Run
   `npm run check:node`; do not add a Node 22/bookworm fallback or a TS 7 alias
   before the ESLint chain supports it.
+- **Local toolkit images are `:latest` only.** Do not add image version tags or
+  a release process. After pulling submodule updates, run the bootstraps with
+  `--force` so Dockerfile changes are applied.
 - **Service tokens and signing secrets stay server-side.** The media/auth
   management APIs are backend-only; Caddy does not expose them.
 - **No migrations, data-seeding scripts, or compatibility shims in the app
