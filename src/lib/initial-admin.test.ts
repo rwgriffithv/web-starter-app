@@ -12,6 +12,7 @@ vi.mock("@/lib/auth-client", async () => {
   return {
     configuredClientId: vi.fn(() => "app"),
     createUser: vi.fn(),
+    findClient: vi.fn(),
     findDeletedUserByUsername: vi.fn(),
     findUserByUsername: vi.fn(),
     listUsers: vi.fn(),
@@ -27,6 +28,7 @@ import {
   AuthServiceError,
   configuredClientId,
   createUser,
+  findClient,
   findDeletedUserByUsername,
   findUserByUsername,
   listUsers,
@@ -39,6 +41,7 @@ import { ensureInitialAdminWithRetry } from "./initial-admin";
 
 const mockClientId = vi.mocked(configuredClientId);
 const mockFind = vi.mocked(findUserByUsername);
+const mockFindClient = vi.mocked(findClient);
 const mockFindDeleted = vi.mocked(findDeletedUserByUsername);
 const mockList = vi.mocked(listUsers);
 const mockCreate = vi.mocked(createUser);
@@ -71,6 +74,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockFindDeleted.mockResolvedValue(null);
   mockClientId.mockReturnValue("app");
+  mockFindClient.mockResolvedValue(null);
   mockUpsertClient.mockResolvedValue({
     clientId: "app",
     name: "Web app",
@@ -111,6 +115,33 @@ describe("ensureInitialAdminWithRetry", () => {
       password: "s3cret-password",
     });
     expect(mockSetRole).toHaveBeenCalledWith("sub-1", "admin");
+  });
+
+  it("leaves an existing operator-managed client untouched", async () => {
+    mockFindClient.mockResolvedValue({
+      clientId: "app",
+      name: "Operator app",
+      kind: "first_party",
+      enabled: false,
+      canIntrospect: false,
+      createdAt: "",
+      updatedAt: "",
+      audiences: ["app", "reports"],
+      scopes: { app: ["profile:read"] },
+    });
+    mockFind.mockResolvedValue(null);
+    mockList.mockResolvedValue({ items: [], total: 0, limit: 1, offset: 0 });
+    mockCreate.mockResolvedValue(identity("sub-1", "admin"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "created",
+      username: "admin",
+    });
+    expect(mockUpsertClient).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving operator-managed settings unchanged"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("client is disabled"));
+    warn.mockRestore();
   });
 
   it("fails closed when ADMIN_USERNAME is missing in production", async () => {

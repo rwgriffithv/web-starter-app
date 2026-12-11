@@ -2,12 +2,14 @@ import {
   AuthServiceError,
   configuredClientId,
   createUser,
+  findClient,
   findDeletedUserByUsername,
   findUserByUsername,
   listUsers,
   resetUserPassword,
   setUserActive,
   upsertClient,
+  type AuthClient,
 } from "./auth-client";
 import { setUserRole } from "./db";
 
@@ -52,9 +54,10 @@ function activeBanExpiry(bannedUntil: number | null): string | null {
 }
 
 /**
- * Register this app's first-party client. Login rejects unknown clients, so a
- * fresh auth database needs this before the first account can sign in. The
- * upsert is idempotent and safe to re-run on every deploy.
+ * Register this app's first-party client only when it is absent. Login rejects
+ * unknown clients, so a fresh auth database needs this before the first
+ * account can sign in. Once created, the client belongs to the operator: a
+ * deploy must not re-enable it, change its audiences, or overwrite its scopes.
  */
 async function ensureFirstPartyClient(): Promise<void> {
   const clientId = configuredClientId();
@@ -64,8 +67,19 @@ async function ensureFirstPartyClient(): Promise<void> {
   const audiences = configuredAudiences && configuredAudiences.length > 0
     ? configuredAudiences
     : [clientId];
+  const name = process.env.APP_NAME?.trim() || "Web app";
+  const existing = await findClient(clientId);
+  if (existing) {
+    const drift = clientDrift(existing, name, audiences);
+    if (drift.length > 0) {
+      console.warn(
+        `[initial-admin] Client "${clientId}" already exists; leaving operator-managed settings unchanged (${drift.join("; ")}).`,
+      );
+    }
+    return;
+  }
   await upsertClient(clientId, {
-    name: process.env.APP_NAME?.trim() || "Web app",
+    name,
     kind: "first_party",
     enabled: true,
     audiences,
@@ -74,6 +88,24 @@ async function ensureFirstPartyClient(): Promise<void> {
     scopes: {},
   });
   console.log(`[initial-admin] Registered first-party client "${clientId}".`);
+}
+
+function clientDrift(existing: AuthClient, name: string, audiences: string[]): string[] {
+  const drift: string[] = [];
+  if (existing.name !== name) drift.push(`name is "${existing.name}"`);
+  if (existing.kind !== "first_party") drift.push(`kind is "${existing.kind}"`);
+  if (!existing.enabled) drift.push("client is disabled");
+  if (!sameSet(existing.audiences, audiences)) {
+    drift.push(`audiences are [${existing.audiences.join(", ")}]`);
+  }
+  if (Object.keys(existing.scopes).length > 0) drift.push("scopes are configured");
+  return drift;
+}
+
+function sameSet(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  const values = new Set(left);
+  return right.every((value) => values.has(value));
 }
 
 /**

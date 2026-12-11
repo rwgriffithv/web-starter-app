@@ -18,8 +18,9 @@ export default async function AdminAuthPage() {
       {authSettings ? (
         <>
           <p style={{ fontSize: "0.85rem", color: "var(--color-muted)", marginBottom: "1rem" }}>
-            Changes apply immediately to new logins and newly minted tokens;
-            existing sessions and tokens keep the lifetimes they were issued with.
+            Changes apply immediately to new logins and newly minted tokens. Existing sessions keep
+            their absolute expiry, but the new idle lifetime applies on their next touch; existing
+            tokens keep their issued expiry.
           </p>
           <AuthSettingsForm authSettings={authSettings} />
         </>

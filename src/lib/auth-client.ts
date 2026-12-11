@@ -572,8 +572,8 @@ export function mintAccessToken(
 }
 
 /**
- * Register or update a client. Used by the one-shot seed to register this
- * app's first-party client idempotently.
+ * Register or update a client. Used only when the seed creates the app's
+ * first-party client; existing operator-managed rows are never rewritten.
  */
 export function upsertClient(clientId: string, input: UpsertClientInput): Promise<AuthClient> {
   return authFetch<AuthClient>(
@@ -585,6 +585,25 @@ export function upsertClient(clientId: string, input: UpsertClientInput): Promis
     },
     isAuthClient,
   );
+}
+
+/**
+ * Read a client by id. Returns null when it does not exist, so the seed can
+ * distinguish "create it" from "leave the operator's row alone".
+ */
+export async function findClient(clientId: string): Promise<AuthClient | null> {
+  try {
+    return await authFetch<AuthClient>(
+      `/auth/api/v1/admin/clients/${encodeURIComponent(clientId)}`,
+      { service: true },
+      isAuthClient,
+    );
+  } catch (error) {
+    if (error instanceof AuthServiceError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {
