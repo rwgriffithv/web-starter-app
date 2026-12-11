@@ -30,8 +30,9 @@ is backup/reset hygiene, not a shell-compromise boundary.
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
 3. **Initialize the account (one-shot seed job):** after auth is healthy and
-   before the new app release serves, register the app's first-party client and
-   reconcile only the env-configured account through the auth management API.
+   before the new app release serves, create the app's first-party client if it
+   is absent and reconcile only the env-configured account through the auth
+   management API. An existing client is operator-owned and left untouched.
    The demo app also writes its app-owned `admin` role. The job never opens the
    auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
@@ -73,10 +74,12 @@ seed job fails closed.
 
 ### Account policy
 
-- Register this app's first-party client idempotently before any login can
+- Create this app's first-party client if it is absent, before any login can
   succeed. `PUT /admin/clients/{AUTH_CLIENT_ID}` carries the client name, kind
   `first_party`, enabled state, allowed audiences, and scopes. Login rejects an
-  unknown or disabled client.
+  unknown or disabled client. Never rewrite an existing client: re-enabling it,
+  changing audiences, or replacing scopes would undo operator decisions on the
+  next deploy. Log a warning when the seed's expected values differ.
 - Create the configured account when auth has no accounts.
 - Enforce the configured account's password and app role on later seed runs.
 - For an inactive account, enforce the password (the auth reset revokes sessions
@@ -137,8 +140,8 @@ env defaults.
 | Path | Role |
 |---|---|
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
-| `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client registration, create, ban/tombstone refusal, password → reactivate → role. |
-| `src/lib/auth-client.ts` | Typed management helpers (`upsertClient`, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
+| `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
+| `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth health gate. |
 | `web-deploy-env/scripts/deploy.sh` | Auth healthy → seed → app; fails closed. |
@@ -150,9 +153,9 @@ env defaults.
 
 - [x] Host tooling creates only directories and env; no database content.
 - [x] Auth service owns schema and settings self-initialization.
-- [x] Seed registers the first-party client and uses the auth management API
-  for auth data and the app's own data layer for its role; no direct auth SQL
-  or password hashing.
+- [x] Seed creates the first-party client when absent and uses the auth
+  management API for auth data and the app's own data layer for its role; no
+  direct auth SQL or password hashing.
 - [x] Seed is idempotent, env-driven, and touches only the configured client and
   account.
 - [x] Bans and tombstones fail with instructions; inactive accounts enforce the
