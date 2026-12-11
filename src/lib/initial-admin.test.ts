@@ -93,6 +93,39 @@ describe("ensureInitialAdminWithRetry", () => {
     expect(mockSetRole).toHaveBeenCalledWith("sub-1", "admin");
   });
 
+  it("fails closed when ADMIN_USERNAME is missing in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ADMIN_USERNAME", "");
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "unavailable",
+      username: "",
+    });
+    expect(mockFind).not.toHaveBeenCalled();
+  });
+
+  it("uses the dev-only default when ADMIN_USERNAME is missing outside production", async () => {
+    vi.stubEnv("ADMIN_USERNAME", "");
+    mockFind.mockResolvedValue(null);
+    mockList.mockResolvedValue({ items: [], total: 0, limit: 1, offset: 0 });
+    mockCreate.mockResolvedValue(identity("sub-1", "admin"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await ensureInitialAdminWithRetry(3, 1, noSleep)).toEqual({
+      status: "created",
+      username: "admin",
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("dev-only default"));
+    warn.mockRestore();
+  });
+
+  it("names .env.seed when enforcing the password", async () => {
+    mockFind.mockResolvedValue(identity("sub-9", "admin"));
+    mockResetPassword.mockResolvedValue({ success: true, changed: true });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await ensureInitialAdminWithRetry(3, 1, noSleep);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(".env.seed"));
+    log.mockRestore();
+  });
+
   it("ensures the role and enforces the password for an existing env admin", async () => {
     mockFind.mockResolvedValue(identity("sub-9", "admin"));
     mockResetPassword.mockResolvedValue({ success: true, changed: false });

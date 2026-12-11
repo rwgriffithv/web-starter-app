@@ -61,8 +61,8 @@ async function enforceAdminPassword(sub: string, username: string): Promise<void
   const { changed } = await resetUserPassword(sub, password);
   console.log(
     changed
-      ? `[initial-admin] Reset "${username}" password to the .env.app value.`
-      : `[initial-admin] "${username}" password already matches the .env.app value.`,
+      ? `[initial-admin] Reset "${username}" password to the .env.seed value.`
+      : `[initial-admin] "${username}" password already matches the .env.seed value.`,
   );
 }
 
@@ -110,13 +110,26 @@ export async function ensureInitialAdminWithRetry(
   delayMs: number = DEFAULT_DELAY_MS,
   sleepFn: (ms: number) => Promise<void> = sleep,
 ): Promise<EnsureInitialAdminResult> {
-  const username = process.env.ADMIN_USERNAME?.trim() || "admin";
+  const configuredUsername = process.env.ADMIN_USERNAME?.trim();
+  const username = configuredUsername || "admin";
   if (!process.env.ADMIN_PASSWORD) {
     console.warn(
       "[initial-admin] ADMIN_PASSWORD is not set; skipping first-admin creation. " +
         "Set ADMIN_USERNAME/ADMIN_PASSWORD in .env.seed (or create the first account via the auth management API).",
     );
     return { status: "skipped-no-password", username };
+  }
+  if (!configuredUsername && process.env.NODE_ENV === "production") {
+    console.error(
+      "[initial-admin] ADMIN_USERNAME is not set; refusing to seed an account in production. " +
+        "Set ADMIN_USERNAME in .env.seed.",
+    );
+    return { status: "unavailable", username: "" };
+  }
+  if (!configuredUsername) {
+    console.warn(
+      '[initial-admin] ADMIN_USERNAME is not set; using the dev-only default "admin".',
+    );
   }
   if (!process.env.AUTH_API_TOKEN) {
     // Local misconfiguration: retrying cannot fix it, unlike a service outage.
