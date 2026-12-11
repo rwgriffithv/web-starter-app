@@ -130,6 +130,14 @@ describe("getBackground", () => {
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
   });
 
+  it("does not log a missing reference as an optional failure", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockGetReference.mockRejectedValue(new MediaServiceError(404, "not_found"));
+    await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("returns null for malformed asset ids or payloads", async () => {
     mockGetReference.mockResolvedValue(referenceResponse({ file: "lg.webp" }));
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();

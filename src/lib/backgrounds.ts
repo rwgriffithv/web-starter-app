@@ -61,8 +61,11 @@ export async function getBackground(key: string): Promise<BackgroundMedia | null
     return { mediaId: ref.assetId, ...payload };
   } catch (error) {
     // A missing reference, unavailable service, or malformed payload all mean
-    // "no background": pages must still render. Keep one diagnostic signal.
-    logOptionalFailure("background read", error);
+    // "no background": pages must still render. A 404 is the normal empty
+    // state; keep one diagnostic signal for real failures.
+    if (!(error instanceof MediaServiceError && error.status === 404)) {
+      logOptionalFailure("background read", error);
+    }
     return null;
   }
 }
