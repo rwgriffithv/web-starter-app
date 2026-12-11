@@ -9,8 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: ShellCheck parent scripts
-        run: shellcheck setup.sh
+        run: shellcheck -x setup.sh
 
   contract:
     runs-on: ubuntu-latest
@@ -20,6 +22,36 @@ jobs:
           submodules: recursive
       - name: Verify toolkit stage contract
         run: ./setup.sh --check
+
+  images:
+    # Build the two images that are not covered by the web-deploy-env image
+    # job: the production app image and the agent/devcontainer image. Local
+    # images are :latest only; this job is the Docker-level gate for both.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build the shared bases
+        run: |
+          docker build -t local/web-deploy-ts-base:latest -f web-deploy-env/Dockerfile.ts-base web-deploy-env
+          docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/Dockerfile.dev-base web-deploy-env
+      - name: Build the production app image
+        run: docker build -t local/web-starter-app:ci .
+      - name: Build the agent image
+        run: |
+          docker build -t local/agent-dev-env:latest \
+            --build-arg IMAGE_REGISTRY=local \
+            --build-arg AGENT_DEV_BASE_IMAGE=web-deploy-dev-base:latest \
+            -f agent-dev-env/.devcontainer/base/Dockerfile agent-dev-env
+      - name: Verify the Node runtime and Debian release
+        run: |
+          node_version="$(cat .nvmrc)"
+          for image in local/web-starter-app:ci local/agent-dev-env:latest; do
+            test "$(docker run --rm --entrypoint node "$image" --version)" = "v${node_version}"
+            test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
+          done
 
   compose:
     runs-on: ubuntu-latest

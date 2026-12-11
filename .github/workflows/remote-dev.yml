@@ -3,11 +3,13 @@ name: Remote Dev
 on:
   push:
     paths:
+      - ".nvmrc"
       - "agent-dev-env"
       - "web-deploy-env"
       - ".github/workflows/remote-dev.yml"
   pull_request:
     paths:
+      - ".nvmrc"
       - "agent-dev-env"
       - "web-deploy-env"
       - ".github/workflows/remote-dev.yml"
