@@ -130,7 +130,7 @@ describe("getBackground", () => {
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
   });
 
-  it("does not log a missing reference as an optional failure", async () => {
+  it("does not log a missing reference", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockGetReference.mockRejectedValue(new MediaServiceError(404, "not_found"));
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
@@ -138,11 +138,15 @@ describe("getBackground", () => {
     warn.mockRestore();
   });
 
-  it("returns null for malformed asset ids or payloads", async () => {
+  it("logs malformed asset ids or payloads", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockGetReference.mockResolvedValue(referenceResponse({ file: "lg.webp" }));
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
     mockGetReference.mockResolvedValue(referenceResponse({ file: "lg.webp", kind: "image", mime: "image/png" }, "not-a-hash"));
     await expect(getBackground(HOME_BACKGROUND_KEY)).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("background reference"));
+    warn.mockRestore();
   });
 });
 

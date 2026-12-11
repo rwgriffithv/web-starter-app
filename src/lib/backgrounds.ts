@@ -9,7 +9,7 @@ import {
   signMediaUrl,
   type VariantConfig,
 } from "./media-client";
-import { logOptionalFailure } from "./observability";
+import { logServerFailure } from "./observability";
 
 export type BackgroundKind = "image" | "video";
 
@@ -55,16 +55,22 @@ export async function getBackground(key: string): Promise<BackgroundMedia | null
     const { ref } = await getMediaReference(mediaReferenceNamespace(), key, {
       timeoutMs: MEDIA_READ_TIMEOUT_MS,
     });
-    if (!MEDIA_ID_PATTERN.test(ref.assetId)) return null;
+    if (!MEDIA_ID_PATTERN.test(ref.assetId)) {
+      logServerFailure("background reference", new Error(`invalid asset id for "${key}"`));
+      return null;
+    }
     const payload = parseBackgroundPayload(ref.payload);
-    if (!payload) return null;
+    if (!payload) {
+      logServerFailure("background reference", new Error(`invalid payload for "${key}"`));
+      return null;
+    }
     return { mediaId: ref.assetId, ...payload };
   } catch (error) {
-    // A missing reference, unavailable service, or malformed payload all mean
-    // "no background": pages must still render. A 404 is the normal empty
-    // state; keep one diagnostic signal for real failures.
+    // A missing reference or unavailable service means "no background": pages
+    // must still render. A 404 is the normal empty state; keep one diagnostic
+    // signal for real failures.
     if (!(error instanceof MediaServiceError && error.status === 404)) {
-      logOptionalFailure("background read", error);
+      logServerFailure("background read", error);
     }
     return null;
   }
@@ -171,10 +177,10 @@ export async function privateBackgroundUrls(
       : Promise.resolve(null),
   ]);
   if (video.status === "rejected") {
-    logOptionalFailure("background video signing", video.reason);
+    logServerFailure("background video signing", video.reason);
   }
   if (poster.status === "rejected") {
-    logOptionalFailure("background poster signing", poster.reason);
+    logServerFailure("background poster signing", poster.reason);
   }
   return {
     url: video.status === "fulfilled" ? video.value.url : null,
