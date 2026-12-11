@@ -27,7 +27,8 @@ against.
 Node `26.15.0`, Debian `trixie-20261123-slim`, and the Go `1.27.5-trixie`
 builders move together. Every Debian base in the lineage uses trixie, so a
 trixie-compiled cgo binary never runs on a bookworm runtime. There is no Node 22
-or bookworm fallback: a stale image is rebuilt or fails closed.
+or bookworm fallback: stale images are reused until `bootstrap.sh --force`
+rebuilds them, and the devcontainer guard fails closed on a runtime mismatch.
 
 ### Exact pins and one host pin
 
@@ -39,16 +40,18 @@ or bookworm fallback: a stale image is rebuilt or fails closed.
 - `@types/node` stays on the Node 26 major; it need not match the runtime's
   patch version.
 - `npm run check:node` verifies the pin agreement and the running runtime. It
-  deliberately does not parse CI YAML or other repositories.
+  deliberately does not parse CI YAML; its only cross-repository read is the
+  `web-deploy-env` base Dockerfile pin.
 
 ### Latest-only local bases
 
 Local images use `:latest` only. There are no image version tags and no release
-process. `bootstrap.sh` builds the TypeScript, Go, dev, and agent images when
-they are missing and skips existing images unless `--force` is passed. Pulling
-toolkit updates is a manual operation: review the changes and run
-`bootstrap.sh --force` so every base is rebuilt from the current Dockerfiles.
-Without `--force`, a changed Dockerfile does not affect an existing image.
+process. The web-deploy bootstrap builds the TypeScript, Go, and dev bases; the
+agent bootstrap builds the agent image. Both build missing images and skip
+existing ones unless `--force` is passed. Pulling toolkit updates is a manual
+operation: review the changes and run both bootstraps with `--force` so every
+image is rebuilt from the current Dockerfiles. Without `--force`, a changed
+Dockerfile does not affect an existing image.
 
 ### Devcontainer fails closed
 
