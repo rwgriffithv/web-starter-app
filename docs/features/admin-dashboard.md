@@ -99,8 +99,17 @@ Active sessions for the signed-in admin (`src/app/admin/sessions/page.tsx`), lis
 Media configuration (`src/app/admin/media/page.tsx`) with Server Actions for:
 
 - **Home Page Background** — public image/video uploaded to the media service
-- **Admin Background** — private image/video, served through signed URLs
-- **Media Server Limits** — per-IP rate limits, upload size, quota, and transform capacity from the media service
+- **Admin Background** — private image/video rendered with a short-lived `media_read_reference` capability
+- **Private Library** — tus uploads with `media_upload`, a namespace-scoped grid, and asset-scoped detail
+- **Media Server Limits** — per-IP rate limits, upload size, quota, capability lifetimes, and transform capacity from the media service
+
+### `/admin/media/library` — Private Library
+
+Lists the app's `library:` references and renders them with one
+`media_read_namespace` capability. The browser uploader requests one
+`media_upload` capability per file, uploads with tus, then calls the finalize
+route to publish `library:<assetId>`. Each item links to
+`/admin/media/asset/[id]`, which mints a single `media_read_asset` capability.
 
 ### `/admin/settings` — General Settings
 

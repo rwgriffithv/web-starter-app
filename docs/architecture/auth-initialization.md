@@ -1,9 +1,9 @@
 # Auth Initialization
 
-- **Date:** 2026-12-10
-- **Scope:** First-account initialization for the demo web app and the
-  `agent-dev-env` remote-dev web app, including missing-database bootstrap and
-  host-persistent storage.
+- **Date:** 2026-12-11
+- **Scope:** First-account and resource-contract initialization for the demo web
+  app and the `agent-dev-env` remote-dev web app, including missing-database
+  bootstrap and host-persistent storage.
 
 ## Context
 
@@ -29,12 +29,13 @@ is backup/reset hygiene, not a shell-compromise boundary.
 2. **Self-initialize (auth service):** create the current schema, seed missing
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
-3. **Initialize the account (one-shot seed job):** after auth is healthy and
-   before the new app release serves, create the app's first-party client if it
-   is absent and reconcile only the env-configured account through the auth
-   management API. An existing client is operator-owned and left untouched.
-   The demo app also writes its app-owned `admin` role. The job never opens the
-   auth SQLite file.
+3. **Initialize the account and resource contract (one-shot seed job):** after
+   auth and media are healthy and before the new app release serves, create the
+   app's first-party client if it is absent, reconcile only the env-configured
+   account through the auth management API, then register the media-owned
+   capability contract and add this app as a minter. An existing client is
+   operator-owned and left untouched. The demo app also writes its app-owned
+   `admin` role. The job never opens the auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
@@ -48,8 +49,20 @@ release keeps serving. No stopped seed container remains for the health wait.
 Compose health is the primary gate; the demo seed also re-checks
 `/healthz` with a bounded retry before account work. The demo job is compiled
 from `scripts/seed.ts` to `dist/scripts/seed.js` and reuses
-`src/lib/initial-admin.ts`; there is no second auth-call or role
-implementation.
+`src/lib/initial-admin.ts` and `src/lib/media-contract.ts`; there is no second
+auth-call, role, or contract implementation.
+
+The seed stages are independent on purpose:
+
+1. Register the first-party client (also when `ADMIN_PASSWORD` is empty).
+2. Reconcile the configured account; a missing password skips only this stage.
+3. Fetch the media contract, fail closed on media-owned drift, create absent
+   purposes, and union in this app plus any configured session/service minters.
+
+Any stage failure fails the production seed. The development startup fallback
+keeps account seeding independent: a media outage or contract-drift warning does
+not block the dev server, but private capability reads fail closed until the
+shared seed succeeds.
 
 ### Credential separation
 
@@ -61,11 +74,17 @@ long-running app never receives them. `AUTH_CLIENT_ID` and its optional
 seed (client registration) need the same client identity. There is no entrypoint
 filter and no credential marker. `AUTH_API_TOKEN` remains in the app because its
 admin UI uses the management API; that is an app capability, not a seed
-credential.
-Remote-dev already gave the long-running app no password, management token,
-signing secret, or tunnel token in its process environment (the mounted env file
-remains readable under the accepted trust model). Logs contain identifiers and
-outcomes, never passwords or tokens.
+credential. The seed job also receives `MEDIA_SERVICE_URL` and `MEDIA_API_TOKEN`
+so it can read the contract through media's management API; the media token
+stays server-side. Optional `MEDIA_CAPABILITY_SESSION_MINTERS` and
+`MEDIA_CAPABILITY_SERVICE_MINTERS` entries are additional clients to authorize,
+never a replacement for the app's own minter. If a media purpose requires
+introspection, the seed also needs to see that the verifier secret is configured
+and fails before changing auth when it is absent.
+Remote-dev already gave the long-running app no password, management token, or
+tunnel token in its process environment (the mounted env file remains readable
+under the accepted trust model). Logs contain identifiers and outcomes, never
+passwords or tokens.
 
 `npm run dev` loads `.env` + `.env.app` + `.env.seed` for the dev-only startup
 fallback in `src/instrumentation.ts` (with the dev-only password fallback in
@@ -94,10 +113,29 @@ seed job fails closed.
   username with other accounts present is skipped, not renamed. Remote-dev owns
   exactly one account, so it may rename the sole account in place (keeping its
   `sub`) or refuse when several exist.
-- Empty `ADMIN_PASSWORD` skips the demo reconciliation; remote-dev requires its
-  password before `up`.
+- Empty `ADMIN_PASSWORD` skips only account reconciliation; the client and media
+  contract/minter are still registered. Remote-dev requires its password before
+  `up`.
 - A missing `ADMIN_USERNAME` outside development is a configuration error and
   fails the seed closed, even when `ADMIN_PASSWORD` is also empty.
+
+### Media capability contract
+
+- Media owns the contract. The seed fetches
+  `GET /media/api/v1/capability-contract` with `MEDIA_API_TOKEN`, validates the
+  version and shape, and registers each purpose through auth's management API.
+- Media-owned fields must match exactly: audience, enabled state, claim schema
+  (structural comparison), TTL bounds, mint rate, revocability, and
+  introspection mode. Drift fails with the purpose, field, expected value, and
+  actual value; the seed never rewrites the operator's purpose.
+- Minters are a union. Extra session/service minters are expected in a shared
+  deployment and are preserved. The app's own client is added automatically;
+  the env lists add other clients.
+- Purpose registration is a separate stage from first-admin reconciliation, so
+  a missing admin password or an account problem cannot silently disable media
+  authorization.
+- No migration: purposes are created through the management API on the fresh
+  auth database. Changing the contract is a deploy, not a runtime setting.
 
 ### Storage deconfliction
 
@@ -141,10 +179,11 @@ env defaults.
 |---|---|
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
-| `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
+| `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
+| `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
-| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth health gate. |
-| `web-deploy-env/scripts/deploy.sh` | Auth healthy → seed → app; fails closed. |
+| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth and media health gates. |
+| `web-deploy-env/scripts/deploy.sh` | Auth and media healthy → seed → app; fails closed. |
 | `agent-dev-env/scripts/remote-dev.sh` | Same auth → seed → stack order; project-local auth data path and guard. |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Existing one-shot seed job; project-local auth volume comment. |
 | `agent-dev-env/rules/seeding-standards.md` | General rule; service docs own their concrete interfaces. |
@@ -156,6 +195,10 @@ env defaults.
 - [x] Seed creates the first-party client when absent and uses the auth
   management API for auth data and the app's own data layer for its role; no
   direct auth SQL or password hashing.
+- [x] Seed registers the media-owned contract through auth's management API,
+  fails closed on media-owned drift, and preserves extra minters.
+- [x] Missing `ADMIN_PASSWORD` skips only account reconciliation; client and
+  contract registration still run.
 - [x] Seed is idempotent, env-driven, and touches only the configured client and
   account.
 - [x] Bans and tombstones fail with instructions; inactive accounts enforce the

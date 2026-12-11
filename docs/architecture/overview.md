@@ -162,12 +162,15 @@ Host: ./deploy.sh (production deploy)
 | `/admin/users/[sub]/sessions` | Dynamic | Another user's sessions, revoke one or all (protected) |
 | `/admin/sessions` | Dynamic | Active sessions + session probe (protected) |
 | `/admin/auth` | Dynamic | Runtime auth policy settings (protected) |
-| `/admin/media` | Dynamic | Backgrounds and media server limits (protected) |
+| `/admin/media` | Dynamic | Backgrounds, library link, and media server limits (protected) |
+| `/admin/media/library` | Dynamic | Library grid + tus uploader (protected) |
+| `/admin/media/asset/[id]` | Dynamic | Asset detail with one asset capability (protected) |
 | `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/session` | Dynamic | Current-session probe |
-| `/api/media/upload-grant` | Dynamic | Mint a tus upload grant (admins only) |
 | `/api/admin/media/upload` | Dynamic | Admin background uploads |
+| `/api/admin/media/upload-capability` | Dynamic | Bounded `media_upload` capability (admins only) |
+| `/api/admin/media/finalize` | Dynamic | Publish an uploaded asset to the library |
 | `404` | Dynamic | Custom not-found page |
 | `error` | Client | Error boundary with retry |
 

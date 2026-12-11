@@ -48,11 +48,14 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /admin/sessions      →  Active sessions and session probe
 /admin/auth          →  Auth runtime settings
 /admin/media         →  Media backgrounds and limits
+/admin/media/library →  Private library grid and tus uploader
+/admin/media/asset/[id] →  Private asset detail
 /admin/settings      →  General settings
 /api/health          →  Health check
 /api/auth/session    →  Current-session probe
-/api/media/upload-grant   →  Admin tus upload grant
-/api/admin/media/upload   →  Admin background upload
+/api/admin/media/upload           →  Admin background upload
+/api/admin/media/upload-capability →  Admin media_upload capability
+/api/admin/media/finalize         →  Admin library publication
 /anything-else       →  404
 ```
 

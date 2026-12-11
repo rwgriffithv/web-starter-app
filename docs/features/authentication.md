@@ -58,10 +58,27 @@ for the password minimum and displays it in the create-user form.
 The app authenticates browser requests with the opaque session token held in
 the `HttpOnly` cookie; the browser never reads it. Access tokens
 (short-lived EdDSA JWTs bound to an audience/scope and the session) and
-capability tokens (one-time or link-style operations) are intended for
-service-to-service calls and future app features. Verifiers validate them
-locally through the published JWKS (`/.well-known/jwks.json` through Caddy);
-they are never stored in browser cookies by this app.
+capability tokens (short-lived, operation-scoped grants) are issued by auth.
+
+- **Access tokens never reach browser JavaScript.** `mintAccessToken` in
+  `src/lib/auth-client.ts` is a retained, tested example for a non-media
+  audience. A backend feature can exchange the current session for, for example,
+  audience `reports` and scope `reports:read`, then call that service over the
+  backend network. It is not a media credential.
+- **Capabilities are deliberately browser-delivered bearer grants** for one
+  operation. The demo app's media reads and tus upload use them: the browser
+  receives only `?cap=<jwt>` or `Authorization: Upload <jwt>` for the scoped
+  asset/reference/namespace/upload, never the session or an access token.
+  Capabilities are never stored in cookies by this app.
+- Media modules must not import `mintAccessToken`; a boundary test enforces the
+  separation, and media-server rejects access tokens (`typ=at+jwt`,
+  `token_use=access`) as invalid capabilities. The app does not register a
+  `media` access-token audience/scope.
+
+The media service owns its capability contract. `src/lib/media-contract.ts`
+fetches and validates it during the seed, fails closed on media-owned drift,
+and adds this app's first-party client to the purpose minter union. See
+[media-admin.md](media-admin.md) for the four purposes the demo exercises.
 
 ## Login Flow
 
@@ -89,7 +106,8 @@ Logout: destroySession() → DELETE /sessions/current + clear cookie → /
 
 | File | Role |
 |---|---|
-| `src/lib/auth-client.ts` | Server-only typed client for the auth service (login, current session, session list/revoke, access tokens, management reads/writes, config discovery) |
+| `src/lib/auth-client.ts` | Server-only typed client for the auth service (login, current session, session list/revoke, access tokens, capability mint/purpose management, management reads/writes, config discovery) |
+| `src/lib/media-contract.ts` | Fetches/validates media's contract, compares media-owned fields, registers purposes and unions minters in the seed. |
 | `scripts/seed.ts` (`dist/scripts/seed.js`) | One-shot production initialization entrypoint; calls `ensureInitialAdminWithRetry()` and exits non-zero on `unavailable` |
 | `src/lib/auth.ts` | One-cookie handling, `getCurrentUser()`/`isAdmin()`, current-session validation/logout |
 | `src/lib/db.ts` (`user_roles`) | App-owned role assignments |

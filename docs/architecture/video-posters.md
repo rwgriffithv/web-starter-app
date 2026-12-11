@@ -20,7 +20,7 @@ Posters are extracted during `Ingest`, before the upload response returns. Lazy 
 
 `internal/poster` owns a narrow `Extractor` interface; `internal/poster/ffmpeg.go` is the ffmpeg/ffprobe adapter. This mirrors the existing `variants.Processor` strategy, keeps `os/exec` out of the ingest domain, and lets tests inject a fake extractor without ffmpeg.
 
-The adapter runs under the existing transform semaphore, with a 15-second timeout, one thread, a minimal environment (no service tokens or signing secret), and a bounded stderr tail.
+The adapter runs under the existing transform semaphore, with a 15-second timeout, one thread, a minimal environment (no service tokens or signing keys), and a bounded stderr tail.
 
 ### Reuse the `variants` table
 
@@ -75,10 +75,11 @@ App (`web-starter-app/`):
 
 | File | Role |
 |---|---|
-| `src/lib/backgrounds.ts` | `POSTER_FILE`, `publicPosterUrl`, `privateBackgroundUrls` |
+| `src/lib/backgrounds.ts` | `POSTER_FILE`, `publicPosterUrl` |
+| `src/lib/private-backgrounds.ts` | `privateBackgroundUrls` with a reference capability |
 | `src/components/media-background.tsx` | `<video poster>` |
 | `src/app/page.tsx` | Public home background poster |
-| `src/app/admin/layout.tsx` | Signed private background poster |
+| `src/app/admin/layout.tsx` | Capability-gated private background poster |
 | `src/app/admin/media/page.tsx` | Both admin previews |
 | `src/app/api/admin/media/upload/route.ts` | 422/503 upload messages |
 | `docs/features/media-admin.md` | App integration behavior |
