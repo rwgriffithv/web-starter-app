@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { logServerFailure } from "@/lib/observability";
 import { Header } from "@/components/header";
 import { BanControls, CreateUserForm, RemoveUserForm, VerificationLinkForm } from "./user-forms";
-import { PaginationNav } from "./pagination-nav";
+import { PaginationNav } from "@/components/pagination-nav";
 import { clampPage, offsetForPage, pageCount, parsePageParam, USERS_PAGE_SIZE } from "./pagination";
 
 export default async function AdminUsersPage({

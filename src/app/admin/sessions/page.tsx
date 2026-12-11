@@ -1,19 +1,39 @@
 import { cookies } from "next/headers";
 import { Header } from "@/components/header";
+import { PaginationNav } from "@/components/pagination-nav";
 import { SESSION_COOKIE } from "@/lib/auth";
 import { listSessions, type SessionSummary } from "@/lib/auth-client";
+import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
 import { RevokeOtherSessionsForm, RevokeSessionForm, SessionControls } from "./session-controls";
+
+const SESSIONS_PAGE_SIZE = 20;
 
 function formatInstant(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString();
 }
 
-export default async function AdminSessionsPage() {
+export default async function AdminSessionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string | string[] | undefined }>;
+}) {
+  const requestedPage = parsePageParam((await searchParams).page);
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   let sessions: SessionSummary[] | null = null;
+  let total = 0;
+  let page = requestedPage;
   if (token) {
     try {
-      sessions = (await listSessions(token)).items;
+      const first = await listSessions(
+        token,
+        SESSIONS_PAGE_SIZE,
+        offsetForPage(requestedPage, SESSIONS_PAGE_SIZE),
+      );
+      total = first.total;
+      page = clampPage(requestedPage, total, SESSIONS_PAGE_SIZE);
+      sessions = page === requestedPage
+        ? first.items
+        : (await listSessions(token, SESSIONS_PAGE_SIZE, offsetForPage(page, SESSIONS_PAGE_SIZE))).items;
     } catch {
       sessions = null;
     }
@@ -70,6 +90,17 @@ export default async function AdminSessionsPage() {
             ))}
           </tbody>
         </table>
+      )}
+      {sessions !== null && sessions.length > 0 && (
+        <PaginationNav
+          page={page}
+          totalPages={pageCount(total, SESSIONS_PAGE_SIZE)}
+          from={offsetForPage(page, SESSIONS_PAGE_SIZE) + 1}
+          to={offsetForPage(page, SESSIONS_PAGE_SIZE) + sessions.length}
+          total={total}
+          basePath="/admin/sessions"
+          itemLabel="sessions"
+        />
       )}
     </>
   );

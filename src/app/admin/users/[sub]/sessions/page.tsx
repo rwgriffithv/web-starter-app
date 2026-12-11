@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/header";
+import { PaginationNav } from "@/components/pagination-nav";
 import {
   AuthServiceError,
   getUser,
@@ -8,7 +9,10 @@ import {
   type SessionSummary,
 } from "@/lib/auth-client";
 import { logServerFailure } from "@/lib/observability";
+import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
 import { RevokeAllUserSessionsForm, RevokeUserSessionForm } from "./session-controls";
+
+const SESSIONS_PAGE_SIZE = 20;
 
 function formatInstant(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString();
@@ -16,10 +20,13 @@ function formatInstant(seconds: number): string {
 
 export default async function AdminUserSessionsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ sub: string }>;
+  searchParams: Promise<{ page?: string | string[] | undefined }>;
 }) {
   const { sub } = await params;
+  const requestedPage = parsePageParam((await searchParams).page);
 
   let username = sub;
   try {
@@ -39,8 +46,19 @@ export default async function AdminUserSessionsPage({
   }
 
   let sessions: SessionSummary[] | null = null;
+  let total = 0;
+  let page = requestedPage;
   try {
-    sessions = (await listUserSessions(sub)).items;
+    const first = await listUserSessions(
+      sub,
+      SESSIONS_PAGE_SIZE,
+      offsetForPage(requestedPage, SESSIONS_PAGE_SIZE),
+    );
+    total = first.total;
+    page = clampPage(requestedPage, total, SESSIONS_PAGE_SIZE);
+    sessions = page === requestedPage
+      ? first.items
+      : (await listUserSessions(sub, SESSIONS_PAGE_SIZE, offsetForPage(page, SESSIONS_PAGE_SIZE))).items;
   } catch (error) {
     logServerFailure("admin user sessions read", error);
   }
@@ -100,6 +118,17 @@ export default async function AdminUserSessionsPage({
             ))}
           </tbody>
         </table>
+      )}
+      {sessions !== null && sessions.length > 0 && (
+        <PaginationNav
+          page={page}
+          totalPages={pageCount(total, SESSIONS_PAGE_SIZE)}
+          from={offsetForPage(page, SESSIONS_PAGE_SIZE) + 1}
+          to={offsetForPage(page, SESSIONS_PAGE_SIZE) + sessions.length}
+          total={total}
+          basePath={`/admin/users/${encodeURIComponent(sub)}/sessions`}
+          itemLabel="sessions"
+        />
       )}
     </>
   );

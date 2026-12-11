@@ -320,7 +320,7 @@ describe("auth-client", () => {
 
   it("lists and revokes another user's sessions through the admin API", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ items: [sessionSummary] }))
+      .mockResolvedValueOnce(okJson({ items: [sessionSummary], total: 1, limit: 50, offset: 0 }))
       .mockResolvedValueOnce(okJson({ success: true }))
       .mockResolvedValueOnce(okJson({ success: true }));
 
@@ -329,7 +329,7 @@ describe("auth-client", () => {
     await revokeUserSessions("s1");
 
     const calls = fetchMock.mock.calls as [string, RequestInit][];
-    expect(calls[0]?.[0]).toBe("http://auth.test:8082/auth/api/v1/admin/users/s1/sessions");
+    expect(calls[0]?.[0]).toBe("http://auth.test:8082/auth/api/v1/admin/users/s1/sessions?limit=50&offset=0");
     expect(calls[0]?.[1].headers).toMatchObject({ authorization: "Bearer service-token" });
     expect(calls[1]?.[0]).toBe(
       "http://auth.test:8082/auth/api/v1/admin/users/s1/sessions/sess-1",
@@ -375,11 +375,11 @@ describe("auth-client", () => {
   });
 
   it("lists and revokes sessions with the opaque session token", async () => {
-    fetchMock.mockResolvedValue(okJson({ items: [sessionSummary] }));
+    fetchMock.mockResolvedValue(okJson({ items: [sessionSummary], total: 1, limit: 50, offset: 0 }));
     const list = await listSessions("session-token");
     expect(list.items).toEqual([sessionSummary]);
     const [listUrl, listInit] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(listUrl).toBe("http://auth.test:8082/auth/api/v1/sessions");
+    expect(listUrl).toBe("http://auth.test:8082/auth/api/v1/sessions?limit=50&offset=0");
     expect(listInit.headers).toMatchObject({ authorization: "Bearer session-token" });
 
     fetchMock.mockResolvedValue(okJson({ success: true }));
@@ -453,7 +453,7 @@ describe("auth-client", () => {
   it("rejects a session summary without the current marker", async () => {
     const withoutCurrent: Record<string, unknown> = { ...sessionSummary };
     delete withoutCurrent.current;
-    fetchMock.mockResolvedValue(okJson({ items: [withoutCurrent] }));
+    fetchMock.mockResolvedValue(okJson({ items: [withoutCurrent], total: 1, limit: 50, offset: 0 }));
     await expect(listSessions("session-token")).rejects.toMatchObject({
       name: "AuthServiceError",
       status: 0,

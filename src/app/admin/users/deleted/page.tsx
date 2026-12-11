@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Header } from "@/components/header";
 import { listDeletedUsers } from "@/lib/auth-client";
 import { PermanentlyDeleteUserForm } from "../user-forms";
-import { PaginationNav } from "../pagination-nav";
+import { PaginationNav } from "@/components/pagination-nav";
 import { clampPage, offsetForPage, pageCount, parsePageParam, USERS_PAGE_SIZE } from "../pagination";
 
 export default async function DeletedUsersPage({

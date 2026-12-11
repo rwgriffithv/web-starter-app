@@ -79,6 +79,9 @@ export interface AccessTokenResult {
 
 export interface SessionList {
   items: SessionSummary[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface IdentityList {
@@ -207,7 +210,13 @@ function isSessionSummary(value: unknown): value is SessionSummary {
 }
 
 function isSessionList(value: unknown): value is SessionList {
-  return isRecord(value) && isArrayOf(value.items, isSessionSummary);
+  return (
+    isRecord(value) &&
+    isArrayOf(value.items, isSessionSummary) &&
+    isFiniteNumber(value.total) &&
+    isFiniteNumber(value.limit) &&
+    isFiniteNumber(value.offset)
+  );
 }
 
 function isLoginResult(value: unknown): value is LoginResult {
@@ -524,9 +533,13 @@ export function getCurrentSession(sessionToken: string): Promise<CurrentSession>
 }
 
 /** List the signed-in user's active sessions. */
-export function listSessions(sessionToken: string): Promise<SessionList> {
+export function listSessions(
+  sessionToken: string,
+  limit = 50,
+  offset = 0,
+): Promise<SessionList> {
   return authFetch<SessionList>(
-    "/auth/api/v1/sessions",
+    `/auth/api/v1/sessions?limit=${limit}&offset=${offset}`,
     { sessionToken },
     isSessionList,
   );
@@ -664,9 +677,13 @@ function userPath(sub: string): string {
 }
 
 /** Admin view of another user's sessions (management credential). */
-export function listUserSessions(sub: string): Promise<SessionList> {
+export function listUserSessions(
+  sub: string,
+  limit = 50,
+  offset = 0,
+): Promise<SessionList> {
   return authFetch<SessionList>(
-    `${userPath(sub)}/sessions`,
+    `${userPath(sub)}/sessions?limit=${limit}&offset=${offset}`,
     { service: true },
     isSessionList,
   );
