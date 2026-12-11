@@ -73,7 +73,7 @@ adopted.
 ## Blueprint
 
 - `web-deploy-env/auth-server/` — Go service (`cmd/server`,
-  `internal/{config,db,store,password,keys,jwt,access,capability,settings,ratelimit,httpapi,validate}`),
+  `internal/{access,apierr,capability,config,httpapi,jwt,keys,password,ratelimit,settings,store,token,validate}`),
   tests, built from `templates/Dockerfile.go-service` on `web-deploy-go-base`,
   default port 8082 (`AUTH_PORT`).
 - `web-deploy-env/templates/docker-compose.yml` — `auth` service
@@ -156,7 +156,7 @@ adopted.
   service doc, host-vs-container clarity, single source per topic (service doc
   owns the API; this doc owns app-side decisions).
 
-## Migration From the Refresh-Token Model
+## Breaking Change From the Refresh-Token Model
 
 The redesign is forward-only and breaking:
 
