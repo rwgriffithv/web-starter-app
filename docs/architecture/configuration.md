@@ -22,7 +22,7 @@ The chosen model is layered:
 | `.env` | Compose interpolation, deployment identity, host paths, shared service tokens | Service-only tuning or another service's secrets |
 | `.env.app` | App runtime values | Seed-only credentials or shared deployment values |
 | `.env.seed` | First-admin/seed-only values; loaded only by the one-shot seed job | App runtime values or shared deployment values |
-| `.env.media` | Media runtime, signing, and first-boot settings seeds | App or auth values |
+| `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App or media values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
@@ -100,7 +100,7 @@ runs it without that flag.
 | `web-deploy-env/templates/.env.example` | Shared deployment and Compose interpolation values |
 | `web-deploy-env/templates/.env.app.example` | Generic app runtime values |
 | `web-deploy-env/templates/.env.seed.example` | Generic seed-only runtime values |
-| `web-deploy-env/templates/.env.media.example` | Media runtime, signing, first-boot seeds |
+| `web-deploy-env/templates/.env.media.example` | Media runtime and first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
 | `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |

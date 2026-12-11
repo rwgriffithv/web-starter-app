@@ -45,7 +45,7 @@ A poster is a `variants` row (`variant=poster`, `format=webp`) at `derivatives/<
 The reference payload stays `{file, kind, mime}`. `src/lib/backgrounds.ts` resolves `poster.webp` from `kind`:
 
 - Public videos: `/media/public/<id>/poster.webp`.
-- Private videos: sign the video and poster in parallel; a poster signing failure only omits the poster.
+- Private videos: resolve both the video and poster from one reference-scoped capability; a missing poster only omits the poster URL.
 - `MediaBackground` passes the URL to `<video poster>`.
 
 ### Existing videos
@@ -63,7 +63,7 @@ Media server (`web-deploy-env/`):
 | `media-server/internal/ingest/ingest.go` | Eager poster extraction and transactional commit |
 | `media-server/internal/store/store.go` | `IngestAssetWithVariant` |
 | `media-server/internal/httpapi/reads.go` | Serve `poster.webp` for videos only |
-| `media-server/internal/httpapi/api.go` | Sign `poster.webp` for videos only |
+| `media-server/internal/httpapi/api.go` | Serve `poster.webp` for videos only through the same reference capability as the video |
 | `media-server/internal/config/config.go` | Poster width/quality/seek, reserved variant name |
 | `media-server/Dockerfile` | ffmpeg in the media runtime image |
 | `Dockerfile.dev-base` | ffmpeg for local development and tests |
