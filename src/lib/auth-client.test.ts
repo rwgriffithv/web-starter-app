@@ -9,6 +9,7 @@ import {
   findDeletedUserByUsername,
   getIdentity,
   getStats,
+  getUser,
   introspect,
   listSessions,
   login,
@@ -169,6 +170,17 @@ describe("auth-client", () => {
   it("rejects a response whose shape does not match the contract", async () => {
     fetchMock.mockResolvedValue(okJson({ accessToken: "only-a-token" }));
     await expect(login("alice", "password123")).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "invalid auth service response",
+    });
+  });
+
+  it("rejects an identity payload without deletedAt", async () => {
+    const withoutDeletedAt: Record<string, unknown> = { ...identity };
+    delete withoutDeletedAt.deletedAt;
+    fetchMock.mockResolvedValue(okJson(withoutDeletedAt));
+    await expect(getUser("s1")).rejects.toMatchObject({
       name: "AuthServiceError",
       status: 0,
       message: "invalid auth service response",

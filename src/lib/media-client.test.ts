@@ -141,6 +141,19 @@ describe("media-client", () => {
     await expect(getMediaStats()).rejects.toThrow("invalid media service response");
   });
 
+  it("rejects stats with a non-numeric storage.bytes", async () => {
+    const invalid = { ...stats, storage: { ...stats.storage, bytes: "100" } };
+    fetchMock.mockResolvedValue(jsonResponse(invalid));
+    await expect(getMediaStats()).rejects.toThrow("invalid media service response");
+  });
+
+  it("rejects stats without maintenance", async () => {
+    const withoutMaintenance: Record<string, unknown> = { ...stats };
+    delete withoutMaintenance.maintenance;
+    fetchMock.mockResolvedValue(jsonResponse(withoutMaintenance));
+    await expect(getMediaStats()).rejects.toThrow("invalid media service response");
+  });
+
   it("maps a media timeout to a typed service error", async () => {
     fetchMock.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
     await expect(getMediaStats()).rejects.toThrow("media service timeout");

@@ -16,6 +16,8 @@ const user: AppUser = {
   name: "U",
   role: "admin",
   createdAt: "",
+  bannedUntil: null,
+  banReason: null,
 };
 
 const mockGetCurrentUser = vi.mocked(getCurrentUser);

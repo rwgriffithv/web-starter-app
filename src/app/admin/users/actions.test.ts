@@ -44,6 +44,7 @@ import {
   getUser,
   issueAccountToken,
   purgeUser,
+  type IdentityUser,
   unbanUser,
 } from "@/lib/auth-client";
 import { countUsableAdmins } from "@/lib/admin-roster";
@@ -89,6 +90,21 @@ function formData(entries: Record<string, string>): FormData {
   return data;
 }
 
+function identity(overrides: Partial<IdentityUser> = {}): IdentityUser {
+  return {
+    sub: "target-sub",
+    username: "target",
+    name: "Target",
+    bannedUntil: null,
+    banReason: null,
+    isActive: true,
+    createdAt: "",
+    updatedAt: "",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
 const validCreate = {
   username: "newbie",
   name: "New User",
@@ -106,16 +122,7 @@ beforeEach(() => {
     refreshTtlSeconds: 2592000,
     tokenTtlSeconds: 3600,
   });
-  mockGetUser.mockResolvedValue({
-    sub: "target-sub",
-    username: "target",
-    name: "Target",
-    bannedUntil: null,
-    banReason: null,
-    isActive: true,
-    createdAt: "",
-    updatedAt: "",
-  });
+  mockGetUser.mockResolvedValue(identity());
 });
 
 describe("admin user actions", () => {
@@ -137,14 +144,9 @@ describe("admin user actions", () => {
   });
 
   it("creates a user with the default guest role", async () => {
-    mockCreateUser.mockResolvedValue({
-      sub: "new-sub",
-      username: "newbie",
-      name: "New User",
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockCreateUser.mockResolvedValue(
+      identity({ sub: "new-sub", username: "newbie", name: "New User" }),
+    );
     expect(await createUserAction(null, formData(validCreate))).toEqual({ success: true });
     expect(mockCreateUser).toHaveBeenCalledWith({
       username: "newbie",
@@ -155,14 +157,9 @@ describe("admin user actions", () => {
   });
 
   it("creates an admin when the admin role is chosen, including email-shaped usernames", async () => {
-    mockCreateUser.mockResolvedValue({
-      sub: "new-sub",
-      username: "boss@example.com",
-      name: "Boss",
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockCreateUser.mockResolvedValue(
+      identity({ sub: "new-sub", username: "boss@example.com", name: "Boss" }),
+    );
     const result = await createUserAction(
       null,
       formData({ username: "boss@example.com", name: "Boss", password: "password123", role: "admin" }),
@@ -175,16 +172,9 @@ describe("admin user actions", () => {
   });
 
   it("purges the auth account when the local role write fails", async () => {
-    mockCreateUser.mockResolvedValue({
-      sub: "new-sub",
-      username: "newbie",
-      name: "New User",
-      bannedUntil: null,
-      banReason: null,
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockCreateUser.mockResolvedValue(
+      identity({ sub: "new-sub", username: "newbie", name: "New User" }),
+    );
     mockSetUserRole.mockImplementation(() => {
       throw new Error("database is locked");
     });
@@ -224,14 +214,9 @@ describe("admin user actions", () => {
     ).toEqual({ success: false, error: "Password must be at least 12 characters." });
     expect(mockCreateUser).not.toHaveBeenCalled();
 
-    mockCreateUser.mockResolvedValue({
-      sub: "new-sub",
-      username: "newbie",
-      name: "New User",
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockCreateUser.mockResolvedValue(
+      identity({ sub: "new-sub", username: "newbie", name: "New User" }),
+    );
     expect(
       await createUserAction(null, formData({ ...validCreate, password: "twelvechars!" })),
     ).toEqual({ success: true });
@@ -283,7 +268,7 @@ describe("admin user actions", () => {
   });
 
   it("permanently deletes a tombstone and clears local leftovers", async () => {
-    mockPurgeUser.mockResolvedValue({ success: true });
+    mockPurgeUser.mockResolvedValue({ success: true, purged: true });
     expect(await purgeUserAction(null, formData({ sub: "old-sub" }))).toEqual({ success: true });
     expect(mockPurgeUser).toHaveBeenCalledWith("old-sub");
     expect(mockDeleteUserRole).toHaveBeenCalledWith("old-sub");
@@ -309,16 +294,9 @@ describe("admin user actions", () => {
     });
     expect(mockDeleteUser).not.toHaveBeenCalled();
     expect(mockDeleteUserRole).not.toHaveBeenCalled();
-    mockGetUser.mockResolvedValue({
-      sub: "other-admin-sub",
-      username: "otheradmin",
-      name: "Other Admin",
-      bannedUntil: null,
-      banReason: null,
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockGetUser.mockResolvedValue(
+      identity({ sub: "other-admin-sub", username: "otheradmin", name: "Other Admin" }),
+    );
 
     mockGetUserRole.mockReturnValue("admin");
     mockCountUsableAdmins.mockResolvedValue(2);
@@ -347,16 +325,15 @@ describe("admin user actions", () => {
   it("allows removing a banned admin without reducing the usable-admin count", async () => {
     mockGetUserRole.mockReturnValue("admin");
     mockCountUsableAdmins.mockResolvedValue(1);
-    mockGetUser.mockResolvedValue({
-      sub: "banned-admin-sub",
-      username: "bannedadmin",
-      name: "Banned Admin",
-      bannedUntil: 4102444800,
-      banReason: "spam",
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockGetUser.mockResolvedValue(
+      identity({
+        sub: "banned-admin-sub",
+        username: "bannedadmin",
+        name: "Banned Admin",
+        bannedUntil: 4102444800,
+        banReason: "spam",
+      }),
+    );
     mockDeleteUser.mockResolvedValue({ success: true });
     expect(await deleteUserAction(null, formData({ sub: "banned-admin-sub" }))).toEqual({
       success: true,
@@ -368,16 +345,14 @@ describe("admin user actions", () => {
   it("allows removing an inactive admin without reducing the usable-admin count", async () => {
     mockGetUserRole.mockReturnValue("admin");
     mockCountUsableAdmins.mockResolvedValue(1);
-    mockGetUser.mockResolvedValue({
-      sub: "inactive-admin-sub",
-      username: "inactiveadmin",
-      name: "Inactive Admin",
-      bannedUntil: null,
-      banReason: null,
-      isActive: false,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockGetUser.mockResolvedValue(
+      identity({
+        sub: "inactive-admin-sub",
+        username: "inactiveadmin",
+        name: "Inactive Admin",
+        isActive: false,
+      }),
+    );
     mockDeleteUser.mockResolvedValue({ success: true });
     expect(await deleteUserAction(null, formData({ sub: "inactive-admin-sub" }))).toEqual({
       success: true,
@@ -386,16 +361,7 @@ describe("admin user actions", () => {
   });
 
   it("requires a duration, bans for that duration, and refuses self-ban", async () => {
-    mockBanUser.mockResolvedValue({
-      sub: "target-sub",
-      username: "target",
-      bannedUntil: 1893456000,
-      banReason: null,
-      name: "Target",
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockBanUser.mockResolvedValue(identity({ bannedUntil: 1893456000 }));
     // No permanent bans: a missing duration is an error, not a default.
     expect(await banUserAction(null, formData({ sub: "target-sub" }))).toEqual({
       success: false,
@@ -448,16 +414,7 @@ describe("admin user actions", () => {
       error: "That user is not banned.",
     });
 
-    mockUnbanUser.mockResolvedValue({
-      sub: "target-sub",
-      username: "target",
-      bannedUntil: null,
-      banReason: null,
-      name: "Target",
-      isActive: true,
-      createdAt: "",
-      updatedAt: "",
-    });
+    mockUnbanUser.mockResolvedValue(identity());
     expect(await unbanUserAction(null, formData({ sub: "target-sub" }))).toEqual({ success: true });
     expect(mockUnbanUser).toHaveBeenCalledWith("target-sub");
   });

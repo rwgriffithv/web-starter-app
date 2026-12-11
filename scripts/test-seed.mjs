@@ -33,6 +33,7 @@ function identity(user) {
     banReason: null,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
+    deletedAt: null,
   };
 }
 

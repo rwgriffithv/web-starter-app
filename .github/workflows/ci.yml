@@ -75,6 +75,7 @@ jobs:
       - run: npm run config:check -- --allow-incomplete
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run typecheck:test
       - run: npm test
       - run: npm run build
       - run: npm run build:seed
