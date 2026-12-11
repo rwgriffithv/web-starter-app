@@ -101,7 +101,7 @@ npm run build:seed
 npm run seed
 ```
 
-The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-existing-users` are successful skips. The Docker path runs the same compiled file through the compose `seed` service.
+The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-existing-users` are successful skips. A missing `ADMIN_USERNAME` outside development is `unavailable`, even when `ADMIN_PASSWORD` is also empty. The Docker path runs the same compiled file through the compose `seed` service.
 
 ### Configuration
 
@@ -127,6 +127,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run config:check` | Validate env-file contracts: template shape, real-file mode/ignore state, Compose and source key coverage, and parser agreement |
 | `npm run test:e2e` | Run E2E tests (Playwright, headless) |
 | `npm run typecheck` | TypeScript strict-mode check |
+| `npm run typecheck:test` | TypeScript check for tests and test helpers |
 | `npm run lint` | ESLint |
 | `./deploy.sh` | Build, run the one-shot seed job, and deploy via Docker |
 | `./down.sh` | Stop all services |
@@ -190,7 +191,7 @@ See the deployment checklist in [web-deploy-env/README.md](web-deploy-env/README
 - **Security advisories:** apply immediately. Run `npm audit --omit=dev` and patch the affected chain.
 - **Patch/minor:** refresh monthly. Run `npm outdated`, update compatible versions, then verify.
 - **Majors:** evaluate quarterly (or when required by a security fix) and upgrade one package at a time.
-- After any update, run the full verification matrix: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npm audit --omit=dev`, and `npm run test:e2e` when UI behavior is affected.
+- After any update, run the full verification matrix: `npm run lint`, `npm run typecheck`, `npm run typecheck:test`, `npm test`, `npm run build`, `npm run build:seed && npm run test:seed`, `npm audit --omit=dev`, and `npm run test:e2e` when UI behavior is affected.
 - When shell scripts change, also run `shellcheck -x` on them (provided by the devcontainer; enforced in the toolkit CI).
 
 ### Submodule Updates

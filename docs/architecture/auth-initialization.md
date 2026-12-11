@@ -84,6 +84,8 @@ seed job fails closed.
   `sub`) or refuse when several exist.
 - Empty `ADMIN_PASSWORD` skips the demo reconciliation; remote-dev requires its
   password before `up`.
+- A missing `ADMIN_USERNAME` outside development is a configuration error and
+  fails the seed closed, even when `ADMIN_PASSWORD` is also empty.
 
 ### Storage deconfliction
 

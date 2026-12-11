@@ -29,9 +29,10 @@ copy of the toolkit's setup or deploy instructions.
 Inside the devcontainer, the production build is verified with:
 
 ```bash
-npm run build       # next build — compiles all routes
-npm run build:seed  # tsc — compiles the one-shot seed command to dist/
-npm run typecheck   # tsc --noEmit
+npm run build         # next build — compiles all routes
+npm run build:seed    # tsc — compiles the one-shot seed command to dist/
+npm run typecheck     # tsc --noEmit
+npm run typecheck:test # tsc --noEmit -p tsconfig.test.json
 ```
 
 `npm run build:seed` emits `dist/scripts/seed.js`, which the app image copies
@@ -47,8 +48,10 @@ before starting the rest of the new stack. The seed reuses
   `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed`.
 - When `ADMIN_PASSWORD` is set, it enforces that named account (password,
   active state, app role).
-- A missing password skips reconciliation with a warning; banned or
-  soft-deleted accounts fail instead of being restored.
+- A missing username outside development fails closed, even when the password
+  is also empty; a missing password with a username configured skips
+  reconciliation with a warning. Banned or soft-deleted accounts fail instead
+  of being restored.
 - A seed failure stops the new release; a previously running release keeps
   serving.
 
@@ -74,9 +77,11 @@ Before deploying, verify the same artifacts the image will build:
 ```bash
 npm run lint
 npm run typecheck
+npm run typecheck:test
 npm test
 npm run build
 npm run build:seed
+npm run test:seed
 npm run config:check
 ```
 

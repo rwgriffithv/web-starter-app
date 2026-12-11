@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS verified_identities (
 | `auth_sub` | TEXT | Primary key (the auth service identity `sub`) |
 | `verified_at` | TEXT | Not null, default current datetime |
 
-Written by `markIdentityVerified()` (an upsert, because the token confirm is at-most-once) and read by `getVerifiedIdentities()` for the admin badge. Removing an account also deletes its row.
+Written by `markIdentityVerified()` (an upsert, because the token confirm is at-most-once) and read by `getVerifiedIdentities(authSubs)` for the admin badge, scoped to the identities visible on the page. Removing an account also deletes its row.
 
 ### `site_config` Table
 
@@ -111,7 +111,7 @@ Defined in `src/lib/db.ts`:
 export type AppRole = "admin" | "guest";
 ```
 
-Rows are mapped to domain objects in one place (`getUserRole()` maps a `user_roles` row to `AppRole`, defaulting to `guest`), and callers use the repository functions (`getUserRole`, `setUserRole`, `deleteUserRole`, `getAllUserRoles`, `countAdminRoles`) instead of writing their own queries. The `AppRole` union mirrors the SQL `CHECK` constraint.
+Rows are mapped to domain objects in one place (`getUserRole()` maps a `user_roles` row to `AppRole`, defaulting to `guest`), and callers use the repository functions (`getUserRole`, `getUserRoles`, `getAdminRoles`, `setUserRole`, `deleteUserRole`, `getVerifiedIdentities`) instead of writing their own queries. `getUserRoles` and `getVerifiedIdentities` take the visible `authSubs` set; `getAdminRoles` feeds the last-admin guard. The `AppRole` union mirrors the SQL `CHECK` constraint.
 
 ## Access Rules
 

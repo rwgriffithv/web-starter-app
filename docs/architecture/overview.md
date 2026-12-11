@@ -78,7 +78,7 @@ npm run dev
 
 This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081) and the auth server on `AUTH_PORT` (default 8082) when their dependencies are installed (`npm run dev:app` starts only Next.js). The dev server supports hot module replacement and displays errors in-browser.
 
-In production, `deploy.sh` runs a one-shot seed job from the app image after auth is healthy and before the new app release starts; it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when the auth service has no accounts and enforces the configured account on every seed run when `ADMIN_PASSWORD` is set. An empty value skips reconciliation and leaves existing accounts untouched. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback.
+In production, `deploy.sh` runs a one-shot seed job from the app image after auth is healthy and before the new app release starts; it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when the auth service has no accounts and enforces the configured account on every seed run when `ADMIN_PASSWORD` is set. An empty `ADMIN_PASSWORD` skips reconciliation and leaves existing accounts untouched; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback.
 
 ### 4. Run Tests
 
@@ -111,9 +111,10 @@ the toolkit at devcontainer creation; see
 The production build can be run inside the devcontainer to verify compilation before deployment:
 
 ```bash
-npm run build       # Next.js production build (compiles all routes)
-npm run typecheck   # npx tsc --noEmit — standalone type check
-npm run lint        # ESLint
+npm run build          # Next.js production build (compiles all routes)
+npm run typecheck      # npx tsc --noEmit — standalone type check
+npm run typecheck:test # npx tsc --noEmit -p tsconfig.test.json
+npm run lint           # ESLint
 ```
 
 The build pipeline compiles all routes, resolves imports, and generates the `.next` output directory. The typecheck step validates TypeScript strict mode independently of the Next.js build.
