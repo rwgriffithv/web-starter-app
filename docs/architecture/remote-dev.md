@@ -164,8 +164,9 @@ to a client-side box over the terminal: typed and dictated text collects there
 without auto-submitting, Enter sends it with a newline, and the arrow sends it
 without one. Both keep Buffer on; only the toggle turns it off. The
 [component README](../../agent-dev-env/remote-dev/README.md) owns the buffer,
-cap, editing, and dictation details. The toggle is a client preference, not a
-server feature flag.
+cap, editing, dictation, and spoken-punctuation details, including the
+English-only command table. The toggle is a client preference, not a server
+feature flag.
 
 A `Tabs` toggle lists the fixed session's tmux windows from `GET /api/tabs`.
 The list is server-backed and read-only: when the session is not running it
