@@ -157,14 +157,15 @@ suggestion tap re-sends the whole line. `app.js` captures keyCode 229 edits on
 the terminal host and sends only the textarea delta; CJK composition stays with
 xterm. On screens up to 720 px the cursor does not blink and scrollback is 2000
 lines, because OpenCode redraws the full alternate screen on each keystroke.
-Printable typed/dictated text goes through the same input path: typing is
-coalesced for 100 ms and dictated utterances are submitted with Enter; control
-keys, paste, and key-bar actions flush first so interactive programs and
-autocomplete still work. A `Buffer` toggle switches to a full buffer rendered in
-a client-side text box anchored in the top quarter of the terminal, so the
-mobile keyboard cannot cover it: backspace edits locally, the arrow sends the
-box as one frame and exits the mode, and Enter sends the box plus a newline. The
-toggle is a client preference, not a server feature flag.
+Printable typed/dictated text goes through the same input path; typing is
+coalesced for 100 ms, and control keys, paste, and key-bar actions flush first
+so interactive programs and autocomplete still work. A `Buffer` toggle switches
+to a client-side box over the terminal: typed and dictated text collects there
+without auto-submitting, Enter sends it with a newline, and the arrow sends it
+without one. Both keep Buffer on; only the toggle turns it off. The
+[component README](../../agent-dev-env/remote-dev/README.md) owns the buffer,
+cap, editing, and dictation details. The toggle is a client preference, not a
+server feature flag.
 
 A `Tabs` toggle lists the fixed session's tmux windows from `GET /api/tabs`.
 The list is server-backed and read-only: when the session is not running it
