@@ -2,7 +2,7 @@
 
 ## Date
 
-2026-12-11
+2026-12-12
 
 ## Context
 
@@ -26,7 +26,8 @@ started by `setup.sh`, `deploy.sh`, or `down.sh`.
 
 A new `remote-dev` container is derived from the `agent-dev-env` image and is
 independent of the local VS Code container. The Go app runs in that same
-container as `developer`, spawns `tmux new-session -A -s <session> -- bash -l`
+container as `developer`, spawns
+`tmux new-session -A -s <session> -c <workspace> -- bash -l`
 through a local PTY, and proxies bytes over WebSocket. There is no Docker
 socket, no exec agent, no container discovery, and no target allowlist. A shell
 compromise is bounded by the container and its mounts. Disconnecting detaches
@@ -160,9 +161,14 @@ lines, because OpenCode redraws the full alternate screen on each keystroke.
 Printable typed/dictated text goes through the same input path; typing is
 coalesced for 100 ms, and control keys, paste, and key-bar actions flush first
 so interactive programs and autocomplete still work. A `Buffer` toggle switches
-to a client-side box over the terminal: typed and dictated text collects there
-without auto-submitting, Enter sends it with a newline, and the arrow sends it
-without one. Both keep Buffer on; only the toggle turns it off. The
+to a client-side editor over the terminal: typed and dictated text collects
+there without auto-submitting, Enter sends it with a newline, and the arrow sends
+it without one. Buffer is a hard input boundary: control keys, navigation, and
+paste handled by the editor never send the buffer to the PTY; key-bar terminal
+keys remain explicit raw actions; only Enter, the arrow, or turning the toggle
+off transmits the buffer. The editor tracks a caret and supports readline-style
+movement, kill/yank, and paste-at-caret. Both sends keep Buffer on; only the
+toggle turns it off. The
 [component README](../../agent-dev-env/remote-dev/README.md) owns the buffer,
 cap, editing, dictation, and spoken-punctuation details, including the
 English-only command table. The toggle is a client preference, not a server
@@ -188,13 +194,21 @@ part of the frontend; there is no backend feature flag or deployment variant
 that removes them. Voice is feature-detected and mostly
 client-side, with one read-only server assist: TTS subscribes to the TUI's
 existing managed OpenCode service and relays only main assistant text for the
-current root session. Database/state writes, tool calls, reasoning, subagent
-output, and shell output are never included. The component README owns the
-endpoint, discovery, session-filtering, and privacy details. On the client, TTS
-closes the recognition session before speaking and replays the unspoken tail if
-the engine interrupts, because Chrome on Android mutes synthesis that starts
-while the microphone is releasing audio; a recognition failure degrades to
-TTS-only instead of turning voice off, and a local voice is preferred. This is the
+current root session. The relay keeps the viewed root across upstream
+reconnects, resumes it from the SSE `Last-Event-ID` after a browser reconnect,
+and keeps one stream for the server (this deployment has one account; a new
+stream replaces the old one). A
+superseded page pauses voice instead of reconnecting; taking the terminal back
+resumes it, so voice follows the same one-active-client model as the terminal.
+Database/state writes, tool calls, reasoning, subagent output, and shell output
+are never included. The component README owns the endpoint, discovery,
+session-filtering, and privacy details. On the client, TTS stops the recognition
+session before speaking and replays the unspoken tail if the engine interrupts,
+because Chrome on Android mutes synthesis that starts while the microphone is
+releasing audio; a recognition failure degrades to TTS-only instead of turning
+voice off. TTS uses an on-device voice only: if no local voice matches the page
+language, reading is unavailable while dictation keeps working, so assistant
+text is never sent to a vendor for synthesis. This is the
 read-only ceiling: it does not start a second `opencode serve`, proxy chat, or
 write OpenCode state. A full structured API bridge is not planned; the TUI
 remains the agent surface, and a write bridge would need its own decision. The
