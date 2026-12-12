@@ -58,7 +58,3 @@ export function checkUploadCapabilityLimit(userSub: string, now = Date.now()): U
     retryAfterSeconds: allowed ? 0 : Math.max(Math.ceil((existing.resetAt - now) / 1000), 1),
   };
 }
-
-export function resetUploadCapabilityLimits(): void {
-  windows.clear();
-}

@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkUploadCapabilityLimit, resetUploadCapabilityLimits } from "./upload-limits";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { checkUploadCapabilityLimit as CheckUploadCapabilityLimit } from "./upload-limits";
 
-beforeEach(() => {
-  resetUploadCapabilityLimits();
+let checkUploadCapabilityLimit: typeof CheckUploadCapabilityLimit;
+
+beforeEach(async () => {
+  vi.resetModules();
+  ({ checkUploadCapabilityLimit } = await import("./upload-limits"));
   process.env.MEDIA_UPLOAD_CAPABILITIES_PER_USER = "2";
   process.env.MEDIA_UPLOAD_WINDOW_MS = "60000";
 });

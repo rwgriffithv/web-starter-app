@@ -26,7 +26,3 @@ export function setSiteConfig(key: string, value: string): void {
     .prepare("INSERT OR REPLACE INTO site_config (key, value) VALUES (?, ?)")
     .run(key, value);
 }
-
-export function deleteSiteConfig(key: string): void {
-  getDb().prepare("DELETE FROM site_config WHERE key = ?").run(key);
-}

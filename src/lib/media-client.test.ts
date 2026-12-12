@@ -6,7 +6,6 @@ import {
   getMediaReference,
   getMediaSettings,
   getMediaStats,
-  listMedia,
   listMediaReferences,
   MediaServiceError,
   mediaReferenceNamespace,
@@ -327,13 +326,6 @@ describe("media-client", () => {
     expect(settings.variants).toEqual([{ name: "lg", width: 1920 }]);
   });
 
-  it("builds list query parameters", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ items: [], limit: 10, offset: 0 }));
-    await listMedia({ limit: 10, kind: "image", visibility: "public" });
-    const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toBe("http://media.test:8081/media/api/v1/media?limit=10&kind=image&visibility=public");
-  });
-
   it("parses asset ids and lifecycle fields on upload", async () => {
     fetchMock.mockResolvedValue(jsonResponse(metadata({ referenced: false, referencedAt: null })));
     const media = await uploadMedia(new ReadableStream(), {
@@ -382,6 +374,6 @@ describe("media-client", () => {
 
   it("requires a token", async () => {
     delete process.env.MEDIA_API_TOKEN;
-    await expect(listMedia()).rejects.toThrow("MEDIA_API_TOKEN");
+    await expect(listMediaReferences("ns")).rejects.toThrow("MEDIA_API_TOKEN");
   });
 });

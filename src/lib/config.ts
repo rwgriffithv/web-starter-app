@@ -6,18 +6,3 @@ export const SITE_NAME_MAX_LENGTH = 128;
 export function defaultSiteName(): string {
   return process.env.APP_NAME || "WebStarter";
 }
-
-let _config: {
-  siteName: string;
-  siteDescription: string;
-} | null = null;
-
-export function getConfig() {
-  if (!_config) {
-    _config = {
-      siteName: defaultSiteName(),
-      siteDescription: SITE_DESCRIPTION,
-    };
-  }
-  return _config;
-}

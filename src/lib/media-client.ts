@@ -81,12 +81,6 @@ export interface MediaReferenceList {
   offset: number;
 }
 
-export interface MediaList {
-  items: MediaMetadata[];
-  limit: number;
-  offset: number;
-}
-
 export interface DeleteMediaResult {
   success: boolean;
   purged: boolean;
@@ -207,15 +201,6 @@ function isMediaReferenceList(value: unknown): value is MediaReferenceList {
     isRecord(value) &&
     isArrayOf(value.items, isMediaReferenceResponse) &&
     isFiniteNumber(value.total) &&
-    isFiniteNumber(value.limit) &&
-    isFiniteNumber(value.offset)
-  );
-}
-
-function isMediaList(value: unknown): value is MediaList {
-  if (!isRecord(value)) return false;
-  return (
-    isArrayOf(value.items, isMediaMetadata) &&
     isFiniteNumber(value.limit) &&
     isFiniteNumber(value.offset)
   );
@@ -481,20 +466,6 @@ export async function deleteMediaReference(
     }
     throw error;
   }
-}
-
-export function listMedia(options: { limit?: number; offset?: number; kind?: MediaKind; visibility?: MediaVisibility } = {}): Promise<MediaList> {
-  const params = new URLSearchParams();
-  if (options.limit !== undefined) params.set("limit", String(options.limit));
-  if (options.offset !== undefined) params.set("offset", String(options.offset));
-  if (options.kind) params.set("kind", options.kind);
-  if (options.visibility) params.set("visibility", options.visibility);
-  const query = params.toString();
-  return mediaFetch<MediaList>(
-    `/media/api/v1/media${query ? `?${query}` : ""}`,
-    {},
-    isMediaList,
-  );
 }
 
 // Deletes an unreferenced asset. Normal replacement/deletion is a reference

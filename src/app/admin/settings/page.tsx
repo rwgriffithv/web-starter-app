@@ -1,11 +1,10 @@
 import { Header } from "@/components/header";
-import { getConfig } from "@/lib/config";
+import { defaultSiteName } from "@/lib/config";
 import { getSiteConfig } from "@/lib/site-config";
 import { SiteNameForm } from "./settings-forms";
 
 export default function AdminSettingsPage() {
-  const cfg = getConfig();
-  const siteName = getSiteConfig("site_name") || cfg.siteName;
+  const siteName = getSiteConfig("site_name") || defaultSiteName();
 
   return (
     <>
