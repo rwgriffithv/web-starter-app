@@ -192,3 +192,36 @@ Do NOT throw raw errors directly to the client.
 * Minimal client-side execution
 * Database access only on the server
 * UI reflects server state via revalidation
+
+---
+
+# 7. Route Scaffolding
+
+## 7.1 Preconditions
+
+- Confirm the route path does not already exist under `app/`.
+- Follow the existing `app/` structure and naming; do not introduce a parallel convention.
+
+---
+
+## 7.2 New Route Checklist
+
+1. Create `app/<route>/page.tsx` as a Server Component by default.
+2. Add route metadata:
+
+   ```typescript
+   export const metadata = { title: "...", description: "..." };
+   ```
+
+3. Add `app/<route>/page.test.tsx` (or the project's test convention) proving the page
+   renders without crashing.
+4. Add `loading.tsx` or `error.tsx` when the route handles slow or sensitive data.
+5. Update `app/README.md` or the relevant `docs/` page with the route, purpose, and access.
+
+---
+
+## 7.3 Boundaries
+
+- Do not add `"use client"` unless §1.2 requires it.
+- Keep route-specific components, styles, and tests colocated per §1.3.
+- Use the project's validation commands; do not assume a test runner.
