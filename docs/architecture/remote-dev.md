@@ -28,10 +28,11 @@ A new `remote-dev` container is derived from the `agent-dev-env` image and is
 independent of the local VS Code container. The Go app runs in that same
 container as `developer`, spawns
 `tmux new-session -A -s <session> -c <workspace> -- bash -l`
-through a local PTY, and proxies bytes over WebSocket. There is no Docker
-socket, no exec agent, no container discovery, and no target allowlist. A shell
-compromise is bounded by the container and its mounts. Disconnecting detaches
-tmux; the shell and any OpenCode TUI survive.
+through a local PTY, and proxies bytes over WebSocket. The `-c` applies when the
+session is created; attaching to an existing session keeps its cwd. There is no
+Docker socket, no exec agent, no container discovery, and no target allowlist. A
+shell compromise is bounded by the container and its mounts. Disconnecting
+detaches tmux; the shell and any OpenCode TUI survive.
 
 ### One shipped account, one seed job
 
@@ -52,9 +53,10 @@ downstream role assignments keyed by it) rather than creating a second one, and
 revokes its sessions first so an existing browser cookie cannot continue under
 the new name. A changed
 password invalidates outstanding sessions. If the configured name is absent and
-several accounts exist, seed refuses rather than guessing, and extra accounts
-alongside the configured one are warned about but left untouched (they cannot
-sign in because the app accepts only the configured username). Seed fails on a
+several non-deleted accounts exist, seed refuses rather than guessing, and
+extra accounts alongside the configured one are warned about but left untouched
+(they cannot sign in because the app accepts only the configured username).
+Seed fails on a
 deliberate ban or soft-delete instead of laundering it, and resets the password
 only when the value changes. The long-running app receives the domain,
 username, auth client ID, auth URL, terminal settings, and log level as
@@ -147,12 +149,18 @@ resizing, safe-area insets, touch scrolling, and reconnect with backoff. A
 client watchdog reconnects after two missed server pings (including on tab
 resume), and a failed upgrade probes `GET /api/session/status` before any
 `/login` navigation, so a transport drop cannot become a page-reload loop.
-Output applies backpressure to the PTY instead of dropping frames, and each
-client input frame carries a 10 s PTY write deadline so a shell that stops
-reading closes that socket instead of pinning the handler.
+Wheel/touch scrolling in a plain shell goes through a server-owned tmux
+copy-mode path (older output, not bash history); typing cancels only the copy
+mode that scroll gesture created, while a mode entered manually with the tmux
+prefix is user-owned and is left for the user to exit. TUI and mouse-tracking
+apps keep xterm's native wheel. Shell view adds an 8 px bottom clearance on
+coarse pointers for Gboard. Output applies backpressure to the PTY instead of
+dropping frames, and each client input frame carries a 10 s PTY write deadline
+so a shell that stops reading closes that socket instead of pinning the handler.
 Touch long-press selection and copy are disabled because xterm's `contextmenu`
 path writes the selection into its hidden textarea, which Android can replay as
-input after a reconnect; mouse copy remains. IME word replacement is a separate
+input after a reconnect; desktop Copy and the keybar Copy remain. IME word
+replacement is a separate
 path: xterm.js 6.0.0 diffs its hidden textarea as append-only, so a Gboard
 suggestion tap re-sends the whole line. `app.js` captures keyCode 229 edits on
 the terminal host and sends only the textarea delta; CJK composition stays with
@@ -165,9 +173,10 @@ to a client-side editor over the terminal: typed and dictated text collects
 there without auto-submitting, Enter sends it with a newline, and the arrow sends
 it without one. Buffer is a hard input boundary: control keys, navigation, and
 paste handled by the editor never send the buffer to the PTY; key-bar terminal
-keys remain explicit raw actions; only Enter, the arrow, or turning the toggle
-off transmits the buffer. The editor tracks a caret and supports readline-style
-movement, kill/yank, and paste-at-caret. Both sends keep Buffer on; only the
+keys remain explicit raw actions; only Enter, the arrow, turning the toggle off,
+or a standalone spoken `enter`/`send`/`submit` transmits the buffer. The editor
+tracks a caret and supports readline-style movement, kill/yank, and
+paste-at-caret. Both sends keep Buffer on; only the
 toggle turns it off. The
 [component README](../../agent-dev-env/remote-dev/README.md) owns the buffer,
 cap, editing, dictation, and spoken-punctuation details, including the
@@ -200,6 +209,8 @@ and keeps one stream for the server (this deployment has one account; a new
 stream replaces the old one). A
 superseded page pauses voice instead of reconnecting; taking the terminal back
 resumes it, so voice follows the same one-active-client model as the terminal.
+This is a design tenet, not a limitation: one user, one shell, one voice stream,
+with no read-only viewers, multiple sockets, or listen-only voice.
 Database/state writes, tool calls, reasoning, subagent output, and shell output
 are never included. The component README owns the endpoint, discovery,
 session-filtering, and privacy details. On the client, TTS stops the recognition
@@ -208,7 +219,9 @@ because Chrome on Android mutes synthesis that starts while the microphone is
 releasing audio; a recognition failure degrades to TTS-only instead of turning
 voice off. TTS uses an on-device voice only: if no local voice matches the page
 language, reading is unavailable while dictation keeps working, so assistant
-text is never sent to a vendor for synthesis. This is the
+text is never sent to a vendor for synthesis. This is an intentional privacy
+guarantee, not a missing fallback; browser speech recognition may still use the
+vendor's service and is covered by the first-enable prompt. This is the
 read-only ceiling: it does not start a second `opencode serve`, proxy chat, or
 write OpenCode state. A full structured API bridge is not planned; the TUI
 remains the agent surface, and a write bridge would need its own decision. The
