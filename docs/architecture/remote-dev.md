@@ -257,8 +257,9 @@ README owns the endpoint, discovery, session-filtering, and privacy details.
 The client switches recognition to KWS while reading; with echo cancellation
 available, an `interrupt` keyword stops playback and aborts synthesis, then
 recognition returns to STT. When AEC is unavailable or reports false,
-interruption is disabled with a notice and dictation becomes half-duplex. The
-spoken-window echo guard prevents synthesis audio from interrupting itself.
+interruption is disabled with a notice and dictation becomes half-duplex.
+Echo cancellation is the only echo defense; a genuine `stop` or `cancel`
+interrupts even when the reply contains that word.
 This is the read-only ceiling: it does not start a second `opencode serve`,
 proxy chat, or write OpenCode state. A full structured API bridge is not
 planned; the TUI remains the agent surface, and a write bridge would need its
