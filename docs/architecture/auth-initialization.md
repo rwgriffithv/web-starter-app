@@ -33,19 +33,21 @@ is backup/reset hygiene, not a shell-compromise boundary.
    auth, media, and speech are healthy and before the new app release serves,
    create the app's first-party client if it is absent, reconcile only the
    env-configured account through the auth management API, then register the
-   media- and speech-owned capability contracts and add this app as a minter. An existing client is
-   operator-owned and left untouched. The demo app also writes its app-owned
-   `admin` role. The job never opens the auth SQLite file.
+   media- and speech-owned capability contracts and add this app as a minter.
+   An existing client is operator-owned and left untouched. The demo app also
+   writes its app-owned `admin` role. The job never opens the auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
 ### One-shot init job, same image
 
 Both stacks use a one-shot job from the app release, run with
-`docker compose --profile seed run --rm`. `deploy.sh` and `remote-dev.sh up`
-start auth first, wait for health, run the seed, and only then start (or
-restart) the app. A failed seed stops the new release; a previously running
-release keeps serving. No stopped seed container remains for the health wait.
+`docker compose --profile seed run --rm`. `deploy.sh` starts auth, media, and
+speech, waits for health, runs the seed, and only then starts (or restarts) the
+app. `remote-dev.sh up` starts auth and speech, waits for health, runs the
+seed, and only then starts (or restarts) the stack. A failed seed stops the new
+release; a previously running release keeps serving. No stopped seed container
+remains for the health wait.
 Compose health is the primary gate; the demo seed also re-checks
 `/healthz` with a bounded retry before account work. The demo job is compiled
 from `scripts/seed.ts` to `dist/scripts/seed.js` and reuses
@@ -84,10 +86,14 @@ stays server-side. Optional `MEDIA_CAPABILITY_SESSION_MINTERS` and
 never a replacement for the app's own minter. If a media purpose requires
 introspection, the seed also needs to see that the verifier secret is configured
 and fails before changing auth when it is absent.
+The remote-dev seed separately receives `REMOTE_DEV_SPEECH_URL` and
+`REMOTE_DEV_SPEECH_API_TOKEN` to fetch the speech contract and verify the
+configured keyword profile; the speech token is seed-only.
 Remote-dev already gave the long-running app no password, management token, or
 tunnel token in its process environment (the mounted env file remains readable
-under the accepted trust model). Logs contain identifiers and outcomes, never
-passwords or tokens.
+under the accepted trust model). Its app receives only the speech URL and
+keyword profile, never the speech management token. Logs contain identifiers
+and outcomes, never passwords or tokens.
 
 `npm run dev` loads `.env` + `.env.app` + `.env.seed` for the dev-only startup
 fallback in `src/instrumentation.ts` (with the dev-only password fallback in
@@ -144,8 +150,10 @@ seed job fails closed.
 
 - Demo: `./data/` (`data/app`, `data/media`, `data/auth`), owned by the app
   project.
-- Remote-dev: `agent-dev-env/data/auth`, owned by the remote-dev project. The
-  host script permits project-local paths only under
+- Remote-dev: `agent-dev-env/data/auth` and `agent-dev-env/data/speech`,
+  owned by the remote-dev project. The speech volume holds configuration only;
+  no audio, transcripts, or TTS output is stored. The host script permits
+  project-local paths only under
   `agent-dev-env/data/<subdir>`, rejects `agent-dev-env/data` itself and the
   primary app's `./data`, and still accepts a dedicated absolute path. The
   remote auth DB is gitignored by `agent-dev-env/.gitignore` and backed up
@@ -188,8 +196,8 @@ env defaults.
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth, media, and speech health gates. |
 | `web-deploy-env/scripts/deploy.sh` | Auth, media, and speech healthy → seed → app; fails closed. |
-| `agent-dev-env/scripts/remote-dev.sh` | Same auth → seed → stack order; project-local auth data path and guard. |
-| `agent-dev-env/remote-dev/docker-compose.yml` | Existing one-shot seed job; project-local auth volume comment. |
+| `agent-dev-env/scripts/remote-dev.sh` | Same auth + speech → seed → stack order; project-local auth and speech data paths and guards. |
+| `agent-dev-env/remote-dev/docker-compose.yml` | One-shot seed job with auth and speech health gates; project-local auth and speech volume comments. |
 | `agent-dev-env/rules/seeding-standards.md` | General rule; service docs own their concrete interfaces. |
 
 ## Compliance

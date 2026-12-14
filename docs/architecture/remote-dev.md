@@ -2,7 +2,7 @@
 
 ## Date
 
-2026-12-12
+2026-12-14
 
 ## Context
 
@@ -16,9 +16,9 @@ depend on broker correctness.
 
 The capability belongs to `agent-dev-env` (remote access to a development
 environment), not to application or deployment logic. `web-deploy-env` remains
-the source of the auth service, Caddy, cloudflared, pinned versions, and the
-client-IP contract. The stack is deliberately opt-in: it is never created or
-started by `setup.sh`, `deploy.sh`, or `down.sh`.
+the source of the auth and speech services, Caddy, cloudflared, pinned
+versions, and the client-IP contract. The stack is deliberately opt-in: it is
+never created or started by `setup.sh`, `deploy.sh`, or `down.sh`.
 
 ## Design Decisions
 
@@ -37,14 +37,25 @@ detaches tmux; the shell and any OpenCode TUI survive.
 ### One shipped account, one seed job
 
 The stack runs its own auth container with its own SQLite database, key
-directory, and management token. A one-shot `seed` job registers the
-`remote-dev` first-party client and creates or reconciles the single configured
-account before the long-running app is started or restarted. `up` is the only
-path that runs it: credential rotation is `down`, edit `.env.remote-dev`, `up`,
-so the app reads the new configuration in the same start or restart.
+directory, and management token, plus the self-hosted speech container with its
+own configuration database and management token. A one-shot `seed` job
+registers the `remote-dev` first-party client, creates or reconciles the single
+configured account, and reconciles the speech capability purposes and
+`remote-dev` session minter before the long-running app is started or
+restarted. `up` is the only path that runs it: credential rotation is `down`,
+edit `.env.remote-dev`, `up`, so the app reads the new configuration in the
+same start or restart.
+
+The seed fetches the speech-owned capability contract, fails closed on
+speech-owned drift, registers the exposed purposes in auth with `remote-dev`
+as a session minter, and verifies the configured keyword profile exists and is
+enabled. The speech management token is seed-only; the long-running app
+receives only the speech URL and keyword profile. `up` starts auth and speech
+and waits for health before running the seed; a failed seed leaves any
+previously running stack serving.
 
 The seed is lifecycle reconciliation, not a security boundary: a shell that can
-read the management token in `.env.remote-dev` can call the same API directly.
+read the management tokens in `.env.remote-dev` can call the same API directly.
 The seed exists to keep the persistent account, rename, and rotation state
 consistent.
 
@@ -59,10 +70,11 @@ extra accounts alongside the configured one are warned about but left untouched
 Seed fails on a
 deliberate ban or soft-delete instead of laundering it, and resets the password
 only when the value changes. The long-running app receives the domain,
-username, auth client ID, auth URL, terminal settings, and log level as
-environment variables, but never the password, management token, signing key,
-or tunnel token in its process environment. The mounted env file is still
-readable by the app process. Compose owns the exact environment list.
+username, auth client ID, auth URL, speech URL, speech keyword profile,
+terminal settings, and log level as environment variables, but never the
+password, auth or speech management tokens, signing key, or tunnel token in its
+process environment. The mounted env file is still readable by the app process.
+Compose owns the exact environment list.
 
 ### Password authentication, no edge IdP
 
@@ -97,15 +109,18 @@ consistency with the other env files. The remote-dev auth database defaults to
 `agent-dev-env/data/auth`, a project-local, gitignored root deconflicted from
 the primary app's `./data`; the script allows project-local paths only under
 `agent-dev-env/data/<subdir>` and still accepts a dedicated absolute path
-outside the project. The live-root shell can read the DB, but that is accepted:
-the remote-dev container shares the `backend` network with auth, and
-`.env.remote-dev` already contains the management token while the auth data
-directory contains the generated signing keys, so a shell compromise can manage
-accounts through the API or forge tokens without reading the DB file. The
-placement is backup/reset hygiene, not a
-shell-compromise boundary. Primary `data/auth` is separate and untouched. The
-app process shares the shell's UID and mount, so the seed-job split keeps
-secrets out of its process environment, not out of its filesystem.
+outside the project. The speech configuration database defaults to
+`agent-dev-env/data/speech` and holds configuration only — no audio,
+transcripts, or TTS output. The live-root shell can read both databases, but
+that is accepted: the remote-dev container shares the internal `backend`
+network with auth and speech, and `.env.remote-dev` already contains both
+management tokens while the auth data directory contains the generated signing
+keys, so a shell compromise can manage accounts or speech configuration through
+the APIs or forge tokens without reading the DB files. The placement is
+backup/reset hygiene, not a shell-compromise boundary. Primary `data/auth` is
+separate and untouched. The app process shares the shell's UID and mount, so
+the seed-job split keeps secrets out of its process environment, not out of its
+filesystem.
 
 The previous default, `$HOME/.local/share/agent-dev-env/remote-dev/auth`, is
 retired and is not read. Delete the old directory deliberately after any
@@ -200,34 +215,42 @@ terminal output, so WebGL and a resize-handling rewrite are intentionally not
 adopted; the one pathological exception is the animated usage-limit upsell,
 handled as described below. The tab switcher and voice controls are always
 part of the frontend; there is no backend feature flag or deployment variant
-that removes them. Voice is feature-detected and mostly
-client-side, with one read-only server assist: TTS subscribes to the TUI's
-existing managed OpenCode service and relays only main assistant text for the
-current root session. The relay keeps the viewed root across upstream
-reconnects, resumes it from the SSE `Last-Event-ID` after a browser reconnect,
-and keeps one stream for the server (this deployment has one account; a new
-stream replaces the old one). A
-superseded page pauses voice instead of reconnecting; taking the terminal back
-resumes it, so voice follows the same one-active-client model as the terminal.
-This is a design tenet, not a limitation: one user, one shell, one voice stream,
-with no read-only viewers, multiple sockets, or listen-only voice.
-Database/state writes, tool calls, reasoning, subagent output, and shell output
-are never included. The component README owns the endpoint, discovery,
-session-filtering, and privacy details. On the client, TTS stops the recognition
-session before speaking and replays the unspoken tail if the engine interrupts,
-because Chrome on Android mutes synthesis that starts while the microphone is
-releasing audio; a recognition failure degrades to TTS-only instead of turning
-voice off. TTS uses an on-device voice only: if no local voice matches the page
-language, reading is unavailable while dictation keeps working, so assistant
-text is never sent to a vendor for synthesis. This is an intentional privacy
-guarantee, not a missing fallback; browser speech recognition may still use the
-vendor's service and is covered by the first-enable prompt. This is the
-read-only ceiling: it does not start a second `opencode serve`, proxy chat, or
-write OpenCode state. A full structured API bridge is not planned; the TUI
-remains the agent surface, and a write bridge would need its own decision. The
-remote Compose service disables OpenCode interface animations because the
-usage-limit upsell animates a full-screen frame at 30 fps, which the mobile DOM
-renderer cannot repaint continuously; the dialog and text still render.
+that removes them. Voice is feature-detected and loads the shared Opus client
+from the speech service at `/speech/client/v1/speech-client.js`; the speech
+image owns that source and consumers do not vendor or re-bundle it. The page
+mints short-lived capabilities from `POST /api/speech/capability` with the
+session cookie, same-origin `Origin`, and CSRF; the BFF calls auth with the
+browser's own session token and returns only capabilities with
+`Cache-Control: no-store`. The browser never receives an auth session token or
+either management token. Recognition streams Opus to `/speech/recognition` and
+the read-aloud path streams framed Opus from `/speech/synthesis`; there is no
+`SpeechRecognition` or `speechSynthesis` fallback. If required WebCodecs Opus
+support is missing, the affected feature is disabled with a notice, and all
+speech is disabled when neither capture nor playback remains usable.
+
+TTS subscribes to the TUI's existing managed OpenCode service and relays only
+main assistant text for the current root session. The relay keeps the viewed
+root across upstream reconnects, resumes it from the SSE `Last-Event-ID` after
+a browser reconnect, and keeps one stream for the server (this deployment has
+one account; a new stream replaces the old one). A superseded page pauses voice
+instead of reconnecting; taking the terminal back resumes it, so voice follows
+the same one-active-client model as the terminal. This is a design tenet, not a
+limitation: one user, one shell, one voice stream, with no read-only viewers,
+multiple sockets, or listen-only voice. Database/state writes, tool calls,
+reasoning, subagent output, and shell output are never included. The component
+README owns the endpoint, discovery, session-filtering, and privacy details.
+The client switches recognition to KWS while reading; with echo cancellation
+available, an `interrupt` keyword stops playback and aborts synthesis, then
+recognition returns to STT. When AEC is unavailable or reports false,
+interruption is disabled with a notice and dictation becomes half-duplex. The
+spoken-window echo guard prevents synthesis audio from interrupting itself.
+This is the read-only ceiling: it does not start a second `opencode serve`,
+proxy chat, or write OpenCode state. A full structured API bridge is not
+planned; the TUI remains the agent surface, and a write bridge would need its
+own decision. The remote Compose service disables OpenCode interface
+animations because the usage-limit upsell animates a full-screen frame at
+30 fps, which the mobile DOM renderer cannot repaint continuously; the dialog
+and text still render.
 
 ## Blueprint
 
@@ -236,11 +259,12 @@ renderer cannot repaint continuously; the dialog and text still render.
 | [`agent-dev-env/remote-dev/`](../../agent-dev-env/remote-dev/) | Go app, image, Compose stack, Caddyfile, env template, component README. |
 | [`agent-dev-env/scripts/remote-dev.sh`](../../agent-dev-env/scripts/remote-dev.sh) | Host-only `init`/`up`/`down`/`logs`/`status`/`validate`/`shell` command set. |
 | [`agent-dev-env/scripts/bootstrap.sh`](../../agent-dev-env/scripts/bootstrap.sh) | Links `remote-dev.sh` into the parent root; does not create the env file or start the stack. |
-| `agent-dev-env/remote-dev/docker-compose.yml` | `tunnel`, `caddy`, `auth`, `remote-dev`, one-shot `seed`; three networks. |
-| `agent-dev-env/remote-dev/Caddyfile` | Site, WebSocket proxy, headers, `CF-Connecting-IP` preserved (app asserts `X-Client-IP` to auth), `/auth/*` 404. |
-| `agent-dev-env/remote-dev/internal/` | `config`, `identity` (auth client, cookies, CSRF, seed), `terminal` (PTY/tmux), `opencode` (read-only service discovery/events), `web` (routes, WS, assets). |
+| `agent-dev-env/remote-dev/docker-compose.yml` | `tunnel`, `caddy`, `auth`, `speech`, `remote-dev`, one-shot `seed`; three networks (`frontend`, `workspace`, internal `backend`). |
+| `agent-dev-env/remote-dev/Caddyfile` | Site, WebSocket proxy, headers, `CF-Connecting-IP` preserved (app asserts `X-Client-IP` to auth), `/auth/*` 404, `/speech/*` proxy with `/speech/api*` and `/speech/healthz` hidden, streaming flush, speech compression exclusion. |
+| `agent-dev-env/remote-dev/internal/` | `config`, `identity` (auth client, cookies, CSRF, seed and speech contract reconciliation), `terminal` (PTY/tmux), `opencode` (read-only service discovery/events), `web` (routes, WS, assets, speech capability BFF). |
+| [`web-deploy-env/speech-server/`](../../web-deploy-env/speech-server/) | Self-hosted speech service; owns `/speech/client/v1/` browser assets, recognition, synthesis, and management contract. |
 | `agent-dev-env/.devcontainer/base/Dockerfile` | Adds `tmux` to the base image. |
-| `agent-dev-env/remote-dev/README.md` | Source of truth for usage, security, mobile, voice, and troubleshooting. |
+| `agent-dev-env/remote-dev/README.md` | Source of truth for usage, security, mobile, voice, speech deployment/env, and troubleshooting. |
 
 The Compose project name is `<directory>-remote-dev-<domain-slug>-<hash8>`,
 derived by `web-deploy-env/scripts/lib/deployment-name.sh`. `up` derives it every
@@ -252,6 +276,14 @@ file exists. The file is never
 named `docker-compose.override.yml` and never placed at the parent root, so
 Compose cannot auto-merge it into the primary stack.
 
+`remote-dev.sh` owns the speech env defaults (`REMOTE_DEV_SPEECH_PORT`,
+`REMOTE_DEV_SPEECH_URL`, `REMOTE_DEV_SPEECH_KWS_PROFILE`,
+`REMOTE_DEV_SPEECH_DATA_DIR`), creates the speech data directory, and generates
+a missing `REMOTE_DEV_SPEECH_API_TOKEN` on `init` or the next `up`. The speech
+service is attached only to the internal `backend` network with a 2 GB / 2 CPU
+profile, read-only root, and a 90-second health start period for model
+warm-up; there are no host ports.
+
 `REMOTE_DEV_TUNNEL_PROTOCOL` selects the cloudflared transport. The default and
 accepted values are owned by `.env.remote-dev.example` and the component
 README. The default favors reliability on lossy or mobile/NAT paths over QUIC
@@ -262,15 +294,20 @@ intermittently unreachable while every container still reports healthy.
 
 - `go-standards.md`: stdlib-first, explicit error wrapping, context
   propagation, constructor injection, `cmd/` entrypoint, table-driven tests,
-  `go test -race`. The embedded browser client is the §6 browser-terminal
-  exception; its pure helpers are tested with Node under `go test`.
+  `go test -race`. The embedded remote-dev browser assets use the §6
+  browser-terminal exception; the shared speech client is a service-owned
+  plain-JS asset with pure helpers tested under Node. Both are verified by Node
+  tests under `go test`.
 - `container-standards.md`: non-root runtime, root only for build copies,
   `cap_drop: ALL`, `no-new-privileges`, no socket, no host ports, healthchecks,
   logging rotation, documented third-party image exceptions (Caddy, cloudflared).
+  The speech container is backend-only, read-only, 2 GB / 2 CPU, and serves the
+  shared client assets from the Go binary.
 - `env-standards.md`: one `REMOTE_DEV_*` env file, mode 600, generated secrets,
   `:-` Compose defaults, template committed and real file ignored. It is never
   passed as a service `env_file`, but the live-root mount still makes it
-  readable by the shell.
+  readable by the shell. The speech management token is seed-only; the app
+  receives only the speech URL and keyword profile.
 - `client-ip-standards.md`: Caddy strips client-supplied `X-Client-IP` and
   `X-Forwarded-For` and preserves `CF-Connecting-IP` from the trusted edge. The
   app reads that header only from a private peer, validates it, and asserts
