@@ -224,9 +224,12 @@ browser's own session token and returns only capabilities with
 `Cache-Control: no-store`. The browser never receives an auth session token or
 either management token. Recognition streams Opus to `/speech/recognition` and
 the read-aloud path streams framed Opus from `/speech/synthesis`; there is no
-`SpeechRecognition` or `speechSynthesis` fallback. If required WebCodecs Opus
-support is missing, the affected feature is disabled with a notice, and all
-speech is disabled when neither capture nor playback remains usable.
+`SpeechRecognition` or `speechSynthesis` fallback. The remote-dev formatter
+lowercases a fully uppercase finalized segment because the pinned ASR model
+has no case information; mixed-case hypotheses pass through unchanged. If
+required WebCodecs Opus support is missing, the affected feature is disabled
+with a notice, and all speech is disabled when neither capture nor playback
+remains usable.
 
 TTS subscribes to the TUI's existing managed OpenCode service and relays only
 main assistant text for the current root session. The relay keeps the viewed
