@@ -68,17 +68,19 @@ jobs:
           TUNNEL_TOKEN=ci-tunnel-token
           MEDIA_API_TOKEN=ci-media-token
           AUTH_API_TOKEN=ci-auth-token
+          SPEECH_API_TOKEN=ci-speech-token
+          SPEECH_KWS_PROFILE=interrupt
           MEDIA_MAX_UPLOAD_MB=100
           ENV
           # Compose loads every service env_file for `config`; CI has no
           # operator files, so create empty mode-600 stand-ins. The config
           # checker enforces the real files on a configured host.
-          for file in .env.app .env.seed .env.media .env.auth; do
+          for file in .env.app .env.seed .env.media .env.auth .env.speech; do
             install -m 600 /dev/null "$file"
           done
           docker compose --env-file /tmp/ci.env -f docker-compose.yml --project-directory . \
             --profile seed config --format json > /tmp/primary-compose.json
-          jq -e '.services | keys | sort == ["app","auth","caddy","media","seed","tunnel"]' \
+          jq -e '.services | keys | sort == ["app","auth","caddy","media","seed","speech","tunnel"]' \
             /tmp/primary-compose.json
           jq -e 'all(.services[]; (has("ports") | not))' /tmp/primary-compose.json
           jq -e '.services.caddy.environment.MEDIA_MAX_UPLOAD_MB == "100"' \

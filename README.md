@@ -17,6 +17,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | **Runtime** | Node.js 26.15.0 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
+| **Speech** | Shared speech service (streaming STT and KWS; the release image adds Piper/VITS TTS); capability-gated and backend-only | `web-deploy-env` + parent client |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
@@ -39,7 +40,7 @@ git submodule update --init --recursive
 # 2. One-command setup (run on host, not in devcontainer). Initializes the
 #    submodules, runs each toolkit's setup-host.sh + bootstrap.sh in dependency
 #    order (web-deploy-env first), and creates .env, .env.app, .env.seed,
-#    .env.media, and .env.auth from the toolkit templates with required values
+#    .env.media, .env.auth, and .env.speech from the toolkit templates with required values
 #    left empty.
 ./setup.sh
 
@@ -110,7 +111,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 
 ### Configuration
 
-Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
+Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, `.env.speech`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
 
 Validate the contract before deploying:
 
@@ -137,7 +138,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run check:node` | Verify `.nvmrc`, `engines`, `.npmrc`, `@types/node`, the base-image pin, and the running Node version |
 | `./deploy.sh` | Build, run the one-shot seed job, and deploy via Docker |
 | `./down.sh` | Stop all services |
-| `./backup.sh` | Back up app, media, and auth data |
+| `./backup.sh` | Back up app, media, auth, and speech config data |
 | `./restore.sh` | Restore a backup (services must be stopped; data dirs empty) |
 
 ---
@@ -150,7 +151,7 @@ A standard Next.js 16 App Router project with a public site and an admin dashboa
 
 ### Deployment
 
-The application runs as the `app` service alongside `media`, `auth`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+The application runs as the `app` service alongside `media`, `auth`, `speech`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
 Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
@@ -225,7 +226,7 @@ A submodule directory that contains only `.git` is a failed checkout, not an ini
 
 Reference: [web-deploy-env/docs/deploy-script.md](web-deploy-env/docs/deploy-script.md) and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.md).
 
-1. `./deploy.sh` completes and the services (including `app`, `media`, `auth`, and `caddy`) report healthy.
+1. `./deploy.sh` completes and the services (including `app`, `media`, `auth`, `speech`, and `caddy`) report healthy.
 2. The internal `/api/health` probe exits 0 (`docker compose exec app node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`); public `/healthz` and `/api/health` return 404.
 3. The public site loads over the Cloudflare tunnel with expected security headers.
 4. Run `./backup.sh` and confirm the checksum/restore drill still passes.

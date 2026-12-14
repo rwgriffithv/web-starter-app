@@ -62,6 +62,14 @@ const ENV_CONTRACTS = [
     requiredFile: true,
   },
   {
+    name: ".env.speech",
+    real: ".env.speech",
+    examples: ["web-deploy-env/templates/.env.speech.example"],
+    required: [],
+    strictUnknown: true,
+    requiredFile: true,
+  },
+  {
     name: ".env.remote-dev",
     real: ".env.remote-dev",
     examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
@@ -81,7 +89,13 @@ const COMPOSE_CONTRACTS = [
     name: "primary Compose",
     file: "web-deploy-env/templates/docker-compose.yml",
     example: "web-deploy-env/templates/.env.example",
-    allow: [],
+    allow: [
+      "SPEECH_SERVICE_URL",
+      "SPEECH_PUBLIC_ORIGIN",
+      "SPEECH_AUTH_SERVICE_URL",
+      "SPEECH_DATA_DIR",
+      "SPEECH_DB_PATH",
+    ],
   },
   {
     name: "remote-dev Compose",
@@ -115,6 +129,21 @@ const SOURCE_CONTRACTS = [
     allow: ["MEDIA_DATA_DIR", "MEDIA_DB_PATH", "MEDIA_TUS_DIR", "AUTH_SERVICE_URL"],
   },
   {
+    name: "speech service",
+    file: "web-deploy-env/speech-server/internal/config/config.go",
+    examples: [
+      "web-deploy-env/templates/.env.speech.example",
+      "web-deploy-env/templates/.env.example",
+    ],
+    // Compose owns the container paths, the public origin, and the auth origin.
+    allow: [
+      "SPEECH_DATA_DIR",
+      "SPEECH_DB_PATH",
+      "SPEECH_PUBLIC_ORIGIN",
+      "SPEECH_AUTH_SERVICE_URL",
+    ],
+  },
+  {
     name: "remote-dev service",
     file: "agent-dev-env/remote-dev/internal/config/config.go",
     examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
@@ -139,6 +168,7 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "MEDIA_DB_PATH",
   "MEDIA_SERVICE_URL",
   "MEDIA_TUS_DIR",
+  "SPEECH_SERVICE_URL",
 ]);
 
 // Values consumed only by host lifecycle scripts, not by a service or by
@@ -232,7 +262,7 @@ export function extractGoEnvKeys(contents) {
   const keys = new Set();
   for (const line of contents.split("\n")) {
     if (isSlashCommentLine(line)) continue;
-    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv)\s*\(/.test(line)) {
+    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv|secondsEnv|env)\s*\(/.test(line)) {
       continue;
     }
     for (const match of line.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {

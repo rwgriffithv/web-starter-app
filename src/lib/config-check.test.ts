@@ -152,6 +152,7 @@ describe("checkConfiguration", () => {
     );
     writeFixture(root, "web-deploy-env/templates/.env.media.example", "");
     writeFixture(root, "web-deploy-env/templates/.env.auth.example", "");
+    writeFixture(root, "web-deploy-env/templates/.env.speech.example", "");
     writeFixture(
       root,
       "src/initial-admin.ts",
@@ -202,6 +203,7 @@ describe("checkConfiguration", () => {
     for (const file of [
       "web-deploy-env/auth-server/internal/config/config.go",
       "web-deploy-env/media-server/internal/config/config.go",
+      "web-deploy-env/speech-server/internal/config/config.go",
       "agent-dev-env/remote-dev/internal/config/config.go",
     ]) {
       writeFixture(root, file, "package config\n");

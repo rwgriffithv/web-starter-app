@@ -9,8 +9,8 @@
 
 ## Context
 
-The project runs a Next.js app, two Go services, Caddy, a Cloudflare Tunnel, and
-an optional remote-dev stack. It also supports local development, Vitest,
+The project runs a Next.js app, three Go services, Caddy, a Cloudflare Tunnel,
+and an optional remote-dev stack. It also supports local development, Vitest,
 Playwright, direct Go binaries, CI, and a Docker Compose deployment. The same
 value may need to be available in several of those contexts without becoming a
 second source of truth.
@@ -23,7 +23,8 @@ The chosen model is layered:
 | `.env.app` | App runtime values | Seed-only credentials or shared deployment values |
 | `.env.seed` | First-admin/seed-only values; loaded only by the one-shot seed job | App runtime values or shared deployment values |
 | `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
-| `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App or media values |
+| `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
+| `.env.speech` | Speech runtime, model paths, tuning, and first-boot settings/profile seeds | App, auth, or media values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
 | Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
@@ -47,7 +48,7 @@ precedence model, and a second secret-handling path without improving the
 actual configuration surface.
 
 The one structured media value (`MEDIA_VARIANTS`) is already parsed and
-validated, and auth/media policy is structured in SQLite. There is no current
+validated, and auth/media/speech policy is structured in SQLite. There is no current
 need for a structured runtime file.
 
 ### Compose is topology, not a configuration store
@@ -61,11 +62,13 @@ require a project-owned copy that loses toolkit updates.
 
 ### The database is the live policy store
 
-Auth and media expose database-backed settings APIs. Environment values seed
-those settings on first boot; afterwards the database is authoritative. This is
-why many keys in `.env.auth` and `.env.media` are labeled **first-boot settings
-seeds** and why changing them after initialization does not rewrite the stored
-values.
+Auth, media, and speech expose database-backed settings APIs. Environment
+values seed those settings on first boot; afterwards the database is
+authoritative. This is why many keys in `.env.auth`, `.env.media`, and
+`.env.speech` are labeled **first-boot settings seeds** and why changing them
+after initialization does not rewrite the stored values. The speech keyword
+profile is likewise created only on a new database; the management API owns
+later edits.
 
 ### `MEDIA_MAX_UPLOAD_MB` has two scopes
 
@@ -102,6 +105,7 @@ runs it without that flag.
 | `web-deploy-env/templates/.env.seed.example` | Generic seed-only runtime values |
 | `web-deploy-env/templates/.env.media.example` | Media runtime and first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
+| `web-deploy-env/templates/.env.speech.example` | Speech runtime, model paths, tuning, first-boot seeds and profile |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
 | `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Remote-dev topology |
@@ -132,7 +136,9 @@ Project-specific consequences:
   then dev-only defaults. Next.js and Playwright load `.env` + `.env.app` +
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
   dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
-  `.env.auth`. Empty values are unset (`env-standards.md` §4).
+  `.env.auth`. The speech service is not started by the parent dev runner in
+  Phase 1; its deployment env loads from `.env` + `.env.speech`. Empty values
+  are unset (`env-standards.md` §4).
 
 ## Compliance Checklist
 

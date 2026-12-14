@@ -1,7 +1,7 @@
 # Auth Server
 
 - **Date:** 2026-12-11
-- **Scope:** Shared identity service in `web-deploy-env/auth-server/`, deployed as the `auth` container alongside `app`, `media`, `caddy`, and `tunnel`.
+- **Scope:** Shared identity service in `web-deploy-env/auth-server/`, deployed as the `auth` container alongside `app`, `media`, `speech`, `caddy`, and `tunnel`.
 
 ## Context
 
@@ -85,7 +85,7 @@ adopted.
   public `/.well-known/jwks.json` route.
 - `web-deploy-env/templates/.env.auth.example`, `.env.example`,
   `.env.app.example`, `.env.seed.example` — env split (`.env`, `.env.app`,
-  `.env.seed`, `.env.media`, `.env.auth`). `AUTH_ISSUER` and `AUTH_KEY_DIR`
+  `.env.seed`, `.env.media`, `.env.auth`, `.env.speech`). `AUTH_ISSUER` and `AUTH_KEY_DIR`
   replace the removed `AUTH_SIGNING_SECRET`.
 - `web-deploy-env/scripts/{bootstrap,deploy,backup,restore}.sh` — auth data/key
   dirs (guarded, uid 1000), `AUTH_API_TOKEN` generation, missing-secret

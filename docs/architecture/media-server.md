@@ -83,7 +83,7 @@ a media **reference** through the API, never stores an asset id in
 ## Blueprint
 
 - `web-deploy-env/media-server/` — Go service source (`cmd/server`, `internal/*`), tests, `Dockerfile` (cgo/libvips build, libvips runtime).
-- `web-deploy-env/go-authkit/` — shared JWT/JWKS/capability/contract primitives used by auth and media.
+- `web-deploy-env/go-authkit/` — shared JWT/JWKS/capability/contract primitives used by auth, media, and speech.
 - `web-deploy-env/templates/docker-compose.yml` — `media` service (`HOST_MEDIA_DATA_DIR` mounted at `/app/data/media`), backend network, backend auth URL.
 - `web-deploy-env/templates/Caddyfile` — `/media/public/*`, capability-authorized `/media/private/*`, `/media/uploads*`; `/media/api/*` blocked.
 - `web-deploy-env/scripts/backup.sh` — consistent backup of every SQLite DB.

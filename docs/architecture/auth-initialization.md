@@ -29,11 +29,11 @@ is backup/reset hygiene, not a shell-compromise boundary.
 2. **Self-initialize (auth service):** create the current schema, seed missing
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
-3. **Initialize the account and resource contract (one-shot seed job):** after
-   auth and media are healthy and before the new app release serves, create the
-   app's first-party client if it is absent, reconcile only the env-configured
-   account through the auth management API, then register the media-owned
-   capability contract and add this app as a minter. An existing client is
+3. **Initialize the account and resource contracts (one-shot seed job):** after
+   auth, media, and speech are healthy and before the new app release serves,
+   create the app's first-party client if it is absent, reconcile only the
+   env-configured account through the auth management API, then register the
+   media- and speech-owned capability contracts and add this app as a minter. An existing client is
    operator-owned and left untouched. The demo app also writes its app-owned
    `admin` role. The job never opens the auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
@@ -49,8 +49,9 @@ release keeps serving. No stopped seed container remains for the health wait.
 Compose health is the primary gate; the demo seed also re-checks
 `/healthz` with a bounded retry before account work. The demo job is compiled
 from `scripts/seed.ts` to `dist/scripts/seed.js` and reuses
-`src/lib/initial-admin.ts` and `src/lib/media-contract.ts`; there is no second
-auth-call, role, or contract implementation.
+`src/lib/initial-admin.ts`, `src/lib/media-contract.ts`, and
+`src/lib/speech-contract.ts`; there is no second auth-call, role, or contract
+implementation.
 
 The seed stages are independent on purpose:
 
@@ -58,6 +59,8 @@ The seed stages are independent on purpose:
 2. Reconcile the configured account; a missing password skips only this stage.
 3. Fetch the media contract, fail closed on media-owned drift, create absent
    purposes, and union in this app plus any configured session/service minters.
+4. Fetch the speech contract, fail closed on speech-owned drift, create absent
+   purposes, union in this app, and verify the configured keyword profile.
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent: a media outage or contract-drift warning does
@@ -180,10 +183,11 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
+| `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes, union the app minter, and verify `SPEECH_KWS_PROFILE`. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
-| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth and media health gates. |
-| `web-deploy-env/scripts/deploy.sh` | Auth and media healthy → seed → app; fails closed. |
+| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth, media, and speech health gates. |
+| `web-deploy-env/scripts/deploy.sh` | Auth, media, and speech healthy → seed → app; fails closed. |
 | `agent-dev-env/scripts/remote-dev.sh` | Same auth → seed → stack order; project-local auth data path and guard. |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Existing one-shot seed job; project-local auth volume comment. |
 | `agent-dev-env/rules/seeding-standards.md` | General rule; service docs own their concrete interfaces. |
@@ -203,8 +207,9 @@ env defaults.
   account.
 - [x] Bans and tombstones fail with instructions; inactive accounts enforce the
   password, then reactivate; password is enforced before role.
-- [x] Seed runs after auth health and before the new app release; failure stops
-  the new release and leaves any previous release running.
+- [x] Seed runs after auth, media, and speech health and before the new app
+  release; failure stops the new release and leaves any previous release
+  running.
 - [x] Long-running demo app loads only `.env.app`; the seed job loads
   `.env.seed`, and remote-dev app has no seed secrets.
 - [x] Storage is project-local and deconflicted: `./data` vs

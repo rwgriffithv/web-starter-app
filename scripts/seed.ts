@@ -10,6 +10,7 @@ import {
   MEDIA_PURPOSE_UPLOAD,
   registerMediaCapabilityContract,
 } from "../src/lib/media-contract";
+import { registerSpeechCapabilityContract } from "../src/lib/speech-contract";
 
 const HEALTH_ATTEMPTS = 30;
 const HEALTH_DELAY_MS = 1000;
@@ -50,13 +51,13 @@ async function waitForAuth(): Promise<void> {
 }
 
 /**
- * One-shot account and media-contract initialization. Runs from the app image
- * after auth and media are healthy and before the new app release starts (see
- * web-deploy-env/scripts/deploy.sh).
+ * One-shot account and capability-contract initialization. Runs from the app
+ * image after the backend services are healthy and before the new app release
+ * starts (see web-deploy-env/scripts/deploy.sh).
  *
  * Client registration, account reconciliation, and contract registration are
  * separate steps. A deployment without ADMIN_PASSWORD still registers the
- * client and the media contract; only first-admin creation is skipped.
+ * client and the media/speech contracts; only first-admin creation is skipped.
  */
 async function main(): Promise<void> {
   await waitForAuth();
@@ -82,6 +83,21 @@ async function main(): Promise<void> {
     `[seed] media capability contract: ${registration.created.length} created, ` +
       `${registration.existing.length} already compatible`,
   );
+
+  const speech = await registerSpeechCapabilityContract({
+    appClientId: configuredClientId(),
+    appClientKind: "first_party",
+    keywordProfile: process.env.SPEECH_KWS_PROFILE ?? null,
+  });
+  if (speech.skipped) {
+    console.log("[seed] speech capability contract: skipped (SPEECH_SERVICE_URL is not set)");
+  } else {
+    console.log(
+      `[seed] speech capability contract: ${speech.created.length} created, ` +
+        `${speech.existing.length} already compatible` +
+        (speech.keywordProfile ? `, keyword profile "${speech.keywordProfile}" enabled` : ""),
+    );
+  }
 
   if (result.status === "unavailable") {
     process.exitCode = 1;
