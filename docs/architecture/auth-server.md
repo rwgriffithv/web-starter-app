@@ -58,7 +58,9 @@ adopted.
 - **Backend-only exposure.** Caddy 404s all public `/auth/*` except the exact
   public JWKS path. Browsers talk only to the Next app, which uses the auth
   service server-side with the session token or the shared `AUTH_API_TOKEN`
-  service credential. No CORS or relying-party surface.
+  service credential. No CORS or relying-party surface. The exposure classes
+  and trade-off are owned by the
+  [Service Exposure Model](../../web-deploy-env/docs/service-exposure.md).
 - **Schema guard, no migration.** `PRAGMA user_version` is checked at startup;
   a fresh database initializes, and an incompatible database fails with reset
   instructions. There is no migration or compatibility shim in the app,

@@ -98,6 +98,18 @@ single-use token login was considered and rejected because it adds a second
 bearer surface and does not remove the account password; see the plan's
 Appendix A10.
 
+### Exposure model
+
+remote-dev is an **app/BFF**: its terminal, login, and capability-minting
+endpoints are edge-facing through Caddy, while the auth and speech management
+APIs remain backend-only. The browser connects directly to the shared speech
+data plane (`/speech/recognition`, `/speech/synthesis`) with short-lived
+capabilities minted by `POST /api/speech/capability`; the BFF does not proxy
+audio, and the browser never receives a management token. The shared
+services' classes, rationale, and trade-offs are owned by the deployment's
+[Service Exposure Model](../../web-deploy-env/docs/service-exposure.md); this
+record owns remote-dev's classification and usage.
+
 ### Live root and explicit trust
 
 The live parent root is mounted read-write so uncommitted work is shared

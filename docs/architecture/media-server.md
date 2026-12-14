@@ -57,6 +57,10 @@ control, matching the old signed URL's bounded exposure.
 
 ### App/media boundary
 
+The exposure classes for anonymous public reads, capability-gated private
+reads/uploads, and the backend-only management API are owned by the
+[Service Exposure Model](../../web-deploy-env/docs/service-exposure.md).
+
 The app owns roles and decides whether to request a capability; auth signs it;
 media enforces the scope. `MEDIA_API_TOKEN` remains a deployment management
 credential for `/media/api/v1/*` (refs, settings, stats, contract, direct
