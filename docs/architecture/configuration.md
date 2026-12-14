@@ -136,9 +136,9 @@ Project-specific consequences:
   then dev-only defaults. Next.js and Playwright load `.env` + `.env.app` +
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
   dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
-  `.env.auth`. The speech service is not started by the parent dev runner in
-  Phase 1; its deployment env loads from `.env` + `.env.speech`. Empty values
-  are unset (`env-standards.md` §4).
+  `.env.auth`. The parent dev runner does not start the speech service; its
+  deployment env loads from `.env` + `.env.speech`. Empty values are unset
+  (`env-standards.md` §4).
 
 ## Compliance Checklist
 
