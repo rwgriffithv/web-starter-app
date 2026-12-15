@@ -31,9 +31,13 @@ rules apply here.
   host application UI.
 - **App UI stays in the app.** Next.js builds its own TypeScript assets; do
   not add a Node or bundler step to a Go service for a small buildless asset.
-- Versioned routes may be cached immutably. Keep authorization on the server
-  endpoints; the browser only holds short-lived capabilities and never a
-  management token or secret.
+- Versioned routes may be cached immutably only when the URL changes with the
+  asset bytes (a content hash or a per-deploy version query). A route version
+  that names the API contract is not a content version: serve it with
+  `Cache-Control: no-cache` and an `ETag` so a contract change is not masked by
+  a stale browser or edge copy. Keep authorization on the server endpoints; the
+  browser only holds short-lived capabilities and never a management token or
+  secret.
 
 ## Speech Phase 3 client
 
