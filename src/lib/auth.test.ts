@@ -1,14 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
-vi.mock("@/lib/auth-client", () => ({
-  getCurrentSession: vi.fn(),
-  logout: vi.fn(),
-}));
+vi.mock("@/lib/auth-client", () => {
+  class AuthServiceError extends Error {
+    readonly status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.name = "AuthServiceError";
+      this.status = status;
+    }
+  }
+  return {
+    AuthServiceError,
+    getCurrentSession: vi.fn(),
+    logout: vi.fn(),
+  };
+});
 vi.mock("@/lib/db", () => ({ getUserRole: vi.fn() }));
 
 import { cookies, headers } from "next/headers";
-import { getCurrentSession, logout } from "@/lib/auth-client";
+import { AuthServiceError, getCurrentSession, logout } from "@/lib/auth-client";
 import { getUserRole } from "@/lib/db";
 import {
   SESSION_COOKIE,
@@ -110,7 +121,7 @@ describe("getCurrentUser", () => {
 
   it("returns null when the auth service rejects the session", async () => {
     jar.set(SESSION_COOKIE, "revoked-session");
-    mockGetCurrentSession.mockRejectedValue(new Error("invalid_session"));
+    mockGetCurrentSession.mockRejectedValue(new AuthServiceError(401, "invalid_session"));
     expect(await getCurrentUser()).toBeNull();
     expect(await isAdmin()).toBe(false);
   });

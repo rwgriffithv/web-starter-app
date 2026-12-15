@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import {
   AuthServiceError,
   BannedLoginError,
@@ -63,6 +64,10 @@ export async function login(prevState: LoginState | null, formData: FormData): P
   }
 
   await setSessionCookie(result.sessionToken, result.session.absoluteExpiresAt);
+  // The root layout renders the signed-in identity and navigation. Invalidate
+  // the client router cache so the post-login page does not reuse the
+  // signed-out layout from the login page.
+  revalidatePath("/", "layout");
   // Admins land in the dashboard; everyone else returns to the site, where the
   // header shows their account and a sign-out action.
   redirect(getUserRole(result.user.sub) === "admin" ? "/admin" : "/");
@@ -70,5 +75,8 @@ export async function login(prevState: LoginState | null, formData: FormData): P
 
 export async function logout(): Promise<never> {
   await destroySession();
+  // Drop the signed-in layout from the client router cache before navigating
+  // back to the public page; the session cookie is already cleared.
+  revalidatePath("/", "layout");
   redirect("/");
 }

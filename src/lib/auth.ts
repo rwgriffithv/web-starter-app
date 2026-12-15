@@ -2,11 +2,13 @@ import net from "node:net";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import {
+  AuthServiceError,
   getCurrentSession,
   logout as authLogout,
   type IdentityUser,
 } from "./auth-client";
 import { getUserRole, type AppRole } from "./db";
+import { logServerFailure } from "./observability";
 
 /**
  * One opaque auth session credential. The `__Host-` prefix requires Secure,
@@ -59,7 +61,13 @@ export const getCurrentUser = cache(async (): Promise<AppUser | null> => {
   try {
     const current = await getCurrentSession(token);
     return toAppUser(current.user);
-  } catch {
+  } catch (error) {
+    // A 401 is the normal expired/revoked-session path; log every other
+    // failure so an auth outage is not silently indistinguishable from a
+    // signed-out visitor.
+    if (!(error instanceof AuthServiceError) || error.status !== 401) {
+      logServerFailure("current session lookup", error);
+    }
     return null;
   }
 });
@@ -101,8 +109,11 @@ export async function destroySession(): Promise<void> {
   if (token) {
     try {
       await authLogout(token);
-    } catch {
-      // Best effort: clearing the cookie below still ends the local session.
+    } catch (error) {
+      // Clearing the cookie below still ends this browser's session, but the
+      // opaque token may remain valid at auth until its TTL. Surface the
+      // revocation failure instead of hiding a security-relevant event.
+      logServerFailure("session revocation", error);
     }
   }
   store.set(SESSION_COOKIE, "", {

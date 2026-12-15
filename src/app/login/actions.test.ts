@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
   destroySession: vi.fn(),
   forwardedClientIp: vi.fn().mockResolvedValue("203.0.113.7"),
@@ -33,6 +34,7 @@ vi.mock("@/lib/auth-client", async () => {
 });
 
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { AuthServiceError, BannedLoginError, login as authLogin } from "@/lib/auth-client";
 import { destroySession, setSessionCookie } from "@/lib/auth";
 import { getUserRole } from "@/lib/db";
@@ -43,6 +45,7 @@ const mockSetSessionCookie = vi.mocked(setSessionCookie);
 const mockDestroySession = vi.mocked(destroySession);
 const mockGetUserRole = vi.mocked(getUserRole);
 const mockRedirect = vi.mocked(redirect);
+const mockRevalidatePath = vi.mocked(revalidatePath);
 
 function formData(entries: Record<string, string>): FormData {
   const data = new FormData();
@@ -147,6 +150,7 @@ describe("login action", () => {
       "session-token",
       result.session.absoluteExpiresAt,
     );
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/", "layout");
     expect(mockDestroySession).not.toHaveBeenCalled();
     expect(mockRedirect).toHaveBeenCalledWith("/admin");
   });
@@ -168,6 +172,7 @@ describe("logout action", () => {
     mockDestroySession.mockResolvedValue();
     await logout();
     expect(mockDestroySession).toHaveBeenCalled();
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/", "layout");
     expect(mockRedirect).toHaveBeenCalledWith("/");
   });
 });

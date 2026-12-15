@@ -4,6 +4,7 @@ import { defaultSiteName, SITE_DESCRIPTION } from "@/lib/config";
 import { getSiteConfig } from "@/lib/site-config";
 import { getCurrentUser } from "@/lib/auth";
 import { SignOutButton } from "@/components/sign-out-button";
+import { SessionRefresh } from "@/components/session-refresh";
 import "./globals.css";
 
 // Metadata is request-time because the site name is an admin-editable setting.
@@ -58,6 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             &copy; {new Date().getFullYear()} {siteName}. All rights reserved.
           </div>
         </footer>
+        <SessionRefresh />
       </body>
     </html>
   );
