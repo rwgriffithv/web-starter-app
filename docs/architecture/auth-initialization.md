@@ -62,7 +62,7 @@ The seed stages are independent on purpose:
 3. Fetch the media contract, fail closed on media-owned drift, create absent
    purposes, and union in this app plus any configured session/service minters.
 4. Fetch the speech contract, fail closed on speech-owned drift, create absent
-   purposes, union in this app, and verify the configured keyword profile.
+   purposes, union in this app, and verify the configured phrase profile.
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent: a media outage or contract-drift warning does
@@ -88,11 +88,11 @@ introspection, the seed also needs to see that the verifier secret is configured
 and fails before changing auth when it is absent.
 The remote-dev seed separately receives `REMOTE_DEV_SPEECH_URL` and
 `REMOTE_DEV_SPEECH_API_TOKEN` to fetch the speech contract and verify the
-configured keyword profile; the speech token is seed-only.
+configured phrase profile; the speech token is seed-only.
 Remote-dev already gave the long-running app no password, management token, or
 tunnel token in its process environment (the mounted env file remains readable
 under the accepted trust model). Its app receives only the speech URL and
-keyword profile, never the speech management token. Logs contain identifiers
+phrase profile, never the speech management token. Logs contain identifiers
 and outcomes, never passwords or tokens.
 
 `npm run dev` loads `.env` + `.env.app` + `.env.seed` for the dev-only startup
@@ -191,7 +191,7 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
-| `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes, union the app minter, and verify `SPEECH_KWS_PROFILE`. |
+| `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes, union the app minter, and verify `SPEECH_INTERRUPT_PROFILE`. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth, media, and speech health gates. |

@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  SPEECH_PURPOSE_KWS,
+  SPEECH_PURPOSE_INTERRUPT,
   SPEECH_PURPOSE_STT,
   getSpeechCapabilityContract,
   registerSpeechCapabilityContract,
   speechClaimSchemasEqual,
   speechPurposeDrift,
-  verifySpeechKeywordProfile,
+  verifySpeechPhraseProfile,
   type SpeechCapabilityContract,
   type SpeechCapabilityPurpose,
-  type SpeechKeywordProfile,
+  type SpeechPhraseProfile,
 } from "./speech-contract";
 
 const fetchMock = vi.fn();
@@ -30,10 +30,10 @@ const sttSchema = {
   },
 };
 
-const kwsSchema = {
-  required: ["kws_profile", "max_session_seconds"],
+const interruptSchema = {
+  required: ["phrase_profile", "max_session_seconds"],
   properties: {
-    kws_profile: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,31}$" },
+    phrase_profile: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,31}$" },
     max_session_seconds: { type: "integer", minimum: 60, maximum: 3600 },
   },
 };
@@ -54,12 +54,12 @@ const contract: SpeechCapabilityContract = {
       maxMintsPerMinute: 120,
     },
     {
-      name: SPEECH_PURPOSE_KWS,
-      description: "Detect keywords.",
+      name: SPEECH_PURPOSE_INTERRUPT,
+      description: "Detect interrupt phrases.",
       audience: "speech",
       defaultTtlSeconds: 600,
       maxTtlSeconds: 3600,
-      claimSchema: kwsSchema,
+      claimSchema: interruptSchema,
       revocable: false,
       requireIntrospection: false,
       maxMintsPerMinute: 120,
@@ -86,14 +86,11 @@ const authPurpose = {
   sessionMinters: ["app"],
 };
 
-const profile: SpeechKeywordProfile = {
+const profile: SpeechPhraseProfile = {
   id: "interrupt",
   label: "Interrupt",
-  purpose: "interrupt",
-  match: "standalone",
-  confirm: "asr",
   enabled: true,
-  keywords: ["stop", "cancel"],
+  phrases: ["stop", "cancel"],
 };
 
 function singlePurposeContract(): SpeechCapabilityContract {
@@ -239,7 +236,7 @@ describe("speech capability contract", () => {
       skipped: false,
       created: [SPEECH_PURPOSE_STT],
       existing: [],
-      keywordProfile: null,
+      phraseProfile: null,
     });
 
     const [putUrl, putInit] = fetchMock.mock.calls[2] as [string, RequestInit];
@@ -296,7 +293,7 @@ describe("speech capability contract", () => {
       skipped: false,
       created: [],
       existing: [SPEECH_PURPOSE_STT],
-      keywordProfile: null,
+      phraseProfile: null,
     });
 
     const [putUrl, putInit] = fetchMock.mock.calls[3] as [string, RequestInit];
@@ -351,18 +348,18 @@ describe("speech capability contract", () => {
       registerSpeechCapabilityContract({
         appClientId: "app",
         appClientKind: "first_party",
-        keywordProfile: "interrupt",
+        phraseProfile: "interrupt",
       }),
     ).resolves.toEqual({
       skipped: true,
       created: [],
       existing: [],
-      keywordProfile: null,
+      phraseProfile: null,
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("verifies an existing enabled keyword profile", async () => {
+  it("verifies an existing enabled phrase profile", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(singlePurposeContract()))
       .mockResolvedValueOnce(jsonResponse(authPurpose))
@@ -372,42 +369,42 @@ describe("speech capability contract", () => {
     const result = await registerSpeechCapabilityContract({
       appClientId: "app",
       appClientKind: "first_party",
-      keywordProfile: "interrupt",
+      phraseProfile: "interrupt",
       retry: { attempts: 1 },
     });
-    expect(result.keywordProfile).toBe("interrupt");
+    expect(result.phraseProfile).toBe("interrupt");
 
     const [url, init] = fetchMock.mock.calls[3] as [string, RequestInit];
-    expect(url).toBe("http://speech.test:8083/speech/api/v1/keyword-profiles/interrupt");
+    expect(url).toBe("http://speech.test:8083/speech/api/v1/phrase-profiles/interrupt");
     expect(init.headers).toMatchObject({ authorization: "Bearer speech-token" });
     expect(init.cache).toBe("no-store");
   });
 
-  it("rejects a missing keyword profile", async () => {
+  it("rejects a missing phrase profile", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: "not_found" }, 404));
 
-    await expect(verifySpeechKeywordProfile("interrupt")).rejects.toMatchObject({
+    await expect(verifySpeechPhraseProfile("interrupt")).rejects.toMatchObject({
       name: "SpeechContractError",
       status: 404,
-      message: 'speech keyword profile "interrupt" does not exist',
+      message: 'speech phrase profile "interrupt" does not exist',
     });
   });
 
-  it("rejects a disabled keyword profile", async () => {
+  it("rejects a disabled phrase profile", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ ...profile, enabled: false }));
 
-    await expect(verifySpeechKeywordProfile("interrupt")).rejects.toMatchObject({
+    await expect(verifySpeechPhraseProfile("interrupt")).rejects.toMatchObject({
       name: "SpeechContractError",
-      message: 'speech keyword profile "interrupt" is disabled',
+      message: 'speech phrase profile "interrupt" is disabled',
     });
   });
 
-  it("rejects a malformed keyword profile response", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ ...profile, purpose: "unknown" }));
+  it("rejects a malformed phrase profile response", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ...profile, phrases: "stop" }));
 
-    await expect(verifySpeechKeywordProfile("interrupt")).rejects.toMatchObject({
+    await expect(verifySpeechPhraseProfile("interrupt")).rejects.toMatchObject({
       name: "SpeechContractError",
-      message: "invalid speech keyword profile response",
+      message: "invalid speech phrase profile response",
     });
   });
 

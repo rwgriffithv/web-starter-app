@@ -17,7 +17,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | **Runtime** | Node.js 26.15.0 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
-| **Speech** | Shared speech service (streaming STT and KWS; the release image adds Piper/VITS TTS); capability-gated and backend-only | `web-deploy-env` + parent client |
+| **Speech** | Shared speech service (streaming STT and interrupt detection; the release image adds Piper/VITS TTS); capability-gated and backend-only | `web-deploy-env` + parent client |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |

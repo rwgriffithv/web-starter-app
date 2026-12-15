@@ -66,9 +66,9 @@ Auth, media, and speech expose database-backed settings APIs. Environment
 values seed those settings on first boot; afterwards the database is
 authoritative. This is why many keys in `.env.auth`, `.env.media`, and
 `.env.speech` are labeled **first-boot settings seeds** and why changing them
-after initialization does not rewrite the stored values. The speech keyword
-profile is likewise created only on a new database; the management API owns
-later edits.
+after initialization does not rewrite the stored values. The speech interrupt
+phrase profile is likewise created only on a new database; the management API
+owns later edits.
 
 ### `MEDIA_MAX_UPLOAD_MB` has two scopes
 

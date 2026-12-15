@@ -48,9 +48,9 @@ same start or restart.
 
 The seed fetches the speech-owned capability contract, fails closed on
 speech-owned drift, registers the exposed purposes in auth with `remote-dev`
-as a session minter, and verifies the configured keyword profile exists and is
+as a session minter, and verifies the configured phrase profile exists and is
 enabled. The speech management token is seed-only; the long-running app
-receives only the speech URL and keyword profile. `up` starts auth and speech
+receives only the speech URL and phrase profile. `up` starts auth and speech
 and waits for health before running the seed; a failed seed leaves any
 previously running stack serving.
 
@@ -70,7 +70,7 @@ extra accounts alongside the configured one are warned about but left untouched
 Seed fails on a
 deliberate ban or soft-delete instead of laundering it, and resets the password
 only when the value changes. The long-running app receives the domain,
-username, auth client ID, auth URL, speech URL, speech keyword profile,
+username, auth client ID, auth URL, speech URL, speech phrase profile,
 terminal settings, and log level as environment variables, but never the
 password, auth or speech management tokens, signing key, or tunnel token in its
 process environment. The mounted env file is still readable by the app process.
@@ -254,8 +254,8 @@ limitation: one user, one shell, one voice stream, with no read-only viewers,
 multiple sockets, or listen-only voice. Database/state writes, tool calls,
 reasoning, subagent output, and shell output are never included. The component
 README owns the endpoint, discovery, session-filtering, and privacy details.
-The client switches recognition to KWS while reading; with echo cancellation
-available, an `interrupt` keyword stops playback and aborts synthesis, then
+The client switches recognition to interrupt mode while reading; with echo cancellation
+available, a configured phrase stops playback and aborts synthesis, then
 recognition returns to STT. When AEC is unavailable or reports false,
 interruption is disabled with a notice and dictation becomes half-duplex.
 Echo cancellation is the only echo defense; a genuine `stop` or `cancel`
@@ -293,7 +293,7 @@ named `docker-compose.override.yml` and never placed at the parent root, so
 Compose cannot auto-merge it into the primary stack.
 
 `remote-dev.sh` owns the speech env defaults (`REMOTE_DEV_SPEECH_PORT`,
-`REMOTE_DEV_SPEECH_URL`, `REMOTE_DEV_SPEECH_KWS_PROFILE`,
+`REMOTE_DEV_SPEECH_URL`, `REMOTE_DEV_SPEECH_INTERRUPT_PROFILE`,
 `REMOTE_DEV_SPEECH_DATA_DIR`), creates the speech data directory, and generates
 a missing `REMOTE_DEV_SPEECH_API_TOKEN` on `init` or the next `up`. The speech
 service is attached only to the internal `backend` network with a 2 GB / 2 CPU
@@ -323,7 +323,7 @@ intermittently unreachable while every container still reports healthy.
   `:-` Compose defaults, template committed and real file ignored. It is never
   passed as a service `env_file`, but the live-root mount still makes it
   readable by the shell. The speech management token is seed-only; the app
-  receives only the speech URL and keyword profile.
+  receives only the speech URL and phrase profile.
 - `client-ip-standards.md`: Caddy strips client-supplied `X-Client-IP` and
   `X-Forwarded-For` and preserves `CF-Connecting-IP` from the trusted edge. The
   app reads that header only from a private peer, validates it, and asserts

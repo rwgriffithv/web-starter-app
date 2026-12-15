@@ -17,7 +17,7 @@ import { isArrayOf, isBoolean, isFiniteNumber, isRecord, isString, type JsonReco
  */
 export const SPEECH_CONTRACT_AUDIENCE = "speech";
 export const SPEECH_PURPOSE_STT = "speech_stt";
-export const SPEECH_PURPOSE_KWS = "speech_kws";
+export const SPEECH_PURPOSE_INTERRUPT = "speech_interrupt";
 export const SPEECH_PURPOSE_TTS = "speech_tts";
 
 const SPEECH_CONTRACT_VERSION = 1;
@@ -31,9 +31,7 @@ const CLAIM_PROPERTY_KEYS = new Set([
   "pattern",
   "format",
 ]);
-const PROFILE_PURPOSES = new Set(["interrupt", "command", "wake"]);
-const PROFILE_MATCHES = new Set(["standalone", "contains"]);
-const PROFILE_CONFIRMS = new Set(["asr", "none"]);
+
 
 export type SpeechClaimProperty = JsonRecord & {
   type: string;
@@ -88,15 +86,12 @@ export interface ContractDrift {
   actual: string;
 }
 
-/** One keyword profile as returned by the speech management API. */
-export interface SpeechKeywordProfile {
+/** One interrupt phrase profile as returned by the speech management API. */
+export interface SpeechPhraseProfile {
   id: string;
   label: string;
-  purpose: string;
-  match: string;
-  confirm: string;
   enabled: boolean;
-  keywords: string[];
+  phrases: string[];
 }
 
 export class SpeechContractError extends Error {
@@ -204,21 +199,15 @@ export function isSpeechCapabilityContract(value: unknown): value is SpeechCapab
   return true;
 }
 
-/** Runtime guard for a speech keyword-profile response. */
-export function isSpeechKeywordProfile(value: unknown): value is SpeechKeywordProfile {
+/** Runtime guard for a speech phrase-profile response. */
+export function isSpeechPhraseProfile(value: unknown): value is SpeechPhraseProfile {
   if (!isRecord(value)) return false;
   return (
     isString(value.id) &&
     value.id.length > 0 &&
     isString(value.label) &&
-    isString(value.purpose) &&
-    PROFILE_PURPOSES.has(value.purpose) &&
-    isString(value.match) &&
-    PROFILE_MATCHES.has(value.match) &&
-    isString(value.confirm) &&
-    PROFILE_CONFIRMS.has(value.confirm) &&
     isBoolean(value.enabled) &&
-    isArrayOf(value.keywords, isString)
+    isArrayOf(value.phrases, isString)
   );
 }
 
@@ -410,8 +399,8 @@ export interface RegisterSpeechCapabilityContractOptions {
   appClientId: string;
   /** First-party apps use session minters; service clients use service minters. */
   appClientKind: "first_party" | "service";
-  /** App-selected default keyword profile to verify when configured. */
-  keywordProfile?: string | null;
+  /** App-selected default interrupt phrase profile to verify when configured. */
+  phraseProfile?: string | null;
   retry?: RetryOptions;
   logger?: Pick<Console, "log" | "warn">;
 }
@@ -421,59 +410,60 @@ export interface SpeechContractRegistrationResult {
   skipped: boolean;
   created: string[];
   existing: string[];
-  /** The verified keyword profile, or null when none was configured. */
-  keywordProfile: string | null;
+  /** The verified interrupt phrase profile, or null when none was configured. */
+  phraseProfile: string | null;
 }
 
 function skippedResult(): SpeechContractRegistrationResult {
-  return { skipped: true, created: [], existing: [], keywordProfile: null };
+  return { skipped: true, created: [], existing: [], phraseProfile: null };
 }
 
 /**
- * Read one keyword profile from the speech management API. A 404 becomes a
- * clear "does not exist" error; other transport failures stay retryable.
+ * Read one interrupt phrase profile from the speech management API. A 404
+ * becomes a clear "does not exist" error; other transport failures stay
+ * retryable.
  */
-export async function getSpeechKeywordProfile(
+export async function getSpeechPhraseProfile(
   id: string,
   timeoutMs: number = CONTRACT_TIMEOUT_MS,
-): Promise<SpeechKeywordProfile> {
+): Promise<SpeechPhraseProfile> {
   const profileId = id.trim();
   if (!profileId) {
-    throw new SpeechContractError(0, "the speech keyword profile id is required");
+    throw new SpeechContractError(0, "the speech phrase profile id is required");
   }
   let payload: unknown;
   try {
     payload = await speechGet(
-      `/speech/api/v1/keyword-profiles/${encodeURIComponent(profileId)}`,
-      "speech keyword profile",
+      `/speech/api/v1/phrase-profiles/${encodeURIComponent(profileId)}`,
+      "speech phrase profile",
       timeoutMs,
     );
   } catch (error) {
     if (error instanceof SpeechContractError && error.status === 404) {
-      throw new SpeechContractError(404, `speech keyword profile "${profileId}" does not exist`);
+      throw new SpeechContractError(404, `speech phrase profile "${profileId}" does not exist`);
     }
     throw error;
   }
-  if (!isSpeechKeywordProfile(payload)) {
-    throw new SpeechContractError(0, "invalid speech keyword profile response");
+  if (!isSpeechPhraseProfile(payload)) {
+    throw new SpeechContractError(0, "invalid speech phrase profile response");
   }
   if (payload.id !== profileId) {
     throw new SpeechContractError(
       0,
-      `speech keyword profile response id "${payload.id}" does not match "${profileId}"`,
+      `speech phrase profile response id "${payload.id}" does not match "${profileId}"`,
     );
   }
   return payload;
 }
 
 /** Verify the configured default profile exists and is enabled. */
-export async function verifySpeechKeywordProfile(
+export async function verifySpeechPhraseProfile(
   id: string,
   timeoutMs: number = CONTRACT_TIMEOUT_MS,
-): Promise<SpeechKeywordProfile> {
-  const profile = await getSpeechKeywordProfile(id, timeoutMs);
+): Promise<SpeechPhraseProfile> {
+  const profile = await getSpeechPhraseProfile(id, timeoutMs);
   if (!profile.enabled) {
-    throw new SpeechContractError(0, `speech keyword profile "${profile.id}" is disabled`);
+    throw new SpeechContractError(0, `speech phrase profile "${profile.id}" is disabled`);
   }
   return profile;
 }
@@ -524,12 +514,12 @@ async function registerSpeechContractOnce(
       `compatible: ${existing.length > 0 ? existing.join(", ") : "none"}).`,
   );
 
-  const keywordProfile = options.keywordProfile?.trim() || null;
-  if (keywordProfile) {
-    await verifySpeechKeywordProfile(keywordProfile);
-    logger.log(`[speech-contract] Keyword profile "${keywordProfile}" exists and is enabled.`);
+  const phraseProfile = options.phraseProfile?.trim() || null;
+  if (phraseProfile) {
+    await verifySpeechPhraseProfile(phraseProfile);
+    logger.log(`[speech-contract] Phrase profile "${phraseProfile}" exists and is enabled.`);
   }
-  return { skipped: false, created, existing, keywordProfile };
+  return { skipped: false, created, existing, phraseProfile };
 }
 
 /**

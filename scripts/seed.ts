@@ -87,7 +87,7 @@ async function main(): Promise<void> {
   const speech = await registerSpeechCapabilityContract({
     appClientId: configuredClientId(),
     appClientKind: "first_party",
-    keywordProfile: process.env.SPEECH_KWS_PROFILE ?? null,
+    phraseProfile: process.env.SPEECH_INTERRUPT_PROFILE ?? null,
   });
   if (speech.skipped) {
     console.log("[seed] speech capability contract: skipped (SPEECH_SERVICE_URL is not set)");
@@ -95,7 +95,7 @@ async function main(): Promise<void> {
     console.log(
       `[seed] speech capability contract: ${speech.created.length} created, ` +
         `${speech.existing.length} already compatible` +
-        (speech.keywordProfile ? `, keyword profile "${speech.keywordProfile}" enabled` : ""),
+        (speech.phraseProfile ? `, phrase profile "${speech.phraseProfile}" enabled` : ""),
     );
   }
 

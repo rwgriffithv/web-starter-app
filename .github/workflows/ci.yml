@@ -69,7 +69,7 @@ jobs:
           MEDIA_API_TOKEN=ci-media-token
           AUTH_API_TOKEN=ci-auth-token
           SPEECH_API_TOKEN=ci-speech-token
-          SPEECH_KWS_PROFILE=interrupt
+          SPEECH_INTERRUPT_PROFILE=interrupt
           MEDIA_MAX_UPLOAD_MB=100
           ENV
           # Compose loads every service env_file for `config`; CI has no
