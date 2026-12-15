@@ -295,7 +295,8 @@ Compose cannot auto-merge it into the primary stack.
 `remote-dev.sh` owns the speech env defaults (`REMOTE_DEV_SPEECH_PORT`,
 `REMOTE_DEV_SPEECH_URL`, `REMOTE_DEV_SPEECH_INTERRUPT_PROFILE`,
 `REMOTE_DEV_SPEECH_DATA_DIR`), creates the speech data directory, and generates
-a missing `REMOTE_DEV_SPEECH_API_TOKEN` on `init` or the next `up`. The speech
+a missing `REMOTE_DEV_SPEECH_API_TOKEN` on `init`. `up` requires the persisted
+token and fails if it is missing or differs from an exported value. The speech
 service is attached only to the internal `backend` network with a 2 GB / 2 CPU
 profile, read-only root, and a 90-second health start period for model
 warm-up; there are no host ports.
