@@ -10,7 +10,14 @@ const eslintConfig = [
     },
   },
   {
-    ignores: [".next/**", "dist/**", "node_modules/**", "web-deploy-env/**", "agent-dev-env/**"],
+    ignores: [
+      ".cache/**",
+      ".next/**",
+      "dist/**",
+      "node_modules/**",
+      "web-deploy-env/**",
+      "agent-dev-env/**",
+    ],
   },
 ];
 

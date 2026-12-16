@@ -37,7 +37,9 @@
     "e2e/**/*.ts",
     "*.config.ts",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".cache/e2e/next/types/**/*.ts",
+    ".cache/e2e/next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

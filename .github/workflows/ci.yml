@@ -69,7 +69,6 @@ jobs:
           MEDIA_API_TOKEN=ci-media-token
           AUTH_API_TOKEN=ci-auth-token
           SPEECH_API_TOKEN=ci-speech-token
-          SPEECH_INTERRUPT_PROFILE=interrupt
           MEDIA_MAX_UPLOAD_MB=100
           ENV
           # Compose loads every service env_file for `config`; CI has no
@@ -118,9 +117,10 @@ jobs:
       - run: npm run test:seed
 
   e2e:
-    # The only integration gate across the app, auth service, and media
-    # service. Keep it separate from the fast unit job so a Go/libvips/
-    # Chromium failure does not slow the critical path.
+    # The only integration gate across the app, auth service, media service,
+    # and the isolated speech management fixture. Keep it separate from the
+    # fast unit job so a Go/libvips/Chromium failure does not slow the critical
+    # path.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -129,6 +129,7 @@ jobs:
       # provide both directly.
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: admin-password
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,13 +145,6 @@ jobs:
       - name: Install libvips (media-server cgo build)
         run: sudo apt-get update && sudo apt-get install -y libvips-dev pkg-config
       - run: npm ci
-      - name: Warm the Go service builds
-        # The dev runner builds both services before E2E starts using them.
-        # Prebuild once so a cold CI runner does not race browser startup.
-        run: |
-          mkdir -p .cache/dev
-          (cd web-deploy-env/media-server && go build -o ../../.cache/dev/media-server ./cmd/server)
-          (cd web-deploy-env/auth-server && go build -o ../../.cache/dev/auth-server ./cmd/server)
       - name: Install Chromium and browser dependencies
         run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

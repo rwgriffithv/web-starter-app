@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // E2E runs an isolated Next build so it never shares .next/dev/lock or the
+  // compile cache with a developer server. The runner cleans this directory.
+  ...(process.env.E2E === "1" ? { distDir: ".cache/e2e/next" } : {}),
   output: "standalone",
   serverExternalPackages: ["better-sqlite3"],
   images: {

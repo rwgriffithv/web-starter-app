@@ -3,13 +3,17 @@
 // everything (or one piece with `app` / `media` / `auth`).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { loadEnv } from "./env.mjs";
+import { assertPortsFree } from "./ports.mjs";
 
 const mode = process.argv[2] ?? "all";
 if (!["all", "app", "media", "auth"].includes(mode)) {
   console.error(`[dev] unknown mode '${mode}' (use app, media, auth, or all)`);
+  process.exit(1);
+}
+if (process.argv.length > 3) {
+  console.error(`[dev] unexpected argument '${process.argv[3]}' (use app, media, auth, or all)`);
   process.exit(1);
 }
 
@@ -75,8 +79,17 @@ const authEnv = {
 };
 
 const children = new Set();
+let stopping = false;
+let stopExitCode = 0;
+let exiting = false;
 
-function stopAll(signal = "SIGTERM") {
+function finish(exitCode) {
+  if (exiting) return;
+  exiting = true;
+  process.exit(exitCode);
+}
+
+function killChildren(signal) {
   for (const child of children) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
     try {
@@ -85,27 +98,42 @@ function stopAll(signal = "SIGTERM") {
       // The process already exited.
     }
   }
+}
+
+function stopAll(signal = "SIGTERM", exitCode = 0) {
+  if (stopping) return;
+  stopping = true;
+  stopExitCode = exitCode;
+  killChildren(signal);
+  if (children.size === 0) {
+    finish(exitCode);
+    return;
+  }
   const timer = setTimeout(() => {
-    for (const child of children) {
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // The process already exited.
-      }
-    }
-    process.exit(0);
+    killChildren("SIGKILL");
+    finish(stopExitCode);
   }, 3000);
   timer.unref();
+}
+
+/** Stop any started children and exit without continuing startup. */
+function fatal(message, exitCode = 1) {
+  console.error(`[dev] ${message}`);
+  killChildren("SIGTERM");
+  finish(exitCode);
 }
 
 function start(command, args, env, cwd) {
   const child = spawn(command, args, { env, cwd, stdio: "inherit" });
   children.add(child);
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     children.delete(child);
-    stopAll("SIGTERM");
-    process.exit(code ?? 0);
+    if (stopping) {
+      if (children.size === 0) finish(stopExitCode);
+      return;
+    }
+    console.error(`[dev] child exited unexpectedly (${code ?? signal}): ${command}`);
+    stopAll("SIGTERM", code && code !== 0 ? code : 1);
   });
   return child;
 }
@@ -118,94 +146,132 @@ function startGoService(label, dir, env, binaryName) {
     console.warn(`[dev] ${dir}/go.mod missing; skipping ${label}`);
     return;
   }
-  const cacheDir = path.resolve(".cache", "dev");
+  const cacheDir = process.env.DEV_BIN_DIR
+    ? path.resolve(process.env.DEV_BIN_DIR)
+    : path.resolve(".cache", "dev");
   fs.mkdirSync(cacheDir, { recursive: true });
   const binary = path.join(cacheDir, binaryName);
-  console.log(`[dev] building ${label}...`);
-  const build = spawnSync("go", ["build", "-o", binary, "./cmd/server"], {
-    cwd: dir,
-    env,
-    stdio: "inherit",
-  });
-  if (build.error) {
-    console.error(`[dev] ${label} build failed: ${build.error.message}`);
-    process.exit(1);
-  }
-  if (build.status !== 0) {
-    console.error(`[dev] ${label} build failed (exit ${build.status ?? "unknown"})`);
-    process.exit(build.status ?? 1);
-  }
-  start(binary, [], env, dir);
-}
-
-function connectOnce(host, port) {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host, port });
-    let settled = false;
-    const finish = (inUse) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(inUse);
-    };
-    socket.setTimeout(250, () => finish(false));
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-  });
-}
-
-async function portInUse(port) {
-  const [ipv4, ipv6] = await Promise.all([
-    connectOnce("127.0.0.1", port),
-    connectOnce("::1", port),
-  ]);
-  return ipv4 || ipv6;
-}
-
-// Fail before spawning anything so a stale listener produces a clear message
-// instead of a raw `bind: address already in use` buried in service output.
-async function assertPortsFree(checks) {
-  const busy = [];
-  for (const check of checks) {
-    const port = Number(check.port);
-    if (!Number.isInteger(port) || port <= 0) continue;
-    if (await portInUse(port)) busy.push(check);
-  }
-  if (busy.length > 0) {
-    for (const { label, port } of busy) {
-      const envName = label === "app" ? "PORT" : `${label.toUpperCase()}_PORT`;
-      console.error(
-        `[dev] ${label} port ${port} is already in use. Stop the process holding it, ` +
-          `or set ${envName} to a free port.`,
-      );
+  if (process.env.E2E_SKIP_GO_BUILD === "1") {
+    if (!fs.existsSync(binary)) {
+      fatal(`${label} binary is missing at ${binary}; run npm run test:e2e`);
+      return;
     }
-    process.exit(1);
+    console.log(`[dev] using prebuilt ${label} at ${binary}`);
+  } else {
+    console.log(`[dev] building ${label}...`);
+    const build = spawnSync("go", ["build", "-o", binary, "./cmd/server"], {
+      cwd: dir,
+      env,
+      stdio: "inherit",
+    });
+    if (build.error) {
+      fatal(`${label} build failed: ${build.error.message}`);
+      return;
+    }
+    if (build.status !== 0) {
+      fatal(`${label} build failed (exit ${build.status ?? "unknown"})`, build.status ?? 1);
+      return;
+    }
   }
+  return start(binary, [], env, dir);
 }
 
 const portChecks = [];
-if (mode === "all" || mode === "app") portChecks.push({ label: "app", port: appPort });
-if (mode === "all" || mode === "media") portChecks.push({ label: "media", port: mediaPort });
-if (mode === "all" || mode === "auth") portChecks.push({ label: "auth", port: authPort });
+if (mode === "all" || mode === "app") portChecks.push({ label: "app", port: appPort, envName: "PORT" });
+if (mode === "all" || mode === "media") portChecks.push({ label: "media", port: mediaPort, envName: "MEDIA_PORT" });
+if (mode === "all" || mode === "auth") portChecks.push({ label: "auth", port: authPort, envName: "AUTH_PORT" });
 await assertPortsFree(portChecks);
 
-if (mode === "all" || mode === "app") {
-  start(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "dev"], appEnv);
+async function waitForHealth(url, label, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = "no response";
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (response.ok) {
+        console.log(`[dev] ${label} is healthy`);
+        return;
+      }
+      last = `HTTP ${response.status}`;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`${label} health check failed at ${url}: ${last}`);
 }
 
-if (mode === "all" || mode === "media") {
-  startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
+function runE2ESeed() {
+  console.log("[dev] running the E2E seed...");
+  const seeded = spawnSync(process.execPath, [path.join("dist", "scripts", "seed.js")], {
+    env: appEnv,
+    stdio: "inherit",
+  });
+  if (seeded.error) {
+    console.error(`[dev] seed failed: ${seeded.error.message}`);
+    return false;
+  }
+  if (seeded.status !== 0) {
+    console.error(`[dev] seed failed (exit ${seeded.status ?? "unknown"})`);
+    return false;
+  }
+  return true;
 }
 
-if (mode === "all" || mode === "auth") {
-  startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
+const e2e = process.env.E2E === "1";
+
+if (e2e) {
+  // The disposable stack is loopback-only. Pin the Go services' bind hosts
+  // here because their own defaults are 0.0.0.0 and an operator env file may
+  // otherwise widen the E2E listener.
+  authEnv.AUTH_HOST = "127.0.0.1";
+  mediaEnv.MEDIA_HOST = "127.0.0.1";
+  if (mode === "all" || mode === "media") {
+    startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
+  }
+  if (mode === "all" || mode === "auth") {
+    startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
+  }
+  let ready = true;
+  try {
+    if (mode === "all" || mode === "auth") {
+      await waitForHealth(`http://127.0.0.1:${authPort}/healthz`, "auth server");
+    }
+    if (mode === "all" || mode === "media") {
+      await waitForHealth(`http://127.0.0.1:${mediaPort}/healthz`, "media server");
+    }
+  } catch (error) {
+    console.error(`[dev] ${error instanceof Error ? error.message : String(error)}`);
+    ready = false;
+    stopAll("SIGTERM", 1);
+  }
+  if (ready && mode === "all" && !runE2ESeed()) {
+    ready = false;
+    stopAll("SIGTERM", 1);
+  }
+  if (ready && (mode === "all" || mode === "app")) {
+    start(
+      process.execPath,
+      [path.join("node_modules", "next", "dist", "bin", "next"), "dev", "-H", "127.0.0.1"],
+      appEnv,
+    );
+  }
+} else {
+  if (mode === "all" || mode === "app") {
+    start(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "dev"], appEnv);
+  }
+
+  if (mode === "all" || mode === "media") {
+    startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
+  }
+
+  if (mode === "all" || mode === "auth") {
+    startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
+  }
 }
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => {
-    if (children.size === 0) process.exit(0);
-    stopAll(signal);
-  });
+  process.on(signal, () => stopAll(signal, 0));
 }
 
 // Last-resort cleanup for normal exits that bypass the signal handlers.

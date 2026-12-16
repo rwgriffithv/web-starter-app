@@ -86,7 +86,7 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). E2E tests run against the dev server Playwright starts; if `data/auth` predates your current admin password or dev settings, wipe it and restart (the dev-only startup fallback recreates the first admin from `.env.seed`).
+`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). For browser tests, `npm run test:e2e` starts its own disposable stack instead of attaching to the developer server: it builds the seed and Go services, starts auth, media, Next.js, and a test-only speech management fixture, and keeps all state under `.cache/e2e`. It never reads or deletes `data/` or `.next/`.
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by setting the loopback ports in its own `.env` (each directory has its own `.env*`, `data/`, and `node_modules`) or overriding them in the shell:
 
@@ -94,9 +94,9 @@ A second dev checkout (clone or `git worktree`) runs alongside this one by setti
 PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 ```
 
-`npm run test:e2e` uses the same `PORT` value (it reads `.env` and the shell).
+`npm run test:e2e` uses fixed non-default ports (`E2E_PORT=3100`, `E2E_MEDIA_PORT=3181`, `E2E_AUTH_PORT=3182`, `E2E_SPEECH_PORT=3183`), refuses the developer default ports, and refuses to start when one is occupied. Two E2E runs in one workspace are also blocked by a PID lock; set the `E2E_*` port variables in a second checkout only when the other run has finished.
 
-Playwright loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`, so the E2E admin signs in with the account the dev startup fallback bootstrapped. If those values are missing, the tests fail with an actionable message rather than falling back to a different password.
+The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults (`admin`/`admin-password`) only when both are absent; a partial pair fails with an actionable message. The wrapper generates a per-run `SPEECH_API_TOKEN`. Chromium is cached under `.cache/ms-playwright`; `npm run e2e:install` warms it without running the suite.
 
 To exercise the production seed path locally, start auth first (for example `npm run auth:dev`), load the same env with `AUTH_SERVICE_URL` pointed at loopback, then compile and run the command:
 
@@ -131,7 +131,8 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run test:seed` | Run the compiled seed twice against a stub auth service (smoke test) |
 | `npm test` | Run unit tests (Vitest) |
 | `npm run config:check` | Validate env-file contracts: template shape, real-file mode/ignore state, Compose and source key coverage, and parser agreement |
-| `npm run test:e2e` | Run E2E tests (Playwright, headless) |
+| `npm run test:e2e` | Run E2E tests (Playwright, isolated `.cache/e2e` stack) |
+| `npm run e2e:install` | Install the cached Chromium build without running E2E |
 | `npm run typecheck` | TypeScript strict-mode check |
 | `npm run typecheck:test` | TypeScript check for tests and test helpers |
 | `npm run lint` | ESLint |

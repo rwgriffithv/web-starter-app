@@ -160,6 +160,12 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "NEXT_RUNTIME",
   // CI switch used by Playwright.
   "CI",
+  // Test-only process wiring for the disposable E2E stack. These never belong
+  // in deployment env files.
+  "E2E",
+  "E2E_PORT",
+  "DEV_BIN_DIR",
+  "E2E_SKIP_GO_BUILD",
   // Compose-owned container paths and runtime URLs, overridden by the dev runner.
   "AUTH_DATA_DIR",
   "AUTH_DB_PATH",
@@ -491,6 +497,7 @@ function collectJsSourceKeys(root) {
     ...walkFiles(path.join(root, "src"), isProductionJs),
     path.join(root, "next.config.mjs"),
     path.join(root, "scripts/dev.mjs"),
+    path.join(root, "scripts/seed.ts"),
     path.join(root, "playwright.config.ts"),
     path.join(root, "e2e/credentials.ts"),
   ].filter((file) => fs.existsSync(file));

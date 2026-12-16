@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+// Disposable E2E stack runner used as Playwright's webServer.command. It owns
+// only .cache/e2e state: no developer data, no shared .next, no reuse.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ensureChromium } from "./playwright-browsers.mjs";
+import { assertPortsFree, resolveE2EPorts } from "./ports.mjs";
+
+const root = process.cwd();
+const e2eRoot = path.join(root, ".cache", "e2e");
+const dataRoot = path.join(e2eRoot, "data");
+const nextDir = path.join(e2eRoot, "next");
+const binDir = path.join(e2eRoot, "bin");
+const lockPath = path.join(e2eRoot, "runner.lock");
+
+let ports;
+try {
+  ports = resolveE2EPorts(process.env);
+} catch (error) {
+  console.error(`[e2e] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+const appPort = ports.E2E_PORT;
+const mediaPort = ports.E2E_MEDIA_PORT;
+const authPort = ports.E2E_AUTH_PORT;
+const speechPort = ports.E2E_SPEECH_PORT;
+
+const children = new Set();
+let stopping = false;
+let stopExitCode = 0;
+let exiting = false;
+let lockOwned = false;
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function insideE2E(target) {
+  const resolved = path.resolve(target);
+  const boundary = path.resolve(e2eRoot);
+  return resolved === boundary || resolved.startsWith(`${boundary}${path.sep}`);
+}
+
+function removeDisposable(target) {
+  if (!insideE2E(target)) {
+    fail(`refusing to delete ${target}; it is not under ${e2eRoot}`);
+  }
+  fs.rmSync(path.resolve(target), { recursive: true, force: true });
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function acquireLock() {
+  fs.mkdirSync(e2eRoot, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      fs.writeFileSync(fd, `${process.pid}\n`);
+      fs.closeSync(fd);
+      lockOwned = true;
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      let pid = 0;
+      try {
+        pid = Number(fs.readFileSync(lockPath, "utf8").trim());
+      } catch {
+        pid = 0;
+      }
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && pidAlive(pid)) {
+        fail(`another E2E run is active (pid ${pid}, lock ${lockPath})`);
+      }
+      fs.rmSync(lockPath, { force: true });
+    }
+  }
+  fail(`could not acquire ${lockPath}`);
+}
+
+function cleanupLock() {
+  if (!lockOwned) return;
+  try {
+    fs.rmSync(lockPath, { force: true });
+  } catch {
+    // Best effort during process teardown.
+  }
+  lockOwned = false;
+}
+
+function finish(exitCode) {
+  if (exiting) return;
+  exiting = true;
+  cleanupLock();
+  process.exit(exitCode);
+}
+
+function killChildren(signal) {
+  for (const child of children) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
+    try {
+      child.kill(signal);
+    } catch {
+      // The process already exited.
+    }
+  }
+}
+
+function stopAll(signal = "SIGTERM", exitCode = 0) {
+  if (stopping) return;
+  stopping = true;
+  stopExitCode = exitCode;
+  killChildren(signal);
+  if (children.size === 0) {
+    finish(exitCode);
+    return;
+  }
+  const timer = setTimeout(() => {
+    killChildren("SIGKILL");
+    finish(stopExitCode);
+  }, 3000);
+  timer.unref();
+}
+
+function start(command, args, env) {
+  const child = spawn(command, args, { cwd: root, env, stdio: "inherit" });
+  children.add(child);
+  child.on("exit", (code, signal) => {
+    children.delete(child);
+    if (!stopping) {
+      console.error(`[e2e] child exited unexpectedly (${code ?? signal}): ${command}`);
+      stopAll("SIGTERM", code && code !== 0 ? code : 1);
+      return;
+    }
+    if (children.size === 0) finish(stopExitCode);
+  });
+  return child;
+}
+
+async function waitFor(url, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  let last = "no response";
+  while (Date.now() < deadline) {
+    if (stopping) throw new Error(`stopped while waiting for ${label}`);
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (response.ok) return;
+      last = `HTTP ${response.status}`;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`${label} did not become healthy at ${url}: ${last}`);
+}
+
+async function createInterruptProfile() {
+  const token = process.env.SPEECH_API_TOKEN;
+  if (!token) throw new Error("SPEECH_API_TOKEN is not set; run npm run test:e2e");
+  const headers = {
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+  };
+  const base = `http://127.0.0.1:${speechPort}/speech/api/v1/phrase-profiles`;
+  const put = await fetch(`${base}/interrupt`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ label: "Interrupt", enabled: true, phrases: ["stop"] }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!put.ok) throw new Error(`could not create the interrupt profile (HTTP ${put.status})`);
+  const read = await fetch(`${base}/interrupt`, { headers, signal: AbortSignal.timeout(5000) });
+  if (!read.ok) throw new Error(`could not read back the interrupt profile (HTTP ${read.status})`);
+  const profile = await read.json();
+  if (!profile || profile.enabled !== true) {
+    throw new Error("the interrupt profile was created but is not enabled");
+  }
+}
+
+async function main() {
+  acquireLock();
+  fs.mkdirSync(e2eRoot, { recursive: true });
+
+  await assertPortsFree([
+    { label: "app", port: appPort, envName: "E2E_PORT" },
+    { label: "media", port: mediaPort, envName: "E2E_MEDIA_PORT" },
+    { label: "auth", port: authPort, envName: "E2E_AUTH_PORT" },
+    { label: "speech", port: speechPort, envName: "E2E_SPEECH_PORT" },
+  ]);
+
+  removeDisposable(dataRoot);
+  removeDisposable(nextDir);
+
+  const seedPath = path.join(root, "dist", "scripts", "seed.js");
+  if (!fs.existsSync(seedPath)) fail(`missing ${seedPath}; run npm run test:e2e`);
+  for (const binary of ["auth-server", "media-server"]) {
+    const target = path.join(binDir, binary);
+    if (!fs.existsSync(target)) fail(`missing ${target}; run npm run test:e2e`);
+  }
+  await ensureChromium({ install: false });
+  if (!process.env.SPEECH_API_TOKEN) fail("SPEECH_API_TOKEN is not set; run npm run test:e2e");
+
+  const fakeSpeech = start(process.execPath, [path.join(root, "e2e", "support", "fake-speech.mjs")], {
+    ...process.env,
+    SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,
+  });
+  void fakeSpeech;
+  await waitFor(`http://127.0.0.1:${speechPort}/speech/healthz`, 30_000, "fake speech");
+  await createInterruptProfile();
+
+  const appEnv = {
+    ...process.env,
+    E2E: "1",
+    PORT: appPort,
+    MEDIA_PORT: mediaPort,
+    AUTH_PORT: authPort,
+    SPEECH_PORT: speechPort,
+    DEV_BIN_DIR: binDir,
+    E2E_SKIP_GO_BUILD: "1",
+    DATABASE_URL: `file:${path.join(dataRoot, "app", "e2e.db")}`,
+    AUTH_DATA_DIR: path.join(dataRoot, "auth"),
+    AUTH_DB_PATH: path.join(dataRoot, "auth", "db", "e2e.db"),
+    AUTH_KEY_DIR: path.join(dataRoot, "auth", "keys"),
+    MEDIA_DATA_DIR: path.join(dataRoot, "media"),
+    MEDIA_DB_PATH: path.join(dataRoot, "media", "db", "e2e.db"),
+    MEDIA_TUS_DIR: path.join(dataRoot, "media", "tmp", "tus"),
+    AUTH_SERVICE_URL: `http://127.0.0.1:${authPort}`,
+    MEDIA_SERVICE_URL: `http://127.0.0.1:${mediaPort}`,
+    SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,
+    AUTH_JWKS_URL: `http://127.0.0.1:${authPort}/auth/api/v1/jwks.json`,
+    AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
+    AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
+    AUTH_ACCOUNT_MUTATION_RATE_LIMIT_PER_IP: "1000",
+    AUTH_ACCOUNT_MUTATION_RATE_LIMIT_PER_IDENTIFIER: "1000",
+    AUTH_CAPABILITY_MINT_RATE_LIMIT_PER_CLIENT: "6000",
+    AUTH_CAPABILITY_INTROSPECT_RATE_LIMIT_PER_CLIENT: "6000",
+    AUTH_ACCESS_TOKEN_MINT_RATE_LIMIT_PER_SESSION: "6000",
+    MEDIA_RATE_LIMIT_PUBLIC: "1000",
+    MEDIA_RATE_LIMIT_PRIVATE: "1000",
+    MEDIA_RATE_LIMIT_UPLOAD: "1000",
+    MEDIA_RATE_LIMIT_API: "1000",
+  };
+
+  start(process.execPath, [path.join(root, "scripts", "dev.mjs")], appEnv);
+  await waitFor(`http://127.0.0.1:${appPort}/api/health`, 180_000, "app");
+  console.log(`[e2e] ready http://127.0.0.1:${appPort} data=${dataRoot}`);
+}
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => stopAll(signal, 0));
+}
+process.on("exit", cleanupLock);
+
+main().catch((error) => {
+  console.error(`[e2e] ${error instanceof Error ? error.message : String(error)}`);
+  stopAll("SIGTERM", 1);
+});

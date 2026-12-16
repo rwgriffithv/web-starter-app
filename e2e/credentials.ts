@@ -1,9 +1,10 @@
 /**
- * E2E sign-in credentials come from the same env merge the app uses. The
- * Playwright config applies `.env.seed` to the test process; the shell wins.
- * There is deliberately no hardcoded password fallback: a missing value must
- * fail with an actionable message instead of silently testing a different
- * account than the app bootstrapped.
+ * E2E sign-in credentials come from the wrapper's effective env merge. The
+ * wrapper applies `.env.seed`/shell credentials (or the documented dev
+ * defaults when both are absent) to the test process. There is deliberately no
+ * per-spec hardcoded fallback: a missing value must fail with an actionable
+ * message instead of silently testing a different account than the app
+ * bootstrapped.
  */
 export interface E2ECredentials {
   username: string;
