@@ -204,12 +204,15 @@ paste handled by the editor never send the buffer to the PTY; key-bar terminal
 keys remain explicit raw actions; only Enter, the arrow, turning the toggle off,
 or a standalone spoken `enter`/`send`/`submit` transmits the buffer. The editor
 tracks a caret and supports readline-style movement, kill/yank, and
-paste-at-caret. Both sends keep Buffer on; only the
-toggle turns it off. The
+paste-at-caret. A **Clear** key-bar button is the first key and applies the
+shared `^A ^K` macro to the current input line in both shell and Buffer modes;
+a standalone spoken `clear` segment invokes the same clear operation, and the
+`Ctrl`/`Alt` latches sit further down the bar. Both sends keep Buffer on; only
+the toggle turns it off. The
 [component README](../../agent-dev-env/remote-dev/README.md) owns the buffer,
-cap, editing, dictation, and spoken-punctuation details, including the
-English-only command table. The toggle is a client preference, not a server
-feature flag.
+cap, editing, dictation, clear command, and spoken-punctuation details,
+including the English-only command table. The toggle is a client preference,
+not a server feature flag.
 
 A `Tabs` toggle lists the fixed session's tmux windows from `GET /api/tabs`.
 The list is server-backed and read-only: when the session is not running it
