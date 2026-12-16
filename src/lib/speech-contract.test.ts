@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SPEECH_PURPOSE_INTERRUPT,
+  SPEECH_PURPOSE_PHRASES,
   SPEECH_PURPOSE_STT,
   deleteSpeechPhraseProfile,
   getSpeechCapabilityContract,
@@ -43,7 +44,7 @@ const sttSchema = {
   },
 };
 
-const interruptSchema = {
+const phraseProfileSchema = {
   required: ["phrase_profile", "max_session_seconds"],
   properties: {
     phrase_profile: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,31}$" },
@@ -72,7 +73,18 @@ const contract: SpeechCapabilityContract = {
       audience: "speech",
       defaultTtlSeconds: 600,
       maxTtlSeconds: 3600,
-      claimSchema: interruptSchema,
+      claimSchema: phraseProfileSchema,
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 120,
+    },
+    {
+      name: SPEECH_PURPOSE_PHRASES,
+      description: "Detect phrases over finalized speech.",
+      audience: "speech",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: phraseProfileSchema,
       revocable: false,
       requireIntrospection: false,
       maxMintsPerMinute: 120,
@@ -137,6 +149,19 @@ describe("speech capability contract", () => {
     expect(init.headers).toMatchObject({ authorization: "Bearer speech-token" });
     expect(init.cache).toBe("no-store");
     expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("accepts a contract fixture containing speech_phrases", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ...contract, purposes: contract.purposes }));
+    await expect(getSpeechCapabilityContract()).resolves.toMatchObject({
+      version: 1,
+      audience: "speech",
+      purposes: [
+        { name: SPEECH_PURPOSE_STT },
+        { name: SPEECH_PURPOSE_INTERRUPT },
+        { name: SPEECH_PURPOSE_PHRASES },
+      ],
+    });
   });
 
   it("fails before any request when SPEECH_API_TOKEN is missing", async () => {

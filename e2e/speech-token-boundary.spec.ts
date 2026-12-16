@@ -3,7 +3,8 @@ import { signIn } from "./support/session";
 
 interface CapabilityBody {
   stt?: { token: string };
-  interrupt?: { token: string };
+  interrupt?: { token: string; phraseProfile: string };
+  phrases?: { token: string; phraseProfile: string };
   tts?: { token: string };
   modes: string[];
 }
@@ -61,6 +62,8 @@ test("the management token never reaches browser HTML or capability responses", 
     ["modes", "stt", "tts", ...(body.interrupt ? ["interrupt"] : [])].sort(),
   );
   expect(body.modes[0]).toBe("stt");
+  expect(body.modes).not.toContain("phrases");
+  expect(body.phrases).toBeUndefined();
   expect(body.stt?.token).toEqual(expect.any(String));
   expect(body.tts?.token).toEqual(expect.any(String));
   if (body.interrupt) expect(body.interrupt.token).toEqual(expect.any(String));
@@ -72,4 +75,47 @@ test("the management token never reaches browser HTML or capability responses", 
     .filter((value): value is string => typeof value === "string")
     .sort();
   expect(collectJwtLikeStrings(body).sort()).toEqual(capabilityTokens);
+
+  const withPhrases = await page.evaluate(async (): Promise<CapabilityBody> => {
+    const response = await fetch("/api/speech/capability", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ phrasesProfile: "commands" }),
+    });
+    if (!response.ok) throw new Error(`capability request failed (HTTP ${response.status})`);
+    return (await response.json()) as CapabilityBody;
+  });
+
+  expect(Object.keys(withPhrases).sort()).toEqual(
+    [
+      "modes",
+      "stt",
+      "tts",
+      "phrases",
+      ...(withPhrases.interrupt ? ["interrupt"] : []),
+    ].sort(),
+  );
+  expect(withPhrases.modes[0]).toBe("stt");
+  expect(withPhrases.modes).toContain("phrases");
+  expect(withPhrases.phrases).toMatchObject({ phraseProfile: "commands" });
+  expect(withPhrases.phrases?.token).toEqual(expect.any(String));
+  if (withPhrases.interrupt) {
+    expect(withPhrases.interrupt.phraseProfile).toBe("interrupt");
+  }
+
+  const phrasesSerialized = JSON.stringify(withPhrases);
+  expect(phrasesSerialized).not.toContain(token);
+  expect(phrasesSerialized).not.toContain("next step");
+  expect(phrasesSerialized).not.toContain("go back");
+
+  const allTokens = [
+    withPhrases.stt?.token,
+    withPhrases.interrupt?.token,
+    withPhrases.phrases?.token,
+    withPhrases.tts?.token,
+  ]
+    .filter((value): value is string => typeof value === "string")
+    .sort();
+  expect(collectJwtLikeStrings(withPhrases).sort()).toEqual(allTokens);
 });

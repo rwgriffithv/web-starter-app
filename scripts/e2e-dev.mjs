@@ -160,7 +160,7 @@ async function waitFor(url, timeoutMs, label) {
   throw new Error(`${label} did not become healthy at ${url}: ${last}`);
 }
 
-async function createInterruptProfile() {
+async function createPhraseProfiles() {
   const token = process.env.SPEECH_API_TOKEN;
   if (!token) throw new Error("SPEECH_API_TOKEN is not set; run npm run test:e2e");
   const headers = {
@@ -168,18 +168,23 @@ async function createInterruptProfile() {
     "content-type": "application/json",
   };
   const base = `http://127.0.0.1:${speechPort}/speech/api/v1/phrase-profiles`;
-  const put = await fetch(`${base}/interrupt`, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify({ label: "Interrupt", enabled: true, phrases: ["stop"] }),
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!put.ok) throw new Error(`could not create the interrupt profile (HTTP ${put.status})`);
-  const read = await fetch(`${base}/interrupt`, { headers, signal: AbortSignal.timeout(5000) });
-  if (!read.ok) throw new Error(`could not read back the interrupt profile (HTTP ${read.status})`);
-  const profile = await read.json();
-  if (!profile || profile.enabled !== true) {
-    throw new Error("the interrupt profile was created but is not enabled");
+  for (const [id, label, phrases] of [
+    ["interrupt", "Interrupt", ["stop"]],
+    ["commands", "Commands", ["next step", "go back"]],
+  ]) {
+    const put = await fetch(`${base}/${id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ label, enabled: true, phrases }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!put.ok) throw new Error(`could not create the ${id} profile (HTTP ${put.status})`);
+    const read = await fetch(`${base}/${id}`, { headers, signal: AbortSignal.timeout(5000) });
+    if (!read.ok) throw new Error(`could not read back the ${id} profile (HTTP ${read.status})`);
+    const profile = await read.json();
+    if (!profile || profile.enabled !== true) {
+      throw new Error(`the ${id} profile was created but is not enabled`);
+    }
   }
 }
 
@@ -212,7 +217,7 @@ async function main() {
   });
   void fakeSpeech;
   await waitFor(`http://127.0.0.1:${speechPort}/speech/healthz`, 30_000, "fake speech");
-  await createInterruptProfile();
+  await createPhraseProfiles();
 
   const appEnv = {
     ...process.env,

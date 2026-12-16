@@ -55,11 +55,15 @@ export function ActiveProfileForm({ active, profiles }: ActiveProfileFormProps) 
         </button>
       </div>
       <p style={{ color: "var(--color-muted)", fontSize: "0.75rem", margin: "0.35rem 0 0" }}>
-        New demo sessions and reconnects use this profile. Existing sessions keep the profile they
-        started with. Selecting None disables interrupt for new sessions and prevents a future seed
-        from re-enabling it.
+        New sessions use this profile for interrupt only. Phrase-detection profiles are requested
+        per feature/page through the capability endpoint and are not globally selected. Existing
+        sessions keep the profile they started with. Selecting None disables interrupt for new
+        sessions and prevents a future seed from re-enabling it.
       </p>
-      <ActionMessage state={state} successText="Active profile saved. New sessions use it." />
+      <ActionMessage
+        state={state}
+        successText="Active interrupt profile saved. New sessions use it for interrupt."
+      />
     </form>
   );
 }

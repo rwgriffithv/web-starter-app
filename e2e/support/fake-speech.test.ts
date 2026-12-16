@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { spawn } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -56,6 +57,14 @@ describe("fake speech fixture parity", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     const payload: unknown = await response.json();
     expect(isSpeechCapabilityContract(payload)).toBe(true);
+    if (isSpeechCapabilityContract(payload)) {
+      expect(payload.purposes.map((purpose) => purpose.name)).toEqual([
+        "speech_stt",
+        "speech_interrupt",
+        "speech_phrases",
+        "speech_tts",
+      ]);
+    }
   });
 
   it("serves settings accepted by the app's guard", async () => {
@@ -113,6 +122,163 @@ describe("fake speech fixture parity", () => {
       headers: headers(),
     });
     expect(remove.status).toBe(200);
+  });
+
+  it("rejects unknown phrase-profile fields and a trailing body", async () => {
+    const unknown = await fetch(`${base}/speech/api/v1/phrase-profiles/commands`, {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({
+        label: "Commands",
+        enabled: true,
+        phrases: ["next step"],
+        extra: true,
+      }),
+    });
+    expect(unknown.status).toBe(400);
+
+    const trailing = await fetch(`${base}/speech/api/v1/phrase-profiles/commands`, {
+      method: "PUT",
+      headers: headers(),
+      body: '{"label":"Commands","enabled":true,"phrases":["next step"]} {}',
+    });
+    expect(trailing.status).toBe(400);
+  });
+
+  it("serves scripted phrases-mode final then phrase events", async () => {
+    const put = await fetch(`${base}/speech/api/v1/phrase-profiles/commands`, {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({
+        label: "Commands",
+        enabled: true,
+        phrases: ["next step", "go back"],
+      }),
+    });
+    expect(put.status).toBe(200);
+
+    const payload = (value: unknown) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const token = `${payload({ alg: "EdDSA", kid: "fixture", typ: "JWT" })}.${payload({
+      purpose: "speech_phrases",
+      claims: { phrase_profile: "commands", max_session_seconds: 600 },
+      sid: "sid-1",
+      sub: "user:1",
+      jti: "jti-phrases",
+    })}.fixture`;
+
+    const events = await new Promise<Array<Record<string, unknown>>>((resolve, reject) => {
+      const ws = new WebSocket(`${base.replace("http", "ws")}/speech/recognition`, [
+        "speech.v1",
+        `bearer.${token}`,
+      ]);
+      const collected: Array<Record<string, unknown>> = [];
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("timed out waiting for phrase event"));
+      }, 5000);
+      ws.addEventListener("open", () => {
+        ws.send(
+          JSON.stringify({
+            v: 1,
+            type: "start",
+            mode: "phrases",
+            phraseProfile: "commands",
+            codec: "opus",
+            sampleRate: 48000,
+            frameMs: 20,
+          }),
+        );
+      });
+      ws.addEventListener("message", (event) => {
+        const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+        collected.push(message);
+        if (message.type === "ready") {
+          ws.send(new Uint8Array([1, 2, 3]));
+        }
+        if (message.type === "phrase") {
+          clearTimeout(timer);
+          ws.close();
+          resolve(collected);
+        }
+      });
+      ws.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("websocket error"));
+      });
+    });
+
+    expect(events.map((event) => event.type)).toEqual(["ready", "partial", "final", "phrase"]);
+    expect(events[0]).toMatchObject({ mode: "phrases", modes: ["phrases"], phraseProfile: "commands" });
+    const final = events.find((event) => event.type === "final");
+    const phrase = events.find((event) => event.type === "phrase");
+    expect(final).toMatchObject({ text: "please next step now", audioMs: 40 });
+    expect(phrase).toMatchObject({
+      profile: "commands",
+      id: "next_step",
+      phrase: "next step",
+      audioMs: final?.audioMs,
+    });
+
+    const remove = await fetch(`${base}/speech/api/v1/phrase-profiles/commands`, {
+      method: "DELETE",
+      headers: headers(),
+    });
+    expect(remove.status).toBe(200);
+  });
+
+  it("requires phraseProfile only for active phrase-bearing modes", async () => {
+    const payload = (value: unknown) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const token = `${payload({ alg: "EdDSA", kid: "fixture", typ: "JWT" })}.${payload({
+      purpose: "speech_stt",
+      claims: { max_session_seconds: 600 },
+      sid: "sid-1",
+      sub: "user:1",
+      jti: "jti-stt",
+    })}.fixture`;
+
+    const ready = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const ws = new WebSocket(`${base.replace("http", "ws")}/speech/recognition`, [
+        "speech.v1",
+        `bearer.${token}`,
+      ]);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("timed out waiting for ready event"));
+      }, 5000);
+      ws.addEventListener("open", () => {
+        ws.send(
+          JSON.stringify({
+            v: 1,
+            type: "start",
+            mode: "stt",
+            phraseProfile: null,
+            codec: "opus",
+            sampleRate: 48000,
+            frameMs: 20,
+          }),
+        );
+      });
+      ws.addEventListener("message", (event) => {
+        const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+        if (message.type === "ready") {
+          clearTimeout(timer);
+          ws.close();
+          resolve(message);
+        } else if (message.type === "error") {
+          clearTimeout(timer);
+          ws.close();
+          reject(new Error(String(message.code)));
+        }
+      });
+      ws.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("websocket error"));
+      });
+    });
+    expect(ready).toMatchObject({ mode: "stt", modes: ["stt"] });
+    expect(ready).not.toHaveProperty("phraseProfile");
   });
 
   it("rejects missing management credentials", async () => {

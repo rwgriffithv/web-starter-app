@@ -15,12 +15,17 @@ export interface SpeechPhraseEvent {
 export interface SpeechControllerStatus {
   started: boolean;
   stt: boolean;
+  phrases: boolean;
   interrupt: boolean;
   tts: boolean;
   speech: boolean;
   mode: string | null;
   speaking: boolean;
   aec: boolean;
+  profiles: {
+    interrupt: string | null;
+    phrases: string | null;
+  };
   notices: SpeechNotice[];
 }
 
@@ -36,7 +41,13 @@ export interface SpeechControllerOptions {
   };
   interrupt: {
     enabled: boolean;
+    profile?: string;
     duringTts?: boolean;
+    onPhrase?: (event: SpeechPhraseEvent) => void;
+  };
+  phrases?: {
+    enabled?: boolean;
+    profile: string;
     onPhrase?: (event: SpeechPhraseEvent) => void;
   };
   tts: {

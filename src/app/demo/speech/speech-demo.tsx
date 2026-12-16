@@ -14,10 +14,17 @@ import type {
   SpeechPhraseEvent,
 } from "@/types/speech-client";
 
+export interface SpeechPhraseProfileOption {
+  id: string;
+  label: string;
+}
+
 interface SpeechDemoProps {
   activeProfile: string | null;
   /** The stored selection before validation, to distinguish absent from invalid. */
   activeProfileRaw: string | null;
+  /** Server-side enabled profiles exposed to the browser as IDs and labels only. */
+  phraseProfiles: SpeechPhraseProfileOption[];
   isDevelopment: boolean;
 }
 
@@ -50,7 +57,12 @@ function speakErrorMessage(error: unknown): string {
   }
 }
 
-export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: SpeechDemoProps) {
+export function SpeechDemo({
+  activeProfile,
+  activeProfileRaw,
+  phraseProfiles,
+  isDevelopment,
+}: SpeechDemoProps) {
   const [scriptReady, setScriptReady] = useState(false);
   const [scriptError, setScriptError] = useState(false);
   const [status, setStatus] = useState<SpeechControllerStatus | null>(null);
@@ -63,6 +75,8 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
   const [speakError, setSpeakError] = useState<string | null>(null);
   const [notices, setNotices] = useState<SpeechNotice[]>([]);
   const [phrase, setPhrase] = useState<string | null>(null);
+  const [phrasesProfile, setPhrasesProfile] = useState<string | null>(null);
+  const [phrasesPhrase, setPhrasesPhrase] = useState<string | null>(null);
   const controllerRef = useRef<SpeechController | null>(null);
   const dictationRef = useRef("");
 
@@ -93,6 +107,26 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
     setStatus(controllerRef.current?.status() ?? null);
   }
 
+  function handlePhrasesPhrase(event: SpeechPhraseEvent) {
+    setPhrasesPhrase(`Matched "${event.phrase}" (${event.profile}).`);
+    setStatus(controllerRef.current?.status() ?? null);
+  }
+
+  function changePhrasesProfile(value: string) {
+    const next = value === "" ? null : value;
+    if (next === phrasesProfile) return;
+    const controller = controllerRef.current;
+    if (controller) {
+      controller.stop();
+      setStatus(controller.status());
+      controllerRef.current = null;
+    }
+    setPhrasesProfile(next);
+    setPhrasesPhrase(null);
+    setPartial("");
+    setStartError(null);
+  }
+
   function createController(): SpeechController | null {
     const api = window.SpeechClient;
     if (!api) return null;
@@ -104,6 +138,15 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
         onPartial: setPartial,
         onFinal: appendFinal,
       },
+      ...(phrasesProfile === null
+        ? {}
+        : {
+            phrases: {
+              enabled: true,
+              profile: phrasesProfile,
+              onPhrase: handlePhrasesPhrase,
+            },
+          }),
       interrupt: {
         enabled: activeProfile !== null,
         duringTts: true,
@@ -152,6 +195,7 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
     setStartError(null);
     setSpeakError(null);
     setPhrase(null);
+    setPhrasesPhrase(null);
     setDictationNotice(null);
     let controller = controllerRef.current;
     try {
@@ -222,6 +266,9 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
 
   const canSpeak = Boolean(status?.started && status.tts);
   const interruptUnavailable = Boolean(activeProfile !== null && status?.started && !status.interrupt);
+  const phrasesUnavailable = Boolean(
+    phrasesProfile !== null && status?.started && !status.phrases,
+  );
 
   return (
     <div style={{ display: "grid", gap: "1.25rem", maxWidth: "780px" }}>
@@ -238,24 +285,82 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
         }}
       />
 
-      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => void start()}
-          disabled={busy || !scriptReady || Boolean(status?.started)}
+      <section>
+        <h2 style={{ fontSize: "1rem", marginBottom: "0.35rem" }}>Speech session</h2>
+        <div
+          style={{
+            display: "flex",
+            gap: "0.75rem",
+            alignItems: "flex-end",
+            flexWrap: "wrap",
+          }}
         >
-          {busy ? "Starting..." : status?.started ? "Speech started" : "Start speech"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-outline"
-          onClick={stop}
-          disabled={!status?.started}
-        >
-          Stop
-        </button>
-      </div>
+          <div style={{ display: "grid", gap: "0.25rem", flex: "0 1 240px", minWidth: 0 }}>
+            <label htmlFor="phrases-profile" style={{ fontSize: "0.85rem" }}>
+              Phrase profile
+            </label>
+            <select
+              id="phrases-profile"
+              value={phrasesProfile ?? ""}
+              onChange={(event) => changePhrasesProfile(event.target.value)}
+              disabled={busy || phraseProfiles.length === 0}
+              style={{ padding: "0.4rem 0.5rem", width: "100%" }}
+            >
+              <option value="">None (disable phrase detection)</option>
+              {phraseProfiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.label} ({profile.id})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void start()}
+              disabled={busy || !scriptReady || Boolean(status?.started)}
+            >
+              {busy ? "Starting..." : status?.started ? "Speech started" : "Start speech"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={stop}
+              disabled={!status?.started}
+            >
+              Stop
+            </button>
+          </div>
+        </div>
+        {phraseProfiles.length === 0 ? (
+          <p style={{ color: "var(--color-muted)", fontSize: "0.85rem", marginTop: "0.5rem" }}>
+            No enabled phrase profiles are available. Phrase detection is disabled for speech
+            sessions.
+          </p>
+        ) : phrasesProfile === null ? (
+          <p style={{ color: "var(--color-muted)", fontSize: "0.85rem", marginTop: "0.5rem" }}>
+            No profile selected. Phrase detection is disabled for the next speech session.
+          </p>
+        ) : (
+          <p style={{ color: "var(--color-muted)", fontSize: "0.85rem", marginTop: "0.5rem" }}>
+            Finalized speech is matched against the selected profile without changing the transcript
+            text. This selection applies when you start a speech session; changing it stops and
+            recreates the speech controller.
+          </p>
+        )}
+        {phrasesUnavailable && (
+          <p role="status" style={{ color: "#c0392b", fontSize: "0.85rem" }}>
+            Phrase matching unavailable: the selected profile is missing, disabled, or could not be
+            verified. Dictation and TTS remain available.
+          </p>
+        )}
+        {phrasesPhrase && (
+          <p aria-live="polite" style={{ fontSize: "0.85rem" }}>
+            {phrasesPhrase}
+          </p>
+        )}
+      </section>
 
       {!scriptReady && !scriptError && (
         <p style={{ color: "var(--color-muted)", fontSize: "0.85rem" }}>Loading the speech client...</p>
@@ -276,6 +381,7 @@ export function SpeechDemo({ activeProfile, activeProfileRaw, isDevelopment }: S
         {[
           ["Started", status?.started],
           ["STT", status?.stt],
+          ["Phrases", status?.phrases],
           ["Interrupt", status?.interrupt],
           ["TTS", status?.tts],
           ["AEC", status?.aec],

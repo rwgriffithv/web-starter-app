@@ -31,29 +31,32 @@ function activeProfileMessage(
     return "Active profile status unavailable: the app database could not be read.";
   }
   if (active.raw === null) {
-    return "No active profile is selected. New demo sessions omit interrupt.";
+    return "No active interrupt profile is selected. New sessions omit interrupt.";
   }
   if (active.id === null) {
-    return "The stored active profile ID is invalid. New demo sessions omit interrupt; select a profile below or None.";
+    return "The stored active interrupt profile ID is invalid. New sessions omit interrupt; select a profile below or None.";
   }
   if (profiles === null) {
-    return `Active profile "${active.id}" is selected, but its status is unknown because the profile list could not be read.`;
+    return `Active interrupt profile "${active.id}" is selected, but its status is unknown because the profile list could not be read.`;
   }
   const profile = profiles.find((item) => item.id === active.id);
   if (!profile) {
-    return `Active profile "${active.id}" is missing. New demo sessions omit interrupt; dictation and TTS continue. Select another profile or None.`;
+    return `Active interrupt profile "${active.id}" is missing. New sessions omit interrupt; dictation, TTS, and requested phrase detection continue. Select another profile or None.`;
   }
   if (!profile.enabled) {
-    return `Active profile "${active.id}" is disabled. New demo sessions omit interrupt; dictation and TTS continue. Select another profile or None.`;
+    return `Active interrupt profile "${active.id}" is disabled. New sessions omit interrupt; dictation, TTS, and requested phrase detection continue. Select another profile or None.`;
   }
-  return `Active profile "${active.id}" is enabled. New demo sessions use it.`;
+  return `Active interrupt profile "${active.id}" is enabled. New sessions use it for interrupt only.`;
 }
 
 export default async function AdminSpeechPage() {
   if (!isSpeechManagementConfigured()) {
     return (
       <>
-        <Header title="Speech" description="Live speech settings and interrupt phrase profiles." />
+        <Header
+          title="Speech"
+          description="Live speech settings, interrupt selection, and phrase profiles."
+        />
         <p style={{ color: "var(--color-muted)" }}>
           Speech management is not configured. Set <code>SPEECH_SERVICE_URL</code> and{" "}
           <code>SPEECH_API_TOKEN</code> on the app service.
@@ -86,7 +89,10 @@ export default async function AdminSpeechPage() {
 
   return (
     <>
-      <Header title="Speech" description="Live speech settings and interrupt phrase profiles." />
+      <Header
+        title="Speech"
+        description="Live speech settings, interrupt selection, and phrase profiles."
+      />
       <div style={{ maxWidth: "900px" }}>
         <p style={{ color: "var(--color-muted)", fontSize: "0.8rem" }}>
           Management calls run on the server. The browser never receives the management token or
@@ -95,6 +101,10 @@ export default async function AdminSpeechPage() {
 
         <section style={{ marginTop: "1.5rem" }}>
           <h2 style={{ fontSize: "1rem", marginBottom: "0.35rem" }}>Active profile</h2>
+          <p style={{ color: "var(--color-muted)", fontSize: "0.8rem", marginBottom: "0.5rem" }}>
+            This selector applies to interrupt only. Phrase-detection profiles are requested by each
+            feature/page through the capability endpoint and are not globally selected.
+          </p>
           <p
             style={{
               padding: "0.6rem 0.75rem",
@@ -139,8 +149,8 @@ export default async function AdminSpeechPage() {
             Detection is OR; the first configured match wins, so put longer or more specific phrases
             first. The service owns the phrase grammar and normalizes hyphens to spaces. Disabled
             profiles may be saved as drafts; enabling validates on the next write. Phrase edits apply
-            to new sessions; existing sessions keep their pinned phrases. Saves are last-write-wins;
-            reload before saving if another admin may have changed the same profile.
+            to new sessions; existing sessions keep their pinned profile snapshots. Saves are
+            last-write-wins; reload before saving if another admin may have changed the same profile.
           </p>
           {profiles === null ? (
             <p style={{ color: "var(--color-muted)", fontSize: "0.85rem" }}>

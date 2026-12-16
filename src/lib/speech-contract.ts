@@ -18,6 +18,7 @@ import { isArrayOf, isBoolean, isFiniteNumber, isRecord, isString, type JsonReco
 export const SPEECH_CONTRACT_AUDIENCE = "speech";
 export const SPEECH_PURPOSE_STT = "speech_stt";
 export const SPEECH_PURPOSE_INTERRUPT = "speech_interrupt";
+export const SPEECH_PURPOSE_PHRASES = "speech_phrases";
 export const SPEECH_PURPOSE_TTS = "speech_tts";
 
 const SPEECH_CONTRACT_VERSION = 1;
@@ -86,7 +87,7 @@ export interface ContractDrift {
   actual: string;
 }
 
-/** One interrupt phrase profile as returned by the speech management API. */
+/** One phrase profile as returned by the speech management API. */
 export interface SpeechPhraseProfile {
   id: string;
   label: string;
@@ -553,9 +554,8 @@ function skippedResult(): SpeechContractRegistrationResult {
 }
 
 /**
- * Read one interrupt phrase profile from the speech management API. A 404
- * becomes a clear "does not exist" error; other transport failures stay
- * retryable.
+ * Read one phrase profile from the speech management API. A 404 becomes a
+ * clear "does not exist" error; other transport failures stay retryable.
  */
 export async function getSpeechPhraseProfile(
   id: string,
@@ -590,7 +590,7 @@ export async function getSpeechPhraseProfile(
   return payload;
 }
 
-/** Verify the configured default profile exists and is enabled. */
+/** Verify a requested phrase profile exists and is enabled. */
 export async function verifySpeechPhraseProfile(
   id: string,
   timeoutMs: number = CONTRACT_TIMEOUT_MS,
