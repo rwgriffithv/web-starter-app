@@ -6,8 +6,8 @@ setup, command, or deployment details here — they drift. Read the source.
 ## Project Purpose
 
 A production-ready Next.js starter web application with an admin dashboard, a
-SQLite database, a shared Go auth service, a Go media service, and Docker-based
-deployment via Cloudflare Tunnel + Caddy.
+SQLite database, a shared Go auth service, Go media and speech services, and
+Docker-based deployment via Cloudflare Tunnel + Caddy.
 
 ## Start Here
 
@@ -48,8 +48,9 @@ the details.
 - **Local toolkit images are `:latest` only.** Do not add image version tags or
   a release process. After pulling submodule updates, run the bootstraps with
   `--force` so Dockerfile changes are applied.
-- **Service tokens and signing secrets stay server-side.** The media/auth
-  management APIs are backend-only; Caddy does not expose them.
+- **Service tokens and signing secrets stay server-side.** The media, auth,
+  and speech management APIs are backend-only; Caddy does not expose them, and
+  speech recognition/synthesis routes remain capability-gated.
 - **No migrations, data-seeding scripts, or compatibility shims in the app
   lifecycle.** Idempotent first-account initialization from env is not a
   migration: it is a one-shot job governed by

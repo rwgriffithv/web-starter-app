@@ -22,7 +22,7 @@ this record owns the app-side decisions and rationale.
 **Deliberately not chosen for now:** MFA (TOTP) and passkeys (WebAuthn). They
 add enrollment/recovery complexity (and, for passkeys, platform authenticator
 and mobile-app support) disproportionate to this deployment framework today.
-Recorded as not-chosen options in `web-deploy-env/TODO.md`; the
+These are out-of-scope options, not planned features; the
 login→token-issuance seam is where a second factor would slot in if ever
 adopted.
 
@@ -99,8 +99,11 @@ adopted.
 - `src/lib/auth-client.ts` — typed server-only client; `src/lib/auth.ts` — one
   `__Host-app_session` cookie + `getCurrentUser()`/`isAdmin()` (identity + app
   role); `src/lib/db.ts`/`schema.ts` — `user_roles`.
-- `src/lib/initial-admin.ts`, `scripts/seed.ts` — one-shot first-party client
-  registration and account reconciliation through management APIs.
+- `src/lib/initial-admin.ts`, `src/lib/media-contract.ts`,
+  `src/lib/speech-contract.ts`, `scripts/seed.ts` — one-shot first-party client
+  registration, account reconciliation, and media/speech capability-contract
+  registration through management APIs (plus the optional active interrupt
+  profile seed).
 - `src/app/login/actions.ts`, `src/app/admin/*` — delegate to the auth service;
   admin pages join auth identities with app roles.
 - `scripts/dev.mjs` — dev runner (`auth` mode, loopback :8082 default;
@@ -126,9 +129,10 @@ adopted.
   None of these views expose a token to browser JavaScript.
 - The session probe `GET /api/auth/session` performs the current-session lookup
   and reports `{authenticated, username, isAdmin}`.
-- Access tokens and capabilities are not stored in cookies by this app. Future
-  server-to-server features mint them from the current session or a service
-  client and verify them through the JWKS.
+- Access tokens and capabilities are not stored in cookies by this app. The
+  app mints short-lived access tokens server-side from the current session when
+  needed, and capability grants for media and speech; media and speech verify
+  them locally through the JWKS or optional introspection.
 
 ## Compliance
 

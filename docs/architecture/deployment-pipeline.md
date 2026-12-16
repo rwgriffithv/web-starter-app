@@ -40,9 +40,13 @@ for the Compose `seed` service.
 
 ### One-shot seed job
 
-`deploy.sh` starts auth, waits for health, then runs the compose `seed` service
-before starting the rest of the new stack. The seed reuses
-`src/lib/initial-admin.ts`:
+`deploy.sh` starts auth, media, and speech and waits for their health checks,
+then runs the compose `seed` service before starting (or restarting) the rest
+of the stack. The seed follows the stages in
+[auth-initialization.md](auth-initialization.md): it registers the first-party
+client and the media/speech capability contracts, reconciles the configured
+admin account (`src/lib/initial-admin.ts`), and seeds the optional active
+interrupt profile only when absent. Account reconciliation works as follows:
 
 - When auth has no accounts, it creates the first admin from
   `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed`.

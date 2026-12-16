@@ -118,9 +118,9 @@ jobs:
 
   e2e:
     # The only integration gate across the app, auth service, media service,
-    # and the isolated speech management fixture. Keep it separate from the
-    # fast unit job so a Go/libvips/Chromium failure does not slow the critical
-    # path.
+    # and the isolated speech fixture (management routes plus scripted
+    # recognition WebSocket). Keep it separate from the fast unit job so a
+    # Go/libvips/Chromium failure does not slow the critical path.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

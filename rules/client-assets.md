@@ -39,11 +39,12 @@ rules apply here.
   browser only holds short-lived capabilities and never a management token or
   secret.
 
-## Speech Phase 3 client
+## Speech client
 
 The shared speech client is a plain-JS IIFE plus an AudioWorklet owned by
 `web-deploy-env/speech-server`, embedded in the speech binary, and served at
-`/speech/client/v1/`. Remote-dev and future apps load it from that route.
+`/speech/client/v1/`. Remote-dev and the parent app load it from that route;
+other consumers do the same.
 
 - **Opus only.** The client uses WebCodecs Opus for recognition capture and TTS
   playback. There is no PCM16 client path and no fallback to browser

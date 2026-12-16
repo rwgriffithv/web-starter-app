@@ -48,10 +48,11 @@ same start or restart.
 
 The seed fetches the speech-owned capability contract, fails closed on
 speech-owned drift, registers the exposed purposes in auth with `remote-dev`
-as a session minter, and verifies the configured phrase profile exists and is
+as a session minter (including `speech_phrases` when the speech service exposes
+it), and verifies the configured interrupt phrase profile exists and is
 enabled. The speech management token is seed-only; the long-running app
-receives only the speech URL and phrase profile. `up` starts auth and speech
-and waits for health before running the seed; a failed seed leaves any
+receives only the speech URL and interrupt phrase profile. `up` starts auth and
+speech and waits for health before running the seed; a failed seed leaves any
 previously running stack serving.
 
 The seed is lifecycle reconciliation, not a security boundary: a shell that can
@@ -70,7 +71,7 @@ extra accounts alongside the configured one are warned about but left untouched
 Seed fails on a
 deliberate ban or soft-delete instead of laundering it, and resets the password
 only when the value changes. The long-running app receives the domain,
-username, auth client ID, auth URL, speech URL, speech phrase profile,
+username, auth client ID, auth URL, speech URL, interrupt phrase profile,
 terminal settings, and log level as environment variables, but never the
 password, auth or speech management tokens, signing key, or tunnel token in its
 process environment. The mounted env file is still readable by the app process.
@@ -232,8 +233,10 @@ from the speech service at `/speech/client/v1/speech-client.js`; the speech
 image owns that source and consumers do not vendor or re-bundle it. The page
 mints short-lived capabilities from `POST /api/speech/capability` with the
 session cookie, same-origin `Origin`, and CSRF; the BFF calls auth with the
-browser's own session token and returns only capabilities with
-`Cache-Control: no-store`. The browser never receives an auth session token or
+browser's own session token, mints `speech_stt`, `speech_interrupt`, and
+`speech_tts` (never `speech_phrases`), ignores capability request bodies, and
+returns only capabilities with `Cache-Control: no-store`. The voice UI does not
+configure phrase detection. The browser never receives an auth session token or
 either management token. Recognition streams Opus to `/speech/recognition` and
 the read-aloud path streams framed Opus from `/speech/synthesis`; there is no
 `SpeechRecognition` or `speechSynthesis` fallback. The remote-dev formatter
@@ -318,13 +321,13 @@ intermittently unreachable while every container still reports healthy.
 - `container-standards.md`: non-root runtime, root only for build copies,
   `cap_drop: ALL`, `no-new-privileges`, no socket, no host ports, healthchecks,
   logging rotation, documented third-party image exceptions (Caddy, cloudflared).
-  The speech container is backend-only, read-only, 2 GB / 2 CPU, and serves the
-  shared client assets from the Go binary.
+  The speech container is on the internal backend network, read-only, 2 GB /
+  2 CPU, and serves the shared client assets from the Go binary.
 - `env-standards.md`: one `REMOTE_DEV_*` env file, mode 600, generated secrets,
   `:-` Compose defaults, template committed and real file ignored. It is never
   passed as a service `env_file`, but the live-root mount still makes it
   readable by the shell. The speech management token is seed-only; the app
-  receives only the speech URL and phrase profile.
+  receives only the speech URL and interrupt phrase profile.
 - `client-ip-standards.md`: Caddy strips client-supplied `X-Client-IP` and
   `X-Forwarded-For` and preserves `CF-Connecting-IP` from the trusted edge. The
   app reads that header only from a private peer, validates it, and asserts

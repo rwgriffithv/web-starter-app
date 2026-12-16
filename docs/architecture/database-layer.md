@@ -1,6 +1,6 @@
 # Database Layer
 
-- **Date:** 2026-06-29 (updated 2026-12-06)
+- **Date:** 2026-06-29 (updated 2026-12-16)
 - **Scope:** SQLite schema, connection management, and query patterns
 
 ## Technology
@@ -104,19 +104,21 @@ CREATE TABLE IF NOT EXISTS site_config (
 Key/value storage for editable site settings (site name and other small app-level values). Media backgrounds are **not** stored here; they are media-side references. `src/lib/site-config.ts` is the single mapping point for this table.
 
 Speech stores one app-owned key here: `speech_interrupt_profile` in
-`src/lib/speech-active-profile.ts`.
+`src/lib/speech-active-profile.ts`. It applies to interrupt only; there is no
+app-owned phrases profile key because phrases profiles are request-scoped
+through the capability BFF.
 
 | Stored value | Meaning |
 |---|---|
-| Row absent | No active profile is selected; interrupt is omitted. |
+| Row absent | No active interrupt profile is selected; interrupt is omitted. |
 | Empty string | Explicit **None** from the admin; interrupt is omitted and a later seed cannot re-enable it. |
 | Valid profile ID | The active interrupt profile; the capability BFF verifies it per request. |
 | Invalid value | Corrupt/manual edit; interrupt is omitted and the admin page warns. |
 
 The seed inserts this key only when it is absent (`INSERT OR IGNORE` via
 `insertSiteConfigIfAbsent`); the admin Server Action is the only upsert path. A
-DB read failure at the BFF or demo page soft-omits interrupt and leaves STT/TTS
-available.
+DB read failure at the BFF or demo page soft-omits interrupt and leaves
+STT/TTS and requested phrase detection available.
 
 ## TypeScript Interfaces
 
@@ -168,7 +170,7 @@ const count = db.prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 
 
 ## Seeding
 
-Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initial account content is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`): `deploy.sh` runs it after auth, media, and speech health and before the new app release starts, it creates the env-configured admin and its app role when auth is empty, and it enforces that named account on later runs. A failed seed stops the new release; a previously running release keeps serving. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`.
+Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initialization is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`, `src/lib/media-contract.ts`, `src/lib/speech-contract.ts`, and `src/lib/speech-active-profile.ts`): `deploy.sh` runs it after auth, media, and speech health and before the new app release starts, it registers the first-party client and media/speech capability contracts, creates the env-configured admin and its app role when auth is empty, enforces that named account on later runs, and inserts the optional active interrupt profile when `site_config.speech_interrupt_profile` is absent. A failed seed stops the new release; a previously running release keeps serving. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`.
 
 ## Data Directory
 
@@ -180,10 +182,11 @@ The `data/` directory contains:
 | `data/app/sqlite/dev.db-wal` | WAL file | Ignored |
 | `data/app/sqlite/dev.db-shm` | Shared memory file | Ignored |
 | `data/media/` | Media service storage (files + `db/media.db`) | Ignored |
-| `data/auth/` | Auth service storage (`db/auth.db`) | Ignored |
+| `data/auth/` | Auth service storage (`db/auth.db` and signing keys) | Ignored |
+| `data/speech/` | Speech service config storage (`db/speech.db`: settings and phrase profiles only; no audio, transcripts, or TTS output) | Ignored |
 
 Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, default `./backups`), outside the data root, and are gitignored.
 
-In production (Docker), each service mounts only its own directory: the app data root at `/app/data/app` (`${HOST_APP_DATA_DIR}:/app/data/app`), media at `/app/data/media`, and auth at `/app/data/auth`. Host paths and their defaults are documented in `web-deploy-env/README.md`.
+In production (Docker), each service mounts only its own directory: the app data root at `/app/data/app` (`${HOST_APP_DATA_DIR}:/app/data/app`), media at `/app/data/media` (`${HOST_MEDIA_DATA_DIR}:/app/data/media`), auth at `/app/data/auth` (`${HOST_AUTH_DATA_DIR}:/app/data/auth`), and speech at `/app/data/speech` (`${HOST_SPEECH_DATA_DIR}:/app/data/speech`). Host paths and their defaults are documented in `web-deploy-env/templates/.env.example`.
 
-The opt-in remote-dev stack is separate: its auth DB lives under `agent-dev-env/data/auth`, deconflicted from this project's `./data` and gitignored by the submodule. See [remote-dev.md](remote-dev.md).
+The opt-in remote-dev stack is separate: its auth and speech config databases live under `agent-dev-env/data/auth` and `agent-dev-env/data/speech`, deconflicted from this project's `./data` and gitignored by the submodule. See [remote-dev.md](remote-dev.md).

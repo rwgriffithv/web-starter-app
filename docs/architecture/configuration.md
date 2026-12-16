@@ -21,10 +21,10 @@ The chosen model is layered:
 |---|---|---|
 | `.env` | Compose interpolation, deployment identity, host paths, shared service tokens | Service-only tuning or another service's secrets |
 | `.env.app` | App runtime values | Seed-only credentials or shared deployment values |
-| `.env.seed` | First-admin and optional first-boot active-profile seed; loaded only by the one-shot seed job | App runtime values or shared deployment values |
+| `.env.seed` | First-admin and optional first-boot active interrupt-profile seed; loaded only by the one-shot seed job | App runtime values or shared deployment values |
 | `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
-| `.env.speech` | Speech runtime, model paths, tuning, and first-boot settings/profile seeds | App, auth, or media values |
+| `.env.speech` | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile | App, auth, or media values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
 | Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
@@ -66,18 +66,24 @@ Auth, media, and speech expose database-backed settings APIs. Environment
 values seed those settings on first boot; afterwards the database is
 authoritative. This is why many keys in `.env.auth`, `.env.media`, and
 `.env.speech` are labeled **first-boot settings seeds** and why changing them
-after initialization does not rewrite the stored values. The speech interrupt
+after initialization does not rewrite the stored values. The speech first-boot
 phrase profile is likewise created only on a new database; the management API
 owns later edits.
 
 The app-owned active profile follows the same absent-only rule in a
-consumer-owned store. `SPEECH_INTERRUPT_PROFILE` is seed-only in `.env.seed`.
-The seed writes `site_config.speech_interrupt_profile` only when that key is
-absent and the env names a valid, enabled profile; an existing row, including
-an empty value written by the admin's explicit **None**, is never rewritten. The
-app runtime reads only the database. `/admin/speech` is the live mutation path,
-so changing the active profile does not require an env change or a restart.
-There is no runtime env fallback.
+consumer-owned store. `SPEECH_INTERRUPT_PROFILE` is seed-only in `.env.seed` and
+is interrupt-only. The seed writes `site_config.speech_interrupt_profile` only
+when that key is absent and the env names a valid, enabled profile; an existing
+row, including an empty value written by the admin's explicit **None**, is never
+rewritten. The app runtime reads only the database. `/admin/speech` is the live
+mutation path for interrupt, so changing the active profile does not require an
+env change or a restart. There is no runtime env fallback.
+
+Phrase-detection (`speech_phrases`) profiles are request-scoped: there is no
+app-wide phrases profile, default, env variable, or `site_config` key. A
+feature names the profile ID in the capability request body, and the BFF
+verifies it before minting `speech_phrases`; the seed registers that purpose
+from the speech contract but does not select or seed a phrases profile.
 
 ### `MEDIA_MAX_UPLOAD_MB` has two scopes
 
@@ -108,13 +114,13 @@ runs it without that flag.
 | File | Role |
 |---|---|
 | `.env.example` | Parent app runtime keys |
-| `.env.seed.example` | Parent seed-only keys (first admin and optional active profile) |
+| `.env.seed.example` | Parent seed-only keys (first admin and optional active interrupt profile) |
 | `web-deploy-env/templates/.env.example` | Shared deployment and Compose interpolation values |
 | `web-deploy-env/templates/.env.app.example` | Generic app runtime values |
 | `web-deploy-env/templates/.env.seed.example` | Generic seed-only runtime values |
 | `web-deploy-env/templates/.env.media.example` | Media runtime and first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
-| `web-deploy-env/templates/.env.speech.example` | Speech runtime, model paths, tuning, first-boot seeds and profile |
+| `web-deploy-env/templates/.env.speech.example` | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
 | `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Remote-dev topology |

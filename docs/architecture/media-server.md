@@ -1,7 +1,7 @@
 # Media Server
 
 - **Date:** 2026-12-11
-- **Scope:** Shared media file server in `web-deploy-env/media-server/`, deployed as the `media` container alongside `app`, `auth`, `caddy`, and `tunnel`.
+- **Scope:** Shared media file server in `web-deploy-env/media-server/`, deployed as the `media` container alongside `app`, `auth`, `speech`, `caddy`, and `tunnel`.
 
 ## Context
 

@@ -41,6 +41,7 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /features            →  Features page
 /login               →  Login page
 /verify              →  One-time verification page
+/demo/speech         →  Signed-in speech demo
 /admin               →  Admin dashboard
 /admin/users         →  User management
 /admin/users/deleted →  Deleted accounts and permanent delete
@@ -50,9 +51,11 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /admin/media         →  Media backgrounds and limits
 /admin/media/library →  Private library grid and tus uploader
 /admin/media/asset/[id] →  Private asset detail
+/admin/speech        →  Speech settings and phrase profiles
 /admin/settings      →  General settings
 /api/health          →  Health check
 /api/auth/session    →  Current-session probe
+/api/speech/capability →  Signed-in speech capability mint
 /api/admin/media/upload           →  Admin background upload
 /api/admin/media/upload-capability →  Admin media_upload capability
 /api/admin/media/finalize         →  Admin library publication

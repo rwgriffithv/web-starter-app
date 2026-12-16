@@ -17,7 +17,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | **Runtime** | Node.js 26.15.0 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
-| **Speech** | Shared speech service (streaming STT and interrupt detection; the release image adds Piper/VITS TTS); capability-gated and backend-only | `web-deploy-env` + parent client |
+| **Speech** | Shared speech service (streaming STT, detection-only phrase matching on finalized text, ASR interrupt detection, and Piper/VITS TTS); capability-gated recognition/synthesis routes, edge-public client assets, backend-only management | `web-deploy-env` + parent client |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
@@ -86,7 +86,7 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). For browser tests, `npm run test:e2e` starts its own disposable stack instead of attaching to the developer server: it builds the seed and Go services, starts auth, media, Next.js, and a test-only speech management fixture, and keeps all state under `.cache/e2e`. It never reads or deletes `data/` or `.next/`.
+`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). For browser tests, `npm run test:e2e` starts its own disposable stack instead of attaching to the developer server: it builds the seed and Go services, starts auth, media, Next.js, and a test-only speech fixture (management routes plus a scripted recognition WebSocket; no browser client or synthesis), and keeps all state under `.cache/e2e`. It never reads or deletes `data/` or `.next/`.
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by setting the loopback ports in its own `.env` (each directory has its own `.env*`, `data/`, and `node_modules`) or overriding them in the shell:
 
@@ -98,11 +98,12 @@ PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 
 The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults (`admin`/`admin-password`) only when both are absent; a partial pair fails with an actionable message. The wrapper generates a per-run `SPEECH_API_TOKEN`. Chromium is cached under `.cache/ms-playwright`; `npm run e2e:install` warms it without running the suite.
 
-To exercise the production seed path locally, start auth first (for example `npm run auth:dev`), load the same env with `AUTH_SERVICE_URL` pointed at loopback, then compile and run the command:
+To exercise the production seed path locally, start auth and media first (for example `npm run auth:dev` and `npm run media:dev`), load the same env with `AUTH_SERVICE_URL` and `MEDIA_SERVICE_URL` pointed at loopback, then compile and run the command. Speech contract seeding is skipped when `SPEECH_SERVICE_URL` is unset, as in the local dev runner:
 
 ```bash
 set -a; . ./.env; . ./.env.app; . ./.env.seed; set +a
 export AUTH_SERVICE_URL="http://127.0.0.1:${AUTH_PORT:-8082}"
+export MEDIA_SERVICE_URL="http://127.0.0.1:${MEDIA_PORT:-8081}"
 npm run build:seed
 npm run seed
 ```
@@ -184,7 +185,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md).
-3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after auth is healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
+3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after auth, media, and speech are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
