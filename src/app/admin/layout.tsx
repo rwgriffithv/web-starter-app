@@ -33,6 +33,7 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
           <Link href="/admin/auth">Auth</Link>
           <Link href="/admin/media">Media</Link>
           <Link href="/admin/media/library">Library</Link>
+          <Link href="/admin/speech">Speech</Link>
           <Link href="/admin/settings">Settings</Link>
         </aside>
         <main className="admin-main">{children}</main>

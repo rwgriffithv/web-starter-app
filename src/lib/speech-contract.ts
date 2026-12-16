@@ -94,6 +94,45 @@ export interface SpeechPhraseProfile {
   phrases: string[];
 }
 
+/** One service-defined speech setting. `unit` is omitted for unitless values. */
+export interface SpeechSettingDefinition {
+  key: string;
+  label: string;
+  type: "int" | "float";
+  default: number;
+  min: number;
+  max: number;
+  unit?: string;
+}
+
+/** Effective settings plus the service-owned definitions. */
+export interface SpeechSettings {
+  settings: Record<string, number>;
+  definitions: SpeechSettingDefinition[];
+}
+
+/** A settings write response; the service returns the updated effective values. */
+export interface SpeechSettingsValues {
+  settings: Record<string, number>;
+}
+
+/** The phrase-profile list envelope. */
+export interface SpeechPhraseProfileList {
+  profiles: SpeechPhraseProfile[];
+}
+
+/** The delete response; anything else is treated as a service error. */
+export interface SpeechDeleted {
+  deleted: true;
+}
+
+/** A profile write body. The ID comes from the path, not the body. */
+export interface SpeechPhraseProfileInput {
+  label: string;
+  enabled: boolean;
+  phrases: string[];
+}
+
 export class SpeechContractError extends Error {
   readonly status: number;
   readonly retryable: boolean;
@@ -211,29 +250,128 @@ export function isSpeechPhraseProfile(value: unknown): value is SpeechPhraseProf
   );
 }
 
-async function speechGet(path: string, label: string, timeoutMs: number): Promise<unknown> {
+/** Runtime guard for one service-defined setting. */
+export function isSpeechSettingDefinition(value: unknown): value is SpeechSettingDefinition {
+  if (!isRecord(value)) return false;
+  if (
+    !isString(value.key) ||
+    value.key.length === 0 ||
+    !isString(value.label) ||
+    (value.type !== "int" && value.type !== "float") ||
+    !isFiniteNumber(value.default) ||
+    !isFiniteNumber(value.min) ||
+    !isFiniteNumber(value.max) ||
+    value.min > value.default ||
+    value.default > value.max
+  ) {
+    return false;
+  }
+  if (value.unit !== undefined && (!isString(value.unit) || value.unit.length === 0)) {
+    return false;
+  }
+  if (value.type === "int") {
+    return (
+      Number.isInteger(value.default) && Number.isInteger(value.min) && Number.isInteger(value.max)
+    );
+  }
+  return true;
+}
+
+function numericSettings(value: unknown): Record<string, number> | null {
+  if (!isRecord(value)) return null;
+  const result: Record<string, number> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!isFiniteNumber(item)) return null;
+    result[key] = item;
+  }
+  return result;
+}
+
+/** Runtime guard for the settings read: definitions plus every effective value. */
+export function isSpeechSettings(value: unknown): value is SpeechSettings {
+  if (!isRecord(value) || !Array.isArray(value.definitions)) return false;
+  const definitions = value.definitions;
+  if (!definitions.every(isSpeechSettingDefinition)) return false;
+  const keys = new Set<string>();
+  for (const definition of definitions) {
+    if (keys.has(definition.key)) return false;
+    keys.add(definition.key);
+  }
+  const settings = numericSettings(value.settings);
+  if (settings === null) return false;
+  for (const definition of definitions) {
+    const item = settings[definition.key];
+    if (item === undefined) return false;
+    if (definition.type === "int" && !Number.isInteger(item)) return false;
+  }
+  return true;
+}
+
+/** Runtime guard for a settings write response. */
+export function isSpeechSettingsValues(value: unknown): value is SpeechSettingsValues {
+  return isRecord(value) && numericSettings(value.settings) !== null;
+}
+
+/** Runtime guard for the phrase-profile list. */
+export function isSpeechPhraseProfileList(value: unknown): value is SpeechPhraseProfileList {
+  if (!isRecord(value) || !Array.isArray(value.profiles)) return false;
+  if (!value.profiles.every(isSpeechPhraseProfile)) return false;
+  const ids = new Set<string>();
+  for (const profile of value.profiles) {
+    if (ids.has(profile.id)) return false;
+    ids.add(profile.id);
+  }
+  return true;
+}
+
+/** Runtime guard for the exact delete response. */
+export function isSpeechDeleted(value: unknown): value is SpeechDeleted {
+  return (
+    isRecord(value) &&
+    value.deleted === true &&
+    Object.keys(value).length === 1
+  );
+}
+
+/** The speech-owned phrase-profile ID grammar. */
+export function isSpeechProfileId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(value);
+}
+
+interface SpeechRequestOptions {
+  method?: "GET" | "PATCH" | "PUT" | "DELETE";
+  body?: unknown;
+}
+
+async function speechRequest(
+  path: string,
+  label: string,
+  timeoutMs: number,
+  options: SpeechRequestOptions = {},
+): Promise<unknown> {
   const token = speechToken();
   const url = requireSpeechServiceUrl();
+  const method = options.method ?? "GET";
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (options.body !== undefined) headers["content-type"] = "application/json";
   let response: Response;
   try {
     response = await fetch(`${url}${path}`, {
-      headers: { authorization: `Bearer ${token}` },
+      method,
+      headers,
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    throw new SpeechContractError(0, "speech service unavailable", true);
+    throw new SpeechContractError(0, `${label} service unavailable`, true);
   }
   if (!response.ok) {
-    let body = "response body unreadable";
-    try {
-      body = await response.text();
-    } catch {
-      // Keep the status message; the body is diagnostic only.
-    }
+    // Keep only the status. The service body may contain validation detail or
+    // identifiers that must not reach logs or Server Action messages.
     throw new SpeechContractError(
       response.status,
-      `${label} request failed (${response.status}): ${body}`,
+      `${label} request failed (${response.status})`,
       response.status === 429 || response.status >= 500,
     );
   }
@@ -252,7 +390,7 @@ async function speechGet(path: string, label: string, timeoutMs: number): Promis
 export async function getSpeechCapabilityContract(
   timeoutMs: number = CONTRACT_TIMEOUT_MS,
 ): Promise<SpeechCapabilityContract> {
-  const payload = await speechGet(
+  const payload = await speechRequest(
     "/speech/api/v1/capability-contract",
     "speech capability contract",
     timeoutMs,
@@ -399,8 +537,6 @@ export interface RegisterSpeechCapabilityContractOptions {
   appClientId: string;
   /** First-party apps use session minters; service clients use service minters. */
   appClientKind: "first_party" | "service";
-  /** App-selected default interrupt phrase profile to verify when configured. */
-  phraseProfile?: string | null;
   retry?: RetryOptions;
   logger?: Pick<Console, "log" | "warn">;
 }
@@ -410,12 +546,10 @@ export interface SpeechContractRegistrationResult {
   skipped: boolean;
   created: string[];
   existing: string[];
-  /** The verified interrupt phrase profile, or null when none was configured. */
-  phraseProfile: string | null;
 }
 
 function skippedResult(): SpeechContractRegistrationResult {
-  return { skipped: true, created: [], existing: [], phraseProfile: null };
+  return { skipped: true, created: [], existing: [] };
 }
 
 /**
@@ -433,7 +567,7 @@ export async function getSpeechPhraseProfile(
   }
   let payload: unknown;
   try {
-    payload = await speechGet(
+    payload = await speechRequest(
       `/speech/api/v1/phrase-profiles/${encodeURIComponent(profileId)}`,
       "speech phrase profile",
       timeoutMs,
@@ -466,6 +600,113 @@ export async function verifySpeechPhraseProfile(
     throw new SpeechContractError(0, `speech phrase profile "${profile.id}" is disabled`);
   }
   return profile;
+}
+
+const MANAGEMENT_TIMEOUT_MS = 5_000;
+
+/** Read the service-defined settings and their effective values. */
+export async function getSpeechSettings(
+  timeoutMs: number = MANAGEMENT_TIMEOUT_MS,
+): Promise<SpeechSettings> {
+  const payload = await speechRequest(
+    "/speech/api/v1/settings",
+    "speech settings",
+    timeoutMs,
+  );
+  if (!isSpeechSettings(payload)) {
+    throw new SpeechContractError(0, "invalid speech settings response");
+  }
+  return payload;
+}
+
+/** Apply a flat settings patch. The service validates the whole patch. */
+export async function updateSpeechSettings(
+  patch: Record<string, number>,
+  timeoutMs: number = MANAGEMENT_TIMEOUT_MS,
+): Promise<SpeechSettingsValues> {
+  const payload = await speechRequest(
+    "/speech/api/v1/settings",
+    "speech settings",
+    timeoutMs,
+    { method: "PATCH", body: patch },
+  );
+  if (!isSpeechSettingsValues(payload)) {
+    throw new SpeechContractError(0, "invalid speech settings response");
+  }
+  return payload;
+}
+
+/** List phrase profiles ordered by the service. */
+export async function listSpeechPhraseProfiles(
+  timeoutMs: number = MANAGEMENT_TIMEOUT_MS,
+): Promise<SpeechPhraseProfile[]> {
+  const payload = await speechRequest(
+    "/speech/api/v1/phrase-profiles",
+    "speech phrase profiles",
+    timeoutMs,
+  );
+  if (!isSpeechPhraseProfileList(payload)) {
+    throw new SpeechContractError(0, "invalid speech phrase profile list response");
+  }
+  return payload.profiles;
+}
+
+/** Create or replace one phrase profile. */
+export async function putSpeechPhraseProfile(
+  id: string,
+  input: SpeechPhraseProfileInput,
+  timeoutMs: number = MANAGEMENT_TIMEOUT_MS,
+): Promise<SpeechPhraseProfile> {
+  const profileId = id.trim();
+  if (!isSpeechProfileId(profileId)) {
+    throw new SpeechContractError(0, `invalid speech phrase profile id "${profileId}"`);
+  }
+  const payload = await speechRequest(
+    `/speech/api/v1/phrase-profiles/${encodeURIComponent(profileId)}`,
+    "speech phrase profile",
+    timeoutMs,
+    { method: "PUT", body: input },
+  );
+  if (!isSpeechPhraseProfile(payload)) {
+    throw new SpeechContractError(0, "invalid speech phrase profile response");
+  }
+  if (payload.id !== profileId) {
+    throw new SpeechContractError(
+      0,
+      `speech phrase profile response id "${payload.id}" does not match "${profileId}"`,
+    );
+  }
+  return payload;
+}
+
+/** Delete one phrase profile. A 404 is surfaced to the caller for idempotency. */
+export async function deleteSpeechPhraseProfile(
+  id: string,
+  timeoutMs: number = MANAGEMENT_TIMEOUT_MS,
+): Promise<void> {
+  const profileId = id.trim();
+  if (!profileId) {
+    throw new SpeechContractError(0, "the speech phrase profile id is required");
+  }
+  const payload = await speechRequest(
+    `/speech/api/v1/phrase-profiles/${encodeURIComponent(profileId)}`,
+    "speech phrase profile",
+    timeoutMs,
+    { method: "DELETE" },
+  );
+  if (!isSpeechDeleted(payload)) {
+    throw new SpeechContractError(0, "invalid speech phrase profile delete response");
+  }
+}
+
+/** True when the demo can request capabilities (service URL configured). */
+export function isSpeechConfigured(): boolean {
+  return speechServiceUrl() !== null;
+}
+
+/** True when the admin management calls have both a URL and a token. */
+export function isSpeechManagementConfigured(): boolean {
+  return speechServiceUrl() !== null && Boolean(process.env.SPEECH_API_TOKEN);
 }
 
 async function registerSpeechContractOnce(
@@ -514,12 +755,7 @@ async function registerSpeechContractOnce(
       `compatible: ${existing.length > 0 ? existing.join(", ") : "none"}).`,
   );
 
-  const phraseProfile = options.phraseProfile?.trim() || null;
-  if (phraseProfile) {
-    await verifySpeechPhraseProfile(phraseProfile);
-    logger.log(`[speech-contract] Phrase profile "${phraseProfile}" exists and is enabled.`);
-  }
-  return { skipped: false, created, existing, phraseProfile };
+  return { skipped: false, created, existing };
 }
 
 /**

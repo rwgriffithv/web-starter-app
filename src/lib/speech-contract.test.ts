@@ -2,10 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SPEECH_PURPOSE_INTERRUPT,
   SPEECH_PURPOSE_STT,
+  deleteSpeechPhraseProfile,
   getSpeechCapabilityContract,
+  getSpeechSettings,
+  isSpeechConfigured,
+  isSpeechDeleted,
+  isSpeechManagementConfigured,
+  isSpeechPhraseProfileList,
+  isSpeechProfileId,
+  isSpeechSettingDefinition,
+  isSpeechSettings,
+  isSpeechSettingsValues,
+  listSpeechPhraseProfiles,
+  putSpeechPhraseProfile,
   registerSpeechCapabilityContract,
   speechClaimSchemasEqual,
   speechPurposeDrift,
+  updateSpeechSettings,
   verifySpeechPhraseProfile,
   type SpeechCapabilityContract,
   type SpeechCapabilityPurpose,
@@ -236,7 +249,6 @@ describe("speech capability contract", () => {
       skipped: false,
       created: [SPEECH_PURPOSE_STT],
       existing: [],
-      phraseProfile: null,
     });
 
     const [putUrl, putInit] = fetchMock.mock.calls[2] as [string, RequestInit];
@@ -293,7 +305,6 @@ describe("speech capability contract", () => {
       skipped: false,
       created: [],
       existing: [SPEECH_PURPOSE_STT],
-      phraseProfile: null,
     });
 
     const [putUrl, putInit] = fetchMock.mock.calls[3] as [string, RequestInit];
@@ -348,36 +359,13 @@ describe("speech capability contract", () => {
       registerSpeechCapabilityContract({
         appClientId: "app",
         appClientKind: "first_party",
-        phraseProfile: "interrupt",
       }),
     ).resolves.toEqual({
       skipped: true,
       created: [],
       existing: [],
-      phraseProfile: null,
     });
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("verifies an existing enabled phrase profile", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(singlePurposeContract()))
-      .mockResolvedValueOnce(jsonResponse(authPurpose))
-      .mockResolvedValueOnce(jsonResponse(authPurpose))
-      .mockResolvedValueOnce(jsonResponse(profile));
-
-    const result = await registerSpeechCapabilityContract({
-      appClientId: "app",
-      appClientKind: "first_party",
-      phraseProfile: "interrupt",
-      retry: { attempts: 1 },
-    });
-    expect(result.phraseProfile).toBe("interrupt");
-
-    const [url, init] = fetchMock.mock.calls[3] as [string, RequestInit];
-    expect(url).toBe("http://speech.test:8083/speech/api/v1/phrase-profiles/interrupt");
-    expect(init.headers).toMatchObject({ authorization: "Bearer speech-token" });
-    expect(init.cache).toBe("no-store");
   });
 
   it("rejects a missing phrase profile", async () => {
@@ -451,5 +439,135 @@ describe("speech capability contract", () => {
       }),
     ).rejects.toThrow("maxTtlSeconds");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("speech management helpers", () => {
+  const settingsPayload = {
+    settings: { tts_speed: 1, max_sessions: 4 },
+    definitions: [
+      { key: "tts_speed", label: "Speed", type: "float", default: 1, min: 0.5, max: 2 },
+      { key: "max_sessions", label: "Sessions", type: "int", default: 4, min: 1, max: 64 },
+    ],
+  };
+
+  it("accepts a definition with an omitted unit and rejects bad ranges/types", () => {
+    expect(isSpeechSettingDefinition(settingsPayload.definitions[0])).toBe(true);
+    expect(
+      isSpeechSettingDefinition({ ...settingsPayload.definitions[0], min: 3, default: 1 }),
+    ).toBe(false);
+    expect(
+      isSpeechSettingDefinition({ ...settingsPayload.definitions[0], type: "string" }),
+    ).toBe(false);
+    expect(
+      isSpeechSettingDefinition({ ...settingsPayload.definitions[1], default: 4.5 }),
+    ).toBe(false);
+    expect(
+      isSpeechSettingDefinition({ ...settingsPayload.definitions[0], unit: "" }),
+    ).toBe(false);
+  });
+
+  it("requires every definition key and allows extra numeric values", () => {
+    expect(isSpeechSettings(settingsPayload)).toBe(true);
+    expect(
+      isSpeechSettings({ ...settingsPayload, settings: { ...settingsPayload.settings, extra: 3 } }),
+    ).toBe(true);
+    expect(
+      isSpeechSettings({ ...settingsPayload, settings: { tts_speed: 1 } }),
+    ).toBe(false);
+    expect(
+      isSpeechSettings({ ...settingsPayload, settings: { ...settingsPayload.settings, tts_speed: "fast" } }),
+    ).toBe(false);
+    expect(isSpeechSettingsValues({ settings: { tts_speed: 1 } })).toBe(true);
+    expect(isSpeechSettingsValues({ settings: { tts_speed: null } })).toBe(false);
+  });
+
+  it("rejects duplicate profile IDs and non-exact delete bodies", () => {
+    const profile = { id: "stop", label: "Stop", enabled: true, phrases: ["stop"] };
+    expect(isSpeechPhraseProfileList({ profiles: [profile] })).toBe(true);
+    expect(isSpeechPhraseProfileList({ profiles: [profile, profile] })).toBe(false);
+    expect(isSpeechDeleted({ deleted: true })).toBe(true);
+    expect(isSpeechDeleted({ deleted: false })).toBe(false);
+    expect(isSpeechDeleted({ deleted: true, extra: 1 })).toBe(false);
+    expect(isSpeechProfileId("stop")).toBe(true);
+    expect(isSpeechProfileId("Stop")).toBe(false);
+    expect(isSpeechProfileId("1stop")).toBe(false);
+  });
+
+  it("reads settings through the management API", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(settingsPayload));
+    await expect(getSpeechSettings()).resolves.toEqual(settingsPayload);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://speech.test:8083/speech/api/v1/settings");
+    expect(init.headers).toMatchObject({ authorization: "Bearer speech-token" });
+    expect(init.method ?? "GET").toBe("GET");
+  });
+
+  it("patches settings with JSON and validates the response", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ settings: { ...settingsPayload.settings, tts_speed: 1.1 } }));
+    await expect(updateSpeechSettings({ tts_speed: 1.1 })).resolves.toMatchObject({
+      settings: { tts_speed: 1.1 },
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://speech.test:8083/speech/api/v1/settings");
+    expect(init.method).toBe("PATCH");
+    expect(init.headers).toMatchObject({
+      authorization: "Bearer speech-token",
+      "content-type": "application/json",
+    });
+    expect(init.body).toBe(JSON.stringify({ tts_speed: 1.1 }));
+  });
+
+  it("lists, puts, and deletes phrase profiles", async () => {
+    const profile = { id: "stop", label: "Stop", enabled: true, phrases: ["stop"] };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ profiles: [profile] }))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ deleted: true }));
+
+    await expect(listSpeechPhraseProfiles()).resolves.toEqual([profile]);
+    await expect(
+      putSpeechPhraseProfile("stop", { label: "Stop", enabled: true, phrases: ["stop"] }),
+    ).resolves.toEqual(profile);
+    await expect(deleteSpeechPhraseProfile("stop")).resolves.toBeUndefined();
+
+    const putCall = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(putCall[1].method).toBe("PUT");
+    expect(putCall[1].body).toBe(
+      JSON.stringify({ label: "Stop", enabled: true, phrases: ["stop"] }),
+    );
+    const deleteCall = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(deleteCall[1].method).toBe("DELETE");
+    expect(deleteCall[1].body).toBeUndefined();
+  });
+
+  it("rejects a malformed put ID and a mismatched response ID", async () => {
+    await expect(
+      putSpeechPhraseProfile("Bad ID", { label: "Stop", enabled: true, phrases: ["stop"] }),
+    ).rejects.toMatchObject({ name: "SpeechContractError", status: 0 });
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ id: "other", label: "Stop", enabled: true, phrases: ["stop"] }),
+    );
+    await expect(
+      putSpeechPhraseProfile("stop", { label: "Stop", enabled: true, phrases: ["stop"] }),
+    ).rejects.toMatchObject({ message: /does not match/ });
+  });
+
+  it("rejects a malformed delete response and an empty ID", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ deleted: false }));
+    await expect(deleteSpeechPhraseProfile("stop")).rejects.toMatchObject({
+      message: "invalid speech phrase profile delete response",
+    });
+    await expect(deleteSpeechPhraseProfile("  ")).rejects.toMatchObject({
+      message: "the speech phrase profile id is required",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("derives the configuration flags", () => {
+    expect(isSpeechConfigured()).toBe(true);
+    expect(isSpeechManagementConfigured()).toBe(true);
+    delete process.env.SPEECH_API_TOKEN;
+    expect(isSpeechManagementConfigured()).toBe(false);
   });
 });

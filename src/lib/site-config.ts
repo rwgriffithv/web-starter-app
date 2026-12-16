@@ -26,3 +26,15 @@ export function setSiteConfig(key: string, value: string): void {
     .prepare("INSERT OR REPLACE INTO site_config (key, value) VALUES (?, ?)")
     .run(key, value);
 }
+
+/**
+ * Insert a value only when the key is absent. Returns true when this call
+ * inserted it. Used by one-shot seeds so an admin selection is never
+ * overwritten.
+ */
+export function insertSiteConfigIfAbsent(key: string, value: string): boolean {
+  const result = getDb()
+    .prepare("INSERT OR IGNORE INTO site_config (key, value) VALUES (?, ?)")
+    .run(key, value);
+  return result.changes > 0;
+}

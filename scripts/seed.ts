@@ -10,7 +10,11 @@ import {
   MEDIA_PURPOSE_UPLOAD,
   registerMediaCapabilityContract,
 } from "../src/lib/media-contract";
-import { registerSpeechCapabilityContract } from "../src/lib/speech-contract";
+import {
+  registerSpeechCapabilityContract,
+  verifySpeechPhraseProfile,
+} from "../src/lib/speech-contract";
+import { seedActiveInterruptProfile } from "../src/lib/speech-active-profile";
 
 const HEALTH_ATTEMPTS = 30;
 const HEALTH_DELAY_MS = 1000;
@@ -87,15 +91,22 @@ async function main(): Promise<void> {
   const speech = await registerSpeechCapabilityContract({
     appClientId: configuredClientId(),
     appClientKind: "first_party",
-    phraseProfile: process.env.SPEECH_INTERRUPT_PROFILE ?? null,
   });
   if (speech.skipped) {
     console.log("[seed] speech capability contract: skipped (SPEECH_SERVICE_URL is not set)");
+    console.log("[seed] active interrupt profile: skipped (speech is not configured)");
   } else {
     console.log(
       `[seed] speech capability contract: ${speech.created.length} created, ` +
-        `${speech.existing.length} already compatible` +
-        (speech.phraseProfile ? `, phrase profile "${speech.phraseProfile}" enabled` : ""),
+        `${speech.existing.length} already compatible`,
+    );
+    const active = await seedActiveInterruptProfile({
+      envValue: process.env.SPEECH_INTERRUPT_PROFILE ?? null,
+      verify: verifySpeechPhraseProfile,
+    });
+    console.log(
+      `[seed] active interrupt profile: ${active.status}` +
+        (active.profile ? ` "${active.profile}"` : ""),
     );
   }
 
