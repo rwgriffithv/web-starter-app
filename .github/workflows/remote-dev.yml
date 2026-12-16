@@ -91,6 +91,7 @@ jobs:
           REMOTE_DEV_AUTH_CLIENT_ID: ci-remote-dev
           REMOTE_DEV_AUTH_API_TOKEN: ci-management-token
           REMOTE_DEV_AUTH_DATA_DIR: /tmp/remote-dev-auth
+          REMOTE_DEV_SPEECH_DATA_DIR: /tmp/remote-dev-speech
           REMOTE_DEV_WORKSPACE_DIR: ${{ github.workspace }}
           REMOTE_DEV_BASE_IMAGE: local/agent-dev-env:latest
         run: |
