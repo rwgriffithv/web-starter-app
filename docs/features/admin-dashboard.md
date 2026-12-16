@@ -12,7 +12,7 @@ The admin dashboard is a set of protected routes under `/admin`. Access is contr
 The admin layout (`src/app/admin/layout.tsx`) provides:
 
 - **Guard** — Calls `isAdmin()`; redirects to `/login` if not authenticated
-- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Settings
+- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, Settings
 - **Back to Site** — Link at the top of the sidebar to return to the public site
 - Session controls (user marker + sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none.
 
@@ -27,6 +27,7 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
 │  │  Users   │  │                      │ │
 │  │  Auth    │  │  Recent Users Table  │ │
 │  │  Media   │  │                      │ │
+│  │  Speech  │  │                      │ │
 │  │  Settings│  │                      │ │
 │  │          │  │                      │ │
 │  │  ← Site  │  │                      │ │
@@ -111,6 +112,10 @@ Lists the app's `library:` references and renders them with one
 route to publish `library:<assetId>`. Each item links to
 `/admin/media/asset/[id]`, which mints a single `media_read_asset` capability.
 
+### `/admin/speech` — Speech
+
+Speech configuration (`src/app/admin/speech/page.tsx`) backed by the speech service management API: service-defined settings grouped for display, phrase-profile create/edit/disable/delete with a row-based phrase editor (add/remove/order, counts, presets, duplicate hint), and an app-owned active-profile selector stored in `site_config.speech_interrupt_profile`. The selector includes **None**, keeps a missing or disabled current selection visible, and changes new demo sessions and reconnects without an app or speech restart. Reads are bounded and independent; Server Actions re-check `isAdmin()`, map service failures to generic messages, and never stream the management token or raw management responses to the browser. See [speech-demo.md](speech-demo.md).
+
 ### `/admin/settings` — General Settings
 
 General configuration (`src/app/admin/settings/page.tsx`):
@@ -128,6 +133,7 @@ admin/layout.tsx          ← Server Component (guard + sidebar)
   ├── admin/sessions/page.tsx ← Server Component (session list + client probe)
   ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
   ├── admin/media/page.tsx ← Server Component (media settings + client forms)
+  ├── admin/speech/page.tsx ← Server Component (speech settings + profile forms)
   └── admin/settings/page.tsx ← Server Component (general settings + client form)
 ```
 

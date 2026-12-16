@@ -97,14 +97,21 @@ Test files are colocated with source code using the `.test.ts` / `.test.tsx` nam
 **End-to-end tests** verify full-page flows in a headless Chromium browser:
 
 ```bash
-npm run test:e2e      # playwright test — headless
-npm run test:e2e:ui   # playwright test --ui — interactive UI mode
+npm run test:e2e      # wrapper: isolated stack + playwright test (headless)
+npm run test:e2e:ui   # wrapper: isolated stack + playwright test --ui
 ```
 
-E2E tests are in `e2e/` directory. The Playwright config automatically starts the dev server via `webServer` config. Run `npm run test:e2e` for the current specs; media specs also need the media service, which `npm run dev` starts.
+E2E tests are in `e2e/`. `npm run test:e2e` is the authoritative entry point: it
+preflights non-default loopback ports, generates a per-run speech management
+token, builds the seed and Go services, ensures Chromium under
+`.cache/ms-playwright`, then starts a disposable stack under `.cache/e2e` and
+launches Playwright. The stack includes auth, media, Next.js, and a test-only
+speech management fixture; speech audio routes are not served, so real
+microphone, AEC, and TTS verification stays on the deployed Docker/Caddy stack.
+The suite never attaches to the developer `.next` or `data/` directories.
 
-Both suites run inside the devcontainer. Playwright's Chromium is installed by
-the toolkit at devcontainer creation; see
+Both suites run inside the devcontainer. Playwright's Chromium cache is warmed
+by `npm run e2e:install` or automatically by the wrapper; see
 [`agent-dev-env/README.md`](../../agent-dev-env/README.md).
 
 ### 5. Build and Type Check

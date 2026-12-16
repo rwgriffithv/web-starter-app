@@ -34,8 +34,10 @@ is backup/reset hygiene, not a shell-compromise boundary.
    create the app's first-party client if it is absent, reconcile only the
    env-configured account through the auth management API, then register the
    media- and speech-owned capability contracts and add this app as a minter.
-   An existing client is operator-owned and left untouched. The demo app also
-   writes its app-owned `admin` role. The job never opens the auth SQLite file.
+   The demo app also seeds its optional active interrupt profile selection from
+   `.env.seed` when the app database has no selection yet, and writes its
+   app-owned `admin` role. An existing client or active-profile selection is
+   operator-owned and left untouched. The job never opens the auth SQLite file.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
@@ -62,7 +64,11 @@ The seed stages are independent on purpose:
 3. Fetch the media contract, fail closed on media-owned drift, create absent
    purposes, and union in this app plus any configured session/service minters.
 4. Fetch the speech contract, fail closed on speech-owned drift, create absent
-   purposes, union in this app, and verify the configured phrase profile.
+   purposes, and union in this app.
+5. When speech is configured, seed `site_config.speech_interrupt_profile` from
+   `SPEECH_INTERRUPT_PROFILE` only if the key is absent. Verify the named profile
+   first; invalid, missing, or disabled values fail the seed and write nothing.
+   An existing selection is never read from the env or rewritten.
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent: a media outage or contract-drift warning does
@@ -87,8 +93,8 @@ never a replacement for the app's own minter. If a media purpose requires
 introspection, the seed also needs to see that the verifier secret is configured
 and fails before changing auth when it is absent.
 The remote-dev seed separately receives `REMOTE_DEV_SPEECH_URL` and
-`REMOTE_DEV_SPEECH_API_TOKEN` to fetch the speech contract and verify the
-configured phrase profile; the speech token is seed-only.
+`REMOTE_DEV_SPEECH_API_TOKEN` to fetch the speech contract and seed or verify
+the configured phrase profile; the speech token is seed-only.
 Remote-dev already gave the long-running app no password, management token, or
 tunnel token in its process environment (the mounted env file remains readable
 under the accepted trust model). Its app receives only the speech URL and
@@ -191,7 +197,8 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
-| `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes, union the app minter, and verify `SPEECH_INTERRUPT_PROFILE`. |
+| `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes, and union the app minter; also the server-only management client for the capability BFF and `/admin/speech` reads/writes. |
+| `src/lib/speech-active-profile.ts` | App-owned active interrupt profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth, media, and speech health gates. |

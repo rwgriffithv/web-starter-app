@@ -21,7 +21,7 @@ The chosen model is layered:
 |---|---|---|
 | `.env` | Compose interpolation, deployment identity, host paths, shared service tokens | Service-only tuning or another service's secrets |
 | `.env.app` | App runtime values | Seed-only credentials or shared deployment values |
-| `.env.seed` | First-admin/seed-only values; loaded only by the one-shot seed job | App runtime values or shared deployment values |
+| `.env.seed` | First-admin and optional first-boot active-profile seed; loaded only by the one-shot seed job | App runtime values or shared deployment values |
 | `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
 | `.env.speech` | Speech runtime, model paths, tuning, and first-boot settings/profile seeds | App, auth, or media values |
@@ -70,6 +70,15 @@ after initialization does not rewrite the stored values. The speech interrupt
 phrase profile is likewise created only on a new database; the management API
 owns later edits.
 
+The app-owned active profile follows the same absent-only rule in a
+consumer-owned store. `SPEECH_INTERRUPT_PROFILE` is seed-only in `.env.seed`.
+The seed writes `site_config.speech_interrupt_profile` only when that key is
+absent and the env names a valid, enabled profile; an existing row, including
+an empty value written by the admin's explicit **None**, is never rewritten. The
+app runtime reads only the database. `/admin/speech` is the live mutation path,
+so changing the active profile does not require an env change or a restart.
+There is no runtime env fallback.
+
 ### `MEDIA_MAX_UPLOAD_MB` has two scopes
 
 The same name appears in two files by design:
@@ -99,7 +108,7 @@ runs it without that flag.
 | File | Role |
 |---|---|
 | `.env.example` | Parent app runtime keys |
-| `.env.seed.example` | Parent seed-only keys (first admin) |
+| `.env.seed.example` | Parent seed-only keys (first admin and optional active profile) |
 | `web-deploy-env/templates/.env.example` | Shared deployment and Compose interpolation values |
 | `web-deploy-env/templates/.env.app.example` | Generic app runtime values |
 | `web-deploy-env/templates/.env.seed.example` | Generic seed-only runtime values |
@@ -133,12 +142,18 @@ Project-specific consequences:
 - `deploy.sh` and `remote-dev.sh` persist generated values in the owning env
   file.
 - For local development, each process merges the shell, then its env files,
-  then dev-only defaults. Next.js and Playwright load `.env` + `.env.app` +
+  then dev-only defaults. Next.js and the E2E wrapper load `.env` + `.env.app` +
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
   dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
   `.env.auth`. The parent dev runner does not start the speech service; its
   deployment env loads from `.env` + `.env.speech`. Empty values are unset
   (`env-standards.md` §4).
+- `npm run test:e2e` adds test-only values after that merge: `E2E=1`, the
+  `E2E_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/`E2E_SPEECH_PORT` loopback ports,
+  `DEV_BIN_DIR`, `E2E_SKIP_GO_BUILD`, and a generated `SPEECH_API_TOKEN`. The
+  disposable dev runner also pins `AUTH_HOST`/`MEDIA_HOST` to loopback. These
+  are not deployment configuration and do not override `PORT`; the E2E stack
+  is disposable under `.cache/e2e`.
 
 ## Compliance Checklist
 

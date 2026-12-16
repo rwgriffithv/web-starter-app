@@ -103,6 +103,21 @@ CREATE TABLE IF NOT EXISTS site_config (
 
 Key/value storage for editable site settings (site name and other small app-level values). Media backgrounds are **not** stored here; they are media-side references. `src/lib/site-config.ts` is the single mapping point for this table.
 
+Speech stores one app-owned key here: `speech_interrupt_profile` in
+`src/lib/speech-active-profile.ts`.
+
+| Stored value | Meaning |
+|---|---|
+| Row absent | No active profile is selected; interrupt is omitted. |
+| Empty string | Explicit **None** from the admin; interrupt is omitted and a later seed cannot re-enable it. |
+| Valid profile ID | The active interrupt profile; the capability BFF verifies it per request. |
+| Invalid value | Corrupt/manual edit; interrupt is omitted and the admin page warns. |
+
+The seed inserts this key only when it is absent (`INSERT OR IGNORE` via
+`insertSiteConfigIfAbsent`); the admin Server Action is the only upsert path. A
+DB read failure at the BFF or demo page soft-omits interrupt and leaves STT/TTS
+available.
+
 ## TypeScript Interfaces
 
 Defined in `src/lib/db.ts`:
