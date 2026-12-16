@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS user_roles (
 | `role` | TEXT | Not null, default 'guest', constrained to 'admin' or 'guest' |
 | `created_at` | TEXT | Not null, default current datetime |
 
-A missing row means the default `guest` role; `admin` is the only privileged role. See [auth-server.md](auth-server.md) for the identity/roles boundary.
+A missing row means the default `guest` role; `admin` is the only privileged role. See [Authentication](../features/authentication.md) for the app's identity/roles boundary.
 
 ### `verified_identities` Table
 
@@ -189,4 +189,4 @@ Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, def
 
 In production (Docker), each service mounts only its own directory: the app data root at `/app/data/app` (`${HOST_APP_DATA_DIR}:/app/data/app`), media at `/app/data/media` (`${HOST_MEDIA_DATA_DIR}:/app/data/media`), auth at `/app/data/auth` (`${HOST_AUTH_DATA_DIR}:/app/data/auth`), and speech at `/app/data/speech` (`${HOST_SPEECH_DATA_DIR}:/app/data/speech`). Host paths and their defaults are documented in `web-deploy-env/templates/.env.example`.
 
-The opt-in remote-dev stack is separate: its auth and speech config databases live under `agent-dev-env/data/auth` and `agent-dev-env/data/speech`, deconflicted from this project's `./data` and gitignored by the submodule. See [remote-dev.md](remote-dev.md).
+The opt-in remote-dev stack is separate: its auth and speech config databases live under `agent-dev-env/data/auth` and `agent-dev-env/data/speech`, deconflicted from this project's `./data` and gitignored by the submodule. See the [remote-dev README](../../agent-dev-env/remote-dev/README.md) for its storage and trust model.

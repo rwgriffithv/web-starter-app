@@ -5,7 +5,7 @@
 
 ## Design Decision: Shared Auth Server, App-Owned Roles
 
-Authentication is provided by the **auth service** in `web-deploy-env/auth-server/` (see [docs/architecture/auth-server.md](../architecture/auth-server.md) and `web-deploy-env/docs/auth-server.md` for the service itself). This app does not store passwords or sign session cookies.
+Authentication is provided by the **auth service** in `web-deploy-env/auth-server/` (see [web-deploy-env/docs/auth-server.md](../../web-deploy-env/docs/auth-server.md) for the service itself). This app does not store passwords or sign session cookies.
 
 The boundary is deliberate:
 
@@ -157,7 +157,7 @@ A missing `Origin` is allowed so server-to-server calls work; a foreign, `null`,
 
 | Issue | Current state | Recommendation |
 |---|---|---|
-| MFA / passkeys | **Deliberately not chosen for now** — future support is an option if a deployment needs it, not a promise (see the auth-server doc): more advanced features needing enrollment/recovery UX and (for passkeys) platform authenticator + mobile-app support, disproportionate for this framework today | Revisit only with explicit direction; the login→token-issuance seam is where a second factor would slot in |
+| MFA / passkeys | **Deliberately not chosen for now** — future support is an option if a deployment needs it, not a promise (see the [auth service design boundaries](../../web-deploy-env/docs/auth-server.md#design-boundaries)): more advanced features needing enrollment/recovery UX and (for passkeys) platform authenticator + mobile-app support, disproportionate for this framework today | Revisit only with explicit direction; the login→token-issuance seam is where a second factor would slot in |
 | No refresh token | An expired session requires signing in again. This is intentional: the session is the root credential and the app holds no second credential to rotate. | Adjust the auth service's session TTL settings if users need longer sessions; do not reintroduce app-held refresh tokens |
 | CSRF | Server Actions' same-origin default, the `SameSite=Lax` `__Host-` cookie, and an explicit same-host `Origin` check on cookie-authenticated POST route handlers (see [Same-origin API checks](#same-origin-api-checks)) | Keep the Origin check on any new cookie-authenticated API route |
 | Account lifecycle | Accounts are managed via the auth management API / admin UI; no public sign-up | Keep it that way unless the product needs self-service registration |

@@ -27,7 +27,7 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 | Data fetching | Server Components | Eliminates client-server waterfall, reduces bundle size |
 | Mutations | Server Actions | Type-safe, colocated with routes, no API boilerplate |
 | Database | SQLite via better-sqlite3 | Zero-config, file-based, no external server process |
-| Auth | Shared auth service issues opaque sessions and short-lived JWKS access tokens; app owns roles | Auth answers identity, the app answers permissions (see [auth-server.md](auth-server.md)) |
+| Auth | Shared auth service issues opaque sessions and short-lived JWKS access tokens; app owns roles | Auth answers identity, the app answers permissions (see [Authentication](../features/authentication.md)) |
 | Deployment | Multi-stage Docker | Dev dependencies stripped for lean production images |
 | TLS | Cloudflare edge | The tunnel is outbound-only; Caddy serves HTTP behind it (see `web-deploy-env` docs) |
 

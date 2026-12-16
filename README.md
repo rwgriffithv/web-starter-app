@@ -174,8 +174,8 @@ Use `rdev.<your-domain>` and point a Cloudflare Tunnel at `http://caddy:80`.
 The signed-in account gets a full shell as `developer` in a container that
 mounts the live project root, so read the trust model and security notes in
 [`agent-dev-env/remote-dev/README.md`](agent-dev-env/remote-dev/README.md)
-before enabling it on a host with production secrets. Operational details and
-the design record are in [docs/architecture/remote-dev.md](docs/architecture/remote-dev.md).
+before enabling it on a host with production secrets. The design record is in
+[`agent-dev-env/remote-dev/docs/architecture.md`](agent-dev-env/remote-dev/docs/architecture.md).
 
 ---
 

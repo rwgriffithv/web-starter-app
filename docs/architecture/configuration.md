@@ -33,8 +33,12 @@ The chosen model is layered:
 The authoritative variable names, defaults, and comments are the
 `.env*.example` files, following
 [`documentation-standards.md`](../../agent-dev-env/rules/documentation-standards.md)
-§1. This document explains the model and points to them; it does not duplicate
-the key lists.
+§1. This document explains the parent ownership model and points to the
+submodule-owned configuration references: [`auth-server.md`](../../web-deploy-env/docs/auth-server.md#configuration),
+[`media-server.md`](../../web-deploy-env/docs/media-server.md#configuration),
+[`speech-server.md`](../../web-deploy-env/docs/speech-server.md), and the
+[`remote-dev` README](../../agent-dev-env/remote-dev/README.md#configuration).
+It does not duplicate key lists or service-specific setting behavior.
 
 ## Design Decisions
 
@@ -64,11 +68,9 @@ require a project-owned copy that loses toolkit updates.
 
 Auth, media, and speech expose database-backed settings APIs. Environment
 values seed those settings on first boot; afterwards the database is
-authoritative. This is why many keys in `.env.auth`, `.env.media`, and
-`.env.speech` are labeled **first-boot settings seeds** and why changing them
-after initialization does not rewrite the stored values. The speech first-boot
-phrase profile is likewise created only on a new database; the management API
-owns later edits.
+authoritative, and changing the env values does not rewrite stored settings.
+The owning service docs define the settings and APIs; see the configuration
+links above.
 
 The app-owned active profile follows the same absent-only rule in a
 consumer-owned store. `SPEECH_INTERRUPT_PROFILE` is seed-only in `.env.seed` and
@@ -87,15 +89,12 @@ from the speech contract but does not select or seed a phrases profile.
 
 ### `MEDIA_MAX_UPLOAD_MB` has two scopes
 
-The same name appears in two files by design:
-
-- `.env` is the Caddy edge cap for `/media/uploads*`.
-- `.env.media` is the media service cap and the first-boot `max_upload_mb` seed.
-
-The settings are independent; the lower effective limit applies. Caddy's value
-is not forwarded to the media service. The examples and
-[`web-deploy-env/docs/media-server.md`](../../web-deploy-env/docs/media-server.md)
-state this explicitly. The name was kept to avoid a breaking rename.
+The same name appears in two files by design: `.env` is the Caddy edge cap for
+`/media/uploads*`, while `.env.media` is the media service cap and first-boot
+`max_upload_mb` seed. The settings are independent and the lower effective
+limit applies; Caddy's value is not forwarded to the media service. The
+[media service configuration reference](../../web-deploy-env/docs/media-server.md#configuration)
+owns the service-side behavior; the name was kept to avoid a breaking rename.
 
 ### The config checker validates the contract
 
