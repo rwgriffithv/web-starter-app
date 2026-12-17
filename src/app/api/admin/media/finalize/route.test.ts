@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
-vi.mock("@/lib/backgrounds", () => ({ pickImageVariantFile: vi.fn() }));
 vi.mock("@/lib/media-client", () => {
   class MediaServiceError extends Error {
     readonly status: number;
@@ -17,7 +16,6 @@ vi.mock("@/lib/media-client", () => {
     mediaReferenceNamespace: vi.fn(() => "web-starter-app"),
     getMediaAsset: vi.fn(),
     getMediaReference: vi.fn(),
-    getMediaSettings: vi.fn(),
     putMediaReference: vi.fn(),
   };
 });
@@ -32,11 +30,9 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
-import { pickImageVariantFile } from "@/lib/backgrounds";
 import {
   getMediaAsset,
   getMediaReference,
-  getMediaSettings,
   MediaServiceError,
   putMediaReference,
   type MediaMetadata,
@@ -49,9 +45,7 @@ const OTHER = "b".repeat(64);
 const mockAdmin = vi.mocked(isAdmin);
 const mockAsset = vi.mocked(getMediaAsset);
 const mockReference = vi.mocked(getMediaReference);
-const mockSettings = vi.mocked(getMediaSettings);
 const mockPut = vi.mocked(putMediaReference);
-const mockVariant = vi.mocked(pickImageVariantFile);
 const mockRevalidate = vi.mocked(revalidatePath);
 
 function request(body: unknown = { assetId: HASH, target: "library" }, headers: Record<string, string> = {}) {
@@ -102,12 +96,6 @@ describe("POST /api/admin/media/finalize", () => {
     mockAdmin.mockResolvedValue(true);
     mockAsset.mockResolvedValue(asset());
     mockReference.mockRejectedValue(new MediaServiceError(404, "reference_not_found"));
-    mockSettings.mockResolvedValue({
-      settings: { max_upload_mb: 100, private_url_ttl: 600 },
-      definitions: [],
-      variants: [{ name: "lg", width: 1920 }],
-    });
-    mockVariant.mockReturnValue("lg.webp");
     mockPut.mockResolvedValue(reference(HASH));
   });
 
@@ -133,7 +121,7 @@ describe("POST /api/admin/media/finalize", () => {
     expect(await response.json()).toEqual({ error: "asset_not_found" });
   });
 
-  it("rejects non-private or non-image/video assets", async () => {
+  it("rejects non-private or document assets", async () => {
     mockAsset.mockResolvedValue(asset({ visibility: "public" }));
     expect((await POST(request())).status).toBe(422);
     mockAsset.mockResolvedValue(asset({ kind: "document" }));
@@ -159,33 +147,24 @@ describe("POST /api/admin/media/finalize", () => {
     expect(mockPut).not.toHaveBeenCalled();
   });
 
-  it("publishes an image with the display variant payload", async () => {
+  it.each([
+    ["image", "image/png", "png"],
+    ["video", "video/mp4", "mp4"],
+    ["audio", "audio/mpeg", "mp3"],
+  ])("publishes a %s with an empty opaque payload", async (kind, mime, ext) => {
+    mockAsset.mockResolvedValue(asset({ kind, mime, ext }));
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect(mockPut).toHaveBeenCalledWith(
       "web-starter-app",
       `library:${HASH}`,
       HASH,
-      { file: "lg.webp", kind: "image", mime: "image/png" },
+      {},
     );
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/media/library");
   });
 
-  it("publishes a video as the original file", async () => {
-    mockAsset.mockResolvedValue(asset({ kind: "video", mime: "video/mp4", ext: "mp4" }));
-    await POST(request());
-    expect(mockPut).toHaveBeenCalledWith(
-      "web-starter-app",
-      `library:${HASH}`,
-      HASH,
-      { file: "original.mp4", kind: "video", mime: "video/mp4" },
-    );
-    expect(mockSettings).not.toHaveBeenCalled();
-  });
-
-  it("fails closed on settings and reference-write errors", async () => {
-    mockSettings.mockRejectedValueOnce(new Error("media down"));
-    expect((await POST(request())).status).toBe(502);
+  it("fails closed on reference-write errors", async () => {
     mockPut.mockRejectedValueOnce(new Error("media down"));
     expect((await POST(request())).status).toBe(502);
   });

@@ -6,22 +6,29 @@ import {
   ADMIN_BACKGROUND_KEY,
   HOME_BACKGROUND_KEY,
   getBackground,
-  publicPosterUrl,
+  getBackgroundManifest,
+  publicBackgroundView,
 } from "@/lib/backgrounds";
 import { getSessionToken } from "@/lib/auth";
-import { getMediaSettings, publicMediaUrl, type MediaSettings } from "@/lib/media-client";
-import { privateBackgroundUrls } from "@/lib/private-backgrounds";
+import { getMediaSettings, type MediaSettings } from "@/lib/media-client";
+import { privateBackgroundView } from "@/lib/private-backgrounds";
 import { logServerFailure } from "@/lib/observability";
 import { ClearBackgroundForm, MediaSettingsForm } from "./media-forms";
 
-const ACCEPT = "image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm";
+const ACCEPT =
+  "image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm,video/quicktime";
 
 export default async function AdminMediaPage() {
   const homeBackground = await getBackground(HOME_BACKGROUND_KEY);
   const adminBackground = await getBackground(ADMIN_BACKGROUND_KEY);
-  const homeUrl = homeBackground ? publicMediaUrl(homeBackground.mediaId, homeBackground.file) : null;
-  const homePosterUrl = publicPosterUrl(homeBackground);
-  const adminUrls = await privateBackgroundUrls(adminBackground, await getSessionToken());
+  const homeManifest = await getBackgroundManifest(homeBackground);
+  const homeView = homeBackground
+    ? publicBackgroundView(homeManifest, homeBackground.mediaId)
+    : null;
+  const adminDelivery = await privateBackgroundView(
+    adminBackground,
+    await getSessionToken(),
+  );
 
   let mediaSettings: MediaSettings | null = null;
   try {
@@ -38,14 +45,14 @@ export default async function AdminMediaPage() {
         <div>
           <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Home Page Background</h3>
           <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginBottom: "0.75rem" }}>
-            Public media: every visitor sees it. Images and videos are muted.
+            Public media: every visitor sees it. Images use AVIF/WebP/JPEG
+            sources; videos are muted and delivered as modern WebM/MP4 derivatives.
           </p>
-          {homeUrl && homeBackground && (
+          {homeView && homeBackground && (
             <MediaBackground
-              url={homeUrl}
-              posterUrl={homePosterUrl}
-              kind={homeBackground.kind}
+              view={homeView}
               variant="preview"
+              poll={{ mediaId: homeBackground.mediaId, urlScope: { visibility: "public" } }}
             />
           )}
           <BackgroundUploader target="home" accept={ACCEPT} />
@@ -58,16 +65,16 @@ export default async function AdminMediaPage() {
           <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Admin Background</h3>
           <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginBottom: "0.75rem" }}>
             Private media: each admin render requests a short-lived{" "}
-            <code>media_read_reference</code> capability for this reference. The
-            grant covers the video and its poster. Uploads are stored as private;
-            the same bytes can still be public if a public reference to them exists.
+            <code>media_read_reference</code> capability for this reference. One
+            grant covers every image, video, audio, and poster derivative of the
+            asset. Uploads are stored as private; the same bytes can still be
+            public if a public reference to them exists.
           </p>
-          {adminUrls.url && adminBackground && (
+          {adminDelivery && (
             <MediaBackground
-              url={adminUrls.url}
-              posterUrl={adminUrls.posterUrl}
-              kind={adminBackground.kind}
+              view={adminDelivery.view}
               variant="preview"
+              poll={{ mediaId: adminDelivery.mediaId, urlScope: adminDelivery.urlScope }}
             />
           )}
           <BackgroundUploader target="admin" accept={ACCEPT} />
@@ -90,7 +97,8 @@ export default async function AdminMediaPage() {
         <div style={{ marginTop: "2rem", borderTop: "1px solid var(--color-border)", paddingTop: "1.5rem" }}>
           <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Media Server Limits</h3>
           <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginBottom: "0.75rem" }}>
-            Per-IP rate limits, upload size, storage quota, and transform capacity.
+            Per-IP rate limits, upload size, storage quota, image transform slots,
+            and bounded video/audio transcode workers and queues.
           </p>
           {mediaSettings ? (
             <MediaSettingsForm mediaSettings={mediaSettings} />

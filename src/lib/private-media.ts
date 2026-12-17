@@ -1,23 +1,18 @@
 import { cache } from "react";
 import { mintMediaReadCapability, privateMediaUrl } from "./media-capabilities";
-import type { MediaKind } from "./media-client";
 import { MEDIA_READ_TIMEOUT_MS, mediaReferenceNamespace } from "./media-client";
-import { LIBRARY_REFERENCE_PREFIX, type LibraryItem } from "./media-library";
+import { LIBRARY_REFERENCE_PREFIX } from "./media-library";
 import { logServerFailure } from "./observability";
 import { privateReadTtlSeconds } from "./private-media-settings";
 
-export interface PrivateMediaUrls {
-  url: string;
-  posterUrl: string | null;
-}
+/** Build one capability-scoped private file URL for an asset. */
+export type PrivateFileUrl = (mediaId: string, file: string) => string;
 
-export interface PrivateMediaAsset {
-  mediaId: string;
-  file: string;
-  kind: MediaKind;
+/** Existing capability grant and URL builder for one rendered media scope. */
+export interface PrivateMediaAccess {
+  capability: string;
+  fileUrl: PrivateFileUrl;
 }
-
-const POSTER_FILE = "poster.webp";
 
 async function ttlOrThrow(): Promise<number> {
   const ttlSeconds = await privateReadTtlSeconds();
@@ -27,7 +22,7 @@ async function ttlOrThrow(): Promise<number> {
   return ttlSeconds;
 }
 
-/** One asset-scoped grant for the asset detail page; no file claim so the poster is covered. */
+/** One asset-scoped grant for the asset detail page; no file claim is set. */
 const mintAsset = cache(async (sessionToken: string, mediaId: string) =>
   mintMediaReadCapability(
     sessionToken,
@@ -46,27 +41,21 @@ const mintLibrary = cache(
     ),
 );
 
-function urlsFor(
-  media: PrivateMediaAsset,
-  capability: string,
-): PrivateMediaUrls {
-  return {
-    url: privateMediaUrl(media.mediaId, media.file, capability),
-    posterUrl:
-      media.kind === "video"
-        ? privateMediaUrl(media.mediaId, POSTER_FILE, capability)
-        : null,
-  };
-}
-
-export async function privateAssetUrls(
-  media: PrivateMediaAsset | null,
+/**
+ * Build a file-URL builder for one asset using an asset-scoped capability.
+ * Failures return null: private media fails closed with no public fallback.
+ */
+export async function privateAssetAccess(
+  mediaId: string,
   sessionToken: string | null,
-): Promise<PrivateMediaUrls | null> {
-  if (!media || !sessionToken) return null;
+): Promise<PrivateMediaAccess | null> {
+  if (!sessionToken) return null;
   try {
-    const capability = await mintAsset(sessionToken, media.mediaId);
-    return urlsFor(media, capability.token);
+    const capability = await mintAsset(sessionToken, mediaId);
+    return {
+      capability: capability.token,
+      fileUrl: (id, file) => privateMediaUrl(id, file, capability.token),
+    };
   } catch (error) {
     logServerFailure("asset capability", error);
     return null;
@@ -74,31 +63,25 @@ export async function privateAssetUrls(
 }
 
 /**
- * Build a map of asset-id -> URLs using one namespace/prefix capability. A
- * listing or mint failure yields an empty map: the grid fails closed rather
- * than falling back to public URLs.
+ * Build a file-URL builder covering every library asset with one
+ * namespace/prefix capability. Failures return null so the grid fails closed.
  */
-export async function privateLibraryUrls(
-  items: LibraryItem[],
+export async function privateLibraryAccess(
   sessionToken: string | null,
-): Promise<Map<string, PrivateMediaUrls>> {
-  const urls = new Map<string, PrivateMediaUrls>();
-  if (items.length === 0 || !sessionToken) return urls;
-  let capability: string;
+): Promise<PrivateMediaAccess | null> {
+  if (!sessionToken) return null;
   try {
-    capability = (
-      await mintLibrary(sessionToken, mediaReferenceNamespace(), LIBRARY_REFERENCE_PREFIX)
-    ).token;
+    const capability = await mintLibrary(
+      sessionToken,
+      mediaReferenceNamespace(),
+      LIBRARY_REFERENCE_PREFIX,
+    );
+    return {
+      capability: capability.token,
+      fileUrl: (mediaId, file) => privateMediaUrl(mediaId, file, capability.token),
+    };
   } catch (error) {
     logServerFailure("library capability", error);
-    return urls;
+    return null;
   }
-  for (const item of items) {
-    try {
-      urls.set(item.mediaId, urlsFor(item, capability));
-    } catch (error) {
-      logServerFailure("library item URL", error);
-    }
-  }
-  return urls;
 }

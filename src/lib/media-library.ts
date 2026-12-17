@@ -1,28 +1,24 @@
-import { isRecord, isString } from "./guards";
 import {
+  getMediaManifests,
   listMediaReferences,
   MEDIA_READ_TIMEOUT_MS,
   mediaReferenceNamespace,
-  type MediaKind,
+  type MediaManifest,
 } from "./media-client";
+import { MEDIA_ID_PATTERN } from "./media-manifest";
 import { logServerFailure } from "./observability";
 
 /** The demo library is one app-owned namespace plus a key prefix. */
 export const LIBRARY_REFERENCE_PREFIX = "library:";
 
 const LIBRARY_PAGE_SIZE = 200;
-const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
-const FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const MEDIA_KINDS: readonly MediaKind[] = ["image", "video", "audio", "document"];
 
-/** The reference payload this app owns; media treats it as opaque JSON. */
-export interface LibraryPayload {
-  file: string;
-  kind: MediaKind;
-  mime: string;
-}
-
-export interface LibraryItem extends LibraryPayload {
+/**
+ * The app-owned reference payload is always an empty object; display and
+ * delivery facts come from the asset manifest. Items keep only stable asset
+ * metadata plus the reference key.
+ */
+export interface LibraryItem {
   key: string;
   mediaId: string;
   originalName: string;
@@ -39,24 +35,10 @@ export function libraryReferenceKey(assetId: string): string {
   return `${LIBRARY_REFERENCE_PREFIX}${assetId}`;
 }
 
-export function parseLibraryPayload(value: unknown): LibraryPayload | null {
-  if (!isRecord(value)) return null;
-  if (
-    isString(value.file) &&
-    FILE_PATTERN.test(value.file) &&
-    isString(value.kind) &&
-    MEDIA_KINDS.includes(value.kind as MediaKind) &&
-    isString(value.mime)
-  ) {
-    return { file: value.file, kind: value.kind as MediaKind, mime: value.mime };
-  }
-  return null;
-}
-
 /**
- * List the demo library through the management API. Malformed references are
- * skipped and logged rather than rendering a broken grid; the namespace
- * capability still bounds the actual private reads.
+ * List the demo library through the management API. References whose asset
+ * id does not match are skipped and logged rather than rendering a broken
+ * grid; the namespace capability still bounds the actual private reads.
  */
 export async function listLibraryItems(): Promise<LibraryItem[]> {
   const namespace = mediaReferenceNamespace();
@@ -72,20 +54,16 @@ export async function listLibraryItems(): Promise<LibraryItem[]> {
     total = page.total;
     if (page.items.length === 0) break;
     for (const entry of page.items) {
-      const payload = parseLibraryPayload(entry.ref.payload);
-      if (!payload || entry.ref.assetId !== entry.asset.id) {
+      if (entry.ref.assetId !== entry.asset.id) {
         logServerFailure(
           "library reference read",
-          new Error(`invalid payload or asset mismatch for "${entry.ref.key}"`),
+          new Error(`asset mismatch for "${entry.ref.key}"`),
         );
         continue;
       }
       items.push({
         key: entry.ref.key,
         mediaId: entry.asset.id,
-        file: payload.file,
-        kind: payload.kind,
-        mime: payload.mime,
         originalName: entry.asset.originalName,
         ext: entry.asset.ext,
         width: entry.asset.width,
@@ -96,4 +74,25 @@ export async function listLibraryItems(): Promise<LibraryItem[]> {
     offset += page.items.length;
   }
   return items;
+}
+
+/**
+ * Fetch plan-derived manifests for the library in bounded batches. Missing
+ * assets are omitted by the service; failures log and yield an empty map so
+ * pages fail closed without blocking the rest of the admin shell.
+ */
+export async function getLibraryManifests(
+  items: LibraryItem[],
+): Promise<Map<string, MediaManifest>> {
+  if (items.length === 0) return new Map();
+  try {
+    const manifests = await getMediaManifests(
+      items.map((item) => item.mediaId),
+      { timeoutMs: MEDIA_READ_TIMEOUT_MS },
+    );
+    return new Map(manifests.map((manifest) => [manifest.assetId, manifest]));
+  } catch (error) {
+    logServerFailure("library manifest read", error);
+    return new Map();
+  }
 }

@@ -52,8 +52,11 @@ precedence model, and a second secret-handling path without improving the
 actual configuration surface.
 
 The one structured media value (`MEDIA_VARIANTS`) is already parsed and
-validated, and auth/media/speech policy is structured in SQLite. There is no current
-need for a structured runtime file.
+validated (duplicate names/widths and the reserved `poster` name are rejected),
+and auth/media/speech policy is structured in SQLite. Fixed code-owned media
+presets replace per-env quality values; `MEDIA_POSTER_QUALITY` was removed and
+is rejected by `npm run config:check` if left in a real `.env.media`. There is no
+current need for a structured runtime file.
 
 ### Compose is topology, not a configuration store
 
@@ -172,6 +175,11 @@ Project-specific consequences:
   app service never loads `.env.seed`, and the checker rejects a key defined in
   both `.env.app` and `.env.seed`.
 - [x] `MEDIA_MAX_UPLOAD_MB` documents its two scopes and lower-of-two behavior.
+- [x] Removed media keys (`MEDIA_POSTER_QUALITY`, `MEDIA_SIGNING_SECRET`) are
+  rejected by `config:check` with removal instructions; new transcode/limit
+  seeds are documented in `.env.media.example` and match Go source reads.
+- [x] Fresh-data media schema (`PRAGMA user_version`) requirement is documented
+  in the media service docs, README, and app media docs.
 - [x] First-boot seeds are labeled and point to the settings API.
 - [x] Long-running services load only their own env file; the one-shot seed
   job also loads `.env.seed`; shared values are forwarded explicitly.

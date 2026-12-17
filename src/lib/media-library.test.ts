@@ -4,28 +4,30 @@ vi.mock("./media-client", () => ({
   MEDIA_READ_TIMEOUT_MS: 3000,
   mediaReferenceNamespace: vi.fn(() => "web-starter-app"),
   listMediaReferences: vi.fn(),
+  getMediaManifests: vi.fn(),
 }));
 
-import { listMediaReferences } from "./media-client";
+import { getMediaManifests, listMediaReferences, type MediaManifest } from "./media-client";
 import {
   LIBRARY_REFERENCE_PREFIX,
+  getLibraryManifests,
   libraryReferenceKey,
   listLibraryItems,
-  parseLibraryPayload,
 } from "./media-library";
 
 const mockList = vi.mocked(listMediaReferences);
+const mockManifests = vi.mocked(getMediaManifests);
 
 const HASH = "a".repeat(64);
 const OTHER = "b".repeat(64);
 
-function entry(assetId: string, payload: unknown, key = `library:${assetId}`) {
+function entry(assetId: string, key = `library:${assetId}`, refAssetId = assetId) {
   return {
     ref: {
       namespace: "web-starter-app",
       key,
-      assetId,
-      payload,
+      assetId: refAssetId,
+      payload: {},
       createdAt: "",
       updatedAt: "",
     },
@@ -48,21 +50,25 @@ function entry(assetId: string, payload: unknown, key = `library:${assetId}`) {
   };
 }
 
+function manifest(assetId: string): MediaManifest {
+  return {
+    assetId,
+    blobId: "c".repeat(64),
+    originalName: "photo.png",
+    kind: "document",
+    mime: "image/png",
+    ext: "png",
+    size: 10,
+    width: 100,
+    height: 50,
+    durationMs: null,
+  };
+}
+
 describe("library reference helpers", () => {
   it("builds and validates library keys", () => {
     expect(libraryReferenceKey(HASH)).toBe(`library:${HASH}`);
     expect(() => libraryReferenceKey("not-a-hash")).toThrow("invalid media asset id");
-  });
-
-  it("parses only complete app-owned payloads", () => {
-    expect(parseLibraryPayload({ file: "lg.webp", kind: "image", mime: "image/png" })).toEqual({
-      file: "lg.webp",
-      kind: "image",
-      mime: "image/png",
-    });
-    expect(parseLibraryPayload({ file: "../x", kind: "image", mime: "image/png" })).toBeNull();
-    expect(parseLibraryPayload({ file: "x.webp", kind: "other", mime: "x/y" })).toBeNull();
-    expect(parseLibraryPayload(null)).toBeNull();
   });
 });
 
@@ -71,9 +77,9 @@ describe("listLibraryItems", () => {
     vi.clearAllMocks();
   });
 
-  it("lists the app namespace with the exact library prefix", async () => {
+  it("lists the app namespace with the exact library prefix and no payload selection", async () => {
     mockList.mockResolvedValue({
-      items: [entry(HASH, { file: "lg.webp", kind: "image", mime: "image/png" })],
+      items: [entry(HASH)],
       total: 1,
       limit: 200,
       offset: 0,
@@ -83,9 +89,6 @@ describe("listLibraryItems", () => {
       {
         key: `library:${HASH}`,
         mediaId: HASH,
-        file: "lg.webp",
-        kind: "image",
-        mime: "image/png",
         originalName: "photo.png",
         ext: "png",
         width: 100,
@@ -100,36 +103,31 @@ describe("listLibraryItems", () => {
     });
   });
 
-  it("skips malformed or mismatched references but keeps valid ones", async () => {
+  it("skips references whose ref and asset ids disagree", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const mismatched = entry(OTHER, { file: "lg.webp", kind: "image", mime: "image/png" }, `library:${HASH}`);
-    mismatched.ref.assetId = HASH;
+    const mismatched = entry(OTHER, `library:${HASH}`, HASH);
     mockList.mockResolvedValue({
-      items: [
-        entry(HASH, { file: "lg.webp", kind: "image", mime: "image/png" }),
-        entry(OTHER, { file: "bad" }),
-        mismatched,
-      ],
-      total: 3,
+      items: [entry(HASH), mismatched],
+      total: 2,
       limit: 200,
       offset: 0,
     });
     const items = await listLibraryItems();
     expect(items.map((item) => item.mediaId)).toEqual([HASH]);
-    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 
   it("pages until the reported total is reached", async () => {
     mockList
       .mockResolvedValueOnce({
-        items: [entry(HASH, { file: "lg.webp", kind: "image", mime: "image/png" })],
+        items: [entry(HASH)],
         total: 2,
         limit: 1,
         offset: 0,
       })
       .mockResolvedValueOnce({
-        items: [entry(OTHER, { file: "lg.webp", kind: "image", mime: "image/png" })],
+        items: [entry(OTHER)],
         total: 2,
         limit: 1,
         offset: 1,
@@ -137,5 +135,53 @@ describe("listLibraryItems", () => {
     const items = await listLibraryItems();
     expect(items).toHaveLength(2);
     expect(mockList).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("getLibraryManifests", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const items = [
+    {
+      key: `library:${HASH}`,
+      mediaId: HASH,
+      originalName: "photo.png",
+      ext: "png",
+      width: 100,
+      height: 50,
+      createdAt: "",
+    },
+    {
+      key: `library:${OTHER}`,
+      mediaId: OTHER,
+      originalName: "photo.png",
+      ext: "png",
+      width: 100,
+      height: 50,
+      createdAt: "",
+    },
+  ];
+
+  it("returns an empty map without items or fetching", async () => {
+    await expect(getLibraryManifests([])).resolves.toEqual(new Map());
+    expect(mockManifests).not.toHaveBeenCalled();
+  });
+
+  it("batch-fetches manifests and maps them by asset id", async () => {
+    mockManifests.mockResolvedValue([manifest(OTHER), manifest(HASH)]);
+    const result = await getLibraryManifests(items);
+    expect(result.get(HASH)?.assetId).toBe(HASH);
+    expect(result.get(OTHER)?.assetId).toBe(OTHER);
+    expect(mockManifests).toHaveBeenCalledWith([HASH, OTHER], { timeoutMs: 3000 });
+  });
+
+  it("fails closed to an empty map and logs read failures", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockManifests.mockRejectedValue(new Error("media down"));
+    await expect(getLibraryManifests(items)).resolves.toEqual(new Map());
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("library manifest read"));
+    warn.mockRestore();
   });
 });

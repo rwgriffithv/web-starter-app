@@ -398,10 +398,13 @@ function checkRealFile(root, contract, documented, allowIncomplete, errors, warn
   const parsed = parseEnvFile(file);
   for (const key of Object.keys(parsed)) {
     if (documented.has(key)) continue;
-    const message =
+    const removedMessage =
       key === "MEDIA_SIGNING_SECRET"
         ? `${contract.name}: MEDIA_SIGNING_SECRET is removed; delete it from ${contract.real}. Media verifies auth-issued capabilities and has no signing secret.`
-        : `${contract.name}: unknown key ${key} in ${contract.real}`;
+        : key === "MEDIA_POSTER_QUALITY"
+          ? `${contract.name}: MEDIA_POSTER_QUALITY is removed; delete it from ${contract.real}. Poster quality is a fixed code-owned preset; use MEDIA_POSTER_WIDTH and MEDIA_POSTER_SEEK_MS instead.`
+          : null;
+    const message = removedMessage ?? `${contract.name}: unknown key ${key} in ${contract.real}`;
     if (contract.strictUnknown) {
       addIssue(errors, message);
     } else {

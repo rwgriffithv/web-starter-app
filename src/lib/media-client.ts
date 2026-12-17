@@ -1,6 +1,18 @@
 const DEFAULT_MEDIA_SERVICE_URL = "http://media:8081";
 
 import {
+  isNonNegativeInteger,
+  isMediaManifest,
+  isMediaManifestBatch,
+  MAX_MEDIA_MANIFEST_BATCH_IDS,
+  MEDIA_KINDS,
+  MEDIA_VISIBILITIES,
+  type MediaKind,
+  type MediaManifest,
+  type MediaManifestBatch,
+  type MediaVisibility,
+} from "./media-manifest";
+import {
   isArrayOf,
   isBoolean,
   isFiniteNumber,
@@ -11,8 +23,21 @@ import {
   isString,
 } from "./guards";
 
-export type MediaKind = "image" | "video" | "audio" | "document";
-export type MediaVisibility = "public" | "private";
+export { isMediaManifest } from "./media-manifest";
+export type {
+  MediaAudioEntry,
+  MediaAudioVariant,
+  MediaDerivativeStatus,
+  MediaImageFileEntry,
+  MediaImageFormat,
+  MediaImageFormatSet,
+  MediaImageSet,
+  MediaKind,
+  MediaManifest,
+  MediaVideoEntry,
+  MediaVideoVariant,
+  MediaVisibility,
+} from "./media-manifest";
 
 /** Shared budget for interactive reads (stats, settings, references, capabilities). */
 export const MEDIA_READ_TIMEOUT_MS = 3000;
@@ -92,11 +117,19 @@ export interface SettingsUpdateResult {
 
 // The wire names are intentionally inverted: media is the referenced-asset
 // count (the admin UI's "media" gauge) and assets is the total asset-row count.
+export interface MediaDerivativeStats {
+  pending: number;
+  running: number;
+  ready: number;
+  failed: number;
+  bytes: number;
+}
+
 export interface MediaStorageStats {
   bytes: number;
   media: number;
   assets: number;
-  variants: number;
+  derivatives: MediaDerivativeStats;
 }
 
 export interface MediaCounters {
@@ -146,9 +179,6 @@ export interface MediaSettings {
   definitions: MediaSettingDefinition[];
   variants: VariantConfig[];
 }
-
-const MEDIA_KINDS: readonly MediaKind[] = ["image", "video", "audio", "document"];
-const MEDIA_VISIBILITIES: readonly MediaVisibility[] = ["public", "private"];
 
 function isMediaMetadata(value: unknown): value is MediaMetadata {
   if (!isRecord(value)) return false;
@@ -239,13 +269,24 @@ function isSettingsUpdateResult(value: unknown): value is SettingsUpdateResult {
   return isRecord(value) && isNumberRecord(value.settings);
 }
 
+function isMediaDerivativeStats(value: unknown): value is MediaDerivativeStats {
+  if (!isRecord(value)) return false;
+  return (
+    isNonNegativeInteger(value.pending) &&
+    isNonNegativeInteger(value.running) &&
+    isNonNegativeInteger(value.ready) &&
+    isNonNegativeInteger(value.failed) &&
+    isNonNegativeInteger(value.bytes)
+  );
+}
+
 function isMediaStorageStats(value: unknown): value is MediaStorageStats {
   if (!isRecord(value)) return false;
   return (
     isFiniteNumber(value.bytes) &&
     isFiniteNumber(value.media) &&
     isFiniteNumber(value.assets) &&
-    isFiniteNumber(value.variants)
+    isMediaDerivativeStats(value.derivatives)
   );
 }
 
@@ -310,6 +351,19 @@ export class MediaServiceError extends Error {
     this.body = body;
     this.timedOut = options.timedOut ?? false;
   }
+}
+
+/** Extract the stable error code prefix from a media-service JSON error body. */
+export function mediaServiceErrorCode(error: MediaServiceError): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(error.body);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || !isString(parsed.error)) return null;
+  const code = parsed.error.trim().split(/[\s:]/, 1)[0];
+  return code && code.length > 0 ? code : null;
 }
 
 type Guard<T> = (value: unknown) => value is T;
@@ -398,6 +452,44 @@ export function getMediaAsset(
     { ...options },
     isMediaMetadata,
   );
+}
+
+export function getMediaManifest(
+  assetId: string,
+  options: MediaRequestOptions = {},
+): Promise<MediaManifest> {
+  return mediaFetch<MediaManifest>(
+    `/media/api/v1/manifests/${encodeURIComponent(assetId)}`,
+    { timeoutMs: options.timeoutMs ?? MEDIA_READ_TIMEOUT_MS },
+    isMediaManifest,
+  );
+}
+
+/**
+ * Fetch manifests in bounded batches. The server validates the whole request,
+ * dedupes preserving order, and omits missing assets; larger lists are split
+ * into bounded requests so callers never exceed the endpoint limit.
+ */
+export async function getMediaManifests(
+  assetIds: string[],
+  options: MediaRequestOptions = {},
+): Promise<MediaManifest[]> {
+  if (assetIds.length === 0) return [];
+  const items: MediaManifest[] = [];
+  for (let offset = 0; offset < assetIds.length; offset += MAX_MEDIA_MANIFEST_BATCH_IDS) {
+    const chunk = assetIds.slice(offset, offset + MAX_MEDIA_MANIFEST_BATCH_IDS);
+    const response = await mediaFetch<MediaManifestBatch>(
+      "/media/api/v1/manifests",
+      {
+        method: "POST",
+        body: JSON.stringify({ assetIds: chunk }),
+        timeoutMs: options.timeoutMs ?? MEDIA_READ_TIMEOUT_MS,
+      },
+      isMediaManifestBatch,
+    );
+    items.push(...response.items);
+  }
+  return items;
 }
 
 /**

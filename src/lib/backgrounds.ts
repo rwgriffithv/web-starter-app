@@ -1,53 +1,31 @@
 import {
   deleteMediaReference,
+  getMediaManifest,
   getMediaReference,
   MEDIA_READ_TIMEOUT_MS,
   MediaServiceError,
   mediaReferenceNamespace,
   publicMediaUrl,
   putMediaReference,
-  type VariantConfig,
+  type MediaManifest,
 } from "./media-client";
+import {
+  buildMediaDelivery,
+  type BackgroundDeliveryView,
+} from "./media-delivery";
+import { MEDIA_ID_PATTERN } from "./media-manifest";
 import { logServerFailure } from "./observability";
 
 export type BackgroundKind = "image" | "video";
 
-// Backgrounds are an app concept. The media service stores a reference whose
-// payload happens to carry display metadata; it never knows what a background
-// is.
-export interface BackgroundPayload {
-  file: string;
-  kind: BackgroundKind;
-  mime: string;
-}
-
-export interface BackgroundMedia extends BackgroundPayload {
+// Backgrounds are an app concept. The media service stores a reference with
+// an opaque payload; all display facts come from the asset manifest.
+export interface BackgroundMedia {
   mediaId: string;
 }
 
 export const HOME_BACKGROUND_KEY = "home_background";
 export const ADMIN_BACKGROUND_KEY = "admin_background";
-
-// The media service extracts this derivative from every accepted video at
-// ingest. Images do not have one.
-export const POSTER_FILE = "poster.webp";
-
-const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
-
-// Validates the opaque payload this app chose to attach to a reference.
-export function parseBackgroundPayload(value: unknown): BackgroundPayload | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const parsed = value as Partial<BackgroundPayload>;
-  if (
-    typeof parsed.file === "string" &&
-    parsed.file.length > 0 &&
-    (parsed.kind === "image" || parsed.kind === "video") &&
-    typeof parsed.mime === "string"
-  ) {
-    return { file: parsed.file, kind: parsed.kind, mime: parsed.mime };
-  }
-  return null;
-}
 
 export async function getBackground(key: string): Promise<BackgroundMedia | null> {
   try {
@@ -58,12 +36,7 @@ export async function getBackground(key: string): Promise<BackgroundMedia | null
       logServerFailure("background reference", new Error(`invalid asset id for "${key}"`));
       return null;
     }
-    const payload = parseBackgroundPayload(ref.payload);
-    if (!payload) {
-      logServerFailure("background reference", new Error(`invalid payload for "${key}"`));
-      return null;
-    }
-    return { mediaId: ref.assetId, ...payload };
+    return { mediaId: ref.assetId };
   } catch (error) {
     // A missing reference or unavailable service means "no background": pages
     // must still render. A 404 is the normal empty state; keep one diagnostic
@@ -75,28 +48,96 @@ export async function getBackground(key: string): Promise<BackgroundMedia | null
   }
 }
 
-function payloadFor(value: BackgroundMedia): BackgroundPayload {
-  return { file: value.file, kind: value.kind, mime: value.mime };
+export async function getBackgroundManifest(
+  background: BackgroundMedia | null,
+): Promise<MediaManifest | null> {
+  if (!background) return null;
+  try {
+    const manifest = await getMediaManifest(background.mediaId, {
+      timeoutMs: MEDIA_READ_TIMEOUT_MS,
+    });
+    if (manifest.kind !== "image" && manifest.kind !== "video") {
+      logServerFailure(
+        "background manifest",
+        new Error(`unsupported background kind "${manifest.kind}"`),
+      );
+      return null;
+    }
+    return manifest;
+  } catch (error) {
+    logServerFailure("background manifest", error);
+    return null;
+  }
+}
+
+/**
+ * Status-only read for the currently published public home background. The
+ * polling route accepts an asset id because the rendered page already knows
+ * which background it displays; a replaced or private background returns null.
+ */
+export async function getHomeBackgroundStatus(assetId: string): Promise<MediaManifest | null> {
+  try {
+    const { ref, asset } = await getMediaReference(
+      mediaReferenceNamespace(),
+      HOME_BACKGROUND_KEY,
+      { timeoutMs: MEDIA_READ_TIMEOUT_MS },
+    );
+    if (
+      ref.assetId !== assetId ||
+      !asset.referenced ||
+      asset.visibility !== "public"
+    ) {
+      return null;
+    }
+    const manifest = await getMediaManifest(assetId, {
+      timeoutMs: MEDIA_READ_TIMEOUT_MS,
+    });
+    return manifest.kind === "video" ? manifest : null;
+  } catch (error) {
+    if (!(error instanceof MediaServiceError && error.status === 404)) {
+      logServerFailure("home background status", error);
+    }
+    return null;
+  }
+}
+
+/** Map a background manifest into the image/video delivery view. */
+export function backgroundDeliveryView(
+  manifest: MediaManifest | null,
+  fileUrl: (file: string) => string,
+): BackgroundDeliveryView | null {
+  if (!manifest) return null;
+  const view = buildMediaDelivery(manifest, {
+    fileUrl,
+    sizes: "100vw",
+    alt: "",
+    loading: "eager",
+    decoding: "async",
+  });
+  if (view.kind === "image") {
+    return view.picture ? view : null;
+  }
+  if (view.kind === "video") return view;
+  return null;
+}
+
+export function publicBackgroundView(
+  manifest: MediaManifest | null,
+  mediaId: string,
+): BackgroundDeliveryView | null {
+  return backgroundDeliveryView(manifest, (file) => publicMediaUrl(mediaId, file));
 }
 
 async function referenceMatches(
   namespace: string,
   key: string,
-  value: BackgroundMedia,
+  mediaId: string,
 ): Promise<boolean> {
   try {
     const { ref } = await getMediaReference(namespace, key, {
       timeoutMs: MEDIA_READ_TIMEOUT_MS,
     });
-    if (ref.assetId !== value.mediaId) return false;
-    const payload = parseBackgroundPayload(ref.payload);
-    if (!payload) return false;
-    const expected = payloadFor(value);
-    return (
-      payload.file === expected.file &&
-      payload.kind === expected.kind &&
-      payload.mime === expected.mime
-    );
+    return ref.assetId === mediaId;
   } catch {
     // A read that also fails cannot confirm the write.
     return false;
@@ -112,19 +153,25 @@ async function referenceAbsent(namespace: string, key: string): Promise<boolean>
   }
 }
 
-// Setting a background replaces the reference atomically. Setting null removes
-// it; the media service unreferences the asset and retention takes over.
+// Setting a background replaces the reference atomically. The payload is an
+// empty object; the manifest owns kind, formats, and poster selection. Setting
+// null removes the reference; the media service unreferences the asset and
+// retention takes over.
 //
 // A timeout is not proof that the write failed. Both branches reconcile with a
 // short read so a committed write whose response was lost is reported as
 // success instead of prompting a retry.
-export async function setBackground(key: string, value: BackgroundMedia | null): Promise<void> {
+export async function setBackground(key: string, mediaId: string | null): Promise<void> {
   const namespace = mediaReferenceNamespace();
-  if (value === null) {
+  if (mediaId === null) {
     try {
       await deleteMediaReference(namespace, key);
     } catch (error) {
-      if (error instanceof MediaServiceError && error.timedOut && (await referenceAbsent(namespace, key))) {
+      if (
+        error instanceof MediaServiceError &&
+        error.timedOut &&
+        (await referenceAbsent(namespace, key))
+      ) {
         return;
       }
       throw error;
@@ -132,28 +179,16 @@ export async function setBackground(key: string, value: BackgroundMedia | null):
     return;
   }
 
-  const payload = payloadFor(value);
   try {
-    await putMediaReference(namespace, key, value.mediaId, payload);
+    await putMediaReference(namespace, key, mediaId, {});
   } catch (error) {
-    if (error instanceof MediaServiceError && error.timedOut && (await referenceMatches(namespace, key, value))) {
+    if (
+      error instanceof MediaServiceError &&
+      error.timedOut &&
+      (await referenceMatches(namespace, key, mediaId))
+    ) {
       return;
     }
     throw error;
   }
-}
-
-// Backgrounds prefer the largest derivative at or below the display width.
-export function pickImageVariantFile(variants: VariantConfig[]): string | null {
-  if (variants.length === 0) return null;
-  const sorted = [...variants].sort((a, b) => a.width - b.width);
-  const within = sorted.filter((variant) => variant.width <= 1920);
-  const chosen = within.length > 0 ? within[within.length - 1] : sorted[0];
-  return chosen ? `${chosen.name}.webp` : null;
-}
-
-// Public backgrounds are stable URLs; only videos have a poster derivative.
-export function publicPosterUrl(media: BackgroundMedia | null): string | null {
-  if (!media || media.kind !== "video") return null;
-  return publicMediaUrl(media.mediaId, POSTER_FILE);
 }

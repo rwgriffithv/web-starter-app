@@ -1,16 +1,22 @@
 import { cache } from "react";
-import { ADMIN_BACKGROUND_KEY, POSTER_FILE, type BackgroundMedia } from "./backgrounds";
+import { ADMIN_BACKGROUND_KEY, backgroundDeliveryView, type BackgroundMedia } from "./backgrounds";
 import { mintMediaReadCapability, privateMediaUrl } from "./media-capabilities";
-import { MEDIA_READ_TIMEOUT_MS, mediaReferenceNamespace } from "./media-client";
+import {
+  getMediaManifest,
+  MEDIA_READ_TIMEOUT_MS,
+  mediaReferenceNamespace,
+  type MediaManifest,
+} from "./media-client";
+import type { BackgroundDeliveryView, MediaUrlScope } from "./media-delivery";
 import { logServerFailure } from "./observability";
 import { privateReadTtlSeconds } from "./private-media-settings";
 
-export interface PrivateBackgroundUrls {
-  url: string | null;
-  posterUrl: string | null;
+/** Admin background view plus the existing capability scope used to poll it. */
+export interface PrivateBackgroundDelivery {
+  mediaId: string;
+  view: BackgroundDeliveryView;
+  urlScope: MediaUrlScope;
 }
-
-const EMPTY: PrivateBackgroundUrls = { url: null, posterUrl: null };
 
 /**
  * Request-scoped mint for the admin background reference. The layout and the
@@ -34,27 +40,50 @@ const mintAdminBackground = cache(
   },
 );
 
+const manifestForAsset = cache(async (mediaId: string): Promise<MediaManifest> =>
+  getMediaManifest(mediaId, { timeoutMs: MEDIA_READ_TIMEOUT_MS }),
+);
+
 /**
- * Build the admin background URLs with one reference-scoped capability. A
- * missing session, settings failure, or mint failure removes both URLs; there
- * is no unsigned or public fallback for private media.
+ * Build the admin background delivery view with one reference-scoped
+ * capability covering every derivative file. A missing session, manifest,
+ * settings failure, or mint failure removes the background; there is no
+ * unsigned or public fallback for private media.
  */
-export async function privateBackgroundUrls(
+export async function privateBackgroundView(
   background: BackgroundMedia | null,
   sessionToken: string | null,
-): Promise<PrivateBackgroundUrls> {
-  if (!background || !sessionToken) return EMPTY;
+): Promise<PrivateBackgroundDelivery | null> {
+  if (!background || !sessionToken) return null;
   try {
-    const capability = await mintAdminBackground(sessionToken, background.mediaId);
+    const [capability, manifest] = await Promise.all([
+      mintAdminBackground(sessionToken, background.mediaId),
+      manifestForAsset(background.mediaId),
+    ]);
+    if (manifest.kind !== "image" && manifest.kind !== "video") {
+      logServerFailure(
+        "admin background capability",
+        new Error(`unsupported background kind "${manifest.kind}"`),
+      );
+      return null;
+    }
+    const view = backgroundDeliveryView(manifest, (file) =>
+      privateMediaUrl(background.mediaId, file, capability.token),
+    );
+    if (!view) {
+      logServerFailure(
+        "admin background capability",
+        new Error("background manifest has no deliveryable image/video view"),
+      );
+      return null;
+    }
     return {
-      url: privateMediaUrl(background.mediaId, background.file, capability.token),
-      posterUrl:
-        background.kind === "video"
-          ? privateMediaUrl(background.mediaId, POSTER_FILE, capability.token)
-          : null,
+      mediaId: background.mediaId,
+      view,
+      urlScope: { visibility: "private", capability: capability.token },
     };
   } catch (error) {
     logServerFailure("admin background capability", error);
-    return EMPTY;
+    return null;
   }
 }

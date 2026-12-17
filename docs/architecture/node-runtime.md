@@ -62,10 +62,12 @@ previous runtime.
 
 ### trixie package names
 
-The media runtime installs `libvips42t64` and `ffmpeg`. The agent browser
-libraries use trixie's t64 names (`libglib2.0-0t64`, `libatk1.0-0t64`,
-`libatk-bridge2.0-0t64`, `libcups2t64`, `libasound2t64`); those packages provide
-the historical names Chrome's `.deb` depends on.
+The media runtime and shared development base install `libvips42t64` /
+`libvips-dev`, `libheif-plugin-aomenc` (AVIF encoding for libvips), and
+`ffmpeg`. The agent browser libraries use trixie's t64 names
+(`libglib2.0-0t64`, `libatk1.0-0t64`, `libatk-bridge2.0-0t64`,
+`libcups2t64`, `libasound2t64`); those packages provide the historical names
+Chrome's `.deb` depends on.
 
 ### TypeScript 6, not 7
 
@@ -87,9 +89,9 @@ or the compiler API ships.
 | `tsconfig.seed.json` | Node16 module resolution for the seed build |
 | `.github/workflows/ci.yml`, `remote-dev.yml` | `node-version-file: .nvmrc` |
 | `web-deploy-env/Dockerfile.ts-base` | Node 26 on trixie; `NODE_VERSION` pin |
-| `web-deploy-env/Dockerfile.dev-base`, `Dockerfile.go-base` | trixie Go builder and runtime |
+| `web-deploy-env/Dockerfile.dev-base`, `Dockerfile.go-base` | trixie Go builder/runtime and media test toolchain (libvips, libheif AV1 plugin, ffmpeg) |
 | `web-deploy-env/templates/Dockerfile.go-service` | trixie auth builder |
-| `web-deploy-env/media-server/Dockerfile` | `libvips42t64` runtime |
+| `web-deploy-env/media-server/Dockerfile` | `libvips42t64` + `libheif-plugin-aomenc` runtime |
 | `web-deploy-env/scripts/bootstrap.sh` | `:latest` local base rebuilds |
 | `agent-dev-env/.devcontainer/base/Dockerfile` | trixie t64 browser libraries |
 | `agent-dev-env/.devcontainer/base/configure.sh` | Node runtime guard and summary |
@@ -103,7 +105,8 @@ or the compiler API ships.
 - [x] `npm run check:node` passes on Node 26 and fails on Node 22.
 - [x] TypeScript `6.0.3` passes lint, both typechecks, the production build,
   and the seed build/smoke test.
-- [x] Every Debian base and Go builder uses trixie; media uses `libvips42t64`.
+- [x] Every Debian base and Go builder uses trixie; media uses `libvips42t64`
+  plus `libheif-plugin-aomenc` for AVIF output.
 - [x] Local images are `:latest` only; `bootstrap.sh --force` rebuilds them
   after toolkit updates, with no image version tags or release process.
 - [x] The devcontainer runtime check fails on a version mismatch.

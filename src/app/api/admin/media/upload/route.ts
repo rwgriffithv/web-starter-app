@@ -4,14 +4,13 @@ import { isAdmin } from "@/lib/auth";
 import {
   ADMIN_BACKGROUND_KEY,
   HOME_BACKGROUND_KEY,
-  pickImageVariantFile,
   setBackground,
-  type BackgroundKind,
 } from "@/lib/backgrounds";
 import {
   MediaServiceError,
   deleteMedia,
   getMediaSettings,
+  mediaServiceErrorCode,
   mediaUploadTimeoutMs,
   uploadMedia,
 } from "@/lib/media-client";
@@ -19,9 +18,14 @@ import { logOriginRejection, logServerFailure } from "@/lib/observability";
 import { isCrossOriginRequest } from "@/lib/same-origin";
 
 const GIF_REJECTED =
-  "GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.";
+  "GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4, WebM, or MOV for video.";
+const SVG_REJECTED =
+  "SVG is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4, WebM, or MOV for video.";
+const UNSUPPORTED_TYPE =
+  "Unsupported media type. Use JPEG, PNG, WebP, or AVIF for images, or MP4, WebM, or MOV for video.";
 
 function uploadErrorMessage(error: MediaServiceError): string {
+  const code = mediaServiceErrorCode(error);
   switch (error.status) {
     case 0:
       return error.timedOut
@@ -30,17 +34,36 @@ function uploadErrorMessage(error: MediaServiceError): string {
     case 413:
       return "The file is too large.";
     case 415:
-      return "Unsupported image or video type.";
+      return UNSUPPORTED_TYPE;
     case 422:
-      // 422 covers oversized images and videos the server could not decode.
-      return error.body.includes("video_decode_failed")
-        ? "The video could not be processed. Check that it plays correctly and try again."
-        : "The image dimensions are too large.";
+      switch (code) {
+        case "image_too_large":
+          return "The image dimensions are too large.";
+        case "video_too_long":
+          return "The video is longer than the configured duration limit.";
+        case "video_too_large":
+          return "The video dimensions are larger than the configured limit.";
+        case "video_hdr_unsupported":
+          return "This HDR video needs tone-mapping support that is unavailable on the server.";
+        case "video_decode_failed":
+          return "The video could not be processed. Check that it plays correctly and try again.";
+        case "audio_too_long":
+          return "The audio is longer than the configured duration limit.";
+        case "audio_decode_failed":
+          return "The audio could not be processed. Check that it plays correctly and try again.";
+        default:
+          return "The media file could not be processed.";
+      }
     case 429:
       return "Too many uploads. Try again later.";
     case 503:
-      // Media processing is temporarily unavailable (for example, the video
-      // pipeline is not installed on the server).
+      if (
+        code === "video_transcode_queue_full" ||
+        code === "audio_transcode_queue_full" ||
+        code === "transform_queue_full"
+      ) {
+        return "Media processing queue is full. Try again later.";
+      }
       return "Media processing is unavailable. Try again later.";
     case 507:
       return "Media storage is full.";
@@ -68,6 +91,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
   if (contentType === "image/gif") {
     return NextResponse.json({ error: GIF_REJECTED }, { status: 415 });
+  }
+  if (contentType === "image/svg+xml") {
+    return NextResponse.json({ error: SVG_REJECTED }, { status: 415 });
   }
   if (!contentType.startsWith("image/") && !contentType.startsWith("video/")) {
     return NextResponse.json({ error: "only images and videos are allowed" }, { status: 415 });
@@ -104,18 +130,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: GIF_REJECTED }, { status: 415 });
     }
 
-    const kind: BackgroundKind = media.kind;
-    const file =
-      kind === "image"
-        ? (pickImageVariantFile(settings?.variants ?? []) ?? `original.${media.ext}`)
-        : `original.${media.ext}`;
     try {
-      await setBackground(target === "home" ? HOME_BACKGROUND_KEY : ADMIN_BACKGROUND_KEY, {
-        mediaId: media.id,
-        file,
-        kind,
-        mime: media.mime,
-      });
+      await setBackground(
+        target === "home" ? HOME_BACKGROUND_KEY : ADMIN_BACKGROUND_KEY,
+        media.id,
+      );
     } catch (error) {
       // Never leave a dangling reference behind when the app write fails. This
       // only removes the asset just created; shared bytes stay for any other
@@ -127,10 +146,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     revalidatePath("/");
     revalidatePath("/admin");
     revalidatePath("/admin/media");
-    return NextResponse.json({ mediaId: media.id, file, kind, mime: media.mime });
+    return NextResponse.json({ mediaId: media.id });
   } catch (error) {
     if (error instanceof MediaServiceError) {
-      const status = error.status >= 400 && error.status < 500 ? error.status : 502;
+      const status =
+        error.status === 507 || (error.status >= 400 && error.status < 500)
+          ? error.status
+          : 502;
       return NextResponse.json({ error: uploadErrorMessage(error) }, { status });
     }
     logServerFailure("background upload", error);

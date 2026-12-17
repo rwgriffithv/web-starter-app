@@ -309,6 +309,14 @@ describe("checkConfiguration", () => {
     );
   });
 
+  it("rejects the removed MEDIA_POSTER_QUALITY key with a removal instruction", () => {
+    writeFixture(root, ".env.media", "MEDIA_POSTER_QUALITY=80\n", 0o600);
+
+    expect(errorsFor(root)).toContain(
+      ".env.media: MEDIA_POSTER_QUALITY is removed; delete it from .env.media. Poster quality is a fixed code-owned preset; use MEDIA_POSTER_WIDTH and MEDIA_POSTER_SEEK_MS instead.",
+    );
+  });
+
   it("only warns about an unknown key in a non-strict env file", () => {
     writeFixture(root, ".env.app", "APP_UNKNOWN=value\n", 0o600);
 

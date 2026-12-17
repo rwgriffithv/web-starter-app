@@ -22,3 +22,9 @@ test("login link visible in header", async ({ page }) => {
   const signIn = page.getByRole("link", { name: "Sign In" });
   await expect(signIn).toBeVisible();
 });
+
+test("reduced-motion preference disables non-essential transitions", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.locator(".btn").first()).toHaveCSS("transition-property", "none");
+});

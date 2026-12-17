@@ -2,12 +2,25 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { mediaAdminCredentials } from "./credentials";
+import {
+  assertSharedCapability,
+  collectMediaUrls,
+  unsignedPath,
+} from "./support/media";
 
 // Requires auth and media: `npm run dev` (or the deployed stack) and a seeded
-// admin. This test exercises media_upload, media_read_namespace, and
-// media_read_asset; the admin background test covers media_read_reference.
+// admin. This test exercises media upload/finalize, manifest reads, and
+// capability-scoped delivery for images, video, and audio.
+//
+// Fixtures are tiny generated files in test-assets/:
+//   sample-video.mp4         160x90, 0.6 s H.264/AAC (fast transcode)
+//   sample-video-pending.mp4 1920x1080, 20 s solid H.264/AAC (~4 s AV1 encode,
+//                            enough to observe pending -> ready refresh)
+//   sample-audio.wav         0.5 s 8 kHz mono PCM
 const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = mediaAdminCredentials();
 const LIBRARY_IMAGE = path.resolve("test-assets/home-background.png");
+const LIBRARY_VIDEO = path.resolve("test-assets/sample-video-pending.mp4");
+const LIBRARY_AUDIO = path.resolve("test-assets/sample-audio.wav");
 
 async function login(page: Page): Promise<void> {
   await page.goto("/login");
@@ -17,51 +30,212 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/admin/);
 }
 
+async function uploadToLibrary(page: Page, name: string, mimeType: string, filePath: string) {
+  await page.goto("/admin/media/library");
+  await page.waitForLoadState("networkidle");
+  await page.locator("input[type=file]").setInputFiles({
+    name,
+    mimeType,
+    buffer: await fs.readFile(filePath),
+  });
+  const link = page.getByRole("link", { name, exact: true });
+  await expect(link).toBeVisible({ timeout: 30000 });
+  const card = page.locator(".media-library-card").filter({ has: link });
+  return { link, card };
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.describe("media library", () => {
-  test("admin uploads with tus and reads the grid with one namespace capability", async ({ page }) => {
+  test("admin uploads an image and reads a manifest-driven responsive picture with one namespace capability", async ({ page }) => {
     await login(page);
-    await page.goto("/admin/media/library");
-    await page.waitForLoadState("networkidle");
-
     const name = `library-${Date.now()}.png`;
-    await page.locator("input[type=file]").setInputFiles({
-      name,
-      mimeType: "image/png",
-      buffer: await fs.readFile(LIBRARY_IMAGE),
-    });
+    const { link, card } = await uploadToLibrary(page, name, "image/png", LIBRARY_IMAGE);
 
-    const item = page.getByRole("link", { name: new RegExp(name) });
-    await expect(item).toBeVisible({ timeout: 30000 });
-
-    // Every item in the grid shares the namespace-scoped capability.
-    const urls = await page.evaluate(() =>
-      Array.from(document.querySelectorAll<HTMLElement>(".media-background-preview"))
-        .map((element) => element.style.backgroundImage)
-        .filter((value) => value.length > 0),
+    const sources = card.locator("picture source");
+    await expect(sources).toHaveCount(2);
+    expect(
+      await sources.evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["image/avif", "image/webp"]);
+    const pictureImg = card.locator("picture img");
+    await expect(pictureImg).toHaveAttribute(
+      "src",
+      /\/media\/private\/[a-f0-9]{64}\/[A-Za-z0-9._-]+\.jpg\?cap=/,
     );
-    expect(urls.length).toBeGreaterThan(0);
-    const capabilities = new Set(
-      urls.map((value) => {
-        const match = value.match(/url\(["']?(.*?)["']?\)/);
-        return match?.[1] ? new URL(match[1], page.url()).searchParams.get("cap") : null;
-      }),
+    const cardSrcSet = await pictureImg.getAttribute("srcset");
+    expect(cardSrcSet).toMatch(/\d+w/);
+    expect(await pictureImg.getAttribute("sizes")).toBeTruthy();
+    expect(
+      await card.locator(".media-library-preview").evaluate((element) =>
+        getComputedStyle(element).backgroundImage,
+      ),
+    ).toBe("none");
+    await expect(card.locator(".media-library-picture img")).toHaveCSS("object-fit", "cover");
+    assertSharedCapability(
+      await collectMediaUrls(page.locator(".media-library-grid")),
+      page.url(),
     );
-    expect(capabilities.size).toBe(1);
-    expect([...capabilities][0]).toBeTruthy();
 
-    await item.click();
+    await link.click();
     await expect(page).toHaveURL(/\/admin\/media\/asset\/[a-f0-9]{64}$/);
+    const detail = page.locator(".media-detail-picture");
+    await expect(detail.locator("source")).toHaveCount(2);
+    expect(
+      await detail.locator("source").evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["image/avif", "image/webp"]);
+    const detailImg = detail.locator("img");
+    await expect(detailImg).toHaveAttribute("src", /\/media\/private\/.*\.jpg\?cap=/);
+    expect(Number(await detailImg.getAttribute("width"))).toBeGreaterThan(0);
+    expect(Number(await detailImg.getAttribute("height"))).toBeGreaterThan(0);
+    await expect(page.getByRole("heading", { name: "Image plan" })).toBeVisible();
+    const detailUrls = await collectMediaUrls(page.locator(".admin-main"));
+    assertSharedCapability(detailUrls, page.url());
+    const fallbackUrl = await detailImg.getAttribute("src");
+    expect(fallbackUrl).toBeTruthy();
+    const direct = await page.request.get(new URL(fallbackUrl!, page.url()).toString());
+    expect(direct.status()).toBe(200);
+    expect(direct.headers()["content-type"]).toContain("image/jpeg");
+    const unsigned = await page.request.get(unsignedPath(fallbackUrl!, page.url()));
+    expect(unsigned.status()).toBe(401);
+  });
 
-    const detail = page.locator(`img[alt="${name}"]`);
-    await expect(detail).toBeVisible({ timeout: 15000 });
-    const src = await detail.getAttribute("src");
-    expect(src).toContain("/media/private/");
-    expect(src).toContain("cap=");
+  test("admin uploads a video, observes pending refresh, and gets AV1 WebM then H.264 MP4 with a poster chain", async ({ page }) => {
+    test.setTimeout(120_000);
+    await login(page);
+    const name = `library-video-${Date.now()}.mp4`;
+    const { link, card } = await uploadToLibrary(page, name, "video/mp4", LIBRARY_VIDEO);
 
-    const unsigned = (src ?? "").replace(/\?.*$/, "");
-    const direct = await page.request.get(unsigned);
-    expect(direct.status()).toBe(401);
+    // While AV1 encodes, the card is pending (processing or optimizing) and
+    // status polling updates it until both sources are ready, reusing the
+    // page's existing capability URLs. The title-row badge owns the state; the
+    // preview does not duplicate it.
+    await expect(card.locator(".badge")).toBeVisible({ timeout: 10000 });
+    await expect(card.locator(".media-status")).toHaveCount(0);
+    await expect(card.locator(".media-library-preview .media-video")).toBeVisible();
+    const pendingCapability = assertSharedCapability(
+      await collectMediaUrls(card),
+      page.url(),
+    );
+
+    const video = card.locator("video");
+    await expect(video).toBeVisible({ timeout: 60000 });
+    const sources = video.locator("source");
+    await expect(sources).toHaveCount(2, { timeout: 60000 });
+    await expect(card.locator(".badge")).toHaveCount(0, { timeout: 15000 });
+    await expect(card.locator(".media-status")).toHaveCount(0);
+
+    expect(
+      await sources.evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["video/webm", "video/mp4"]);
+    const srcs = await sources.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("src") ?? ""),
+    );
+    expect(srcs[0]).toMatch(/\/media\/private\/[a-f0-9]{64}\/av1\.webm\?cap=/);
+    expect(srcs[1]).toMatch(/\/media\/private\/[a-f0-9]{64}\/h264\.mp4\?cap=/);
+    expect(srcs.every((src) => !src.includes("original."))).toBe(true);
+    await expect(video).toHaveAttribute(
+      "poster",
+      /\/media\/private\/[a-f0-9]{64}\/poster\.jpg\?cap=/,
+    );
+    expect(
+      await video.evaluate((element: HTMLVideoElement) => element.canPlayType("video/webm")),
+    ).not.toBe("");
+
+    const overlay = card.locator(".media-video-poster");
+    await expect(overlay.locator("picture source")).toHaveCount(2);
+    expect(
+      await overlay.locator("picture source").evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["image/avif", "image/webp"]);
+    await expect(overlay.locator("img")).toHaveAttribute(
+      "src",
+      /\/media\/private\/[a-f0-9]{64}\/poster\.jpg\?cap=/,
+    );
+    expect(
+      assertSharedCapability(
+        await collectMediaUrls(page.locator(".media-library-grid")),
+        page.url(),
+      ),
+    ).toBe(pendingCapability);
+
+    await link.click();
+    await expect(page).toHaveURL(/\/admin\/media\/asset\/[a-f0-9]{64}$/);
+    const detailVideo = page.locator(".media-detail-video video");
+    await expect(detailVideo.locator("source")).toHaveCount(2);
+    expect(
+      await detailVideo.locator("source").evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["video/webm", "video/mp4"]);
+    await expect(page.getByRole("heading", { name: "Video derivatives" })).toBeVisible();
+    const detailText = await page.locator(".admin-main").innerText();
+    expect(detailText).toContain("av1 (video/webm) · ready");
+    expect(detailText).toContain("h264 (video/mp4) · ready");
+    const detailUrls = await collectMediaUrls(page.locator(".admin-main"));
+    assertSharedCapability(detailUrls, page.url());
+    const videoUrl = detailUrls.find((url) => url.includes("/av1.webm?cap="));
+    expect(videoUrl).toBeTruthy();
+    const unsigned = await page.request.get(unsignedPath(videoUrl!, page.url()));
+    expect(unsigned.status()).toBe(401);
+  });
+
+  test("admin uploads audio and gets Opus Ogg then AAC M4A sources with status handling", async ({ page }) => {
+    await login(page);
+    const name = `library-audio-${Date.now()}.wav`;
+    const { link, card } = await uploadToLibrary(page, name, "audio/wav", LIBRARY_AUDIO);
+
+    const audio = card.locator("audio");
+    await expect(audio).toBeVisible({ timeout: 60000 });
+    const sources = audio.locator("source");
+    await expect(sources).toHaveCount(2, { timeout: 60000 });
+    await expect(card.locator(".badge")).toHaveCount(0, { timeout: 15000 });
+    await expect(card.locator(".media-status")).toHaveCount(0);
+
+    expect(
+      await sources.evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["audio/ogg", "audio/mp4"]);
+    const srcs = await sources.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("src") ?? ""),
+    );
+    expect(srcs[0]).toMatch(/\/media\/private\/[a-f0-9]{64}\/opus\.opus\?cap=/);
+    expect(srcs[1]).toMatch(/\/media\/private\/[a-f0-9]{64}\/aac\.m4a\?cap=/);
+    expect(srcs.every((src) => !src.includes(".webm"))).toBe(true);
+    expect(await audio.getAttribute("controls")).not.toBeNull();
+    expect(
+      await audio.evaluate((element: HTMLAudioElement) => element.canPlayType("audio/ogg")),
+    ).not.toBe("");
+    assertSharedCapability(
+      await collectMediaUrls(page.locator(".media-library-grid")),
+      page.url(),
+    );
+
+    await link.click();
+    await expect(page).toHaveURL(/\/admin\/media\/asset\/[a-f0-9]{64}$/);
+    const detailAudio = page.locator(".media-detail-audio audio");
+    await expect(detailAudio.locator("source")).toHaveCount(2);
+    expect(
+      await detailAudio.locator("source").evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("type")),
+      ),
+    ).toEqual(["audio/ogg", "audio/mp4"]);
+    await expect(page.getByRole("heading", { name: "Audio derivatives" })).toBeVisible();
+    const detailText = await page.locator(".admin-main").innerText();
+    expect(detailText).toContain("opus (audio/ogg) · ready");
+    expect(detailText).toContain("aac (audio/mp4) · ready");
+    const detailUrls = await collectMediaUrls(page.locator(".admin-main"));
+    assertSharedCapability(detailUrls, page.url());
+    const audioUrl = detailUrls.find((url) => url.includes("/aac.m4a?cap="));
+    expect(audioUrl).toBeTruthy();
+    const unsigned = await page.request.get(unsignedPath(audioUrl!, page.url()));
+    expect(unsigned.status()).toBe(401);
   });
 });

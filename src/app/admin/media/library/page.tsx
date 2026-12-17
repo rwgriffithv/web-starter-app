@@ -1,11 +1,31 @@
 import Link from "next/link";
 import { Header } from "@/components/header";
 import { LibraryUploader } from "@/components/library-uploader";
-import { MediaBackground } from "@/components/media-background";
+import {
+  MediaLibraryGrid,
+  type MediaLibraryCardView,
+} from "@/components/media-library-grid";
 import { getSessionToken } from "@/lib/auth";
-import { listLibraryItems, type LibraryItem } from "@/lib/media-library";
-import { privateLibraryUrls } from "@/lib/private-media";
+import {
+  getLibraryManifests,
+  listLibraryItems,
+  type LibraryItem,
+} from "@/lib/media-library";
+import type { MediaManifest } from "@/lib/media-client";
+import {
+  buildMediaDelivery,
+  mediaDerivativeBadge,
+  type MediaDeliveryView,
+  type MediaUrlScope,
+} from "@/lib/media-delivery";
 import { logServerFailure } from "@/lib/observability";
+import { privateLibraryAccess } from "@/lib/private-media";
+
+const CARD_SIZES = "(max-width: 640px) 100vw, 14rem";
+
+function kindLabel(manifest: MediaManifest | null, item: LibraryItem): string {
+  return manifest ? `${manifest.kind} · ${manifest.mime}` : item.ext;
+}
 
 export default async function AdminMediaLibraryPage() {
   let items: LibraryItem[] = [];
@@ -14,13 +34,37 @@ export default async function AdminMediaLibraryPage() {
   } catch (error) {
     logServerFailure("library listing", error);
   }
-  const urls = await privateLibraryUrls(items, await getSessionToken());
+  const manifests = await getLibraryManifests(items);
+  const access = await privateLibraryAccess(await getSessionToken());
+  const urlScope: MediaUrlScope | null = access
+    ? { visibility: "private", capability: access.capability }
+    : null;
+
+  const cards: MediaLibraryCardView[] = items.map((item) => {
+    const manifest = manifests.get(item.mediaId) ?? null;
+    const view: MediaDeliveryView | null =
+      manifest && access
+        ? buildMediaDelivery(manifest, {
+            fileUrl: (file) => access.fileUrl(item.mediaId, file),
+            sizes: CARD_SIZES,
+            alt: item.originalName,
+          })
+        : null;
+    return {
+      key: item.key,
+      mediaId: item.mediaId,
+      originalName: item.originalName,
+      kindLabel: kindLabel(manifest, item),
+      badge: mediaDerivativeBadge(view),
+      view,
+    };
+  });
 
   return (
     <>
       <Header
         title="Private Library"
-        description="Uploads use a bounded media_upload capability; the grid reads with one media_read_namespace capability."
+        description="Uploads use a bounded media_upload capability; the grid reads manifests and media with one media_read_namespace capability."
       />
       <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>
         <Link href="/admin/media">← Back to media</Link>
@@ -29,54 +73,10 @@ export default async function AdminMediaLibraryPage() {
 
       {items.length === 0 ? (
         <p style={{ fontSize: "0.85rem", color: "var(--color-muted)" }}>
-          No library media yet. Upload an image or video above.
+          No library media yet. Upload an image, video, or audio file above.
         </p>
       ) : (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 14rem), 1fr))",
-            gap: "1rem",
-            marginTop: "1.5rem",
-          }}
-        >
-          {items.map((item) => {
-            const urlsForItem = urls.get(item.mediaId);
-            return (
-              <Link
-                key={item.key}
-                href={`/admin/media/asset/${item.mediaId}`}
-                style={{ color: "inherit", textDecoration: "none" }}
-              >
-                <div style={{ maxWidth: "none" }}>
-                  {urlsForItem && (item.kind === "image" || item.kind === "video") ? (
-                    <MediaBackground
-                      url={urlsForItem.url}
-                      posterUrl={urlsForItem.posterUrl}
-                      kind={item.kind}
-                      variant="preview"
-                    />
-                  ) : (
-                    <div
-                      className="media-background-preview"
-                      style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
-                    >
-                      <span style={{ fontSize: "0.8rem", color: "var(--color-muted)" }}>
-                        Media unavailable
-                      </span>
-                    </div>
-                  )}
-                  <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>
-                    {item.originalName}
-                  </div>
-                  <div style={{ fontSize: "0.75rem", color: "var(--color-muted)" }}>
-                    {item.kind} · {item.mime}
-                  </div>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
+        <MediaLibraryGrid cards={cards} sizes={CARD_SIZES} urlScope={urlScope} />
       )}
     </>
   );

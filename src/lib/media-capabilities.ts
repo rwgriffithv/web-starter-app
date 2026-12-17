@@ -10,9 +10,9 @@ import {
   MEDIA_PURPOSE_UPLOAD,
 } from "./media-contract";
 import type { MediaKind, MediaVisibility } from "./media-client";
+import { MEDIA_ID_PATTERN } from "./media-manifest";
 import type { JsonRecord } from "./guards";
 
-const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
 const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const PREFIX_PATTERN = /^[A-Za-z0-9._:-]{0,127}$/;

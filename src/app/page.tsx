@@ -1,20 +1,25 @@
 import Link from "next/link";
 import { MediaBackground } from "@/components/media-background";
-import { HOME_BACKGROUND_KEY, getBackground, publicPosterUrl } from "@/lib/backgrounds";
-import { publicMediaUrl } from "@/lib/media-client";
+import {
+  HOME_BACKGROUND_KEY,
+  getBackground,
+  getBackgroundManifest,
+  publicBackgroundView,
+} from "@/lib/backgrounds";
 
 // Reads the media reference on every request; must not be prerendered.
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const background = await getBackground(HOME_BACKGROUND_KEY);
+  const manifest = await getBackgroundManifest(background);
+  const backgroundView = background ? publicBackgroundView(manifest, background.mediaId) : null;
   return (
     <main className="page">
-      {background && (
+      {backgroundView && background && (
         <MediaBackground
-          url={publicMediaUrl(background.mediaId, background.file)}
-          posterUrl={publicPosterUrl(background)}
-          kind={background.kind}
+          view={backgroundView}
+          poll={{ mediaId: background.mediaId, urlScope: { visibility: "public" } }}
         />
       )}
       <div className="container">
@@ -45,7 +50,7 @@ export default async function HomePage() {
           </div>
           <div className="card">
             <h3>Content-Addressed Media Server</h3>
-            <p>Image derivatives, resumable tus uploads, and capability-gated private reads from a dedicated media service.</p>
+            <p>Responsive image, video, and audio delivery with durable derivatives, resumable tus uploads, and capability-gated private reads from a dedicated media service.</p>
           </div>
           <div className="card">
             <h3>Hardened Docker Deployment</h3>

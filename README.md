@@ -151,6 +151,25 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 
 A standard Next.js 16 App Router project with a public site and an admin dashboard. Authentication is delegated to the shared auth service (`web-deploy-env/auth-server/`): per-user Argon2id passwords, login rate limits, an opaque revocable session credential, and short-lived Ed25519 access tokens verified through JWKS. This app stores only the identity `sub` plus its own role assignments (`user_roles`). See [docs/features/authentication.md](docs/features/authentication.md) and [web-deploy-env/docs/auth-server.md](web-deploy-env/docs/auth-server.md).
 
+### Media
+
+The app uses the shared media service through server-side `MediaManifest` reads
+and strict runtime guards. Images render as responsive `<picture>` elements
+(AVIF → WebP → JPEG); videos render ready sources ordered AV1+Opus WebM then
+H.264/AAC-LC MP4 with a native JPEG poster baseline and an AVIF/WebP/JPEG
+poster overlay; audio renders Ogg Opus then AAC-LC M4A sources. Originals are
+never primary UI playback. Slow video/audio derivatives run as durable
+media-server jobs with bounded worker classes and queues, and pages with pending
+derivatives refresh through a bounded client leaf that pauses while
+user-initiated media playback is active (decorative autoplaying backgrounds
+keep refreshing so they adopt the ready source set).
+Private pages share one short-lived capability per page/scope (capped at 600 s;
+a page left open longer needs a reload), and reference payloads are opaque `{}`.
+The media schema is fresh-data only (`PRAGMA user_version`): wipe `data/media`
+or restore a matching backup when upgrading across this revision. See
+[Media in the Admin Panel](docs/features/media-admin.md) and
+[web-deploy-env/docs/media-server.md](web-deploy-env/docs/media-server.md).
+
 ### Deployment
 
 The application runs as the `app` service alongside `media`, `auth`, `speech`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.

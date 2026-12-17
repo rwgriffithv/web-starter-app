@@ -1,22 +1,19 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
-import { pickImageVariantFile } from "@/lib/backgrounds";
 import { isRecord, isString } from "@/lib/guards";
 import {
   getMediaAsset,
   getMediaReference,
-  getMediaSettings,
   MEDIA_READ_TIMEOUT_MS,
   MediaServiceError,
   mediaReferenceNamespace,
   putMediaReference,
 } from "@/lib/media-client";
 import { libraryReferenceKey } from "@/lib/media-library";
+import { MEDIA_ID_PATTERN } from "@/lib/media-manifest";
 import { logOriginRejection, logServerFailure } from "@/lib/observability";
 import { isCrossOriginRequest } from "@/lib/same-origin";
-
-const MEDIA_ID_PATTERN = /^[a-f0-9]{64}$/;
 
 interface FinalizeBody {
   assetId: string;
@@ -62,7 +59,9 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const asset = await getMediaAsset(body.assetId, { timeoutMs: MEDIA_READ_TIMEOUT_MS });
-    if (asset.visibility !== "private" || (asset.kind !== "image" && asset.kind !== "video")) {
+    const libraryKind =
+      asset.kind === "image" || asset.kind === "video" || asset.kind === "audio";
+    if (asset.visibility !== "private" || !libraryKind) {
       return NextResponse.json({ error: "invalid_asset" }, { status: 422 });
     }
 
@@ -76,17 +75,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: "asset_already_referenced" }, { status: 409 });
     }
 
-    let file = `original.${asset.ext}`;
-    if (asset.kind === "image") {
-      const settings = await getMediaSettings();
-      file = pickImageVariantFile(settings.variants) ?? file;
-    }
-
-    await putMediaReference(namespace, key, asset.id, {
-      file,
-      kind: asset.kind,
-      mime: asset.mime,
-    });
+    await putMediaReference(namespace, key, asset.id, {});
     revalidatePath("/admin/media/library");
     return NextResponse.json({ success: true, key });
   } catch (error) {

@@ -4,7 +4,6 @@ vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
 vi.mock("@/lib/backgrounds", () => ({
   ADMIN_BACKGROUND_KEY: "admin_background",
   HOME_BACKGROUND_KEY: "home_background",
-  pickImageVariantFile: vi.fn(),
   setBackground: vi.fn(),
 }));
 vi.mock("@/lib/media-client", () => {
@@ -20,8 +19,22 @@ vi.mock("@/lib/media-client", () => {
       this.timedOut = options.timedOut ?? false;
     }
   }
+  function mediaServiceErrorCode(error: MediaServiceError): string | null {
+    try {
+      const parsed: unknown = JSON.parse(error.body);
+      if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
+        const raw = String((parsed as { error?: unknown }).error ?? "");
+        const code = raw.trim().split(/[\s:]/, 1)[0];
+        return code && code.length > 0 ? code : null;
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  }
   return {
     MediaServiceError,
+    mediaServiceErrorCode,
     deleteMedia: vi.fn(),
     getMediaSettings: vi.fn(),
     mediaUploadTimeoutMs: vi.fn(() => 600_000),
@@ -31,12 +44,12 @@ vi.mock("@/lib/media-client", () => {
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { isAdmin } from "@/lib/auth";
-import { HOME_BACKGROUND_KEY, pickImageVariantFile, setBackground } from "@/lib/backgrounds";
+import { ADMIN_BACKGROUND_KEY, HOME_BACKGROUND_KEY, setBackground } from "@/lib/backgrounds";
 import { MediaServiceError, deleteMedia, getMediaSettings, uploadMedia } from "@/lib/media-client";
 import { POST } from "./route";
 
+const HASH = "h".repeat(64);
 const mockIsAdmin = vi.mocked(isAdmin);
-const mockPickVariant = vi.mocked(pickImageVariantFile);
 const mockSetBackground = vi.mocked(setBackground);
 const mockDeleteMedia = vi.mocked(deleteMedia);
 const mockGetMediaSettings = vi.mocked(getMediaSettings);
@@ -55,7 +68,7 @@ function uploadRequest(target = "home", contentType = "image/png"): Request {
 
 function metadata(overrides: Record<string, unknown> = {}) {
   return {
-    id: "h".repeat(64),
+    id: HASH,
     blobId: "b".repeat(64),
     originalName: "x.png",
     mime: "image/png",
@@ -68,7 +81,7 @@ function metadata(overrides: Record<string, unknown> = {}) {
     createdAt: "",
     referenced: false,
     referencedAt: null,
-    unreferencedAt: "",
+    unreferencedAt: null,
     ...overrides,
   };
 }
@@ -77,7 +90,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockIsAdmin.mockResolvedValue(true);
   mockGetMediaSettings.mockResolvedValue({ settings: {}, definitions: [], variants: [] });
-  mockPickVariant.mockReturnValue("lg.webp");
 });
 
 describe("POST /api/admin/media/upload", () => {
@@ -104,14 +116,18 @@ describe("POST /api/admin/media/upload", () => {
   it("validates the target and content type", async () => {
     expect((await POST(uploadRequest("other"))).status).toBe(400);
     expect((await POST(uploadRequest("home", "application/pdf"))).status).toBe(415);
+    expect((await POST(uploadRequest("home", "audio/mpeg"))).status).toBe(415);
   });
 
-  it("rejects GIFs before uploading and names better formats", async () => {
-    const response = await POST(uploadRequest("home", "image/gif"));
-    expect(response.status).toBe(415);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain("GIF is not supported");
-    expect(body.error).toContain("WebP");
+  it("rejects GIFs and SVGs before uploading and names better formats", async () => {
+    const gif = await POST(uploadRequest("home", "image/gif"));
+    expect(gif.status).toBe(415);
+    const gifBody = (await gif.json()) as { error: string };
+    expect(gifBody.error).toContain("GIF is not supported");
+    expect(gifBody.error).toContain("WebP");
+    const svg = await POST(uploadRequest("home", "image/svg+xml"));
+    expect(svg.status).toBe(415);
+    expect(((await svg.json()) as { error: string }).error).toContain("SVG is not supported");
     expect(mockUploadMedia).not.toHaveBeenCalled();
   });
 
@@ -123,7 +139,7 @@ describe("POST /api/admin/media/upload", () => {
     expect((await response.json()) as { error: string }).toMatchObject({
       error: expect.stringContaining("GIF is not supported"),
     });
-    expect(mockDeleteMedia).toHaveBeenCalledWith("h".repeat(64));
+    expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
     expect(mockSetBackground).not.toHaveBeenCalled();
   });
 
@@ -145,42 +161,34 @@ describe("POST /api/admin/media/upload", () => {
     );
   });
 
-  it("stores a public image background with a configured variant", async () => {
+  it("stores a public image background with an empty reference payload", async () => {
     mockUploadMedia.mockResolvedValue(metadata());
     const response = await POST(uploadRequest());
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ mediaId: "h".repeat(64) });
+    expect(await response.json()).toEqual({ mediaId: HASH });
     expect(mockUploadMedia).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ visibility: "public", allowedKinds: ["image", "video"] }),
     );
-    expect(mockSetBackground).toHaveBeenCalledWith(HOME_BACKGROUND_KEY, {
-      mediaId: "h".repeat(64),
-      file: "lg.webp",
-      kind: "image",
-      mime: "image/png",
-    });
+    expect(mockSetBackground).toHaveBeenCalledWith(HOME_BACKGROUND_KEY, HASH);
   });
 
-  it("falls back to the original when no variants are configured", async () => {
-    mockPickVariant.mockReturnValue(null);
-    mockUploadMedia.mockResolvedValue(metadata());
-    const response = await POST(uploadRequest());
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ file: "original.png" });
-  });
-
-  it("stores a private video background as the original", async () => {
+  it("stores a private QuickTime video background without display payload fields", async () => {
     mockUploadMedia.mockResolvedValue(
-      metadata({ kind: "video", mime: "video/mp4", ext: "mp4", visibility: "private" }),
+      metadata({
+        kind: "video",
+        mime: "video/quicktime",
+        ext: "mov",
+        visibility: "private",
+      }),
     );
-    const response = await POST(uploadRequest("admin", "video/mp4"));
+    const response = await POST(uploadRequest("admin", "video/quicktime"));
     expect(response.status).toBe(200);
     expect(mockUploadMedia).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ visibility: "private" }),
     );
-    expect(await response.json()).toMatchObject({ file: "original.mp4", kind: "video" });
+    expect(mockSetBackground).toHaveBeenCalledWith(ADMIN_BACKGROUND_KEY, HASH);
   });
 
   it("removes media that sniffs to a disallowed kind", async () => {
@@ -188,7 +196,7 @@ describe("POST /api/admin/media/upload", () => {
     mockDeleteMedia.mockResolvedValue({ success: true, purged: false });
     const response = await POST(uploadRequest());
     expect(response.status).toBe(415);
-    expect(mockDeleteMedia).toHaveBeenCalledWith("h".repeat(64));
+    expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
     expect(mockSetBackground).not.toHaveBeenCalled();
   });
 
@@ -198,7 +206,7 @@ describe("POST /api/admin/media/upload", () => {
     mockDeleteMedia.mockResolvedValue({ success: true, purged: true });
     const response = await POST(uploadRequest());
     expect(response.status).toBe(502);
-    expect(mockDeleteMedia).toHaveBeenCalledWith("h".repeat(64));
+    expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
   });
 
   it("returns 502 when the media service fails", async () => {
@@ -231,37 +239,58 @@ describe("POST /api/admin/media/upload", () => {
     });
   });
 
-  it("propagates media service 4xx responses as validation errors", async () => {
-    mockUploadMedia.mockRejectedValue(new MediaServiceError(415, '{"error":"unsupported_media_type"}'));
-    const response = await POST(uploadRequest("home", "image/svg+xml"));
+  it("propagates media service 4xx responses with typed messages", async () => {
+    mockUploadMedia.mockRejectedValue(
+      new MediaServiceError(415, '{"error":"unsupported_media_type: image/svg+xml"}'),
+    );
+    const response = await POST(uploadRequest("home", "image/png"));
     expect(response.status).toBe(415);
-    expect(await response.json()).toEqual({ error: "Unsupported image or video type." });
-  });
-
-  it("explains a video that the media server could not decode", async () => {
-    mockUploadMedia.mockRejectedValue(new MediaServiceError(422, '{"error":"video_decode_failed"}'));
-    const response = await POST(uploadRequest("home", "video/mp4"));
-    expect(response.status).toBe(422);
     expect((await response.json()) as { error: string }).toMatchObject({
-      error: expect.stringContaining("video could not be processed"),
+      error: expect.stringContaining("Unsupported media type"),
     });
   });
 
-  it("keeps the image-specific 422 message", async () => {
-    mockUploadMedia.mockRejectedValue(new MediaServiceError(422, '{"error":"image_too_large"}'));
-    const response = await POST(uploadRequest("home", "image/png"));
+  it.each([
+    ["video_too_long", "longer than the configured duration limit"],
+    ["video_too_large", "larger than the configured limit"],
+    ["video_hdr_unsupported", "HDR video"],
+    ["video_decode_failed", "video could not be processed"],
+    ["image_too_large", "image dimensions are too large"],
+  ])("maps 422 %s to a specific message", async (code, expected) => {
+    mockUploadMedia.mockRejectedValue(new MediaServiceError(422, JSON.stringify({ error: code })));
+    const response = await POST(uploadRequest("home", "video/mp4"));
     expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({ error: "The image dimensions are too large." });
+    expect((await response.json()) as { error: string }).toMatchObject({
+      error: expect.stringContaining(expected),
+    });
   });
 
-  it("reports an unavailable media pipeline", async () => {
-    mockUploadMedia.mockRejectedValue(new MediaServiceError(503, '{"error":"video_pipeline_unavailable"}'));
-    const response = await POST(uploadRequest("home", "video/mp4"));
-    // Upstream 5xx responses surface as a gateway failure, like any other
-    // media-service outage.
-    expect(response.status).toBe(502);
-    expect((await response.json()) as { error: string }).toMatchObject({
+  it("reports a full transcode queue and unavailable pipeline", async () => {
+    mockUploadMedia.mockRejectedValue(
+      new MediaServiceError(503, '{"error":"video_transcode_queue_full"}'),
+    );
+    const full = await POST(uploadRequest("home", "video/mp4"));
+    expect(full.status).toBe(502);
+    expect((await full.json()) as { error: string }).toMatchObject({
+      error: expect.stringContaining("queue is full"),
+    });
+
+    mockUploadMedia.mockRejectedValue(
+      new MediaServiceError(503, '{"error":"video_pipeline_unavailable"}'),
+    );
+    const unavailable = await POST(uploadRequest("home", "video/mp4"));
+    expect(unavailable.status).toBe(502);
+    expect((await unavailable.json()) as { error: string }).toMatchObject({
       error: expect.stringContaining("Media processing is unavailable"),
     });
+  });
+
+  it("forwards storage quota failures as 507", async () => {
+    mockUploadMedia.mockRejectedValue(
+      new MediaServiceError(507, '{"error":"storage_quota_exceeded"}'),
+    );
+    const response = await POST(uploadRequest("home", "image/png"));
+    expect(response.status).toBe(507);
+    expect(await response.json()).toEqual({ error: "Media storage is full." });
   });
 });

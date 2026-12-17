@@ -3,7 +3,7 @@ import Link from "next/link";
 import { MediaBackground } from "@/components/media-background";
 import { ADMIN_BACKGROUND_KEY, getBackground } from "@/lib/backgrounds";
 import { getSessionToken, isAdmin } from "@/lib/auth";
-import { privateBackgroundUrls } from "@/lib/private-backgrounds";
+import { privateBackgroundView } from "@/lib/private-backgrounds";
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -13,15 +13,15 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
   if (!(await isAdmin())) redirect("/login");
 
   const background = await getBackground(ADMIN_BACKGROUND_KEY);
-  const { url: backgroundUrl, posterUrl } = await privateBackgroundUrls(
-    background,
-    await getSessionToken(),
-  );
+  const backgroundView = await privateBackgroundView(background, await getSessionToken());
 
   return (
     <>
-      {background && backgroundUrl && (
-        <MediaBackground url={backgroundUrl} posterUrl={posterUrl} kind={background.kind} />
+      {backgroundView && (
+        <MediaBackground
+          view={backgroundView.view}
+          poll={{ mediaId: backgroundView.mediaId, urlScope: backgroundView.urlScope }}
+        />
       )}
       <div className="admin-layout">
         <aside className="admin-sidebar">

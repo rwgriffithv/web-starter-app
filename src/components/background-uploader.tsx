@@ -20,7 +20,12 @@ export function BackgroundUploader({ target, accept }: BackgroundUploaderProps) 
   function upload(file: File): void {
     if (file.type === "image/gif") {
       setState("error");
-      setError("GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4/WebM for video.");
+      setError("GIF is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4, WebM, or MOV for video.");
+      return;
+    }
+    if (file.type === "image/svg+xml") {
+      setState("error");
+      setError("SVG is not supported. Use PNG, JPEG, WebP, or AVIF for images, or MP4, WebM, or MOV for video.");
       return;
     }
     if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {

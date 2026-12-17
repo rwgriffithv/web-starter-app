@@ -3,19 +3,26 @@ import {
   deleteMedia,
   deleteMediaReference,
   getMediaAsset,
+  getMediaManifest,
+  getMediaManifests,
   getMediaReference,
   getMediaSettings,
   getMediaStats,
+  isMediaManifest,
   listMediaReferences,
   MediaServiceError,
   mediaReferenceNamespace,
+  mediaServiceErrorCode,
   mediaUploadTimeoutMs,
   publicMediaUrl,
   putMediaReference,
   uploadMedia,
+  type MediaManifest,
 } from "./media-client";
 
 const fetchMock = vi.fn();
+const HASH = "a".repeat(64);
+const BLOB = "b".repeat(64);
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
@@ -40,8 +47,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function metadata(overrides: Record<string, unknown> = {}) {
   return {
-    id: "a".repeat(64),
-    blobId: "b".repeat(64),
+    id: HASH,
+    blobId: BLOB,
     originalName: "x.png",
     mime: "image/png",
     ext: "png",
@@ -63,8 +70,8 @@ function referenceResponse(overrides: Record<string, unknown> = {}) {
     ref: {
       namespace: "web-starter-app",
       key: "home_background",
-      assetId: "a".repeat(64),
-      payload: { file: "lg.webp" },
+      assetId: HASH,
+      payload: {},
       createdAt: "",
       updatedAt: "",
       ...overrides,
@@ -82,7 +89,12 @@ const stats = {
     uploadsCompleted: 4,
     transforms: 5,
   },
-  storage: { bytes: 100, media: 2, assets: 3, variants: 4 },
+  storage: {
+    bytes: 100,
+    media: 2,
+    assets: 3,
+    derivatives: { pending: 4, running: 5, ready: 6, failed: 7, bytes: 8 },
+  },
   settings: { max_upload_mb: 100 },
   maintenance: {
     lastRunAt: null,
@@ -95,6 +107,161 @@ const stats = {
   references: 2,
   missingFiles: 0,
 };
+
+function imageManifest(overrides: Partial<MediaManifest> = {}): MediaManifest {
+  return {
+    assetId: HASH,
+    blobId: BLOB,
+    originalName: "photo.png",
+    kind: "image",
+    mime: "image/png",
+    ext: "png",
+    size: 1000,
+    width: 800,
+    height: 600,
+    durationMs: null,
+    image: {
+      formats: [
+        {
+          format: "avif",
+          mime: "image/avif",
+          files: [
+            { file: "sm.avif", width: 640, height: 480, size: null },
+            { file: "lg.avif", width: 800, height: 600, size: 12 },
+          ],
+        },
+        {
+          format: "webp",
+          mime: "image/webp",
+          files: [
+            { file: "sm.webp", width: 640, height: 480, size: null },
+            { file: "lg.webp", width: 800, height: 600, size: null },
+          ],
+        },
+        {
+          format: "jpg",
+          mime: "image/jpeg",
+          files: [
+            { file: "sm.jpg", width: 640, height: 480, size: null },
+            { file: "lg.jpg", width: 800, height: 600, size: 20 },
+          ],
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function videoManifest(overrides: Partial<MediaManifest> = {}): MediaManifest {
+  const posterFile = (format: "avif" | "webp" | "jpg") => ({
+    file: `poster.${format}`,
+    width: 800,
+    height: 450,
+    size: format === "avif" ? 5 : format === "webp" ? 6 : 7,
+  });
+  return {
+    assetId: HASH,
+    blobId: BLOB,
+    originalName: "clip.mp4",
+    kind: "video",
+    mime: "video/mp4",
+    ext: "mp4",
+    size: 5000,
+    width: 1280,
+    height: 720,
+    durationMs: 5000,
+    poster: {
+      formats: [
+        { format: "avif", mime: "image/avif", files: [posterFile("avif")] },
+        { format: "webp", mime: "image/webp", files: [posterFile("webp")] },
+        { format: "jpg", mime: "image/jpeg", files: [posterFile("jpg")] },
+      ],
+    },
+    video: [
+      {
+        variant: "av1",
+        file: "av1.webm",
+        format: "webm",
+        mime: "video/webm",
+        videoCodec: "av1",
+        audioCodec: "opus",
+        width: null,
+        height: null,
+        durationMs: null,
+        size: null,
+        status: "pending",
+      },
+      {
+        variant: "h264",
+        file: "h264.mp4",
+        format: "mp4",
+        mime: "video/mp4",
+        videoCodec: "h264",
+        audioCodec: "aac",
+        width: 1280,
+        height: 720,
+        durationMs: 5000,
+        size: 1234,
+        status: "ready",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function audioManifest(overrides: Partial<MediaManifest> = {}): MediaManifest {
+  return {
+    assetId: HASH,
+    blobId: BLOB,
+    originalName: "track.mp3",
+    kind: "audio",
+    mime: "audio/mpeg",
+    ext: "mp3",
+    size: 2000,
+    width: null,
+    height: null,
+    durationMs: 10000,
+    audio: [
+      {
+        variant: "opus",
+        file: "opus.opus",
+        format: "opus",
+        mime: "audio/ogg",
+        codec: "opus",
+        durationMs: 10000,
+        size: 800,
+        status: "ready",
+      },
+      {
+        variant: "aac",
+        file: "aac.m4a",
+        format: "m4a",
+        mime: "audio/mp4",
+        codec: "aac",
+        durationMs: null,
+        size: null,
+        status: "running",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function documentManifest(overrides: Partial<MediaManifest> = {}): MediaManifest {
+  return {
+    assetId: HASH,
+    blobId: BLOB,
+    originalName: "doc.pdf",
+    kind: "document",
+    mime: "application/pdf",
+    ext: "pdf",
+    size: 42,
+    width: null,
+    height: null,
+    durationMs: null,
+    ...overrides,
+  };
+}
 
 describe("media-client", () => {
   it("builds public media URLs", () => {
@@ -109,10 +276,10 @@ describe("media-client", () => {
 
   it("reads one asset by id with the service token", async () => {
     fetchMock.mockResolvedValue(jsonResponse(metadata()));
-    const result = await getMediaAsset("a".repeat(64));
-    expect(result.id).toBe("a".repeat(64));
+    const result = await getMediaAsset(HASH);
+    expect(result.id).toBe(HASH);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(`http://media.test:8081/media/api/v1/media/${"a".repeat(64)}`);
+    expect(url).toBe(`http://media.test:8081/media/api/v1/media/${HASH}`);
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer test-token");
   });
 
@@ -132,6 +299,174 @@ describe("media-client", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("fetches and guards one plan-derived manifest with a read timeout", async () => {
+    const manifest = imageManifest();
+    fetchMock.mockResolvedValue(jsonResponse(manifest));
+    await expect(getMediaManifest(HASH)).resolves.toEqual(manifest);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`http://media.test:8081/media/api/v1/manifests/${HASH}`);
+    expect(init.method).toBeUndefined();
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fetches manifests in a bounded batch request and returns items", async () => {
+    const first = imageManifest();
+    const second = documentManifest({ assetId: BLOB });
+    fetchMock.mockResolvedValue(jsonResponse({ items: [second, first] }));
+    await expect(getMediaManifests([HASH, BLOB])).resolves.toEqual([second, first]);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://media.test:8081/media/api/v1/manifests");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ assetIds: [HASH, BLOB] });
+    expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
+  });
+
+  it("skips the network for an empty manifest batch and chunks lists over 256", async () => {
+    await expect(getMediaManifests([])).resolves.toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const ids = Array.from({ length: 257 }, (_, index) =>
+      index.toString(16).padStart(64, "0"),
+    );
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ items: [imageManifest({ assetId: ids[0]! })] }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ items: [imageManifest({ assetId: ids[256]! })] }),
+      );
+    const result = await getMediaManifests(ids);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result).toHaveLength(2);
+    const secondInit = fetchMock.mock.calls[1]?.[1] as RequestInit;
+    expect(JSON.parse(secondInit.body as string)).toEqual({ assetIds: [ids[256]!] });
+  });
+
+  it("rejects malformed manifest payloads across kinds and enum contracts", async () => {
+    const cases: unknown[] = [
+      null,
+      { ...imageManifest(), image: undefined },
+      { ...imageManifest(), assetId: "bad" },
+      { ...imageManifest(), kind: "other" },
+      imageManifest({
+        image: {
+          formats: [
+            { format: "webp", mime: "image/webp", files: [{ file: "sm.webp", width: 640, height: 480, size: null }] },
+            { format: "avif", mime: "image/avif", files: [{ file: "sm.avif", width: 640, height: 480, size: null }] },
+            { format: "jpg", mime: "image/jpeg", files: [{ file: "sm.jpg", width: 640, height: 480, size: null }] },
+          ],
+        },
+      }),
+      imageManifest({
+        image: {
+          formats: imageManifest().image!.formats.map((format) => ({
+            ...format,
+            files: [{ file: format.files[0]!.file, width: 640, height: 480, size: -1 }],
+          })),
+        },
+      }),
+      { ...imageManifest(), image: null },
+      { ...videoManifest(), video: undefined },
+      videoManifest({
+        video: videoManifest().video!.map((entry) =>
+          entry.variant === "h264" ? { ...entry, size: null } : entry,
+        ),
+      }),
+      videoManifest({
+        video: [videoManifest().video![1]!, videoManifest().video![0]!],
+      }),
+      videoManifest({
+        video: videoManifest().video!.map((entry) =>
+          entry.variant === "h264" ? { ...entry, audioCodec: null } : entry,
+        ),
+      }),
+      imageManifest({
+        image: {
+          formats: imageManifest().image!.formats.map((format) => ({
+            ...format,
+            files: [{ ...format.files[0]!, file: `poster.${format.format}` }],
+          })),
+        },
+      }),
+      imageManifest({
+        image: {
+          formats: imageManifest().image!.formats.map((format) => ({
+            ...format,
+            files: [{ ...format.files[0]!, file: `SM.${format.format}` }],
+          })),
+        },
+      }),
+      imageManifest({
+        image: {
+          formats: imageManifest().image!.formats.map((format) => ({
+            ...format,
+            files: [{ ...format.files[0]!, file: `bad.name.${format.format}` }],
+          })),
+        },
+      }),
+      imageManifest({
+        image: {
+          formats: imageManifest().image!.formats.map((format, index) => ({
+            ...format,
+            files: [{ ...format.files[0]!, file: `${index === 0 ? "sm" : "md"}.${format.format}` }],
+          })),
+        },
+      }),
+      imageManifest({
+        image: {
+          formats: imageManifest().image!.formats.map((format) => ({
+            ...format,
+            files: [
+              { ...format.files[0]!, file: `sm.${format.format}` },
+              { ...format.files[0]!, file: `sm.${format.format}`, width: 1280 },
+            ],
+          })),
+        },
+      }),
+      videoManifest({
+        poster: {
+          formats: videoManifest().poster!.formats.map((format) => ({
+            ...format,
+            files: [{ ...format.files[0]!, file: "not-poster." + format.format }],
+          })),
+        },
+      }),
+      { ...videoManifest(), audio: audioManifest().audio },
+      audioManifest({
+        audio: audioManifest().audio!.map((entry) =>
+          entry.variant === "aac" ? { ...entry, status: "ready" as const, durationMs: null, size: 10 } : entry,
+        ),
+      }),
+      audioManifest({ audio: [audioManifest().audio![1]!, audioManifest().audio![0]!] }),
+      documentManifest({ assetId: "0".repeat(63) }),
+      { ...documentManifest(), image: imageManifest().image },
+      documentManifest({ size: -1 }),
+    ];
+    for (const candidate of cases) {
+      expect(isMediaManifest(candidate), JSON.stringify(candidate)).toBe(false);
+    }
+    expect(isMediaManifest(imageManifest())).toBe(true);
+    expect(isMediaManifest(videoManifest())).toBe(true);
+    expect(
+      isMediaManifest(
+        videoManifest({
+          video: videoManifest().video!.map((entry) => ({ ...entry, audioCodec: null })),
+        }),
+      ),
+    ).toBe(true);
+    expect(isMediaManifest(audioManifest())).toBe(true);
+    expect(isMediaManifest(documentManifest())).toBe(true);
+  });
+
+  it("rejects manifest responses with invalid video/audio ordering or files", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(videoManifest({ video: [] })));
+    await expect(getMediaManifest(HASH)).rejects.toThrow("invalid media service response");
+    fetchMock.mockResolvedValue(
+      jsonResponse(audioManifest({ audio: audioManifest().audio!.slice(0, 1) })),
+    );
+    await expect(getMediaManifest(HASH)).rejects.toThrow("invalid media service response");
+  });
+
   it("omits the JSON content-type on body-less requests", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ success: true, purged: false }));
     await expect(deleteMedia("abc")).resolves.toEqual({ success: true, purged: false });
@@ -141,7 +476,7 @@ describe("media-client", () => {
     expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
   });
 
-  it("parses the full media stats envelope with a bounded signal", async () => {
+  it("parses the full media stats envelope with derivative counts", async () => {
     fetchMock.mockResolvedValue(jsonResponse(stats));
     await expect(getMediaStats()).resolves.toEqual(stats);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -158,6 +493,22 @@ describe("media-client", () => {
   it("rejects stats with a non-numeric storage.bytes", async () => {
     const invalid = { ...stats, storage: { ...stats.storage, bytes: "100" } };
     fetchMock.mockResolvedValue(jsonResponse(invalid));
+    await expect(getMediaStats()).rejects.toThrow("invalid media service response");
+  });
+
+  it("rejects old stats shapes without derivative status counts", async () => {
+    const legacy = {
+      ...stats,
+      storage: { bytes: 100, media: 2, assets: 3, variants: 4 },
+    };
+    fetchMock.mockResolvedValue(jsonResponse(legacy));
+    await expect(getMediaStats()).rejects.toThrow("invalid media service response");
+
+    const missingCount = {
+      ...stats,
+      storage: { ...stats.storage, derivatives: { ...stats.storage.derivatives, failed: undefined } },
+    };
+    fetchMock.mockResolvedValue(jsonResponse(missingCount));
     await expect(getMediaStats()).rejects.toThrow("invalid media service response");
   });
 
@@ -180,17 +531,19 @@ describe("media-client", () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ settings: {}, definitions: [], variants: [] }))
-      .mockResolvedValueOnce(jsonResponse(stats));
+      .mockResolvedValueOnce(jsonResponse(stats))
+      .mockResolvedValueOnce(jsonResponse(imageManifest()));
     await getMediaSettings();
     await getMediaStats();
-    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([3_000, 3_000]);
+    await getMediaManifest(HASH);
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([3_000, 3_000, 3_000]);
     timeout.mockRestore();
   });
 
   it("applies a 10-second default to ordinary mutations", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
-    await putMediaReference("web-starter-app", "home_background", "a".repeat(64), {});
+    await putMediaReference("web-starter-app", "home_background", HASH, {});
     expect(timeout).toHaveBeenCalledWith(10_000);
     timeout.mockRestore();
   });
@@ -243,6 +596,17 @@ describe("media-client", () => {
     });
   });
 
+  it("extracts stable media-service error codes from JSON or message prefixes", () => {
+    expect(mediaServiceErrorCode(new MediaServiceError(422, '{"error":"video_decode_failed"}'))).toBe(
+      "video_decode_failed",
+    );
+    expect(
+      mediaServiceErrorCode(new MediaServiceError(415, '{"error":"unsupported_media_type: image/gif"}')),
+    ).toBe("unsupported_media_type");
+    expect(mediaServiceErrorCode(new MediaServiceError(503, "unavailable"))).toBeNull();
+    expect(mediaServiceErrorCode(new MediaServiceError(422, '{"error":5}'))).toBeNull();
+  });
+
   it("treats an absent asset or reference delete as success", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: "not_found" }, 404));
     await expect(deleteMedia("missing")).resolves.toEqual({ success: true, purged: false });
@@ -278,14 +642,14 @@ describe("media-client", () => {
   it("reads a reference with encoded path segments", async () => {
     fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
     const result = await getMediaReference("my app", "home/background");
-    expect(result.ref.assetId).toBe("a".repeat(64));
+    expect(result.ref.assetId).toBe(HASH);
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("http://media.test:8081/media/api/v1/refs/my%20app/home%2Fbackground");
   });
 
   it("writes a reference with an opaque payload", async () => {
     fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
-    await putMediaReference("web-starter-app", "home_background", "a".repeat(64), {
+    await putMediaReference("web-starter-app", "home_background", HASH, {
       alt: "Logo",
     });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -294,7 +658,7 @@ describe("media-client", () => {
     );
     expect(init.method).toBe("PUT");
     expect(JSON.parse(init.body as string)).toEqual({
-      assetId: "a".repeat(64),
+      assetId: HASH,
       payload: { alt: "Logo" },
     });
   });
@@ -333,8 +697,8 @@ describe("media-client", () => {
       contentType: "image/png",
       visibility: "public",
     });
-    expect(media.id).toBe("a".repeat(64));
-    expect(media.blobId).toBe("b".repeat(64));
+    expect(media.id).toBe(HASH);
+    expect(media.blobId).toBe(BLOB);
     expect(media.referenced).toBe(false);
     expect(media.referencedAt).toBeNull();
   });
