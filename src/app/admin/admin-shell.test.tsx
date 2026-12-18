@@ -59,6 +59,20 @@ describe("AdminShell", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("moves focus into the drawer and restores it on Escape", () => {
+    stubMatchMedia(false);
+    renderShell();
+    const toggle = screen.getByRole("button", { name: "Admin menu" });
+
+    fireEvent.click(toggle);
+    const close = screen.getByRole("button", { name: "Close admin menu" });
+    expect(close).toHaveFocus();
+
+    fireEvent.keyDown(close, { key: "Escape" });
+
+    expect(toggle).toHaveFocus();
+  });
+
   it("starts expanded on desktop and can be collapsed", () => {
     stubMatchMedia(true);
     renderShell();

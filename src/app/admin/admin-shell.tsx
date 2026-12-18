@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const DESKTOP_MEDIA = "(min-width: 900px)";
 
@@ -38,8 +38,22 @@ function getServerIsDesktop(): boolean {
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const isDesktop = useSyncExternalStore(subscribeToDesktop, getIsDesktop, getServerIsDesktop);
   const [open, setOpen] = useState<boolean | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const wasDrawerOpen = useRef(false);
   const expanded = open ?? isDesktop;
   const drawerOpen = expanded && !isDesktop;
+
+  // The toggle is inert while the drawer is open, so move focus into the
+  // drawer and return it to the toggle when the drawer closes.
+  useEffect(() => {
+    if (drawerOpen) {
+      closeButtonRef.current?.focus();
+    } else if (wasDrawerOpen.current) {
+      toggleRef.current?.focus();
+    }
+    wasDrawerOpen.current = drawerOpen;
+  }, [drawerOpen]);
 
   function closeOnNavigate(): void {
     if (!isDesktop) setOpen(false);
@@ -61,10 +75,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           className="admin-sidebar"
           data-open={open === null ? undefined : open}
           aria-label="Admin panel"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && drawerOpen) setOpen(false);
+          }}
         >
           <div className="admin-sidebar-head">
             <h2>Admin Panel</h2>
             <button
+              ref={closeButtonRef}
               type="button"
               className="admin-sidebar-close"
               aria-label="Close admin menu"
@@ -87,6 +105,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       </div>
       <main className="admin-main" inert={drawerOpen || undefined}>
         <button
+          ref={toggleRef}
           type="button"
           className="btn btn-outline admin-sidebar-toggle"
           aria-expanded={expanded}
