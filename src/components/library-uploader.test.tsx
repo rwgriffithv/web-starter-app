@@ -368,6 +368,15 @@ describe("LibraryUploader", () => {
     expect(finalizeCalls).toHaveLength(1);
   });
 
+  it("maps an invalid upload request without blaming the file type", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: "invalid_request_body" }, 400));
+    render(<LibraryUploader />);
+    pickFiles([imageFile("empty.png")]);
+
+    expect(await screen.findByText(/upload request was rejected/i)).toBeInTheDocument();
+    expect(screen.queryByText(/file type is not supported/i)).toBeNull();
+  });
+
   it("maps a per-file rate limit error while another file proceeds", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ error: "rate_limited" }, 429))

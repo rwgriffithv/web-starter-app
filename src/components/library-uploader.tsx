@@ -144,6 +144,7 @@ function friendlyError(code: string | undefined): string {
     case "upload_expired":
       return "The upload session expired. Select the file again to retry.";
     case "invalid_request_body":
+      return "The upload request was rejected. Check the file and try again.";
     case "unsupported_media_type":
       return "That file type is not supported by the upload policy.";
     case "unsupported_media_kind":
