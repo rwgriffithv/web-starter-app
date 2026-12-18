@@ -165,8 +165,9 @@ user-initiated media playback is active (decorative autoplaying backgrounds
 keep refreshing so they adopt the ready source set).
 Private pages share one short-lived capability per page/scope (capped at 600 s;
 a page left open longer needs a reload), and reference payloads are opaque `{}`.
-The media schema is fresh-data only (`PRAGMA user_version`): wipe `data/media`
-or restore a matching backup when upgrading across this revision. See
+The media schema is fresh-data only (startup validates the exact current
+user-table set with no schema-version tracking): wipe `data/media` or restore a
+matching backup when upgrading across this revision. See
 [Media in the Admin Panel](docs/features/media-admin.md) and
 [web-deploy-env/docs/media-server.md](web-deploy-env/docs/media-server.md).
 

@@ -178,8 +178,9 @@ Project-specific consequences:
 - [x] Removed media keys (`MEDIA_POSTER_QUALITY`, `MEDIA_SIGNING_SECRET`) are
   rejected by `config:check` with removal instructions; new transcode/limit
   seeds are documented in `.env.media.example` and match Go source reads.
-- [x] Fresh-data media schema (`PRAGMA user_version`) requirement is documented
-  in the media service docs, README, and app media docs.
+- [x] Fresh-data media schema (exact current-table-set validation, no
+  schema-version tracking) requirement is documented in the media service docs,
+  README, and app media docs.
 - [x] First-boot seeds are labeled and point to the settings API.
 - [x] Long-running services load only their own env file; the one-shot seed
   job also loads `.env.seed`; shared values are forwarded explicitly.

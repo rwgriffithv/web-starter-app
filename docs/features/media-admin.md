@@ -7,11 +7,12 @@
 ## Fresh data requirement
 
 This revision replaces the old `variants`/single-file media model with a
-manifest-driven image/video/audio derivative pipeline. The media service
-checks `PRAGMA user_version` at startup and refuses old or unknown media
-databases with no migration or compatibility mode. Start with a fresh media
-data directory (or restore a backup created in the new shape) before deploying
-the app and media service together.
+manifest-driven image/video/audio derivative pipeline. At startup the media
+service validates the exact current user-table set (with no schema-version
+tracking) and refuses old or unknown media databases with no migration or
+compatibility mode. Start with a fresh media data directory (or restore a
+backup created in the new shape) before deploying the app and media service
+together.
 
 ## What the admin can do
 
