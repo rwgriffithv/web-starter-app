@@ -162,10 +162,10 @@ Host: ./deploy.sh (production deploy)
 |---|---|---|
 | `/` | Dynamic | Landing page with feature cards and optional background |
 | `/features` | Dynamic | Full feature listing |
+| `/features/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
 | `/about` | Dynamic | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
 | `/verify` | Dynamic | One-time verification link (generic account-token demo) |
-| `/features/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
 | `/admin` | Dynamic | Admin dashboard (protected) |
 | `/admin/users` | Dynamic | User management (protected) |
 | `/admin/users/deleted` | Dynamic | Deleted accounts / permanent delete (protected) |
