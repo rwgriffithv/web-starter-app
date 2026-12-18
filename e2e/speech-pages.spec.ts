@@ -7,7 +7,7 @@ test("signed-out speech surfaces show the gate and never load the client", async
     if (event.url().includes("/speech/client/v1/")) clientRequests.push(event.url());
   });
 
-  await page.goto("/demo/speech");
+  await page.goto("/features/speech");
   await expect(page.getByText("Sign in to try speech.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start speech" })).toHaveCount(0);
   expect(clientRequests).toEqual([]);
@@ -29,13 +29,14 @@ test("unauthenticated capability requests are rejected with no-store", async () 
   }
 });
 
-test("signed-in navigation exposes the demo and admin speech pages", async ({ page }) => {
+test("signed-in navigation exposes the speech feature and admin pages", async ({ page }) => {
   const { username, password } = credentials();
   await signIn(page, username, password);
   await expect(page).toHaveURL(/\/admin$/);
 
-  await page.locator(".site-header").getByRole("link", { name: "Speech" }).click();
-  await expect(page).toHaveURL(/\/demo\/speech$/);
+  await page.goto("/features");
+  await page.getByRole("link", { name: /Self-Hosted Speech/ }).click();
+  await expect(page).toHaveURL(/\/features\/speech$/);
   await expect(page.getByRole("heading", { name: "Speech demo" })).toBeVisible();
 
   await page.goto("/admin");
@@ -59,7 +60,7 @@ test("signed-in demo degrades gracefully when the shared client is absent", asyn
     }
   });
 
-  await page.goto("/demo/speech");
+  await page.goto("/features/speech");
   await expect(
     page.getByText(/The speech client could not be loaded/),
   ).toBeVisible();

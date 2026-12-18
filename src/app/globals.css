@@ -119,6 +119,16 @@ a:hover { text-decoration: underline; }
 .card h3 { margin-bottom: 0.5rem; }
 .card p { color: var(--color-muted); font-size: 0.9rem; }
 
+.card-link { display: block; color: inherit; }
+.card-link:hover, .card-link:focus-visible {
+  border-color: var(--color-primary); text-decoration: none;
+}
+.card-link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.card-link-cta {
+  display: inline-block; margin-top: 0.75rem;
+  color: var(--color-primary); font-size: 0.85rem; font-weight: 600;
+}
+
 .admin-layout { display: flex; min-height: 100vh; }
 
 .admin-drawer { flex: none; }

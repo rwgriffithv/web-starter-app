@@ -36,10 +36,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Link href="/features">Features</Link>
               <Link href="/about">About</Link>
               {user ? (
-                <>
-                  <Link href="/demo/speech">Speech</Link>
-                  <SignOutButton />
-                </>
+                <SignOutButton />
               ) : (
                 <Link href="/login" className="btn btn-outline" style={{ textDecoration: "none" }}>
                   Sign In

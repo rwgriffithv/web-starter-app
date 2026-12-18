@@ -43,7 +43,7 @@ test("the management token never reaches browser HTML or capability responses", 
   await signIn(page, username, password);
   await expect(page).toHaveURL(/\/admin$/);
 
-  for (const pathname of ["/demo/speech", "/admin/speech"]) {
+  for (const pathname of ["/features/speech", "/admin/speech"]) {
     await page.goto(pathname);
     const html = await page.content();
     expect(html).not.toContain(token);

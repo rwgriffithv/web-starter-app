@@ -24,10 +24,11 @@ export default async function HomePage() {
       )}
       <div className="container">
         <section className="hero">
-          <h1>A production-ready Next.js starter with agentic development.</h1>
+          <h1>A production-ready Next.js starter with media, speech, and agentic development.</h1>
           <p>
-            A production-ready starter with Next.js App Router, SQLite, admin dashboard,
-            and Docker-based deployment — all pre-configured and ready to go.
+            Next.js App Router, SQLite, an admin dashboard, shared Go media and speech
+            services, capability-based auth, and Docker-based deployment — all
+            pre-configured and ready to go.
           </p>
           <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center" }}>
             <Link href="/features" className="btn btn-primary">
@@ -45,12 +46,16 @@ export default async function HomePage() {
             <p>App Router, Server Components, and Server Actions with strict TypeScript from UI to database.</p>
           </div>
           <div className="card">
-            <h3>Session-Based Authentication</h3>
-            <p>Password login, an opaque revocable session cookie, short-lived Ed25519 access tokens, and rate limits from the shared auth service. The app owns roles only.</p>
+            <h3>Capability-Based Auth</h3>
+            <p>Password login, opaque revocable sessions, short-lived Ed25519 access tokens, and scoped capability JWTs for media and speech. The app owns roles only.</p>
           </div>
           <div className="card">
-            <h3>Content-Addressed Media Server</h3>
-            <p>Responsive image, video, and audio delivery with durable derivatives, resumable tus uploads, and capability-gated private reads from a dedicated media service.</p>
+            <h3>Content-Addressed Media</h3>
+            <p>Responsive AVIF/WebP/JPEG images, AV1/H.264 video, and Opus/AAC audio with durable derivatives, plan-derived manifests, resumable tus uploads, and capability-gated private reads.</p>
+          </div>
+          <div className="card">
+            <h3>Self-Hosted Speech</h3>
+            <p>Streaming speech-to-text, detection-only phrase matching, ASR-based voice interrupt, and Piper/VITS text to speech, with capability-gated recognition and synthesis and no browser speech APIs.</p>
           </div>
           <div className="card">
             <h3>Hardened Docker Deployment</h3>
@@ -58,7 +63,7 @@ export default async function HomePage() {
           </div>
           <div className="card">
             <h3>Isolated SQLite Storage</h3>
-            <p>WAL-mode SQLite per service, one volume per container, with checksum-verified rotating backups.</p>
+            <p>WAL-mode SQLite per service (app, media, auth, speech), one volume per container, with checksum-verified rotating backups.</p>
           </div>
           <div className="card">
             <h3>Agent Development Environment</h3>

@@ -165,7 +165,7 @@ Host: ./deploy.sh (production deploy)
 | `/about` | Dynamic | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
 | `/verify` | Dynamic | One-time verification link (generic account-token demo) |
-| `/demo/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
+| `/features/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
 | `/admin` | Dynamic | Admin dashboard (protected) |
 | `/admin/users` | Dynamic | User management (protected) |
 | `/admin/users/deleted` | Dynamic | Deleted accounts / permanent delete (protected) |

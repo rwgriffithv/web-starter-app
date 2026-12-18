@@ -20,11 +20,22 @@ export const metadata: Metadata = {
   description: "Try dictation, phrase detection, text to speech, and voice interrupt.",
 };
 
+function SpeechPageShell({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="container" style={{ padding: "2rem 1rem 4rem" }}>
+      <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>
+        <Link href="/features">← Back to features</Link>
+      </p>
+      {children}
+    </main>
+  );
+}
+
 export default async function SpeechDemoPage() {
   const user = await getCurrentUser();
   if (!user) {
     return (
-      <main className="container" style={{ padding: "2rem 1rem 4rem" }}>
+      <SpeechPageShell>
         <Header
           title="Speech demo"
           description="Dictation, phrase detection, text to speech, and voice interrupt."
@@ -32,13 +43,13 @@ export default async function SpeechDemoPage() {
         <p style={{ color: "var(--color-muted)" }}>
           Sign in to try speech. <Link href="/login">Sign in</Link>.
         </p>
-      </main>
+      </SpeechPageShell>
     );
   }
 
   if (!isSpeechConfigured()) {
     return (
-      <main className="container" style={{ padding: "2rem 1rem 4rem" }}>
+      <SpeechPageShell>
         <Header
           title="Speech demo"
           description="Dictation, phrase detection, text to speech, and voice interrupt."
@@ -46,7 +57,7 @@ export default async function SpeechDemoPage() {
         <p style={{ color: "var(--color-muted)" }}>
           Speech is not configured for this deployment.
         </p>
-      </main>
+      </SpeechPageShell>
     );
   }
 
@@ -70,7 +81,7 @@ export default async function SpeechDemoPage() {
   }
 
   return (
-    <main className="container" style={{ padding: "2rem 1rem 4rem" }}>
+    <SpeechPageShell>
       <Header
         title="Speech demo"
         description="Dictation, phrase detection, text to speech, and ASR-only voice interrupt. Audio and text are not stored by this app."
@@ -81,6 +92,6 @@ export default async function SpeechDemoPage() {
         phraseProfiles={phraseProfiles}
         isDevelopment={process.env.NODE_ENV === "development"}
       />
-    </main>
+    </SpeechPageShell>
   );
 }

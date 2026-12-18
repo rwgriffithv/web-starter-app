@@ -116,7 +116,7 @@ export async function setActiveSpeechProfile(
       return { success: false, error: "The active profile could not be saved." };
     }
     revalidatePath("/admin/speech");
-    revalidatePath("/demo/speech");
+    revalidatePath("/features/speech");
     return { success: true };
   }
 
@@ -145,7 +145,7 @@ export async function setActiveSpeechProfile(
     return { success: false, error: "The active profile could not be saved." };
   }
   revalidatePath("/admin/speech");
-  revalidatePath("/demo/speech");
+  revalidatePath("/features/speech");
   return { success: true };
 }
 

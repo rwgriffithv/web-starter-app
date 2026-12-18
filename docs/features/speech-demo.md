@@ -10,7 +10,7 @@ browser integration, formatting, capability routing, and admin proxies.
 
 | Route | Access | Purpose |
 |---|---|---|
-| `/demo/speech` | Any signed-in user | Dictation, text to speech, phrase detection, and ASR-only voice interrupt. |
+| `/features/speech` | Any signed-in user | Dictation, text to speech, phrase detection, and ASR-only voice interrupt. |
 | `/admin/speech` | Admin layout guard | Read/save service settings and manage phrase profiles. |
 | `POST /api/speech/capability` | Signed-in session | Mint short-lived speech capabilities for the shared client, including an optional request-scoped phrases profile. |
 
@@ -231,7 +231,7 @@ re-verifying a later release.
    intact), then app; reload any open tabs. Confirm or create at least two
    enabled phrase profiles (for example `interrupt` = `stop,cancel` and
    `commands` = `next step`) and the interrupt active profile is `interrupt`.
-2. Sign in and open `/demo/speech`. Confirm the profile selector lists enabled
+2. Sign in and open `/features/speech`. Confirm the profile selector lists enabled
    profiles (IDs/labels only) and request logs show no management token or
    phrase arrays in the browser.
 3. With the selector at **None**, confirm the capability request has no phrases

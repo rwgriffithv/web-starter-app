@@ -39,9 +39,9 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /                    →  Landing page
 /about               →  About page
 /features            →  Features page
+/features/speech     →  Signed-in speech demo
 /login               →  Login page
 /verify              →  One-time verification page
-/demo/speech         →  Signed-in speech demo
 /admin               →  Admin dashboard
 /admin/users         →  User management
 /admin/users/deleted →  Deleted accounts and permanent delete

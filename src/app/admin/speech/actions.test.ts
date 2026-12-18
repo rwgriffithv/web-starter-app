@@ -159,7 +159,7 @@ describe("setActiveSpeechProfile", () => {
     });
     expect(mockSetActive).toHaveBeenCalledWith(null);
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/speech");
-    expect(mockRevalidate).toHaveBeenCalledWith("/demo/speech");
+    expect(mockRevalidate).toHaveBeenCalledWith("/features/speech");
     expect(mockGetProfile).not.toHaveBeenCalled();
   });
 
@@ -218,7 +218,7 @@ describe("setActiveSpeechProfile", () => {
     expect(mockGetProfile).toHaveBeenCalledWith("stop");
     expect(mockSetActive).toHaveBeenCalledWith("stop");
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/speech");
-    expect(mockRevalidate).toHaveBeenCalledWith("/demo/speech");
+    expect(mockRevalidate).toHaveBeenCalledWith("/features/speech");
   });
 
   it("soft-fails a local write error", async () => {
