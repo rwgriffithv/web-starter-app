@@ -11,6 +11,12 @@ import {
   registerMediaCapabilityContract,
 } from "../src/lib/media-contract";
 import {
+  MESSAGE_PURPOSE_ADDRESS,
+  MESSAGE_PURPOSE_READ,
+  MESSAGE_PURPOSE_SEND,
+  registerMessageCapabilityContract,
+} from "../src/lib/message-contract";
+import {
   registerSpeechCapabilityContract,
   verifySpeechPhraseProfile,
 } from "../src/lib/speech-contract";
@@ -61,7 +67,8 @@ async function waitForAuth(): Promise<void> {
  *
  * Client registration, account reconciliation, and contract registration are
  * separate steps. A deployment without ADMIN_PASSWORD still registers the
- * client and the media/speech contracts; only first-admin creation is skipped.
+ * client and the media/speech/message contracts; only first-admin creation is
+ * skipped.
  */
 async function main(): Promise<void> {
   await waitForAuth();
@@ -107,6 +114,24 @@ async function main(): Promise<void> {
     console.log(
       `[seed] active interrupt profile: ${active.status}` +
         (active.profile ? ` "${active.profile}"` : ""),
+    );
+  }
+
+  const message = await registerMessageCapabilityContract({
+    appClientId: configuredClientId(),
+    appClientKind: "first_party",
+    requiredPurposes: [
+      MESSAGE_PURPOSE_READ,
+      MESSAGE_PURPOSE_SEND,
+      MESSAGE_PURPOSE_ADDRESS,
+    ],
+  });
+  if (message.skipped) {
+    console.log("[seed] message capability contract: skipped (MESSAGE_SERVICE_URL is not set)");
+  } else {
+    console.log(
+      `[seed] message capability contract: ${message.created.length} created, ` +
+        `${message.existing.length} already compatible`,
     );
   }
 

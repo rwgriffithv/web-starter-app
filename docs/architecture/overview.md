@@ -16,9 +16,9 @@ This separation means improvements to infrastructure or agent tooling propagate 
 
 ## System Architecture
 
-The application is the `app` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media`, `auth`, and `speech` services, with a Cloudflare Tunnel as the only ingress.
+The application is the `app` service: Next.js App Router server components, Server Actions, and route handlers over a server-only SQLite database (WAL mode). It is deployed behind Caddy together with the shared `media`, `auth`, `speech`, and `message` services, with a Cloudflare Tunnel as the only ingress.
 
-Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture. Public, capability-gated, and backend-only API boundaries are owned by [`web-deploy-env/docs/service-exposure.md`](../../web-deploy-env/docs/service-exposure.md): the app is the edge-facing BFF, while auth, media, and speech are classified there with their rationale and trade-offs. Configuration layering—env files, Compose, code defaults, and database settings—is recorded in [configuration.md](configuration.md) and follows the shared [configuration standards](../../agent-dev-env/rules/config-standards.md).
+Service topology, networks, and container hardening are owned by [`web-deploy-env/README.md`](../../web-deploy-env/README.md); this document covers the application architecture. Public, capability-gated, and backend-only API boundaries are owned by [`web-deploy-env/docs/service-exposure.md`](../../web-deploy-env/docs/service-exposure.md): the app is the edge-facing BFF, while auth, media, speech, and the backend-only message service are classified there with their rationale and trade-offs. Configuration layering—env files, Compose, code defaults, and database settings—is recorded in [configuration.md](configuration.md) and follows the shared [configuration standards](../../agent-dev-env/rules/config-standards.md).
 
 ## Key Architectural Decisions
 
@@ -40,7 +40,7 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 | Language | TypeScript 6 (strict) | Type safety with no `any`; TS 7 awaits ESLint/compiler support |
 | Database | better-sqlite3 (WAL mode) | Synchronous SQLite with concurrent read performance |
 | Styling | Plain CSS (custom properties) | Zero-dependency, themeable via `:root` variables |
-| Proxy | Caddy (alpine) | Reverse proxy, security headers, media/speech routing |
+| Proxy | Caddy (alpine) | Reverse proxy, security headers, media/speech routing, and 404 blocks for backend-only auth/message routes |
 | Tunnel | cloudflared | Outbound-only Cloudflare Tunnel |
 | Development | OpenCode + Ollama | AI-assisted coding with reusable skills |
 
@@ -77,9 +77,9 @@ From inside the devcontainer:
 npm run dev
 ```
 
-This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081) and the auth server on `AUTH_PORT` (default 8082) when their dependencies are installed (`npm run dev:app` starts only Next.js). The speech service is not part of the local dev runner; it runs in the deployed Docker/Caddy stack and behind the E2E fixture. The dev server supports hot module replacement and displays errors in-browser.
+This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081) and the auth server on `AUTH_PORT` (default 8082) when their dependencies are installed (`npm run dev:app` starts only Next.js). The speech and message services are not part of the local dev runner; speech runs in the deployed Docker/Caddy stack and behind the E2E fixture, while message runs in the deployed backend network. The dev server supports hot module replacement and displays errors in-browser.
 
-In production, `deploy.sh` starts auth, media, and speech, waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the media/speech capability contracts, creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
+In production, `deploy.sh` starts auth, media, speech, and message, waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the media/speech/message capability contracts, creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
 
 ### 4. Run Tests
 

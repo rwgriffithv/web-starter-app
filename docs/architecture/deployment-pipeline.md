@@ -40,13 +40,14 @@ for the Compose `seed` service.
 
 ### One-shot seed job
 
-`deploy.sh` starts auth, media, and speech and waits for their health checks,
-then runs the compose `seed` service before starting (or restarting) the rest
-of the stack. The seed follows the stages in
+`deploy.sh` starts auth, media, speech, and message and waits for their health
+checks, then runs the compose `seed` service before starting (or restarting) the
+rest of the stack. The seed follows the stages in
 [auth-initialization.md](auth-initialization.md): it registers the first-party
-client and the media/speech capability contracts, reconciles the configured
-admin account (`src/lib/initial-admin.ts`), and seeds the optional active
-interrupt profile only when absent. Account reconciliation works as follows:
+client and the media/speech/message capability contracts, reconciles the
+configured admin account (`src/lib/initial-admin.ts`), and seeds the optional
+active interrupt profile only when absent. Account reconciliation works as
+follows:
 
 - When auth has no accounts, it creates the first admin from
   `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed`.
@@ -94,6 +95,7 @@ After a local dev run or a seed run, inspect the service databases:
 ```bash
 sqlite3 data/app/sqlite/dev.db ".tables"          # site_config  user_roles  verified_identities
 sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"
+sqlite3 data/message/db/message.db ".tables"
 ```
 
 ## Release Checklist

@@ -102,17 +102,23 @@ jobs:
           MEDIA_API_TOKEN=ci-media-token
           AUTH_API_TOKEN=ci-auth-token
           SPEECH_API_TOKEN=ci-speech-token
+          MESSAGE_API_TOKEN=ci-message-token
           MEDIA_MAX_UPLOAD_MB=100
           ENV
           # Compose loads every service env_file for `config`; CI has no
           # operator files, so create empty mode-600 stand-ins. The config
           # checker enforces the real files on a configured host.
-          for file in .env.app .env.seed .env.media .env.auth .env.speech; do
+          for file in .env.app .env.seed .env.media .env.auth .env.speech .env.message; do
             install -m 600 /dev/null "$file"
           done
           docker compose --env-file /tmp/ci.env -f docker-compose.yml --project-directory . \
             --profile seed config --format json > /tmp/primary-compose.json
-          jq -e '.services | keys | sort == ["app","auth","caddy","media","seed","speech","tunnel"]' \
+          jq -e '.services | keys | sort == ["app","auth","caddy","media","message","seed","speech","tunnel"]' \
+            /tmp/primary-compose.json
+          jq -e '.services.message.environment.MESSAGE_PORT == "8084" and
+            .services.message.environment.MESSAGE_API_TOKEN == "ci-message-token" and
+            .services.seed.depends_on.message.condition == "service_healthy" and
+            .services.app.environment.MESSAGE_SERVICE_URL == "http://message:8084"' \
             /tmp/primary-compose.json
           jq -e 'all(.services[]; (has("ports") | not))' /tmp/primary-compose.json
           jq -e '.services.caddy.environment.MEDIA_MAX_UPLOAD_MB == "100"' \

@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 
 const AUTH_TOKEN = "seed-test-token";
 const MEDIA_TOKEN = "seed-test-media-token";
+const MESSAGE_TOKEN = "seed-test-message-token";
 const USERNAME = "admin";
 const PASSWORD = "seed-test-password";
 const PURPOSE = "media_read_asset";
@@ -51,6 +52,44 @@ const PURPOSE_DEFINITIONS = [
     },
   },
 ];
+const MESSAGE_PURPOSE_DEFINITIONS = [
+  {
+    name: "message_read",
+    description: "Read and manage the subject's inbox and outbox.",
+    defaultTtlSeconds: 600,
+    maxTtlSeconds: 3600,
+    maxMintsPerMinute: 6000,
+    claimSchema: {
+      required: ["box"],
+      properties: { box: { type: "string", enum: ["inbox", "outbox", "both"] } },
+    },
+  },
+  {
+    name: "message_send",
+    description: "Send messages as the subject.",
+    defaultTtlSeconds: 900,
+    maxTtlSeconds: 3600,
+    maxMintsPerMinute: 600,
+    claimSchema: {
+      required: ["max_recipients"],
+      properties: {
+        max_recipients: { type: "integer", minimum: 1, maximum: 100 },
+      },
+    },
+  },
+  {
+    name: "message_address",
+    description: "Manage the subject's forwarding address.",
+    defaultTtlSeconds: 600,
+    maxTtlSeconds: 3600,
+    maxMintsPerMinute: 600,
+    claimSchema: {
+      required: ["action"],
+      properties: { action: { type: "string", enum: ["manage"] } },
+    },
+  },
+];
+const TOTAL_PURPOSES = PURPOSE_DEFINITIONS.length + MESSAGE_PURPOSE_DEFINITIONS.length;
 const SEED_ENTRYPOINT = path.resolve("dist/scripts/seed.js");
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-starter-seed-"));
 const dbPath = path.join(tempDir, "app.db");
@@ -63,6 +102,7 @@ let passwordChanges = 0;
 let clientCalls = 0;
 let client = null;
 let contractCalls = 0;
+let messageContractCalls = 0;
 let purposeWrites = 0;
 let minterWrites = 0;
 let port = 0;
@@ -78,6 +118,17 @@ const contract = {
     revocable: false,
     requireIntrospection: false,
     maxMintsPerMinute: 6000,
+  })),
+};
+
+const messageContract = {
+  version: 1,
+  audience: "message",
+  purposes: MESSAGE_PURPOSE_DEFINITIONS.map((purpose) => ({
+    ...purpose,
+    audience: "message",
+    revocable: false,
+    requireIntrospection: false,
   })),
 };
 
@@ -158,6 +209,12 @@ function route(req, res, url, body) {
     contractCalls += 1;
     if (!requireToken(req, res, MEDIA_TOKEN)) return;
     send(res, 200, contract);
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/message/api/v1/capability-contract") {
+    messageContractCalls += 1;
+    if (!requireToken(req, res, MESSAGE_TOKEN)) return;
+    send(res, 200, messageContract);
     return;
   }
   if (!requireToken(req, res, AUTH_TOKEN)) return;
@@ -367,8 +424,10 @@ function runSeed(envOverrides = {}) {
         DATABASE_URL: `file:${dbPath}`,
         AUTH_SERVICE_URL: `http://127.0.0.1:${port}`,
         MEDIA_SERVICE_URL: `http://127.0.0.1:${port}`,
+        MESSAGE_SERVICE_URL: `http://127.0.0.1:${port}`,
         AUTH_API_TOKEN: AUTH_TOKEN,
         MEDIA_API_TOKEN: MEDIA_TOKEN,
+        MESSAGE_API_TOKEN: MESSAGE_TOKEN,
         ADMIN_USERNAME: USERNAME,
         ADMIN_PASSWORD: PASSWORD,
         ADMIN_NAME: "Admin",
@@ -414,6 +473,8 @@ function resetAuthState() {
   createCalls = 0;
   passwordChanges = 0;
   clientCalls = 0;
+  contractCalls = 0;
+  messageContractCalls = 0;
   purposeWrites = 0;
   minterWrites = 0;
 }
@@ -442,6 +503,10 @@ async function main() {
       first.includes("[media-contract] Registered purpose"),
       `first run did not register the media contract:\n${first}`,
     );
+    assert.ok(
+      first.includes("[message-contract] Registered purpose"),
+      `first run did not register the message contract:\n${first}`,
+    );
     assert.equal(createCalls, 1, "first run should create exactly one account");
     assert.equal(passwordChanges, 0, "first run should not reset a password");
     assert.equal(users.size, 1, "first run should leave exactly one account");
@@ -451,9 +516,10 @@ async function main() {
     assert.equal(client?.enabled, true);
     assert.deepEqual(client?.audiences, ["app"]);
     assert.deepEqual(client?.scopes, {});
-    assert.equal(contractCalls, 1, "first run should fetch the contract once");
-    assert.equal(purposeWrites, PURPOSE_DEFINITIONS.length, "first run should create every purpose");
-    for (const purpose of PURPOSE_DEFINITIONS) {
+    assert.equal(contractCalls, 1, "first run should fetch the media contract once");
+    assert.equal(messageContractCalls, 1, "first run should fetch the message contract once");
+    assert.equal(purposeWrites, TOTAL_PURPOSES, "first run should create every purpose");
+    for (const purpose of [...PURPOSE_DEFINITIONS, ...MESSAGE_PURPOSE_DEFINITIONS]) {
       assert.deepEqual(purposes.get(purpose.name)?.sessionMinters, ["app"]);
       assert.deepEqual(purposes.get(purpose.name)?.serviceMinters, []);
     }
@@ -485,7 +551,7 @@ async function main() {
     assert.equal(clientCalls, 1, "second run must not re-upsert an existing client");
     assert.equal(
       purposeWrites,
-      PURPOSE_DEFINITIONS.length,
+      TOTAL_PURPOSES,
       "second run must not rewrite compatible purposes",
     );
     assert.equal(minterWrites, 0, "second run must leave an already-authorized minter alone");
@@ -504,10 +570,16 @@ async function main() {
     assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app", "operator", "partner"]);
 
     purposes.get(PURPOSE).audience = "wrong";
+    const messageCallsBeforeDrift = messageContractCalls;
     const drift = await runSeed();
     assert.notEqual(drift.code, 0, "media-owned drift must fail the seed");
     assert.match(drift.output, /media_read_asset/);
     assert.match(drift.output, /audience expected "media", got "wrong"/);
+    assert.equal(
+      messageContractCalls,
+      messageCallsBeforeDrift,
+      "media drift must fail before the message contract is fetched",
+    );
     assert.equal(
       purposes.get(PURPOSE).audience,
       "wrong",
@@ -524,12 +596,15 @@ async function main() {
     assert.equal(clientCalls, 1, "missing password still registers the client");
     assert.equal(
       purposeWrites,
-      PURPOSE_DEFINITIONS.length,
-      "missing password still registers the contract",
+      TOTAL_PURPOSES,
+      "missing password still registers the contracts",
     );
+    assert.equal(messageContractCalls, 1, "missing password still registers the message contract");
     assert.deepEqual(purposes.get(PURPOSE)?.sessionMinters, ["app"]);
+    assert.deepEqual(purposes.get("message_send")?.sessionMinters, ["app"]);
 
     const mediaTokenCalls = contractCalls;
+    const messageTokenCalls = messageContractCalls;
     const missingToken = await runSeed({ MEDIA_API_TOKEN: "" });
     assert.notEqual(missingToken.code, 0, "missing MEDIA_API_TOKEN must fail the seed");
     assert.match(missingToken.output, /MEDIA_API_TOKEN is not configured/);
@@ -538,10 +613,40 @@ async function main() {
       mediaTokenCalls,
       "missing MEDIA_API_TOKEN must fail before a contract request",
     );
+    assert.equal(
+      messageContractCalls,
+      messageTokenCalls,
+      "missing MEDIA_API_TOKEN must fail before the message contract",
+    );
+
+    const messageCallsBeforeMissing = messageContractCalls;
+    const missingMessageToken = await runSeed({ MESSAGE_API_TOKEN: "" });
+    assert.notEqual(missingMessageToken.code, 0, "missing MESSAGE_API_TOKEN must fail the seed");
+    assert.match(missingMessageToken.output, /MESSAGE_API_TOKEN is not configured/);
+    assert.equal(
+      messageContractCalls,
+      messageCallsBeforeMissing,
+      "missing MESSAGE_API_TOKEN must fail before a message contract request",
+    );
+
+    const messageCallsBeforeSkip = messageContractCalls;
+    const skippedMessage = await runSeedOk({ MESSAGE_SERVICE_URL: "", MESSAGE_API_TOKEN: "" });
+    assert.ok(
+      skippedMessage.includes(
+        "[seed] message capability contract: skipped (MESSAGE_SERVICE_URL is not set)",
+      ),
+      `unset MESSAGE_SERVICE_URL should skip message registration:\n${skippedMessage}`,
+    );
+    assert.equal(
+      messageContractCalls,
+      messageCallsBeforeSkip,
+      "unset MESSAGE_SERVICE_URL must skip before any message contract request",
+    );
 
     console.log(
-      "seed entrypoint smoke test passed: client, first admin, contract create/reuse, " +
-        "minter union, drift failure, missing-password contract registration, missing media token.",
+      "seed entrypoint smoke test passed: client, first admin, media/message contract " +
+        "create/reuse, minter union, drift failure, missing-password contract registration, " +
+        "missing media/message tokens, unset message URL skip.",
     );
   } finally {
     server.closeAllConnections?.();

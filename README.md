@@ -18,6 +18,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
 | **Speech** | Shared speech service (streaming STT, detection-only phrase matching on finalized text, ASR interrupt detection, and Piper/VITS TTS); capability-gated recognition/synthesis routes, edge-public client assets, backend-only management | `web-deploy-env` + parent client |
+| **Message** | Shared message service (backend-only inbox/outbox, optional verified email forwarding, durable email queue, capability/service-token API); deployment seed registers its three capability purposes | `web-deploy-env` |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
@@ -40,8 +41,8 @@ git submodule update --init --recursive
 # 2. One-command setup (run on host, not in devcontainer). Initializes the
 #    submodules, runs each toolkit's setup-host.sh + bootstrap.sh in dependency
 #    order (web-deploy-env first), and creates .env, .env.app, .env.seed,
-#    .env.media, .env.auth, and .env.speech from the toolkit templates with required values
-#    left empty.
+#    .env.media, .env.auth, .env.speech, and .env.message from the toolkit
+#    templates with required values left empty.
 ./setup.sh
 
 # 3. Configure the deployment and app env values:
@@ -98,7 +99,7 @@ PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 
 The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults (`admin`/`admin-password`) only when both are absent; a partial pair fails with an actionable message. The wrapper generates a per-run `SPEECH_API_TOKEN`. Chromium is cached under `.cache/ms-playwright`; `npm run e2e:install` warms it without running the suite.
 
-To exercise the production seed path locally, start auth and media first (for example `npm run auth:dev` and `npm run media:dev`), load the same env with `AUTH_SERVICE_URL` and `MEDIA_SERVICE_URL` pointed at loopback, then compile and run the command. Speech contract seeding is skipped when `SPEECH_SERVICE_URL` is unset, as in the local dev runner:
+To exercise the production seed path locally, start auth and media first (for example `npm run auth:dev` and `npm run media:dev`), load the same env with `AUTH_SERVICE_URL` and `MEDIA_SERVICE_URL` pointed at loopback, then compile and run the command. Speech and message contract seeding are skipped when `SPEECH_SERVICE_URL` or `MESSAGE_SERVICE_URL` is unset, as in the local dev runner:
 
 ```bash
 set -a; . ./.env; . ./.env.app; . ./.env.seed; set +a
@@ -112,7 +113,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 
 ### Configuration
 
-Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, `.env.speech`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
+Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, `.env.speech`, `.env.message`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
 
 Validate the contract before deploying:
 
@@ -140,7 +141,7 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run check:node` | Verify `.nvmrc`, `engines`, `.npmrc`, `@types/node`, the base-image pin, and the running Node version |
 | `./deploy.sh` | Build, run the one-shot seed job, and deploy via Docker |
 | `./down.sh` | Stop all services |
-| `./backup.sh` | Back up app, media, auth, and speech config data |
+| `./backup.sh` | Back up app, media, auth, speech config, and message data |
 | `./restore.sh` | Restore a backup (services must be stopped; data dirs empty) |
 
 ---
@@ -173,7 +174,7 @@ matching backup when upgrading across this revision. See
 
 ### Deployment
 
-The application runs as the `app` service alongside `media`, `auth`, `speech`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+The application runs as the `app` service alongside `media`, `auth`, `speech`, `message`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. The `message` service is backend-only (no Caddy route and no browser client); the seed registers its `message_read`, `message_send`, and `message_address` purposes during deployment. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
 Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
@@ -205,7 +206,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md).
-3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after auth, media, and speech are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
+3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after auth, media, speech, and message are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
@@ -248,7 +249,7 @@ A submodule directory that contains only `.git` is a failed checkout, not an ini
 
 Reference: [web-deploy-env/docs/deploy-script.md](web-deploy-env/docs/deploy-script.md) and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.md).
 
-1. `./deploy.sh` completes and the services (including `app`, `media`, `auth`, `speech`, and `caddy`) report healthy.
+1. `./deploy.sh` completes and the services (including `app`, `media`, `auth`, `speech`, `message`, and `caddy`) report healthy.
 2. The internal `/api/health` probe exits 0 (`docker compose exec app node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`); public `/healthz` and `/api/health` return 404.
 3. The public site loads over the Cloudflare tunnel with expected security headers.
 4. Run `./backup.sh` and confirm the checksum/restore drill still passes.

@@ -9,7 +9,8 @@
 The demo app originally seeded accounts at startup from `.env.app`, which kept
 `ADMIN_PASSWORD` in the long-running web process and treated a seed failure as
 a warning. It now uses a one-shot `seed` job with fail-closed ordering, after
-auth, media, and speech are healthy and before the new app release serves.
+auth, media, speech, and message are healthy and before the new app release
+serves.
 
 The auth service owns identities and credentials; the app owns its roles. The
 `agent-dev-env/remote-dev` stack owns its own initialization and storage
@@ -26,10 +27,11 @@ documentation; see
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
 3. **Initialize the account and resource contracts (one-shot seed job):** after
-   auth, media, and speech are healthy and before the new app release serves,
-   create the app's first-party client if it is absent, reconcile only the
-   env-configured account through the auth management API, then register the
-   media- and speech-owned capability contracts and add this app as a minter.
+   auth, media, speech, and message are healthy and before the new app release
+   serves, create the app's first-party client if it is absent, reconcile only
+   the env-configured account through the auth management API, then register
+   the media-, speech-, and message-owned capability contracts and add this app
+   as a minter.
    The seed also seeds its optional active interrupt profile selection from
    `.env.seed` when the app database has no selection yet, and writes its
    app-owned `admin` role. An existing client or active interrupt-profile
@@ -41,15 +43,16 @@ documentation; see
 ### One-shot init job, same image
 
 The app uses a one-shot job from the app release, run with
-`docker compose --profile seed run --rm`. `deploy.sh` starts auth, media, and
-speech, waits for health, runs the seed, and only then starts (or restarts) the
-app. A failed seed stops the new release; a previously running release keeps
-serving. No stopped seed container remains for the health wait.
+`docker compose --profile seed run --rm`. `deploy.sh` starts auth, media,
+speech, and message, waits for health, runs the seed, and only then starts (or
+restarts) the app. A failed seed stops the new release; a previously running
+release keeps serving. No stopped seed container remains for the health wait.
 Compose health is the primary gate; the seed also re-checks `/healthz` with a
 bounded retry before account work. The job is compiled from `scripts/seed.ts`
 to `dist/scripts/seed.js` and reuses `src/lib/initial-admin.ts`,
-`src/lib/media-contract.ts`, and `src/lib/speech-contract.ts`; there is no
-second auth-call, role, or contract implementation.
+`src/lib/media-contract.ts`, `src/lib/speech-contract.ts`, and
+`src/lib/message-contract.ts`; there is no second auth-call, role, or contract
+implementation.
 
 The seed stages are independent on purpose:
 
@@ -65,6 +68,11 @@ The seed stages are independent on purpose:
    `SPEECH_INTERRUPT_PROFILE` only if the key is absent. Verify the named profile
    first; invalid, missing, or disabled values fail the seed and write nothing.
    An existing selection is never read from the env or rewritten.
+6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
+   fetch the message contract, require `message_read`, `message_send`, and
+   `message_address`, fail closed on message-owned drift, create absent
+   purposes, and union in this app. An unset URL skips message registration
+   cleanly, as in the local dev runner.
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent: a media outage or contract-drift warning does
@@ -81,14 +89,16 @@ long-running app never receives them. `AUTH_CLIENT_ID` and its optional
 seed (client registration) need the same client identity. There is no entrypoint
 filter and no credential marker. `AUTH_API_TOKEN` remains in the app because its
 admin UI uses the management API; that is an app capability, not a seed
-credential. The seed job also receives `MEDIA_SERVICE_URL` and `MEDIA_API_TOKEN`
-so it can read the contract through media's management API; the media token
-stays server-side. Optional `MEDIA_CAPABILITY_SESSION_MINTERS` and
-`MEDIA_CAPABILITY_SERVICE_MINTERS` entries are additional clients to authorize,
-never a replacement for the app's own minter. If a media purpose requires
-introspection, the seed also needs to see that the verifier secret is configured
-and fails before changing auth when it is absent. Logs contain identifiers and
-outcomes, never passwords or tokens.
+credential. The seed job also receives `MEDIA_SERVICE_URL`/`MEDIA_API_TOKEN` and
+`MESSAGE_SERVICE_URL`/`MESSAGE_API_TOKEN` so it can read their contracts through
+the management APIs; those service tokens stay server-side. Optional
+`MEDIA_CAPABILITY_SESSION_MINTERS` and `MEDIA_CAPABILITY_SERVICE_MINTERS`
+entries are additional clients to authorize, never a replacement for the app's
+own minter. If a media purpose requires introspection, the seed also needs to
+see that the verifier secret is configured and fails before changing auth when
+it is absent. Message SMTP credentials live only in `.env.message`, loaded by
+the message service container. Logs contain identifiers and outcomes, never
+passwords or tokens.
 
 `npm run dev` loads `.env` + `.env.app` + `.env.seed` for the dev-only startup
 fallback in `src/instrumentation.ts` (with the dev-only password fallback in
@@ -116,7 +126,7 @@ seed job fails closed.
 - Leave other accounts untouched. This app is multi-user: a missing configured
   username with other accounts present is skipped, not renamed.
 - Empty `ADMIN_PASSWORD` skips only account reconciliation; the client and
-  media/speech contract/minters are still registered.
+  media/speech/message contract/minters are still registered.
 - A missing `ADMIN_USERNAME` outside development is a configuration error and
   fails the seed closed, even when `ADMIN_PASSWORD` is also empty.
 
@@ -138,11 +148,25 @@ seed job fails closed.
 - No migration: purposes are created through the management API on the fresh
   auth database. Changing the contract is a deploy, not a runtime setting.
 
+### Message capability contract
+
+- Message owns the contract at `GET /message/api/v1/capability-contract`. When
+  `MESSAGE_SERVICE_URL` is configured, the seed fetches it with
+  `MESSAGE_API_TOKEN`, requires `message_read`, `message_send`, and
+  `message_address`, validates the version/shape/audience, and registers each
+  purpose through auth's management API.
+- Message-owned fields use the same fail-closed drift comparison as media and
+  speech; drift reports the purpose, field, expected value, and actual value
+  without rewriting the operator's purpose. Existing extra minters are
+  preserved and this app's first-party client is added as a session minter.
+- An unset `MESSAGE_SERVICE_URL` skips message registration cleanly for local
+  runs; Compose supplies the URL and token to the production seed.
+
 ### Storage
 
 The app's service data lives under `./data/` (`data/app`, `data/media`,
-`data/auth`, and config-only `data/speech`), owned by the app project and
-backed up by `backup.sh`.
+`data/auth`, config-only `data/speech`, and `data/message`), owned by the app
+project and backed up by `backup.sh`.
 
 ### No migration
 
@@ -170,12 +194,13 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
+| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract, require its three purposes, fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
 | `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes (including `speech_phrases`), and union the app minter; also the server-only management client for the capability BFF, requested-profile verification, and `/admin/speech` reads/writes. |
 | `src/lib/speech-active-profile.ts` | App-owned active **interrupt** profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. Phrase-detection profiles are request-scoped and have no app key. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
 | `web-deploy-env/templates/Dockerfile.ts` | Runs `build:seed --if-present`; copies `dist/` into the production image. |
-| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth, media, and speech health gates. |
-| `web-deploy-env/scripts/deploy.sh` | Auth, media, and speech healthy → seed → app; fails closed. |
+| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service that loads `.env.app` + `.env.seed`; app service loads only `.env.app`; auth, media, speech, and message health gates. |
+| `web-deploy-env/scripts/deploy.sh` | Auth, media, speech, and message healthy → seed → app; fails closed. |
 | `agent-dev-env/rules/seeding-standards.md` | General rule; service docs own their concrete interfaces. |
 
 ## Compliance
@@ -185,17 +210,17 @@ env defaults.
 - [x] Seed creates the first-party client when absent and uses the auth
   management API for auth data and the app's own data layer for its role; no
   direct auth SQL or password hashing.
-- [x] Seed registers the media-owned contract through auth's management API,
-  fails closed on media-owned drift, and preserves extra minters.
+- [x] Seed registers the media/message-owned contracts through auth's
+  management API, fails closed on owned drift, and preserves extra minters.
 - [x] Missing `ADMIN_PASSWORD` skips only account reconciliation; client and
   contract registration still run.
 - [x] Seed is idempotent, env-driven, and touches only the configured client and
   account.
 - [x] Bans and tombstones fail with instructions; inactive accounts enforce the
   password, then reactivate; password is enforced before role.
-- [x] Seed runs after auth, media, and speech health and before the new app
-  release; failure stops the new release and leaves any previous release
-  running.
+- [x] Seed runs after auth, media, speech, and message health and before the
+  new app release; failure stops the new release and leaves any previous
+  release running.
 - [x] Long-running app loads only `.env.app`; the seed job also loads
   `.env.seed`.
 - [x] Storage is project-local under `./data`.

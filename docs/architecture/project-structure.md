@@ -15,14 +15,15 @@ web-starter-app/
 │   ├── app/                # App storage: SQLite DB
 │   ├── media/              # Media service storage: originals, derivatives, media.db
 │   ├── auth/               # Auth service storage: auth.db and signing keys
-│   └── speech/             # Speech service config storage: settings and phrase profiles (speech.db)
+│   ├── speech/             # Speech service config storage: settings and phrase profiles (speech.db)
+│   └── message/            # Message service storage: messages, addresses, email jobs, settings (message.db)
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── public/                 # Static assets served by Next.js
 ├── scripts/                # Utility scripts (dev runner, config checks, E2E wrapper, one-shot seed)
 ├── src/                    # Application source code (Next.js App Router)
 │   ├── app/                # Pages, layouts, API routes
 │   ├── components/         # Reusable UI components
-│   ├── lib/                # Shared utilities (db/roles, auth, media, speech contract/profile/format, site config)
+│   ├── lib/                # Shared utilities (db/roles, auth, media, speech contract/profile/format, message contract, site config)
 │   └── test/               # Vitest setup
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
@@ -32,6 +33,7 @@ web-starter-app/
 ├── .env.media              # Media service values (gitignored; created by bootstrap)
 ├── .env.auth               # Auth service values (gitignored; created by bootstrap)
 ├── .env.speech             # Speech service values (gitignored; created by bootstrap)
+├── .env.message            # Message service values (gitignored; created by bootstrap)
 ├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)
 ├── .npmrc                  # npm engine-strict install guard
 ├── .nvmrc                  # Host/CI Node pin (26.15.0)
@@ -62,12 +64,12 @@ web-starter-app/
 |---|---|
 | `src/app/` | Next.js App Router pages and API routes (`layout.tsx`, `page.tsx`, `route.ts`) |
 | `src/components/` | Reusable client/server components with colocated `*.test.tsx` unit tests |
-| `src/lib/` | Server-only utilities (`db.ts`, `auth.ts`, media/speech clients and contracts) with colocated unit tests |
+| `src/lib/` | Server-only utilities (`db.ts`, `auth.ts`, media/speech clients and contracts, message contract) with colocated unit tests |
 | `scripts/` | Utility scripts: the dev runner (`dev.mjs`), config and Node pin checkers, the E2E wrapper, and the one-shot seed entry (`seed.ts`) |
 | `docs/architecture/` | ADRs and design records for architectural decisions |
 | `docs/features/` | Feature specifications (auth, admin, media, speech, health, error handling) |
 | `e2e/` | Playwright E2E specs (`*.spec.ts`) and the test-only speech fixture |
-| `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db` and keys), `speech/` (config-only `db/speech.db`) |
+| `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db` and keys), `speech/` (config-only `db/speech.db`), `message/` (messages, addresses, email jobs, `db/message.db`) |
 | `dist/` | Compiled one-shot seed command copied into the app image (gitignored build artifact) |
 | `backups/` | Backup archives written by `backup.sh` (gitignored) |
 

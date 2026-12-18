@@ -70,6 +70,14 @@ const ENV_CONTRACTS = [
     requiredFile: true,
   },
   {
+    name: ".env.message",
+    real: ".env.message",
+    examples: ["web-deploy-env/templates/.env.message.example"],
+    required: [],
+    strictUnknown: true,
+    requiredFile: true,
+  },
+  {
     name: ".env.remote-dev",
     real: ".env.remote-dev",
     examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
@@ -144,6 +152,21 @@ const SOURCE_CONTRACTS = [
     ],
   },
   {
+    name: "message service",
+    file: "web-deploy-env/message-server/internal/config/config.go",
+    examples: [
+      "web-deploy-env/templates/.env.message.example",
+      "web-deploy-env/templates/.env.example",
+    ],
+    // Compose owns the container paths and the backend auth origins.
+    allow: [
+      "MESSAGE_DATA_DIR",
+      "MESSAGE_DB_PATH",
+      "AUTH_SERVICE_URL",
+      "AUTH_JWKS_URL",
+    ],
+  },
+  {
     name: "remote-dev service",
     file: "agent-dev-env/remote-dev/internal/config/config.go",
     examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
@@ -174,6 +197,7 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "MEDIA_DB_PATH",
   "MEDIA_SERVICE_URL",
   "MEDIA_TUS_DIR",
+  "MESSAGE_SERVICE_URL",
   "SPEECH_SERVICE_URL",
 ]);
 
@@ -268,7 +292,7 @@ export function extractGoEnvKeys(contents) {
   const keys = new Set();
   for (const line of contents.split("\n")) {
     if (isSlashCommentLine(line)) continue;
-    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv|secondsEnv|env)\s*\(/.test(line)) {
+    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv|secondsEnv|env|parseOrigins)\s*\(/.test(line)) {
       continue;
     }
     for (const match of line.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {

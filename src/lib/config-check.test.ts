@@ -93,6 +93,26 @@ describe("extractJsEnvKeys", () => {
   });
 });
 
+describe("message service fixtures", () => {
+  it("extracts MESSAGE_* reads from the representative source fixture", () => {
+    const keys = extractGoEnvKeys(
+      readFileSync(path.resolve("scripts/testdata/message-source.go"), "utf8"),
+    );
+
+    expect(keys).toEqual([
+      "LOG_LEVEL",
+      "MESSAGE_API_TOKEN",
+      "MESSAGE_EMAIL_ALLOWED_ORIGINS",
+      "MESSAGE_PORT",
+      "MESSAGE_RATE_LIMIT_SEND",
+      "MESSAGE_SMTP_FROM",
+      "MESSAGE_SMTP_HOST",
+      "MESSAGE_SMTP_PORT",
+      "MESSAGE_SMTP_TLS",
+    ]);
+  });
+});
+
 describe("extractComposeVars", () => {
   it("reads braced interpolation names and skips full-line comments", () => {
     const vars = extractComposeVars(
@@ -133,7 +153,7 @@ describe("checkConfiguration", () => {
     writeFixture(
       root,
       "web-deploy-env/templates/.env.example",
-      "DOMAIN=\nTUNNEL_TOKEN=\n",
+      "DOMAIN=\nTUNNEL_TOKEN=\n# MESSAGE_API_TOKEN=\n",
     );
     writeFixture(
       root,
@@ -153,6 +173,22 @@ describe("checkConfiguration", () => {
     writeFixture(root, "web-deploy-env/templates/.env.media.example", "");
     writeFixture(root, "web-deploy-env/templates/.env.auth.example", "");
     writeFixture(root, "web-deploy-env/templates/.env.speech.example", "");
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.message.example",
+      [
+        "# LOG_LEVEL=info",
+        "# MESSAGE_SMTP_HOST=smtp.example.com",
+        "# MESSAGE_SMTP_PORT=587",
+        "# MESSAGE_SMTP_FROM=noreply@example.com",
+        "# MESSAGE_SMTP_TLS=starttls",
+        "# MESSAGE_EMAIL_ALLOWED_ORIGINS=https://example.com",
+        "# MESSAGE_PORT=8084",
+        "# MESSAGE_RATE_LIMIT_SEND=30",
+        "# MESSAGE_API_TOKEN=",
+        "",
+      ].join("\n"),
+    );
     writeFixture(
       root,
       "src/initial-admin.ts",
@@ -208,6 +244,11 @@ describe("checkConfiguration", () => {
     ]) {
       writeFixture(root, file, "package config\n");
     }
+    writeFixture(
+      root,
+      "web-deploy-env/message-server/internal/config/config.go",
+      readFileSync(path.resolve("scripts/testdata/message-source.go"), "utf8"),
+    );
     copyFixture(root, "scripts/testdata/env-grammar.env");
     copyFixture(root, "scripts/testdata/env-grammar.expected");
     copyFixture(root, "web-deploy-env/scripts/lib/env.sh");
@@ -301,7 +342,72 @@ describe("checkConfiguration", () => {
     );
   });
 
-  it("rejects removed media signing-secret keys with a removal instruction", () => {
+  it("rejects an unknown key in .env.message", () => {
+    writeFixture(root, ".env.message", "MESSAGE_UNKNOWN=value\n", 0o600);
+
+    expect(errorsFor(root)).toContain(
+      ".env.message: unknown key MESSAGE_UNKNOWN in .env.message",
+    );
+  });
+
+  it("requires .env.message when a configured host is checked", () => {
+    const result = checkConfiguration({ root, allowIncomplete: false });
+
+    expect(result.errors).toContain(
+      ".env.message: missing .env.message; run the bootstrap/init command or pass --allow-incomplete",
+    );
+  });
+
+  it("accepts documented values in .env.message", () => {
+    writeFixture(
+      root,
+      ".env.message",
+      readFileSync(path.resolve("scripts/testdata/message.env"), "utf8"),
+      0o600,
+    );
+
+    expect(errorsFor(root)).toEqual([]);
+  });
+
+  it("rejects an undocumented message service key", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/message-server/internal/config/config.go",
+      'package config\n\nfunc load(getenv func(string) string) { _ = getenv("MESSAGE_UNKNOWN") }\n',
+    );
+
+    expect(errorsFor(root)).toContain(
+      "message service: MESSAGE_UNKNOWN is read by web-deploy-env/message-server/internal/config/config.go but is not documented in its examples and is not an intentional exception",
+    );
+  });
+
+  it("rejects a documented message key that no consumer reads", () => {
+    appendFixture(
+      root,
+      "web-deploy-env/templates/.env.message.example",
+      "# MESSAGE_ORPHAN=value\n",
+    );
+
+    expect(errorsFor(root)).toContain(
+      "documented key MESSAGE_ORPHAN is not consumed by Compose, a service, or an intentional script-only exception",
+    );
+  });
+
+  it("allows the Compose-owned message service URL in app sources", () => {
+    writeFixture(
+      root,
+      "src/message-feature.ts",
+      [
+        "process.env.MESSAGE_SERVICE_URL;",
+        "process.env.MESSAGE_API_TOKEN;",
+        "",
+      ].join("\n"),
+    );
+
+    expect(errorsFor(root)).toEqual([]);
+  });
+
+  it("rejects a removed media signing-secret keys with a removal instruction", () => {
     writeFixture(root, ".env.media", "MEDIA_SIGNING_SECRET=old\n", 0o600);
 
     expect(errorsFor(root)).toContain(

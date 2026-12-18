@@ -9,7 +9,7 @@
 
 ## Context
 
-The project runs a Next.js app, three Go services, Caddy, a Cloudflare Tunnel,
+The project runs a Next.js app, four Go services, Caddy, a Cloudflare Tunnel,
 and an optional remote-dev stack. It also supports local development, Vitest,
 Playwright, direct Go binaries, CI, and a Docker Compose deployment. The same
 value may need to be available in several of those contexts without becoming a
@@ -25,6 +25,7 @@ The chosen model is layered:
 | `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
 | `.env.speech` | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile | App, auth, or media values |
+| `.env.message` | Message runtime, optional SMTP forwarding, and first-boot rate-limit/retention/email settings seeds | App, auth, or other service values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
 | Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
@@ -36,7 +37,8 @@ The authoritative variable names, defaults, and comments are the
 §1. This document explains the parent ownership model and points to the
 submodule-owned configuration references: [`auth-server.md`](../../web-deploy-env/docs/auth-server.md#configuration),
 [`media-server.md`](../../web-deploy-env/docs/media-server.md#configuration),
-[`speech-server.md`](../../web-deploy-env/docs/speech-server.md), and the
+[`speech-server.md`](../../web-deploy-env/docs/speech-server.md#configuration),
+[`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention), and the
 [`remote-dev` README](../../agent-dev-env/remote-dev/README.md#configuration).
 It does not duplicate key lists or service-specific setting behavior.
 
@@ -53,7 +55,7 @@ actual configuration surface.
 
 The one structured media value (`MEDIA_VARIANTS`) is already parsed and
 validated (duplicate names/widths and the reserved `poster` name are rejected),
-and auth/media/speech policy is structured in SQLite. Fixed code-owned media
+and auth/media/speech/message policy is structured in SQLite. Fixed code-owned media
 presets replace per-env quality values; `MEDIA_POSTER_QUALITY` was removed and
 is rejected by `npm run config:check` if left in a real `.env.media`. There is no
 current need for a structured runtime file.
@@ -69,7 +71,7 @@ require a project-owned copy that loses toolkit updates.
 
 ### The database is the live policy store
 
-Auth, media, and speech expose database-backed settings APIs. Environment
+Auth, media, speech, and message expose database-backed settings APIs. Environment
 values seed those settings on first boot; afterwards the database is
 authoritative, and changing the env values does not rewrite stored settings.
 The owning service docs define the settings and APIs; see the configuration
@@ -123,6 +125,7 @@ runs it without that flag.
 | `web-deploy-env/templates/.env.media.example` | Media runtime and first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
 | `web-deploy-env/templates/.env.speech.example` | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile |
+| `web-deploy-env/templates/.env.message.example` | Message runtime, optional SMTP forwarding, and first-boot rate-limit/retention/email seeds |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
 | `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Remote-dev topology |
@@ -153,8 +156,9 @@ Project-specific consequences:
   then dev-only defaults. Next.js and the E2E wrapper load `.env` + `.env.app` +
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
   dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
-  `.env.auth`. The parent dev runner does not start the speech service; its
-  deployment env loads from `.env` + `.env.speech`. Empty values are unset
+  `.env.auth`. The parent dev runner does not start the speech or message
+  services; their deployment env files load from `.env` + `.env.speech` and
+  `.env` + `.env.message` when those services run. Empty values are unset
   (`env-standards.md` §4).
 - `npm run test:e2e` adds test-only values after that merge: `E2E=1`, the
   `E2E_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/`E2E_SPEECH_PORT` loopback ports,
