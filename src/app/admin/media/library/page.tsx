@@ -20,6 +20,8 @@ import {
 } from "@/lib/media-delivery";
 import { logServerFailure } from "@/lib/observability";
 import { privateLibraryAccess } from "@/lib/private-media";
+import { uploadMaxParallel } from "@/lib/upload-limits";
+import { deleteLibraryItemAction } from "./actions";
 
 const CARD_SIZES = "(max-width: 640px) 100vw, 14rem";
 
@@ -28,6 +30,7 @@ function kindLabel(manifest: MediaManifest | null, item: LibraryItem): string {
 }
 
 export default async function AdminMediaLibraryPage() {
+  const maxParallel = uploadMaxParallel();
   let items: LibraryItem[] = [];
   try {
     items = await listLibraryItems();
@@ -69,14 +72,19 @@ export default async function AdminMediaLibraryPage() {
       <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>
         <Link href="/admin/media">← Back to media</Link>
       </p>
-      <LibraryUploader />
+      <LibraryUploader maxParallel={maxParallel} />
 
       {items.length === 0 ? (
         <p style={{ fontSize: "0.85rem", color: "var(--color-muted)" }}>
           No library media yet. Upload an image, video, or audio file above.
         </p>
       ) : (
-        <MediaLibraryGrid cards={cards} sizes={CARD_SIZES} urlScope={urlScope} />
+        <MediaLibraryGrid
+          cards={cards}
+          sizes={CARD_SIZES}
+          urlScope={urlScope}
+          deleteAction={deleteLibraryItemAction}
+        />
       )}
     </>
   );

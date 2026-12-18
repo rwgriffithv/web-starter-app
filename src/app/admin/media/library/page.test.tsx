@@ -1,5 +1,5 @@
 import { render } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ getSessionToken: vi.fn() }));
 vi.mock("@/lib/media-library", () => ({
@@ -10,10 +10,15 @@ vi.mock("@/lib/private-media", () => ({
   privateLibraryAccess: vi.fn(),
 }));
 vi.mock("@/components/library-uploader", () => ({
-  LibraryUploader: () => <div data-testid="library-uploader" />,
+  LibraryUploader: ({ maxParallel }: { maxParallel?: number }) => (
+    <div data-testid="library-uploader" data-max-parallel={String(maxParallel)} />
+  ),
 }));
 vi.mock("@/components/use-media-derivative-poll", () => ({
   useMediaDerivativePoll: vi.fn(),
+}));
+vi.mock("./actions", () => ({
+  deleteLibraryItemAction: vi.fn(async () => ({ success: true })),
 }));
 
 import { getSessionToken } from "@/lib/auth";
@@ -50,11 +55,16 @@ function item(mediaId: string, originalName: string) {
 describe("AdminMediaLibraryPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.MEDIA_UPLOAD_MAX_PARALLEL;
     mockToken.mockResolvedValue("session");
     mockAccess.mockResolvedValue({
       capability: "shared",
       fileUrl: (mediaId, file) => `/media/private/${mediaId}/${file}?cap=shared`,
     });
+  });
+
+  afterEach(() => {
+    delete process.env.MEDIA_UPLOAD_MAX_PARALLEL;
   });
 
   it("renders manifest-driven image, video, and audio cards with one capability", async () => {
@@ -69,10 +79,14 @@ describe("AdminMediaLibraryPage", () => {
       [OTHER, testAudioManifest()],
     ]);
     mockManifests.mockResolvedValue(manifests);
-    const { container, getByRole } = render(await AdminMediaLibraryPage());
+    const { container, getByRole, getAllByRole, getByTestId } = render(
+      await AdminMediaLibraryPage(),
+    );
 
+    expect(getByTestId("library-uploader").getAttribute("data-max-parallel")).toBe("3");
     const cards = container.querySelectorAll(".media-library-card");
     expect(cards).toHaveLength(3);
+    expect(getAllByRole("button", { name: "Delete" })).toHaveLength(3);
     expect(cards[0]?.querySelectorAll("picture source")).toHaveLength(2);
     expect(cards[0]?.querySelector("picture")?.classList.contains("media-library-picture")).toBe(
       true,
@@ -109,5 +123,13 @@ describe("AdminMediaLibraryPage", () => {
     mockManifests.mockResolvedValue(new Map());
     const { getByText } = render(await AdminMediaLibraryPage());
     expect(getByText(/Upload an image, video, or audio file above/)).toBeInTheDocument();
+  });
+
+  it("passes the configured upload parallelism to the uploader", async () => {
+    process.env.MEDIA_UPLOAD_MAX_PARALLEL = "5";
+    mockItems.mockResolvedValue([]);
+    mockManifests.mockResolvedValue(new Map());
+    const { getByTestId } = render(await AdminMediaLibraryPage());
+    expect(getByTestId("library-uploader").getAttribute("data-max-parallel")).toBe("5");
   });
 });

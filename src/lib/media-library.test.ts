@@ -1,15 +1,41 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./media-client", () => ({
-  MEDIA_READ_TIMEOUT_MS: 3000,
-  mediaReferenceNamespace: vi.fn(() => "web-starter-app"),
-  listMediaReferences: vi.fn(),
-  getMediaManifests: vi.fn(),
-}));
+vi.mock("./media-client", () => {
+  class MediaServiceError extends Error {
+    readonly status: number;
+    readonly body: string;
+    readonly timedOut: boolean;
+    constructor(status: number, body: string, options: { timedOut?: boolean } = {}) {
+      super(`Media service request failed (${status}): ${body}`);
+      this.name = "MediaServiceError";
+      this.status = status;
+      this.body = body;
+      this.timedOut = options.timedOut ?? false;
+    }
+  }
+  return {
+    MEDIA_READ_TIMEOUT_MS: 3000,
+    MediaServiceError,
+    mediaReferenceNamespace: vi.fn(() => "web-starter-app"),
+    listMediaReferences: vi.fn(),
+    getMediaManifests: vi.fn(),
+    deleteMediaReference: vi.fn(),
+    getMediaReference: vi.fn(),
+  };
+});
 
-import { getMediaManifests, listMediaReferences, type MediaManifest } from "./media-client";
+import {
+  deleteMediaReference,
+  getMediaManifests,
+  getMediaReference,
+  listMediaReferences,
+  MediaServiceError,
+  mediaReferenceNamespace,
+  type MediaManifest,
+} from "./media-client";
 import {
   LIBRARY_REFERENCE_PREFIX,
+  deleteLibraryItem,
   getLibraryManifests,
   libraryReferenceKey,
   listLibraryItems,
@@ -17,6 +43,9 @@ import {
 
 const mockList = vi.mocked(listMediaReferences);
 const mockManifests = vi.mocked(getMediaManifests);
+const mockDeleteReference = vi.mocked(deleteMediaReference);
+const mockGetReference = vi.mocked(getMediaReference);
+const mockNamespace = vi.mocked(mediaReferenceNamespace);
 
 const HASH = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -135,6 +164,58 @@ describe("listLibraryItems", () => {
     const items = await listLibraryItems();
     expect(items).toHaveLength(2);
     expect(mockList).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("deleteLibraryItem", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockNamespace.mockReturnValue("web-starter-app");
+  });
+
+  it("deletes only the derived library reference for the validated asset id", async () => {
+    mockDeleteReference.mockResolvedValue({ success: true });
+    await expect(deleteLibraryItem(HASH)).resolves.toBeUndefined();
+    expect(mockDeleteReference).toHaveBeenCalledWith("web-starter-app", `library:${HASH}`);
+    expect(mockGetReference).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed asset ids before any network call", async () => {
+    await expect(deleteLibraryItem("not-a-hash")).rejects.toThrow("invalid media asset id");
+    expect(mockDeleteReference).not.toHaveBeenCalled();
+    expect(mockGetReference).not.toHaveBeenCalled();
+  });
+
+  it("reconciles an ambiguous delete timeout when the reference is absent", async () => {
+    mockDeleteReference.mockRejectedValue(
+      new MediaServiceError(0, "media service timeout", { timedOut: true }),
+    );
+    mockGetReference.mockRejectedValue(new MediaServiceError(404, "reference_not_found"));
+    await expect(deleteLibraryItem(HASH)).resolves.toBeUndefined();
+    expect(mockGetReference).toHaveBeenCalledWith("web-starter-app", `library:${HASH}`, {
+      timeoutMs: 3000,
+    });
+  });
+
+  it("keeps a timed-out delete as an error when the reference is still present", async () => {
+    const timeout = new MediaServiceError(0, "media service timeout", { timedOut: true });
+    mockDeleteReference.mockRejectedValue(timeout);
+    mockGetReference.mockResolvedValue(entry(HASH));
+    await expect(deleteLibraryItem(HASH)).rejects.toBe(timeout);
+  });
+
+  it("keeps a timed-out delete as an error when the reference cannot be read", async () => {
+    const timeout = new MediaServiceError(0, "media service timeout", { timedOut: true });
+    mockDeleteReference.mockRejectedValue(timeout);
+    mockGetReference.mockRejectedValue(new MediaServiceError(503, "unavailable"));
+    await expect(deleteLibraryItem(HASH)).rejects.toBe(timeout);
+  });
+
+  it("does not reconcile non-timeout delete failures", async () => {
+    const failure = new MediaServiceError(503, "unavailable");
+    mockDeleteReference.mockRejectedValue(failure);
+    await expect(deleteLibraryItem(HASH)).rejects.toBe(failure);
+    expect(mockGetReference).not.toHaveBeenCalled();
   });
 });
 

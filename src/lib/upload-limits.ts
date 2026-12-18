@@ -18,6 +18,13 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** App-side browser upload concurrency for the library page (per page/tab). */
+export const DEFAULT_UPLOAD_MAX_PARALLEL = 3;
+
+export function uploadMaxParallel(): number {
+  return positiveInt(process.env.MEDIA_UPLOAD_MAX_PARALLEL, DEFAULT_UPLOAD_MAX_PARALLEL);
+}
+
 // Per-user cap on minted upload capabilities, independent of the media server's
 // per-IP limits (which see every request as the app's single IP).
 export function checkUploadCapabilityLimit(userSub: string, now = Date.now()): UploadLimitResult {

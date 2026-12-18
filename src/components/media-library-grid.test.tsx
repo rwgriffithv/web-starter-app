@@ -1,5 +1,6 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActionState } from "@/components/admin/form";
 import { buildMediaDelivery, type MediaDeliveryView } from "@/lib/media-delivery";
 import {
   TEST_ASSET_ID,
@@ -80,6 +81,11 @@ async function pollTick(): Promise<void> {
 }
 
 const fetchMock = vi.fn();
+const deleteAction = vi.fn(
+  async (_prevState: ActionState | null, _formData: FormData): Promise<ActionState> => ({
+    success: true,
+  }),
+);
 
 describe("MediaLibraryGrid", () => {
   beforeEach(() => {
@@ -103,6 +109,7 @@ describe("MediaLibraryGrid", () => {
         cards={cards}
         sizes={CARD_SIZES}
         urlScope={{ visibility: "private", capability: "cap-old" }}
+        deleteAction={deleteAction}
       />,
     );
     expect(container.querySelectorAll(".media-library-card")).toHaveLength(3);
@@ -138,6 +145,7 @@ describe("MediaLibraryGrid", () => {
         cards={cards}
         sizes={CARD_SIZES}
         urlScope={{ visibility: "private", capability: "cap-old" }}
+        deleteAction={deleteAction}
       />,
     );
 
@@ -182,6 +190,7 @@ describe("MediaLibraryGrid", () => {
         cards={cards}
         sizes={CARD_SIZES}
         urlScope={{ visibility: "private", capability: "cap-old" }}
+        deleteAction={deleteAction}
       />,
     );
     const firstVideo = container.querySelector("video");
@@ -211,6 +220,7 @@ describe("MediaLibraryGrid", () => {
         cards={cards}
         sizes={CARD_SIZES}
         urlScope={{ visibility: "private", capability: "cap-old" }}
+        deleteAction={deleteAction}
       />,
     );
 
@@ -218,5 +228,33 @@ describe("MediaLibraryGrid", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await pollTick();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders one delete form per card wired with the action and media id", async () => {
+    const cards = cardsFor("cap-old");
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    deleteAction.mockClear();
+    const { container } = render(
+      <MediaLibraryGrid
+        cards={cards}
+        sizes={CARD_SIZES}
+        urlScope={{ visibility: "private", capability: "cap-old" }}
+        deleteAction={deleteAction}
+      />,
+    );
+    const forms = Array.from(container.querySelectorAll(".media-library-card form"));
+    expect(forms).toHaveLength(3);
+    expect(
+      forms.map((form) => (form.querySelector("input[name=mediaId]") as HTMLInputElement).value),
+    ).toEqual(cards.map((card) => card.mediaId));
+    expect(container.querySelectorAll(".media-library-card button")).toHaveLength(3);
+
+    await act(async () => {
+      fireEvent.click(forms[0]!.querySelector("button")!);
+    });
+    expect(deleteAction).toHaveBeenCalledTimes(1);
+    const [, data] = deleteAction.mock.calls[0]!;
+    expect(data.get("mediaId")).toBe(cards[0]!.mediaId);
+    confirmSpy.mockRestore();
   });
 });

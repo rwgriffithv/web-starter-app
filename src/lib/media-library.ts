@@ -1,7 +1,10 @@
 import {
+  deleteMediaReference,
   getMediaManifests,
+  getMediaReference,
   listMediaReferences,
   MEDIA_READ_TIMEOUT_MS,
+  MediaServiceError,
   mediaReferenceNamespace,
   type MediaManifest,
 } from "./media-client";
@@ -74,6 +77,39 @@ export async function listLibraryItems(): Promise<LibraryItem[]> {
     offset += page.items.length;
   }
   return items;
+}
+
+async function libraryReferenceAbsent(namespace: string, key: string): Promise<boolean> {
+  try {
+    await getMediaReference(namespace, key, { timeoutMs: MEDIA_READ_TIMEOUT_MS });
+    return false;
+  } catch (error) {
+    return error instanceof MediaServiceError && error.status === 404;
+  }
+}
+
+/**
+ * Remove one library item by deleting only its `library:<assetId>` reference.
+ * The asset becomes unreferenced and follows the media service's retention
+ * policy; other references to the same asset are untouched. A timeout is not
+ * proof that the delete failed, so reconcile with a bounded read and report
+ * success only when the reference is confirmed absent.
+ */
+export async function deleteLibraryItem(mediaId: string): Promise<void> {
+  const key = libraryReferenceKey(mediaId);
+  const namespace = mediaReferenceNamespace();
+  try {
+    await deleteMediaReference(namespace, key);
+  } catch (error) {
+    if (
+      error instanceof MediaServiceError &&
+      error.timedOut &&
+      (await libraryReferenceAbsent(namespace, key))
+    ) {
+      return;
+    }
+    throw error;
+  }
 }
 
 /**

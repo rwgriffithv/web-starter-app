@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Upload, type DetailedError } from "tus-js-client";
 
 const ACCEPT = [
@@ -38,10 +38,14 @@ const ACCEPT = [
   ".weba",
 ].join(",");
 const TTL_SECONDS = 900;
+const DEFAULT_MAX_PARALLEL = 3;
 
 const KNOWN_UPLOAD_ERROR_CODES = new Set([
   "unauthorized",
   "rate_limited",
+  "too_many_active_uploads",
+  "upload_capacity_exhausted",
+  "upload_expired",
   "invalid_request_body",
   "invalid_asset",
   "asset_already_referenced",
@@ -69,8 +73,6 @@ const KNOWN_UPLOAD_ERROR_CODES = new Set([
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "avif"]);
 const AUDIO_EXTENSIONS = new Set(["mp3", "ogg", "oga", "wav", "m4a", "flac", "weba", "opus"]);
 const PROBE_VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov"]);
-
-type UploadState = "idle" | "preparing" | "uploading" | "finalizing" | "error";
 
 interface UploadCapability {
   token: string;
@@ -135,6 +137,12 @@ function friendlyError(code: string | undefined): string {
       return "Your session expired. Sign in again and retry.";
     case "rate_limited":
       return "Too many uploads. Try again in a minute.";
+    case "too_many_active_uploads":
+      return "Too many uploads are already in progress. Wait for one to finish and try again.";
+    case "upload_capacity_exhausted":
+      return "The media upload service is busy. Try again shortly.";
+    case "upload_expired":
+      return "The upload session expired. Select the file again to retry.";
     case "invalid_request_body":
     case "unsupported_media_type":
       return "That file type is not supported by the upload policy.";
@@ -204,26 +212,123 @@ function uploadErrorCode(error: Error): string | undefined {
   return errorCodeFromBody(body) ?? errorCodeFromBody(error.message);
 }
 
-export function LibraryUploader() {
-  const [state, setState] = useState<UploadState>("idle");
-  const [progress, setProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+type UploadRowState =
+  | { status: "queued" }
+  | { status: "preparing" }
+  | { status: "uploading"; progress: number }
+  | { status: "finalizing" }
+  | { status: "error"; error: string };
+
+type UploadRow = { id: number; name: string } & UploadRowState;
+
+interface UploadJob {
+  id: number;
+  file: File;
+  kind: MediaKindHint;
+}
+
+export interface LibraryUploaderProps {
+  /** Maximum simultaneous uploads for this page/tab; defaults to 3. */
+  maxParallel?: number;
+}
+
+function normalizeMaxParallel(value: number): number {
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_PARALLEL;
+}
+
+function rowStatusText(row: UploadRow): string {
+  switch (row.status) {
+    case "queued":
+      return "Queued";
+    case "preparing":
+      return "Preparing";
+    case "uploading":
+      return `Uploading… ${row.progress}%`;
+    case "finalizing":
+      return "Publishing…";
+    case "error":
+      return row.error;
+  }
+}
+
+export function LibraryUploader({
+  maxParallel = DEFAULT_MAX_PARALLEL,
+}: LibraryUploaderProps) {
+  const [rows, setRows] = useState<UploadRow[]>([]);
+  const queueRef = useRef<UploadJob[]>([]);
+  const activeCountRef = useRef(0);
+  const nextIdRef = useRef(1);
+  const aliveRef = useRef(true);
+  const activeUploadersRef = useRef<Set<Upload>>(new Set());
+  const controllersRef = useRef<Set<AbortController>>(new Set());
   const router = useRouter();
+  const parallelLimit = normalizeMaxParallel(maxParallel);
 
-  async function upload(file: File): Promise<void> {
-    const classified = validateAndClassify(file);
-    if ("error" in classified) {
-      setState("error");
-      setError(classified.error);
-      return;
-    }
-    const kind = classified.kind;
+  useEffect(() => {
+    const controllers = controllersRef.current;
+    const uploaders = activeUploadersRef.current;
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      for (const controller of controllers) controller.abort();
+      controllers.clear();
+      for (const uploader of uploaders) {
+        try {
+          uploader.abort(true);
+        } catch {
+          // Best-effort abort when leaving the page.
+        }
+      }
+      uploaders.clear();
+    };
+  }, []);
 
-    setState("preparing");
-    setProgress(0);
-    setError(null);
+  function setRowState(id: number, state: UploadRowState): void {
+    if (!aliveRef.current) return;
+    setRows((current) =>
+      current.map((row): UploadRow => {
+        if (row.id !== id) return row;
+        switch (state.status) {
+          case "queued":
+            return { id: row.id, name: row.name, status: "queued" };
+          case "preparing":
+            return { id: row.id, name: row.name, status: "preparing" };
+          case "uploading":
+            return {
+              id: row.id,
+              name: row.name,
+              status: "uploading",
+              progress: state.progress,
+            };
+          case "finalizing":
+            return { id: row.id, name: row.name, status: "finalizing" };
+          case "error":
+            return { id: row.id, name: row.name, status: "error", error: state.error };
+        }
+      }),
+    );
+  }
 
+  function setRowProgress(id: number, progress: number): void {
+    if (!aliveRef.current) return;
+    setRows((current) =>
+      current.map((row): UploadRow =>
+        row.id === id && row.status === "uploading" ? { ...row, progress } : row,
+      ),
+    );
+  }
+
+  function removeRow(id: number): void {
+    if (!aliveRef.current) return;
+    setRows((current) => current.filter((row) => row.id !== id));
+  }
+
+  async function runJob(job: UploadJob): Promise<void> {
+    const { id, file, kind } = job;
+    setRowState(id, { status: "preparing" });
+
+    const controller = new AbortController();
+    controllersRef.current.add(controller);
     let capability: UploadCapability;
     try {
       const response = await fetch("/api/admin/media/upload-capability", {
@@ -235,117 +340,204 @@ export function LibraryUploader() {
           ...(kind === undefined ? {} : { kind }),
           ttl: TTL_SECONDS,
         }),
+        signal: controller.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
+      if (!aliveRef.current) return;
       if (!response.ok || !isUploadCapability(payload)) {
         const code =
           typeof payload === "object" && payload !== null && "error" in payload
             ? String((payload as { error?: unknown }).error)
             : undefined;
-        setState("error");
-        setError(friendlyError(code));
+        setRowState(id, { status: "error", error: friendlyError(code) });
         return;
       }
       capability = payload;
     } catch {
-      setState("error");
-      setError("The upload capability service is unavailable.");
+      if (!aliveRef.current) return;
+      setRowState(id, { status: "error", error: "The upload capability service is unavailable." });
       return;
+    } finally {
+      controllersRef.current.delete(controller);
     }
 
     if (file.size > capability.maxBytes) {
-      setState("error");
-      setError("The file is larger than the current upload limit.");
+      setRowState(id, {
+        status: "error",
+        error: "The file is larger than the current upload limit.",
+      });
       return;
     }
 
-    setState("uploading");
-    const uploader = new Upload(file, {
-      endpoint: capability.uploadUrl,
-      headers: { Authorization: `Upload ${capability.token}` },
-      metadata: {
-        filename: file.name,
-        visibility: "private",
-        ...(kind === undefined ? {} : { kind }),
-      },
-      uploadSize: file.size,
-      retryDelays: [0, 1000, 3000, 5000],
-      removeFingerprintOnSuccess: true,
-      onProgress(bytesSent, bytesTotal) {
-        if (bytesTotal > 0) setProgress(Math.round((bytesSent / bytesTotal) * 100));
-      },
-      async onSuccess({ lastResponse }) {
-        const assetId = lastResponse.getHeader("x-media-asset-id");
-        if (!assetId) {
-          setState("error");
-          setError("The media service did not return the created asset.");
-          return;
-        }
-        setState("finalizing");
-        try {
-          const response = await fetch("/api/admin/media/finalize", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ assetId, target: "library" }),
+    setRowState(id, { status: "uploading", progress: 0 });
+    let uploader: Upload | null = null;
+    try {
+      await new Promise<void>((resolve) => {
+        uploader = new Upload(file, {
+          endpoint: capability.uploadUrl,
+          headers: { Authorization: `Upload ${capability.token}` },
+          metadata: {
+            filename: file.name,
+            visibility: "private",
+            ...(kind === undefined ? {} : { kind }),
+          },
+          uploadSize: file.size,
+          retryDelays: [0, 1000, 3000, 5000],
+          removeFingerprintOnSuccess: true,
+          onProgress(bytesSent, bytesTotal) {
+            if (!aliveRef.current) return;
+            if (bytesTotal > 0) {
+              setRowProgress(id, Math.round((bytesSent / bytesTotal) * 100));
+            }
+          },
+          async onSuccess({ lastResponse }) {
+            if (!aliveRef.current) {
+              resolve();
+              return;
+            }
+            const assetId = lastResponse.getHeader("x-media-asset-id");
+            if (!assetId) {
+              setRowState(id, {
+                status: "error",
+                error: "The media service did not return the created asset.",
+              });
+              resolve();
+              return;
+            }
+            setRowState(id, { status: "finalizing" });
+            const finalizeController = new AbortController();
+            controllersRef.current.add(finalizeController);
+            try {
+              const response = await fetch("/api/admin/media/finalize", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ assetId, target: "library" }),
+                signal: finalizeController.signal,
+              });
+              const payload: unknown = await response.json().catch(() => null);
+              if (!aliveRef.current) {
+                resolve();
+                return;
+              }
+              if (!response.ok) {
+                const code =
+                  typeof payload === "object" && payload !== null && "error" in payload
+                    ? String((payload as { error?: unknown }).error)
+                    : undefined;
+                setRowState(id, { status: "error", error: friendlyError(code) });
+                resolve();
+                return;
+              }
+              removeRow(id);
+              router.refresh();
+              resolve();
+            } catch {
+              if (!aliveRef.current) {
+                resolve();
+                return;
+              }
+              setRowState(id, {
+                status: "error",
+                error: "The upload finished but publishing it failed. Try the upload again.",
+              });
+              resolve();
+            } finally {
+              controllersRef.current.delete(finalizeController);
+            }
+          },
+          onError(uploadError) {
+            if (!aliveRef.current) {
+              resolve();
+              return;
+            }
+            const code = uploadErrorCode(uploadError);
+            setRowState(id, { status: "error", error: friendlyError(code) });
+            resolve();
+          },
+        });
+        activeUploadersRef.current.add(uploader);
+        uploader.start();
+      });
+    } finally {
+      if (uploader) activeUploadersRef.current.delete(uploader);
+    }
+  }
+
+  function pump(): void {
+    while (
+      aliveRef.current &&
+      activeCountRef.current < parallelLimit &&
+      queueRef.current.length > 0
+    ) {
+      const job = queueRef.current.shift();
+      if (!job) break;
+      activeCountRef.current += 1;
+      void runJob(job)
+        .catch(() => {
+          setRowState(job.id, {
+            status: "error",
+            error: "The upload could not be completed. Try again.",
           });
-          const payload: unknown = await response.json().catch(() => null);
-          if (!response.ok) {
-            const code =
-              typeof payload === "object" && payload !== null && "error" in payload
-                ? String((payload as { error?: unknown }).error)
-                : undefined;
-            setState("error");
-            setError(friendlyError(code));
-            return;
-          }
-          setState("idle");
-          setProgress(0);
-          if (inputRef.current) inputRef.current.value = "";
-          router.refresh();
-        } catch {
-          setState("error");
-          setError("The upload finished but publishing it failed. Try the upload again.");
-        }
-      },
-      onError(uploadError) {
-        const code = uploadErrorCode(uploadError);
-        setState("error");
-        setError(friendlyError(code));
-      },
-    });
-    uploader.start();
+        })
+        .finally(() => {
+          activeCountRef.current -= 1;
+          pump();
+        });
+    }
+  }
+
+  function enqueue(files: File[]): void {
+    const nextRows: UploadRow[] = [];
+    for (const file of files) {
+      const id = nextIdRef.current;
+      nextIdRef.current += 1;
+      const classified = validateAndClassify(file);
+      if ("error" in classified) {
+        nextRows.push({ id, name: file.name, status: "error", error: classified.error });
+        continue;
+      }
+      nextRows.push({ id, name: file.name, status: "queued" });
+      queueRef.current.push({ id, file, kind: classified.kind });
+    }
+    if (nextRows.length === 0) return;
+    setRows((current) => [...current, ...nextRows]);
+    pump();
   }
 
   return (
     <div style={{ marginBottom: "1rem" }}>
       <input
-        ref={inputRef}
         type="file"
         accept={ACCEPT}
-        disabled={state !== "idle" && state !== "error"}
+        multiple
         onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) void upload(file);
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          if (files.length > 0) enqueue(files);
         }}
         style={{ fontSize: "0.85rem" }}
       />
-      {state === "preparing" && (
-        <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginTop: "0.4rem" }}>
-          Preparing upload…
-        </p>
-      )}
-      {state === "uploading" && (
-        <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginTop: "0.4rem" }}>
-          Uploading… {progress}%
-        </p>
-      )}
-      {state === "finalizing" && (
-        <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginTop: "0.4rem" }}>
-          Publishing to the library…
-        </p>
-      )}
-      {state === "error" && (
-        <p style={{ fontSize: "0.8rem", color: "#c0392b", marginTop: "0.4rem" }}>{error}</p>
+      {rows.length > 0 && (
+        <ul
+          style={{
+            listStyle: "none",
+            padding: 0,
+            margin: "0.4rem 0 0",
+            display: "flex",
+            flexDirection: "column",
+            gap: "0.2rem",
+            fontSize: "0.8rem",
+          }}
+        >
+          {rows.map((row) => (
+            <li key={row.id} style={{ color: "var(--color-muted)" }}>
+              {row.name} ·{" "}
+              <span style={{ color: row.status === "error" ? "#c0392b" : undefined }}>
+                {rowStatusText(row)}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

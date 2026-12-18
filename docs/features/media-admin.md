@@ -1,6 +1,6 @@
 # Media in the Admin Panel
 
-- **Date:** 2026-12-17
+- **Date:** 2026-12-18
 - **Scope:** How `web-starter-app` uses the shared media service (`web-deploy-env/media-server`) for image, video, and audio delivery.
 - **Reference:** [web-deploy-env/docs/media-server.md](../../web-deploy-env/docs/media-server.md) documents the media server's authentication model, API, schema, manifest contract, and integration patterns. This page only covers the app-specific wiring.
 
@@ -21,7 +21,7 @@ Admin → Media (`/admin/media`) exposes the media controls:
 |---|---|
 | **Home Page Background** | Upload an image or muted video shown behind the public home page. Stored with `visibility=public`. |
 | **Admin Background** | Upload an image or muted video shown behind every admin page. Stored with `visibility=private`; reads use `media_read_reference`. |
-| **Private Library** | Upload images, videos, or audio with tus (`media_upload`), publish each as a `library:<assetId>` reference, and browse the grid with one `media_read_namespace` capability. Opening an item uses `media_read_asset`. |
+| **Private Library** | Upload multiple images, videos, or audio with tus (`media_upload`) through a bounded configurable parallel queue, publish each as a `library:<assetId>` reference, browse the grid with one `media_read_namespace` capability, and delete individual library references from each card. Opening an item uses `media_read_asset`. |
 | **Media Server Limits** | Edit the media server's runtime settings (per-IP rate limits, upload size, storage quota, capability lifetimes, transform slots/queue, video/audio transcode workers and queue caps, duration/edge limits, retention). |
 
 Background uploads accept `image/jpeg`, `image/png`, `image/webp`,
@@ -41,6 +41,43 @@ ingest plus bounded asynchronous AV1/Opus WebM and H.264/AAC MP4 derivatives.
 Audio gets bounded asynchronous Ogg Opus and AAC-LC M4A derivatives. The upload
 response returns after ingest validation and poster creation, not after slow
 video/audio transcodes finish.
+
+## Library uploads and deletion
+
+The Private Library file input accepts multiple files in one selection and
+tracks every selected file as its own row. The library server page reads the
+optional parent-app environment value `MEDIA_UPLOAD_MAX_PARALLEL` (positive
+integer, default `3`) and passes it to the client uploader. This is a
+per-open-page/tab browser concurrency limit, not a `NEXT_PUBLIC_` value and not
+a media-server setting. Up to that many files upload concurrently; additional
+files wait in an unbounded FIFO queue and request their upload capability only
+when they become active. Each file shows its own `Queued`, `Preparing`,
+`Uploading… N%`, `Publishing…`, or error state, so one failed or invalid file
+does not stop or overwrite the others. Finalized files leave the list and
+refresh the library grid; failed rows stay visible with their file name and
+error. The file input stays enabled while uploads run so more files can be
+added, and its value is cleared after each selection so the same file can be
+selected again. Leaving the page aborts active uploads best-effort and ignores
+in-flight callbacks. Pause/resume/cancel controls are not provided, and
+resume-after-leaving is deferred to a later design; upload state is in-memory
+for the open page only.
+
+Every library card has a **Delete** button. After browser confirmation, the
+card's Server Action (`src/app/admin/media/library/actions.ts`) re-checks
+`isAdmin()`, validates the asset id, and deletes only the
+`library:<assetId>` reference. Deleting an already-absent reference succeeds
+idempotently, and an ambiguous timeout is reconciled with a bounded reference
+read. The action never calls `deleteMedia` and never removes a referenced
+asset; the asset becomes unreferenced and its bytes follow the media service's
+`unreferenced_retention_days` policy. Successful deletion revalidates the
+library page and the `/admin/media/asset/[id]` route pattern; failures render
+as a per-card error.
+
+The browser upload queue is not a security boundary. The media server remains
+the owner of server-side backpressure and admission controls: per-IP and
+per-principal rate limits, active upload session/capability limits, global
+session/stream caps, byte-rate pacing, storage quota, and transform/transcode
+worker queues.
 
 ## How the app stores references
 
@@ -216,7 +253,10 @@ before minting a capability (`src/lib/upload-limits.ts`):
 `MEDIA_UPLOAD_CAPABILITIES_PER_USER` (default 10) per `MEDIA_UPLOAD_WINDOW_MS`
 (default 60 s). This is the meaningful control because the media server sees all
 web-app traffic from a single container IP; its per-IP limits remain a backstop.
-Exceeding the limit returns `429` with `Retry-After`. Guests are refused; minting
+Bulk library selection still uses this per-admin limit; a file whose capability
+request returns `429` shows `Too many uploads. Try again in a minute.` while
+other files proceed. Exceeding the limit returns `429` with `Retry-After`.
+Guests are refused; minting
 does not create a public write path on its own — the capability is single-use
 (bound by `jti`), scoped to `max_bytes`/`visibility`/optional `kind`, and the
 tus route validates it on every request.

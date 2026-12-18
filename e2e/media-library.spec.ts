@@ -238,4 +238,54 @@ test.describe("media library", () => {
     const unsigned = await page.request.get(unsignedPath(audioUrl!, page.url()));
     expect(unsigned.status()).toBe(401);
   });
+
+  test("admin uploads two images together and deletes one library item", async ({ page }) => {
+    test.setTimeout(60_000);
+    await login(page);
+    await page.goto("/admin/media/library");
+    await page.waitForLoadState("networkidle");
+    const stamp = Date.now();
+    const firstName = `library-multi-a-${stamp}.png`;
+    const secondName = `library-multi-b-${stamp}.png`;
+    const bytes = await fs.readFile(LIBRARY_IMAGE);
+    await page.locator("input[type=file]").setInputFiles([
+      { name: firstName, mimeType: "image/png", buffer: bytes },
+      { name: secondName, mimeType: "image/png", buffer: bytes },
+    ]);
+
+    const firstLink = page.getByRole("link", { name: firstName, exact: true });
+    const secondLink = page.getByRole("link", { name: secondName, exact: true });
+    await expect(firstLink).toBeVisible({ timeout: 30000 });
+    await expect(secondLink).toBeVisible({ timeout: 30000 });
+    assertSharedCapability(
+      await collectMediaUrls(page.locator(".media-library-grid")),
+      page.url(),
+    );
+    const detailHref = await firstLink.getAttribute("href");
+    expect(detailHref).toMatch(/^\/admin\/media\/asset\/[a-f0-9]{64}$/);
+
+    const firstCard = page.locator(".media-library-card").filter({ has: firstLink });
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await firstCard.getByRole("button", { name: "Delete" }).click();
+    await expect(firstLink).toBeVisible();
+    await expect(firstCard.getByRole("button", { name: "Delete" })).toBeEnabled();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await firstCard.getByRole("button", { name: "Delete" }).click();
+    await expect(firstLink).toHaveCount(0, { timeout: 15000 });
+    await expect(secondLink).toBeVisible();
+    assertSharedCapability(
+      await collectMediaUrls(page.locator(".media-library-grid")),
+      page.url(),
+    );
+    const secondCard = page.locator(".media-library-card").filter({ has: secondLink });
+    const secondImageSrc = await secondCard.locator("picture img").getAttribute("src");
+    expect(secondImageSrc).toBeTruthy();
+    const imageResponse = await page.request.get(new URL(secondImageSrc!, page.url()).toString());
+    expect(imageResponse.status()).toBe(200);
+
+    await page.goto(detailHref!);
+    await expect(page.getByRole("heading", { name: "404" })).toBeVisible();
+    await expect(page.getByText("Page not found.")).toBeVisible();
+  });
 });
