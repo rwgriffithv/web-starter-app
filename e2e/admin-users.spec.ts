@@ -39,7 +39,7 @@ test("admin creates a guest user, the guest cannot access /admin, and the admin 
   const guest = await browser.newPage();
   await loginAs(guest, username, password);
   await expect(guest).toHaveURL("/");
-  await expect(guest.locator(".site-header")).toContainText(username);
+  await expect(guest.locator(".user-marker")).toContainText(username);
   await guest.goto("/admin");
   await expect(guest).toHaveURL(/\/login$/);
   await guest.close();

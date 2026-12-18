@@ -16,7 +16,7 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
   - At 900px and wider the sidebar is inline; the **Admin menu** toggle collapses or restores it.
   - Below 900px it is an overlay drawer scoped to the admin area (it never covers the global site header or footer), closed by default. The scrim, the sidebar close button, Escape, or following a link closes it, and the page content is `inert` while it is open.
 - **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, and Settings, plus **Back to Site**
-- Session controls (user marker + sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none. The user marker is a translucent chip under the site name so it stays legible on the header and over media backgrounds.
+- Session controls (sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none. The user marker is a floating translucent-white chip just below the header, left-aligned with the site name; it is hidden on admin routes so it cannot cover the sidebar heading or the Admin menu toggle.
 
 ```
 ┌─────────────────────────────────────────┐
@@ -154,7 +154,7 @@ The admin panel uses CSS custom properties scoped to the `.admin-layout` and `.a
 | `--color-sidebar-text` | `#cbd5e1` | Sidebar link text |
 | `--color-sidebar-active` | `#ffffff` | Active/hover link text |
 
-The responsive rules live in `globals.css`: 900px switches the sidebar between inline and drawer and turns admin tables into labeled cards; 600px tightens page and header padding. `.table-wrap` keeps a dense table inside the content column at any width, and `.site-header .user-marker` owns the translucent header chip.
+The responsive rules live in `globals.css`: 900px switches the sidebar between inline and drawer and turns admin tables into labeled cards; 600px tightens page and header padding. `.table-wrap` keeps a dense table inside the content column at any width, `.user-overlay` places the floating header chip, and `.user-marker` styles it.
 
 ## Future Extensions
 

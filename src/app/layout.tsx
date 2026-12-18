@@ -30,11 +30,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Link href="/" className="brand-name">
                 {siteName}
               </Link>
-              {user && (
-                <span className="user-marker">
-                  User: <strong>{user.username}</strong>
-                </span>
-              )}
             </div>
             <nav>
               <Link href="/">Home</Link>
@@ -53,7 +48,18 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </nav>
           </div>
         </header>
-        {children}
+        <div className="site-body">
+          {children}
+          {user && (
+            <div className="user-overlay">
+              <div className="container">
+                <span className="user-marker">
+                  User: <strong>{user.username}</strong>
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
         <footer>
           <div className="container">
             &copy; {new Date().getFullYear()} {siteName}. All rights reserved.

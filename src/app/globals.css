@@ -50,8 +50,8 @@ a:hover { text-decoration: underline; }
 .site-header nav a:hover { color: var(--color-primary); text-decoration: none; }
 
 .site-header .brand {
-  display: flex; flex-direction: column; align-items: flex-start;
-  gap: 0.3rem; min-width: 0;
+  display: flex; align-items: center;
+  gap: 0.75rem; min-width: 0;
 }
 
 .site-header .brand-name {
@@ -59,19 +59,35 @@ a:hover { text-decoration: underline; }
   color: var(--color-text); font-weight: 700; font-size: 1.125rem;
 }
 
-/* Translucent chip: legible on the plain header and over media backgrounds. */
-.site-header .user-marker {
+/* Floating user chip over the page background, just below the header. */
+.site-body { position: relative; }
+
+/* Placement slot owned by the root layout. */
+.user-overlay {
+  position: absolute; top: 0.5rem; left: 0; right: 0;
+  z-index: 3; pointer-events: none;
+}
+.user-overlay .container { display: flex; }
+
+/* Chip appearance owned by the marker. */
+.user-marker {
   display: inline-block; max-width: 100%;
-  padding: 0.1rem 0.55rem;
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  padding: 0.1rem 0.6rem;
+  border: 1px solid rgba(15, 23, 42, 0.15);
   border-radius: 9999px;
-  background: rgba(30, 41, 59, 0.75);
-  color: #fff; font-size: 0.75rem; line-height: 1.6;
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--color-text);
+  font-size: 0.75rem; line-height: 1.6;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
 }
-.site-header .user-marker strong { color: #fff; font-weight: 600; }
+.user-marker strong { color: var(--color-text); font-weight: 600; }
+
+/* The admin area has its own chrome; the floating chip would cover the
+   sidebar heading and the Admin menu toggle. */
+.site-body:has(.admin-layout) .user-overlay { display: none; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 0.5rem;

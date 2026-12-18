@@ -39,7 +39,7 @@ test("home header shows the signed-in user and signs out", async ({ page }) => {
   await login(page);
   await page.goto("/");
   const header = page.locator(".site-header");
-  await expect(header).toContainText(ADMIN_USERNAME);
+  await expect(page.locator(".user-marker")).toContainText(ADMIN_USERNAME);
   await header.getByRole("button", { name: "Sign Out" }).click();
   await expect(page).toHaveURL("/");
   await expect(header.getByRole("link", { name: "Sign In" })).toBeVisible();
@@ -48,6 +48,5 @@ test("home header shows the signed-in user and signs out", async ({ page }) => {
 test("admin dashboard keeps the header session controls", async ({ page }) => {
   await login(page);
   const header = page.locator(".site-header");
-  await expect(header).toContainText("User:");
   await expect(header.getByRole("button", { name: "Sign Out" })).toBeVisible();
 });

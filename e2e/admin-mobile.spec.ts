@@ -76,19 +76,23 @@ test.describe("admin at a phone width", () => {
 
   test("the username chip sits under the site name", async ({ page }) => {
     await page.goto("/");
-    const brand = page.locator(".site-header .brand");
-    const siteName = brand.locator(".brand-name");
-    const marker = brand.locator(".user-marker");
+    const siteName = page.locator(".site-header .brand-name");
+    const marker = page.locator(".user-overlay .user-marker");
+    const header = page.locator(".site-header");
 
     await expect(marker).toContainText(ADMIN_USERNAME);
 
     const siteNameBox = await siteName.boundingBox();
     const markerBox = await marker.boundingBox();
+    const headerBox = await header.boundingBox();
     expect(siteNameBox).not.toBeNull();
     expect(markerBox).not.toBeNull();
-    if (!siteNameBox || !markerBox) return;
+    expect(headerBox).not.toBeNull();
+    if (!siteNameBox || !markerBox || !headerBox) return;
 
-    expect(markerBox.y).toBeGreaterThanOrEqual(siteNameBox.y + siteNameBox.height - 1);
+    // Left-aligned with the site name and immediately below the header.
+    expect(Math.abs(markerBox.x - siteNameBox.x)).toBeLessThanOrEqual(1);
+    expect(markerBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
     expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(375);
   });
 });
