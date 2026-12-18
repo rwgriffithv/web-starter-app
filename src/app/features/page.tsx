@@ -23,7 +23,8 @@ const features: Feature[] = [
   { title: "Caddy Security Gateway", desc: "Cloudflare terminates TLS at the edge; Caddy injects HSTS, CSP, and frame/content-type headers and bridges both networks." },
   { title: "Verified Backups", desc: "SQLite snapshots with checksum verification and rotation, restorable while services are stopped." },
   { title: "Health Checks", desc: "Per-service Docker healthchecks plus a minimal /api/health route for the app." },
-  { title: "Agent-Ready Dev Environment", desc: "Dev Container with reusable OpenCode skills and shared rules; an optional browser-based remote dev shell; Playwright for E2E and Vitest for unit tests." },
+  { title: "Agent-Ready Dev Environment", desc: "Dev Container with reusable OpenCode skills and shared rules; Playwright for E2E and Vitest for unit tests." },
+  { title: "Remote Dev Shell", desc: "An optional browser-based terminal into a dedicated development container, with dictation and text to speech, reachable through a Cloudflare Tunnel." },
 ];
 
 export default function FeaturesPage() {

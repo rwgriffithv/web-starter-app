@@ -43,31 +43,27 @@ export default async function HomePage() {
         <section className="cards">
           <div className="card">
             <h3>Server-First Next.js 16</h3>
-            <p>App Router, Server Components, and Server Actions with strict TypeScript from UI to database.</p>
+            <p>App Router, Server Components, and Server Actions with strict TypeScript.</p>
           </div>
           <div className="card">
             <h3>Capability-Based Auth</h3>
-            <p>Password login, opaque revocable sessions, short-lived Ed25519 access tokens, and scoped capability JWTs for media and speech. The app owns roles only.</p>
+            <p>Password login, revocable sessions, short-lived access tokens, and scoped capabilities for media and speech.</p>
           </div>
           <div className="card">
             <h3>Content-Addressed Media</h3>
-            <p>Responsive AVIF/WebP/JPEG images, AV1/H.264 video, and Opus/AAC audio with durable derivatives, plan-derived manifests, resumable tus uploads, and capability-gated private reads.</p>
+            <p>Responsive images, video, and audio with durable derivatives and capability-gated private reads.</p>
           </div>
           <div className="card">
             <h3>Self-Hosted Speech</h3>
-            <p>Streaming speech-to-text, detection-only phrase matching, ASR-based voice interrupt, and Piper/VITS text to speech, with capability-gated recognition and synthesis and no browser speech APIs.</p>
+            <p>Speech-to-text, phrase detection, voice interrupt, and text to speech from a shared Go service.</p>
           </div>
           <div className="card">
             <h3>Hardened Docker Deployment</h3>
-            <p>Caddy security gateway and Cloudflare Tunnel with no published host ports, read-only root filesystems, and an internal backend network.</p>
-          </div>
-          <div className="card">
-            <h3>Isolated SQLite Storage</h3>
-            <p>WAL-mode SQLite per service (app, media, auth, speech), one volume per container, with checksum-verified rotating backups.</p>
+            <p>Caddy security gateway and Cloudflare Tunnel with no published host ports and an internal backend network.</p>
           </div>
           <div className="card">
             <h3>Agent Development Environment</h3>
-            <p>Dev Container with reusable OpenCode skills and shared rules for research, testing, and scaffolding.</p>
+            <p>Dev Container with reusable OpenCode skills and shared rules.</p>
           </div>
         </section>
       </div>

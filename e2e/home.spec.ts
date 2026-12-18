@@ -7,7 +7,7 @@ test("home page loads with title and feature cards", async ({ page }) => {
   );
   const cards = page.locator(".card");
   await expect(cards.first()).toBeVisible();
-  await expect(cards).toHaveCount(7);
+  await expect(cards).toHaveCount(6);
 });
 
 test("navigation links work", async ({ page }) => {
