@@ -23,11 +23,11 @@ jobs:
       - name: Verify toolkit stage contract
         run: ./setup.sh --check
 
-  images:
-    # Build the two images that are not covered by the web-deploy-env image
-    # job: the production app image and the agent/devcontainer image. Local
-    # base and agent images are :latest only; the app image uses a CI-only test
-    # tag.
+  dev-base:
+    # Build the shared Node/Go development base once, verify it, and share it
+    # with the image builds and the browser E2E through an artifact. Jobs run
+    # on separate runners, so a locally built image cannot be reused without
+    # exporting it.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -38,6 +38,39 @@ jobs:
         run: |
           docker build -t local/web-deploy-ts-base:latest -f web-deploy-env/Dockerfile.ts-base web-deploy-env
           docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/Dockerfile.dev-base web-deploy-env
+      - name: Verify the Node runtime and Debian release
+        run: |
+          node_version="$(cat .nvmrc)"
+          for image in local/web-deploy-ts-base:latest local/web-deploy-dev-base:latest; do
+            test "$(docker run --rm --entrypoint node "$image" --version)" = "v${node_version}"
+            test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
+          done
+      - name: Export the bases
+        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-dev-base:latest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-deploy-bases
+          path: /tmp/web-deploy-bases.tar
+          retention-days: 1
+
+  images:
+    # Build the two images that are not covered by the web-deploy-env image
+    # job: the production app image and the agent/devcontainer image. Local
+    # base and agent images are :latest only; the app image uses a CI-only test
+    # tag.
+    needs: dev-base
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-deploy-bases
+          path: /tmp
+      - name: Load the shared bases
+        run: docker load -i /tmp/web-deploy-bases.tar
       - name: Build the production app image
         run: docker build -t local/web-starter-app:ci .
       - name: Build the agent image
@@ -119,38 +152,46 @@ jobs:
   e2e:
     # The only integration gate across the app, auth service, media service,
     # and the isolated speech fixture (management routes plus scripted
-    # recognition WebSocket). Keep it separate from the fast unit job so a
-    # Go/libvips/Chromium failure does not slow the critical path.
+    # recognition WebSocket). It runs inside the development base so the test
+    # toolchain (Node, Go, libvips, ffmpeg, libheif) matches local development
+    # instead of drifting with the runner's apt packages.
+    needs: dev-base
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # The dev-only startup fallback bootstraps this first admin, and
       # Playwright signs in with the same credentials. CI has no env files, so
       # provide both directly.
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: admin-password
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: web-deploy-env/auth-server/go.mod
-          cache: false
-      - name: Install media-server build and runtime dependencies
-        # libvips for the cgo build, its AV1 plugin for AVIF output, and
-        # ffmpeg/ffprobe for video/audio probe, poster, and transcode work.
-        run: sudo apt-get update && sudo apt-get install -y libvips-dev pkg-config libheif-plugin-aomenc ffmpeg
-      - name: Verify the media toolchain
+          name: web-deploy-bases
+          path: /tmp
+      - name: Load the development base
+        run: docker load -i /tmp/web-deploy-bases.tar
+      - name: Run the E2E suite in the development base
+        # The image runs as the non-root developer user and CI checks out files
+        # as the runner user, so run as root (Chromium already launches with
+        # --no-sandbox by default in Playwright) and mount the workspace at the
+        # path the devcontainer contract uses.
         run: |
-          command -v ffmpeg
-          command -v ffprobe
-      - run: npm ci
-      - name: Install Chromium and browser dependencies
-        run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+          docker run --rm --init \
+            --user root \
+            --workdir /workspaces/web-starter-app \
+            --volume "$GITHUB_WORKSPACE:/workspaces/web-starter-app" \
+            --env CI=1 \
+            --env ADMIN_USERNAME \
+            --env ADMIN_PASSWORD \
+            --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            local/web-deploy-dev-base:latest \
+            bash -lc '
+              set -euo pipefail
+              npm ci
+              npx playwright install --with-deps chromium
+              npm run test:e2e
+            '
