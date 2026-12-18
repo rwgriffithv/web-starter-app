@@ -58,38 +58,40 @@ export default async function AdminSessionsPage({
       ) : sessions.length === 0 ? (
         <p style={{ fontSize: "0.85rem", color: "var(--color-muted)" }}>No active sessions.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Session</th>
-              <th>Client</th>
-              <th>Created</th>
-              <th>Last seen</th>
-              <th>Expires</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sessions.map((session) => (
-              <tr key={session.id}>
-                <td>
-                  <code title={session.id}>{session.id.slice(0, 12)}…</code>
-                  {session.current && <span className="badge" style={{ marginLeft: "0.4rem" }}>current</span>}
-                </td>
-                <td>{session.clientId}</td>
-                <td>{new Date(session.createdAt).toLocaleString()}</td>
-                <td>{new Date(session.lastSeenAt).toLocaleString()}</td>
-                <td>
-                  <div>idle {formatInstant(session.idleExpiresAt)}</div>
-                  <div>absolute {formatInstant(session.absoluteExpiresAt)}</div>
-                </td>
-                <td>
-                  <RevokeSessionForm sessionId={session.id} />
-                </td>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Client</th>
+                <th>Created</th>
+                <th>Last seen</th>
+                <th>Expires</th>
+                <th>Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sessions.map((session) => (
+                <tr key={session.id}>
+                  <td data-label="Session">
+                    <code title={session.id}>{session.id.slice(0, 12)}…</code>
+                    {session.current && <span className="badge" style={{ marginLeft: "0.4rem" }}>current</span>}
+                  </td>
+                  <td data-label="Client">{session.clientId}</td>
+                  <td data-label="Created">{new Date(session.createdAt).toLocaleString()}</td>
+                  <td data-label="Last seen">{new Date(session.lastSeenAt).toLocaleString()}</td>
+                  <td data-label="Expires">
+                    <div>idle {formatInstant(session.idleExpiresAt)}</div>
+                    <div>absolute {formatInstant(session.absoluteExpiresAt)}</div>
+                  </td>
+                  <td data-label="Action">
+                    <RevokeSessionForm sessionId={session.id} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {sessions !== null && sessions.length > 0 && (
         <PaginationNav

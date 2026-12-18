@@ -45,59 +45,61 @@ export default async function AdminUsersPage({
         <Link href="/admin/users/deleted">Deleted accounts →</Link>
       </p>
       <CreateUserForm passwordMinLength={passwordMinLength} />
-      <table>
-        <thead>
-          <tr>
-            <th>Username</th>
-            <th>Name</th>
-            <th>Role</th>
-            <th>Joined</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.items.map((u) => {
-            const role = roles[u.sub] ?? "guest";
-            const isSelf = u.sub === currentUser?.sub;
-            // eslint-disable-next-line react-hooks/purity -- server component renders once per request
-            const isBanned = u.bannedUntil !== null && u.bannedUntil > Math.floor(Date.now() / 1000);
-            return (
-              <tr key={u.sub}>
-                <td>
-                  {u.username}
-                  {verified[u.sub] && (
-                    <span className="badge" style={{ marginLeft: "0.4rem", background: "#dcfce7", color: "#166534" }}>
-                      verified
-                    </span>
-                  )}
-                </td>
-                <td>{u.name}</td>
-                <td><span className={`badge badge-${role}`}>{role}</span></td>
-                <td>{new Date(u.createdAt).toLocaleDateString()}</td>
-                <td>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                    <Link
-                      className="btn btn-outline"
-                      href={`/admin/users/${encodeURIComponent(u.sub)}/sessions`}
-                    >
-                      Sessions
-                    </Link>
-                    <BanControls
-                      sub={u.sub}
-                      username={u.username}
-                      bannedUntil={u.bannedUntil}
-                      isBanned={isBanned}
-                      isSelf={isSelf}
-                    />
-                    <VerificationLinkForm sub={u.sub} />
-                    <RemoveUserForm sub={u.sub} username={u.username} isSelf={isSelf} />
-                  </div>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th>Name</th>
+              <th>Role</th>
+              <th>Joined</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.items.map((u) => {
+              const role = roles[u.sub] ?? "guest";
+              const isSelf = u.sub === currentUser?.sub;
+              // eslint-disable-next-line react-hooks/purity -- server component renders once per request
+              const isBanned = u.bannedUntil !== null && u.bannedUntil > Math.floor(Date.now() / 1000);
+              return (
+                <tr key={u.sub}>
+                  <td data-label="Username">
+                    {u.username}
+                    {verified[u.sub] && (
+                      <span className="badge" style={{ marginLeft: "0.4rem", background: "#dcfce7", color: "#166534" }}>
+                        verified
+                      </span>
+                    )}
+                  </td>
+                  <td data-label="Name">{u.name}</td>
+                  <td data-label="Role"><span className={`badge badge-${role}`}>{role}</span></td>
+                  <td data-label="Joined">{new Date(u.createdAt).toLocaleDateString()}</td>
+                  <td data-label="Actions">
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                      <Link
+                        className="btn btn-outline"
+                        href={`/admin/users/${encodeURIComponent(u.sub)}/sessions`}
+                      >
+                        Sessions
+                      </Link>
+                      <BanControls
+                        sub={u.sub}
+                        username={u.username}
+                        bannedUntil={u.bannedUntil}
+                        isBanned={isBanned}
+                        isSelf={isSelf}
+                      />
+                      <VerificationLinkForm sub={u.sub} />
+                      <RemoveUserForm sub={u.sub} username={u.username} isSelf={isSelf} />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       <PaginationNav
         page={page}
         totalPages={totalPages}

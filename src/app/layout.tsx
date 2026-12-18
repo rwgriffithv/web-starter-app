@@ -27,16 +27,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <header className="site-header">
           <div className="container">
             <div className="brand">
-              <Link href="/" style={{ fontWeight: 700, fontSize: "1.125rem", color: "var(--color-text)" }}>
+              <Link href="/" className="brand-name">
                 {siteName}
               </Link>
               {user && (
-                <>
-                  <span className="header-divider" aria-hidden="true" />
-                  <span className="user-marker">
-                    User: <strong>{user.username}</strong>
-                  </span>
-                </>
+                <span className="user-marker">
+                  User: <strong>{user.username}</strong>
+                </span>
               )}
             </div>
             <nav>

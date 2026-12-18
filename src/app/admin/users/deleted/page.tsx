@@ -36,33 +36,35 @@ export default async function DeletedUsersPage({
           No deleted accounts. Removing a user from the users page moves it here.
         </p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Username</th>
-              <th>Name</th>
-              <th>Deleted</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.items.map((u) => (
-              <tr key={u.sub}>
-                <td>
-                  {u.username}
-                  <span className="badge" style={{ marginLeft: "0.4rem", background: "#f3f4f6", color: "#4b5563" }}>
-                    deleted
-                  </span>
-                </td>
-                <td>{u.name}</td>
-                <td>{u.deletedAt ? new Date(u.deletedAt).toLocaleString() : "—"}</td>
-                <td>
-                  <PermanentlyDeleteUserForm sub={u.sub} username={u.username} />
-                </td>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Name</th>
+                <th>Deleted</th>
+                <th>Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {users.items.map((u) => (
+                <tr key={u.sub}>
+                  <td data-label="Username">
+                    {u.username}
+                    <span className="badge" style={{ marginLeft: "0.4rem", background: "#f3f4f6", color: "#4b5563" }}>
+                      deleted
+                    </span>
+                  </td>
+                  <td data-label="Name">{u.name}</td>
+                  <td data-label="Deleted">{u.deletedAt ? new Date(u.deletedAt).toLocaleString() : "—"}</td>
+                  <td data-label="Actions">
+                    <PermanentlyDeleteUserForm sub={u.sub} username={u.username} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <PaginationNav
         page={page}

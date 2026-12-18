@@ -182,7 +182,7 @@ export function PhraseProfileEditor({
               return (
                 <div
                   key={`${profile?.id ?? "new"}:${revision}:${index}`}
-                  style={{ display: "flex", gap: "0.35rem", alignItems: "center", marginBottom: "0.35rem" }}
+                  style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", alignItems: "center", marginBottom: "0.35rem" }}
                 >
                   <input
                     id={`profile-phrase-${profile?.id ?? "new"}-${index}`}
@@ -192,7 +192,7 @@ export function PhraseProfileEditor({
                     onChange={(event) =>
                       updateRow(index, truncateCodePoints(event.target.value, MAX_PHRASE_CHARS))
                     }
-                    style={inputStyle}
+                    style={{ ...inputStyle, flex: "1 1 12rem", minWidth: 0 }}
                   />
                   <span
                     aria-label={`Phrase ${index + 1} character count`}

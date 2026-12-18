@@ -71,29 +71,31 @@ export default async function AdminDashboardPage() {
       </div>
 
       <h2 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "0.75rem" }}>Recent Users</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Username</th>
-            <th>Name</th>
-            <th>Role</th>
-            <th>Joined</th>
-          </tr>
-        </thead>
-        <tbody>
-          {recentUsers.items.map((u) => {
-            const role = roles[u.sub] ?? "guest";
-            return (
-              <tr key={u.sub}>
-                <td>{u.username}</td>
-                <td>{u.name}</td>
-                <td><span className={`badge badge-${role}`}>{role}</span></td>
-                <td>{new Date(u.createdAt).toLocaleDateString()}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th>Name</th>
+              <th>Role</th>
+              <th>Joined</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recentUsers.items.map((u) => {
+              const role = roles[u.sub] ?? "guest";
+              return (
+                <tr key={u.sub}>
+                  <td data-label="Username">{u.username}</td>
+                  <td data-label="Name">{u.name}</td>
+                  <td data-label="Role"><span className={`badge badge-${role}`}>{role}</span></td>
+                  <td data-label="Joined">{new Date(u.createdAt).toLocaleDateString()}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }

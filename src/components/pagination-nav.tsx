@@ -23,7 +23,7 @@ export function PaginationNav({
   return (
     <nav
       aria-label="Pagination"
-      style={{ display: "flex", alignItems: "center", gap: "1rem", marginTop: "1rem" }}
+      style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem 1rem", marginTop: "1rem" }}
     >
       {page > 1 ? (
         <Link href={href(page - 1)} className="btn btn-outline">Previous</Link>
