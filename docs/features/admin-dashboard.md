@@ -12,9 +12,11 @@ The admin dashboard is a set of protected routes under `/admin`. Access is contr
 The admin layout (`src/app/admin/layout.tsx`) provides:
 
 - **Guard** — Calls `isAdmin()`; redirects to `/login` if not authenticated
-- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, Settings
-- **Back to Site** — Link at the top of the sidebar to return to the public site
-- Session controls (user marker + sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none.
+- **Admin shell** (`admin-shell.tsx`, a Client Component) — Wraps the page in a collapsible sidebar and its toggle:
+  - At 900px and wider the sidebar is inline; the **Admin menu** toggle collapses or restores it.
+  - Below 900px it is an overlay drawer scoped to the admin area (it never covers the global site header or footer), closed by default. The scrim, the sidebar close button, Escape, or following a link closes it, and the page content is `inert` while it is open.
+- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, and Settings, plus **Back to Site**
+- Session controls (user marker + sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none. The user marker is a translucent chip under the site name so it stays legible on the header and over media backgrounds.
 
 ```
 ┌─────────────────────────────────────────┐
@@ -34,6 +36,8 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
 │  └──────────┘  └──────────────────────┘ │
 └─────────────────────────────────────────┘
 ```
+
+Below 900px, admin data tables render as labeled stacked cards (each cell carries its column name in `data-label`); at wider sizes they remain tables inside a `.table-wrap` container so a dense table scrolls within the content column instead of the page.
 
 ## Routes
 
@@ -126,18 +130,19 @@ General configuration (`src/app/admin/settings/page.tsx`):
 ## Component Architecture
 
 ```
-admin/layout.tsx          ← Server Component (guard + sidebar)
-  ├── admin/page.tsx      ← Server Component (stats + recent users)
-  ├── admin/users/page.tsx ← Server Component (user list + actions)
-  ├── admin/users/[sub]/sessions/page.tsx ← Server Component (another user's sessions)
-  ├── admin/sessions/page.tsx ← Server Component (session list + client probe)
-  ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
-  ├── admin/media/page.tsx ← Server Component (media settings + client forms)
-  ├── admin/speech/page.tsx ← Server Component (speech settings + profile forms)
-  └── admin/settings/page.tsx ← Server Component (general settings + client form)
+admin/layout.tsx          ← Server Component (guard + background)
+  └── admin/admin-shell.tsx ← Client Component (collapsible sidebar + mobile drawer)
+        ├── admin/page.tsx      ← Server Component (stats + recent users)
+        ├── admin/users/page.tsx ← Server Component (user list + actions)
+        ├── admin/users/[sub]/sessions/page.tsx ← Server Component (another user's sessions)
+        ├── admin/sessions/page.tsx ← Server Component (session list + client probe)
+        ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
+        ├── admin/media/page.tsx ← Server Component (media settings + client forms)
+        ├── admin/speech/page.tsx ← Server Component (speech settings + profile forms)
+        └── admin/settings/page.tsx ← Server Component (general settings + client form)
 ```
 
-All admin pages are Server Components. The media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), and the settings page renders `settings-forms.tsx`; data fetching and mutations stay on the server.
+All admin pages are Server Components. `AdminShell` is the admin chrome Client Component that owns only the sidebar/drawer state; the media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), and the settings page renders `settings-forms.tsx`. Data fetching and mutations stay on the server.
 
 ## Styling
 
@@ -148,6 +153,8 @@ The admin panel uses CSS custom properties scoped to the `.admin-layout` and `.a
 | `--color-sidebar` | `#1e293b` | Dark sidebar background |
 | `--color-sidebar-text` | `#cbd5e1` | Sidebar link text |
 | `--color-sidebar-active` | `#ffffff` | Active/hover link text |
+
+The responsive rules live in `globals.css`: 900px switches the sidebar between inline and drawer and turns admin tables into labeled cards; 600px tightens page and header padding. `.table-wrap` keeps a dense table inside the content column at any width, and `.site-header .user-marker` owns the translucent header chip.
 
 ## Future Extensions
 
