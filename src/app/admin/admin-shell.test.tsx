@@ -89,4 +89,13 @@ describe("AdminShell", () => {
     );
     expect(screen.getByRole("main")).not.toHaveAttribute("inert");
   });
+
+  it("returns focus to the toggle when collapsing the desktop sidebar", () => {
+    stubMatchMedia(true);
+    renderShell();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close admin menu" }));
+
+    expect(screen.getByRole("button", { name: "Admin menu" })).toHaveFocus();
+  });
 });

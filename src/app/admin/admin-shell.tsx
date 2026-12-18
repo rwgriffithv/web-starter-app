@@ -59,6 +59,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     if (!isDesktop) setOpen(false);
   }
 
+  function closeMenu(): void {
+    setOpen(false);
+    // On desktop the sidebar is inline, so the effect above does not run;
+    // return focus to the toggle before the close button is hidden.
+    if (isDesktop) toggleRef.current?.focus();
+  }
+
   return (
     <div className="admin-layout">
       <div className="admin-drawer">
@@ -67,7 +74,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             type="button"
             className="admin-scrim"
             aria-label="Dismiss admin menu"
-            onClick={() => setOpen(false)}
+            onClick={closeMenu}
           />
         )}
         <aside
@@ -76,7 +83,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           data-open={open === null ? undefined : open}
           aria-label="Admin panel"
           onKeyDown={(event) => {
-            if (event.key === "Escape" && drawerOpen) setOpen(false);
+            if (event.key === "Escape" && drawerOpen) closeMenu();
           }}
         >
           <div className="admin-sidebar-head">
@@ -86,7 +93,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               type="button"
               className="admin-sidebar-close"
               aria-label="Close admin menu"
-              onClick={() => setOpen(false)}
+              onClick={closeMenu}
             >
               ×
             </button>
