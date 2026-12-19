@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
+  getGroup,
   getInboxItem,
+  getThread,
   isMessageConfigured,
   logMessageFailure,
   MessageServiceError,
+  type GroupReadScope,
 } from "@/lib/message-client";
+import { resolveGroupLabelView, resolveThreadLabelView } from "@/lib/message-groups";
+import { getMessageLabelCatalog } from "@/lib/message-labels";
 import { resolveUserLabels } from "../labels";
-import { toInboxDetailView } from "../format";
+import { replySubjectFor, toInboxDetailView } from "../format";
 import { MessageNav } from "../message-nav";
+import { StartThreadForm } from "../threads/start-thread-form";
 import { InboxActions } from "./inbox-actions";
 
 export const dynamic = "force-dynamic";
@@ -20,10 +27,17 @@ export const metadata: Metadata = {
 
 interface InboxDetailPageProps {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default async function InboxDetailPage({ params }: InboxDetailPageProps) {
+function readScopeFor(role: "admin" | "guest"): GroupReadScope {
+  return role === "admin" ? "all" : "member";
+}
+
+export default async function InboxDetailPage({ params, searchParams }: InboxDetailPageProps) {
   const { id } = await params;
+  const query = (await searchParams) ?? {};
+  const threadExistsNotice = query.threadExists === "1";
 
   const user = await getCurrentUser();
   if (!user) {
@@ -103,6 +117,28 @@ export default async function InboxDetailPage({ params }: InboxDetailPageProps) 
   });
   const view = toInboxDetailView(detail, labels);
   const active = view.state === "archived" ? "archived" : "inbox";
+  const scope = readScopeFor(user.role);
+  const catalog = getMessageLabelCatalog();
+
+  let groupDisplayName: string | undefined;
+  if (view.groupId) {
+    try {
+      const group = (await getGroup(token, scope, view.groupId)).group;
+      groupDisplayName = resolveGroupLabelView(group.label, catalog).displayName;
+    } catch (error) {
+      logMessageFailure("inbox detail group metadata", error);
+    }
+  }
+  let threadDisplayName: string | undefined;
+  if (view.threadId) {
+    try {
+      const thread = (await getThread(token, scope, view.threadId)).thread;
+      threadDisplayName =
+        resolveThreadLabelView(thread.label, catalog)?.displayName ?? "Thread";
+    } catch (error) {
+      logMessageFailure("inbox detail thread metadata", error);
+    }
+  }
 
   return (
     <main className="page">
@@ -113,6 +149,9 @@ export default async function InboxDetailPage({ params }: InboxDetailPageProps) 
             ← Back to {active === "archived" ? "archived" : "inbox"}
           </Link>
         </p>
+        {threadExistsNotice ? (
+          <p className="message-notice">This message already has a thread.</p>
+        ) : null}
         <article className="message-detail">
           <h1>{view.subject}</h1>
           <dl className="message-meta-list">
@@ -129,6 +168,36 @@ export default async function InboxDetailPage({ params }: InboxDetailPageProps) 
             <dd>{view.stateLabel}</dd>
             <dt>Sent</dt>
             <dd>{view.createdAtLabel}</dd>
+            {view.groupId ? (
+              <>
+                <dt>Group</dt>
+                <dd>
+                  {groupDisplayName ? (
+                    <Link href={`/messages/groups/${encodeURIComponent(view.groupId)}`}>
+                      {groupDisplayName}
+                    </Link>
+                  ) : (
+                    "Group message"
+                  )}
+                </dd>
+              </>
+            ) : null}
+            {view.threadId ? (
+              <>
+                <dt>Thread</dt>
+                <dd>
+                  <Link href={`/messages/threads/${encodeURIComponent(view.threadId)}`}>
+                    {threadDisplayName ?? "Thread"}
+                  </Link>
+                </dd>
+              </>
+            ) : null}
+            {view.replyToMessageId ? (
+              <>
+                <dt>Reply to</dt>
+                <dd>An earlier message</dd>
+              </>
+            ) : null}
           </dl>
           <div className="message-body">{view.body}</div>
           {view.actionUrl ? (
@@ -150,6 +219,20 @@ export default async function InboxDetailPage({ params }: InboxDetailPageProps) 
           ) : null}
           <InboxActions id={view.deliveryId} state={view.state} />
         </article>
+        {view.threadId === undefined ? (
+          <section className="message-section" aria-labelledby="start-thread-heading">
+            <h2 id="start-thread-heading">Start a thread</h2>
+            <StartThreadForm
+              rootMessageId={detail.message.id}
+              initialIdempotencyKey={randomUUID()}
+              initialSubject={replySubjectFor(detail.message.subject)}
+              threadLabels={catalog.threads.map((thread) => ({
+                label: thread.label,
+                displayName: thread.displayName,
+              }))}
+            />
+          </section>
+        ) : null}
       </div>
     </main>
   );

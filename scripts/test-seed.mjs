@@ -55,37 +55,58 @@ const PURPOSE_DEFINITIONS = [
 const MESSAGE_PURPOSE_DEFINITIONS = [
   {
     name: "message_read",
-    description: "Read and manage the subject's inbox and outbox.",
+    description:
+      "List, read, update, and soft-delete the subject's own inbox/outbox and read durable groups and threads within the granted scope.",
     defaultTtlSeconds: 600,
     maxTtlSeconds: 3600,
     maxMintsPerMinute: 6000,
     claimSchema: {
       required: ["box"],
-      properties: { box: { type: "string", enum: ["inbox", "outbox", "both"] } },
+      properties: {
+        box: { type: "string", enum: ["inbox", "outbox", "both", "none"] },
+        group_scope: { type: "string", enum: ["member", "all"] },
+      },
     },
   },
   {
     name: "message_send",
-    description: "Send messages as the subject.",
+    description:
+      "Send one logical message to explicit recipients or a group/thread with a total delivery budget of max_recipients.",
     defaultTtlSeconds: 900,
     maxTtlSeconds: 3600,
     maxMintsPerMinute: 600,
     claimSchema: {
       required: ["max_recipients"],
       properties: {
-        max_recipients: { type: "integer", minimum: 1, maximum: 100 },
+        max_recipients: { type: "integer", minimum: 1, maximum: 1000000 },
       },
     },
   },
   {
     name: "message_address",
-    description: "Manage the subject's forwarding address.",
+    description:
+      "Manage the subject's forwarding address, confirmation, and forwarding preference.",
     defaultTtlSeconds: 600,
     maxTtlSeconds: 3600,
     maxMintsPerMinute: 600,
     claimSchema: {
       required: ["action"],
       properties: { action: { type: "string", enum: ["manage"] } },
+    },
+  },
+  {
+    name: "message_group_manage",
+    description:
+      "Create, update, delete, and manage members of durable groups within scope and max_members.",
+    defaultTtlSeconds: 900,
+    maxTtlSeconds: 3600,
+    maxMintsPerMinute: 600,
+    claimSchema: {
+      required: ["scope", "max_members"],
+      properties: {
+        scope: { type: "string", enum: ["owned", "all"] },
+        max_members: { type: "integer", minimum: 1, maximum: 1000000 },
+      },
     },
   },
 ];
@@ -122,7 +143,7 @@ const contract = {
 };
 
 const messageContract = {
-  version: 1,
+  version: 2,
   audience: "message",
   purposes: MESSAGE_PURPOSE_DEFINITIONS.map((purpose) => ({
     ...purpose,

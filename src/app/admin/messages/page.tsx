@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Header } from "@/components/header";
 import {
   getMessageSettings,
@@ -6,8 +7,13 @@ import {
   type MessageSettings,
   type MessageStats,
 } from "@/lib/message-client";
+import {
+  getMessageGroupNonAdminCap,
+  getMessageLabelCatalog,
+} from "@/lib/message-labels";
 import { messageActionErrorMessage } from "@/app/messages/error-message";
 import { GcForm } from "./gc-form";
+import { LabelCatalogForm } from "./label-catalog-form";
 import { MessageSettingsForm } from "./message-settings-form";
 
 export const dynamic = "force-dynamic";
@@ -54,13 +60,23 @@ export default async function AdminMessagesPage() {
     settingsError = messageActionErrorMessage(settingsResult.reason, "admin");
   }
 
+  const labelCatalog = getMessageLabelCatalog();
+  const labelCatalogJson = JSON.stringify(labelCatalog, null, 2);
+  const nonAdminCap = getMessageGroupNonAdminCap();
+
   return (
     <>
       <Header
         title="Messages"
-        description="Message service statistics, retention settings, and cleanup."
+        description="Message service statistics, retention settings, labels, and cleanup."
       />
       <div className="message-admin">
+        <p className="message-back">
+          <Link href="/admin/messages/groups">Group management and failed fan-out →</Link>
+        </p>
+        <p className="message-back">
+          <Link href="/admin/messages/broadcast">All-active broadcast →</Link>
+        </p>
         <section className="message-section" aria-labelledby="message-stats-heading">
           <h2 id="message-stats-heading">Statistics</h2>
           {stats === null ? (
@@ -95,6 +111,11 @@ export default async function AdminMessagesPage() {
           ) : (
             <MessageSettingsForm settings={settings} />
           )}
+        </section>
+
+        <section className="message-section" aria-labelledby="message-labels-heading">
+          <h2 id="message-labels-heading">Label catalog</h2>
+          <LabelCatalogForm catalogJson={labelCatalogJson} nonAdminCap={nonAdminCap} />
         </section>
 
         <section className="message-section" aria-labelledby="message-maintenance-heading">

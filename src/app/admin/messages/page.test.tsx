@@ -12,6 +12,7 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
 vi.mock("./actions", () => ({
   saveMessageSettingsAction: vi.fn(),
   runMessageGcAction: vi.fn(),
+  saveMessageLabelCatalogAction: vi.fn(),
 }));
 
 import {
@@ -88,7 +89,7 @@ describe("AdminMessagesPage", () => {
     const inputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[name^="setting_"]'),
     );
-    expect(inputs).toHaveLength(19);
+    expect(inputs).toHaveLength(34);
     expect(inputs.map((input) => input.name)).toEqual(
       MESSAGE_SETTING_DEFINITIONS.map((definition) => `setting_${definition.key}`),
     );
@@ -113,7 +114,7 @@ describe("AdminMessagesPage", () => {
     const { container } = render(await AdminMessagesPage());
     expect(screen.getByText(ADMIN_CREDENTIALS_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByText(/session expired/i)).not.toBeInTheDocument();
-    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(19);
+    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(34);
     expect(screen.getByRole("button", { name: "Run cleanup" })).toBeInTheDocument();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();

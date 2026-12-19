@@ -27,6 +27,21 @@ export function setSiteConfig(key: string, value: string): void {
     .run(key, value);
 }
 
+/** Atomically write a bounded set of site_config keys in one transaction. */
+export function setSiteConfigValues(entries: readonly SiteConfigRow[]): void {
+  if (entries.length === 0) return;
+  const db = getDb();
+  const statement = db.prepare(
+    "INSERT OR REPLACE INTO site_config (key, value) VALUES (?, ?)",
+  );
+  const writeAll = db.transaction((rows: SiteConfigRow[]) => {
+    for (const row of rows) {
+      statement.run(row.key, row.value);
+    }
+  });
+  writeAll([...entries]);
+}
+
 /**
  * Insert a value only when the key is absent. Returns true when this call
  * inserted it. Used by one-shot seeds so an admin selection is never

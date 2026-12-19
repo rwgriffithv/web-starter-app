@@ -542,6 +542,9 @@ export async function waitForOutboxEmailJobState(
   let lastJobs: OutboxEmailJobView[] = [];
   for (;;) {
     await page.goto(`/messages/outbox/${encodeURIComponent(messageId)}`);
+    await page
+      .locator('section[aria-labelledby="email-jobs-heading"]')
+      .waitFor({ state: "visible" });
     lastJobs = await readEmailJobs(page);
     if (
       lastJobs.some(

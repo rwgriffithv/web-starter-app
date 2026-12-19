@@ -7,6 +7,7 @@ const TABS: Array<{ key: MessageTabKey; label: string }> = [
   { key: "inbox", label: "Inbox" },
   { key: "archived", label: "Archived" },
   { key: "outbox", label: "Outbox" },
+  { key: "groups", label: "Groups" },
   { key: "send", label: "Send" },
   { key: "settings", label: "Settings" },
 ];

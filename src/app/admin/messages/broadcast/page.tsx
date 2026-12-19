@@ -1,0 +1,210 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Header } from "@/components/header";
+import { isAdmin } from "@/lib/auth";
+import { isMessageConfigured } from "@/lib/message-client";
+import { resolveGroupLabelView } from "@/lib/message-groups";
+import { getMessageLabelCatalog } from "@/lib/message-labels";
+import {
+  broadcastTerminalReason,
+  findBroadcastRecord,
+  isBroadcastId,
+  isTerminalBroadcastStatus,
+  readBroadcastRecords,
+  type MessageBroadcastStatus,
+} from "@/lib/message-broadcasts";
+import { formatUtcTimestamp } from "@/app/messages/format";
+import {
+  AbandonBroadcastForm,
+  AdvanceBroadcastForm,
+  StartBroadcastForm,
+} from "./broadcast-controls";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
+
+const BROADCAST_PATH = "/admin/messages/broadcast";
+
+const STATUS_LABELS: Record<MessageBroadcastStatus, string> = {
+  scanning: "Scanning",
+  sent: "Sent",
+  no_recipients: "No eligible recipients",
+  stopped: "Stopped",
+  abandoned: "Abandoned",
+};
+
+interface BroadcastPageProps {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}
+
+function singleQuery(raw: string | string[] | undefined): string | undefined {
+  return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+}
+
+export default async function AdminMessageBroadcastPage({
+  searchParams,
+}: BroadcastPageProps) {
+  const params = (await searchParams) ?? {};
+  const rawBroadcastId = singleQuery(params.broadcast);
+  const validBroadcastId =
+    rawBroadcastId !== undefined && isBroadcastId(rawBroadcastId)
+      ? rawBroadcastId
+      : undefined;
+
+  if (!(await isAdmin())) {
+    return (
+      <>
+        <Header title="All-active broadcast" description="One-shot admin broadcast." />
+        <p>Unauthorized.</p>
+      </>
+    );
+  }
+
+  const records = readBroadcastRecords();
+  const current =
+    validBroadcastId === undefined
+      ? null
+      : findBroadcastRecord(validBroadcastId, records);
+  const catalog = getMessageLabelCatalog();
+  const configured = isMessageConfigured();
+  const recordViews = records.map((record) => ({
+    broadcastId: record.broadcastId,
+    displayName: resolveGroupLabelView(record.label, catalog).displayName,
+    status: record.status,
+    statusLabel: STATUS_LABELS[record.status],
+    eligibleCount: record.eligibleCount,
+    updatedAtLabel: formatUtcTimestamp(record.updatedAt),
+  }));
+
+  const currentDisplayName = current
+    ? resolveGroupLabelView(current.label, catalog).displayName
+    : undefined;
+  const currentTerminal = current ? isTerminalBroadcastStatus(current.status) : false;
+  const currentTerminalReason = current ? broadcastTerminalReason(current) : null;
+
+  return (
+    <>
+      <Header
+        title="All-active broadcast"
+        description="One-shot durable broadcast to all eligible users through a reserved owner-only group."
+      />
+      <div className="message-admin">
+        <p className="message-back">
+          <Link href="/admin/messages">← Back to message settings</Link>
+        </p>
+
+        {!configured ? (
+          <p className="message-error">
+            Messages are not configured for this deployment.
+          </p>
+        ) : null}
+
+        {rawBroadcastId !== undefined && current === null ? (
+          <p className="message-notice">
+            This broadcast record is not available. It may have expired or been cleared; start a
+            new broadcast to send.
+          </p>
+        ) : null}
+
+        {current ? (
+          <section className="message-section" aria-labelledby="current-broadcast-heading">
+            <h2 id="current-broadcast-heading">
+              Broadcast: {currentDisplayName}
+            </h2>
+            <dl className="message-meta-list">
+              <dt>Status</dt>
+              <dd>{STATUS_LABELS[current.status]}</dd>
+              <dt>Label</dt>
+              <dd>
+                <code>{current.label}</code>
+              </dd>
+              {current.groupId ? (
+                <>
+                  <dt>Group</dt>
+                  <dd>
+                    <Link href={`/messages/groups/${encodeURIComponent(current.groupId)}`}>
+                      View broadcast group
+                    </Link>
+                  </dd>
+                </>
+              ) : null}
+              <dt>Eligible members</dt>
+              <dd>{current.eligibleCount}</dd>
+              <dt>Auth offset scanned</dt>
+              <dd>{current.authOffset}</dd>
+              <dt>Created</dt>
+              <dd>{formatUtcTimestamp(current.createdAt)}</dd>
+              <dt>Updated</dt>
+              <dd>{formatUtcTimestamp(current.updatedAt)}</dd>
+              {current.messageId ? (
+                <>
+                  <dt>Sent message</dt>
+                  <dd>
+                    <Link
+                      href={`/messages/outbox/${encodeURIComponent(current.messageId)}`}
+                    >
+                      View outbox message and fan-out progress
+                    </Link>
+                  </dd>
+                </>
+              ) : null}
+              {current.lastError ? (
+                <>
+                  <dt>Last error</dt>
+                  <dd>{current.lastError}</dd>
+                </>
+              ) : null}
+            </dl>
+            {currentTerminal ? (
+              <p className="message-notice">{currentTerminalReason}</p>
+            ) : (
+              <div className="message-actions">
+                <AdvanceBroadcastForm broadcastId={current.broadcastId} />
+                <AbandonBroadcastForm broadcastId={current.broadcastId} />
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        <section className="message-section" aria-labelledby="start-broadcast-heading">
+          <h2 id="start-broadcast-heading">Start a new broadcast</h2>
+          <p className="message-help">
+            Each broadcast gets a new id and reserved label, creates an owner-only private list
+            group, scans eligible users in bounded windows, and sends one message only when
+            recipients exist. Terminal broadcasts never resend.
+          </p>
+          <StartBroadcastForm />
+        </section>
+
+        <section className="message-section" aria-labelledby="broadcast-history-heading">
+          <h2 id="broadcast-history-heading">Recent broadcasts</h2>
+          {recordViews.length === 0 ? (
+            <p className="message-empty">No broadcast records yet.</p>
+          ) : (
+            <ul className="message-list">
+              {recordViews.map((record) => (
+                <li key={record.broadcastId} className="message-card">
+                  <Link
+                    href={`${BROADCAST_PATH}?broadcast=${encodeURIComponent(record.broadcastId)}`}
+                    className="message-card-link"
+                  >
+                    <span className="message-meta">
+                      <span className="message-sender">{record.displayName}</span>
+                      <span className="badge badge-guest">{record.statusLabel}</span>
+                    </span>
+                    <span className="message-meta-line">
+                      Eligible members {record.eligibleCount} · updated {record.updatedAtLabel}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}

@@ -5,14 +5,28 @@ vi.mock("@/lib/auth", () => ({
   getCurrentUser: vi.fn(),
   getSessionToken: vi.fn(),
 }));
+const config = new Map<string, string>();
+vi.mock("@/lib/site-config", () => ({
+  getSiteConfig: vi.fn((key: string) => config.get(key)),
+  setSiteConfig: vi.fn((key: string, value: string) => {
+    config.set(key, value);
+  }),
+}));
 vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
   return {
     ...actual,
     isMessageConfigured: vi.fn(),
     getInboxItem: vi.fn(),
+    getGroup: vi.fn(),
+    getThread: vi.fn(),
   };
 });
+vi.mock("../threads/start-thread-form", () => ({
+  StartThreadForm: (props: Record<string, unknown>) => (
+    <div data-testid="start-thread-form" data-props={JSON.stringify(props)} />
+  ),
+}));
 vi.mock("../labels", () => ({ resolveUserLabels: vi.fn() }));
 vi.mock("./inbox-actions", () => ({
   InboxActions: (props: { id: string; state: string }) => (
@@ -23,7 +37,9 @@ vi.mock("./inbox-actions", () => ({
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   MessageServiceError,
+  getGroup,
   getInboxItem,
+  getThread,
   isMessageConfigured,
 } from "@/lib/message-client";
 import {
@@ -34,6 +50,7 @@ import {
   makeMessage,
   makeServiceMessage,
 } from "@/test/message-fixtures";
+import { MESSAGE_LABELS_CONFIG_KEY } from "@/lib/message-labels";
 import { resolveUserLabels } from "../labels";
 import InboxDetailPage from "./page";
 
@@ -42,6 +59,8 @@ const mockToken = vi.mocked(getSessionToken);
 const mockConfigured = vi.mocked(isMessageConfigured);
 const mockGetInboxItem = vi.mocked(getInboxItem);
 const mockLabels = vi.mocked(resolveUserLabels);
+const mockGetGroup = vi.mocked(getGroup);
+const mockGetThread = vi.mocked(getThread);
 
 const DELIVERY_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -54,7 +73,42 @@ beforeEach(() => {
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
   mockConfigured.mockReturnValue(true);
+  config.clear();
+  config.set(
+    MESSAGE_LABELS_CONFIG_KEY,
+    JSON.stringify({
+      groups: [
+        {
+          label: "team",
+          displayName: "Team Room",
+          kind: "room",
+          postPolicy: "members",
+          memberVisibility: "members",
+          createPolicy: "users",
+          defaultForwardToEmail: false,
+        },
+      ],
+      threads: [{ label: "topic", displayName: "Topic Thread", defaultForwardToEmail: false }],
+    }),
+  );
   mockGetInboxItem.mockResolvedValue(makeInboxDetail());
+  mockGetGroup.mockResolvedValue({
+    group: {
+      id: "g1",
+      label: "team",
+      kind: "room",
+      postPolicy: "members",
+      memberVisibility: "members",
+      memberLimit: 20,
+      membershipVersion: 1,
+      role: "member",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  });
+  mockGetThread.mockResolvedValue({
+    thread: { id: "t1", groupId: "g1", label: "topic", createdAt: 1, updatedAt: 1 },
+  });
   mockLabels.mockResolvedValue(
     new Map([
       [
@@ -202,6 +256,83 @@ describe("InboxDetailPage", () => {
       "/messages/some-id",
     );
     expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+
+describe("InboxDetailPage conversation metadata", () => {
+  it("renders group and thread links, suppresses direct reply for group messages, and reports thread_exists", async () => {
+    mockGetInboxItem.mockResolvedValue(
+      makeInboxDetail({
+        message: makeMessage({
+          groupId: "g1",
+          threadId: "t1",
+          replyToMessageId: "m0",
+        }),
+      }),
+    );
+    const { container } = render(
+      await InboxDetailPage({
+        params: Promise.resolve({ id: DELIVERY_ID }),
+        searchParams: Promise.resolve({ threadExists: "1" }),
+      }),
+    );
+    expect(mockGetGroup).toHaveBeenCalledWith("session-token", "member", "g1");
+    expect(mockGetThread).toHaveBeenCalledWith("session-token", "member", "t1");
+    expect(screen.getByText("This message already has a thread.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Team Room" })).toHaveAttribute(
+      "href",
+      "/messages/groups/g1",
+    );
+    expect(screen.getByRole("link", { name: "Topic Thread" })).toHaveAttribute(
+      "href",
+      "/messages/threads/t1",
+    );
+    expect(screen.getByText("An earlier message")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Reply" })).not.toBeInTheDocument();
+    expect(container.querySelector('[data-testid="start-thread-form"]')).toBeNull();
+    expect(container.innerHTML).not.toContain("sub-sender");
+  });
+
+  it("falls back on metadata errors and passes only bounded safe props to the start-thread form", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockGetInboxItem.mockResolvedValueOnce(
+      makeInboxDetail({ message: makeMessage({ groupId: "g1", threadId: "t1" }) }),
+    );
+    mockGetGroup.mockRejectedValueOnce(new Error("group down"));
+    mockGetThread.mockRejectedValueOnce(new Error("thread down"));
+    const { container } = render(
+      await InboxDetailPage({
+        params: Promise.resolve({ id: DELIVERY_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+    expect(screen.getByText("Group message")).toBeInTheDocument();
+    expect(screen.getAllByText("Thread").length).toBeGreaterThan(0);
+    expect(container.querySelector('[data-testid="start-thread-form"]')).toBeNull();
+    expect(container.innerHTML).not.toContain("sub-sender");
+    expect(container.innerHTML).not.toContain("cap-token");
+
+    mockGetInboxItem.mockResolvedValueOnce(makeInboxDetail());
+    const standalone = render(
+      await InboxDetailPage({
+        params: Promise.resolve({ id: DELIVERY_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+    expect(
+      JSON.parse(
+        standalone.container
+          .querySelector('[data-testid="start-thread-form"]')
+          ?.getAttribute("data-props") ?? "{}",
+      ),
+    ).toMatchObject({
+      rootMessageId: "11111111-1111-4111-8111-111111111111",
+      initialSubject: "Re: Hello there",
+      threadLabels: [{ label: "topic", displayName: "Topic Thread" }],
+    });
+    standalone.unmount();
     warn.mockRestore();
   });
 });

@@ -46,6 +46,7 @@ export async function register(): Promise<void> {
     const { configuredClientId } = await import("./lib/auth-client");
     const {
       MESSAGE_PURPOSE_ADDRESS,
+      MESSAGE_PURPOSE_GROUP_MANAGE,
       MESSAGE_PURPOSE_READ,
       MESSAGE_PURPOSE_SEND,
       registerMessageCapabilityContract,
@@ -58,6 +59,7 @@ export async function register(): Promise<void> {
         MESSAGE_PURPOSE_READ,
         MESSAGE_PURPOSE_SEND,
         MESSAGE_PURPOSE_ADDRESS,
+        MESSAGE_PURPOSE_GROUP_MANAGE,
       ],
       retry: { attempts: 10, delayMs: 1000 },
     });

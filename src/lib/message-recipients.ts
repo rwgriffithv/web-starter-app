@@ -1,5 +1,9 @@
 import { isUsableIdentity } from "./admin-roster";
-import type { IdentityUser } from "./auth-client";
+import {
+  findDeletedUserByUsername,
+  findUserByUsername,
+  type IdentityUser,
+} from "./auth-client";
 
 /** Auth-owned username grammar; the same pattern the auth service validates. */
 const MESSAGE_USERNAME_PATTERN = /^[A-Za-z0-9._@+-]{3,254}$/;
@@ -31,4 +35,136 @@ export function isMessageEligibleUser(
   nowSeconds: number = Math.floor(Date.now() / 1000),
 ): boolean {
   return user.deletedAt === null && isUsableIdentity(user, nowSeconds);
+}
+
+export const RECIPIENT_RESOLUTION_DEADLINE_MS = 3_000;
+export const RECIPIENT_RESOLUTION_CONCURRENCY = 8;
+
+export interface ResolvedMessageRecipient {
+  authSub: string;
+  username: string;
+  displayName: string;
+}
+
+export interface ResolveRecipientsOptions {
+  deadlineMs?: number;
+  concurrency?: number;
+  /** Matching the signed-in viewer's own sub bypasses eligibility (self sends). */
+  allowSelfSub?: string;
+  /** Removal/role actions may target accounts that are no longer eligible. */
+  requireEligible?: boolean;
+  lookup?: typeof findUserByUsername;
+  /** Exact tombstone lookup used only when `requireEligible` is false. */
+  lookupDeleted?: typeof findDeletedUserByUsername;
+}
+
+export interface ResolvedRecipientsResult {
+  resolved: ResolvedMessageRecipient[];
+  rejected: string[];
+}
+
+/**
+ * Resolve a bounded list of usernames server-side exactly (case-insensitive
+ * full match), deduplicating, filtering ineligible accounts, and sharing one
+ * deadline across bounded concurrent auth lookups. Raw auth subs never leave
+ * the server; callers pass resulting subs only to the message service.
+ */
+export async function resolveMessageRecipientUsernames(
+  rawUsernames: string[],
+  options: ResolveRecipientsOptions = {},
+): Promise<ResolvedRecipientsResult> {
+  const deadlineMs = options.deadlineMs ?? RECIPIENT_RESOLUTION_DEADLINE_MS;
+  const deadline = Date.now() + deadlineMs;
+  const concurrency = Math.max(
+    1,
+    Math.min(options.concurrency ?? RECIPIENT_RESOLUTION_CONCURRENCY, 16),
+  );
+  const lookup = options.lookup ?? findUserByUsername;
+  const lookupDeleted = options.lookupDeleted ?? findDeletedUserByUsername;
+  const rejected: string[] = [];
+  const normalizedOrder: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawUsernames) {
+    const normalized = normalizeMessageUsername(raw);
+    if (normalized === null) {
+      rejected.push(raw);
+      continue;
+    }
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) {
+      rejected.push(raw);
+      continue;
+    }
+    seen.add(key);
+    normalizedOrder.push(normalized);
+  }
+
+  const results = new Map<string, ResolvedMessageRecipient | null>();
+  let nextIndex = 0;
+  async function worker(): Promise<void> {
+    for (;;) {
+      if (Date.now() >= deadline) return;
+      const index = nextIndex;
+      nextIndex += 1;
+      const username = normalizedOrder[index];
+      if (username === undefined) return;
+      const remaining = deadline - Date.now();
+      if (remaining < 1) return;
+      try {
+        const lookupOptions = { timeoutMs: Math.max(1, remaining) };
+        let user = await lookup(username, lookupOptions);
+        const requireEligible = options.requireEligible ?? true;
+        if (user === null && !requireEligible) {
+          const remainingForDeleted = deadline - Date.now();
+          if (remainingForDeleted < 1) return;
+          user = await lookupDeleted(username, {
+            timeoutMs: Math.max(1, remainingForDeleted),
+          });
+        }
+        if (
+          user === null ||
+          user.username.trim() === "" ||
+          !usernameMatches(user, username)
+        ) {
+          results.set(username, null);
+          continue;
+        }
+        const allowedSelf = options.allowSelfSub !== undefined && user.sub === options.allowSelfSub;
+        if (!allowedSelf && requireEligible && !isMessageEligibleUser(user)) {
+          results.set(username, null);
+          continue;
+        }
+        results.set(username, {
+          authSub: user.sub,
+          username: user.username,
+          displayName: user.name.trim() || "App user",
+        });
+      } catch {
+        results.set(username, null);
+      }
+    }
+  }
+  const workers = Math.min(concurrency, normalizedOrder.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+
+  const resolved: ResolvedMessageRecipient[] = [];
+  const seenSubs = new Set<string>();
+  for (const username of normalizedOrder) {
+    const result = results.get(username);
+    if (!result) {
+      rejected.push(username);
+      continue;
+    }
+    if (seenSubs.has(result.authSub)) {
+      rejected.push(username);
+      continue;
+    }
+    seenSubs.add(result.authSub);
+    resolved.push(result);
+  }
+  // Any username skipped because the deadline elapsed counts as rejected.
+  for (const username of normalizedOrder) {
+    if (!results.has(username) && !rejected.includes(username)) rejected.push(username);
+  }
+  return { resolved, rejected };
 }

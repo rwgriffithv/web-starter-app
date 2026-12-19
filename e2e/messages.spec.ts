@@ -25,6 +25,24 @@ let admin = { sub: "", username: ADMIN_USERNAME, name: "" };
 let adminSentMessageId = "";
 let seededDeliveryId = "";
 let seededSubjects: string[] = [];
+let generalGroupId = "";
+let groupThreadId = "";
+let standaloneThreadId = "";
+
+interface LabelCatalogJson {
+  groups: Array<Record<string, unknown>>;
+  threads: Array<Record<string, unknown>>;
+}
+
+const PRIVATE_GROUP_LABEL: Record<string, unknown> = {
+  label: "private",
+  displayName: "Private Room",
+  kind: "room",
+  postPolicy: "members",
+  memberVisibility: "owners",
+  createPolicy: "users",
+  defaultForwardToEmail: false,
+};
 
 test.beforeAll(async () => {
   admin = await getAdminIdentity();
@@ -53,6 +71,89 @@ async function expectStatusesLive(statuses: Locator): Promise<void> {
   expect(count).toBeGreaterThan(0);
   for (let index = 0; index < count; index += 1) {
     await expect(statuses.nth(index)).toHaveAttribute("aria-live", "polite");
+  }
+}
+
+/**
+ * Reads the visible message page content after the route loading fallback has
+ * been replaced by the streamed page. During dev streaming both `<main>`
+ * elements can briefly coexist, which makes a bare `locator("main")` ambiguous.
+ */
+async function messageMainText(page: Page): Promise<string> {
+  await expect(page.locator(".message-loading")).toHaveCount(0);
+  const container = page.locator("main .message-container");
+  await expect(container).toHaveCount(1);
+  return container.innerText();
+}
+
+async function ensurePrivateLabel(page: Page): Promise<void> {
+  await page.goto("/admin/messages");
+  await page.waitForLoadState("networkidle");
+  const textarea = page.getByLabel("Label catalog JSON");
+  const catalog = JSON.parse(await textarea.inputValue()) as LabelCatalogJson;
+  if (catalog.groups.some((group) => group.label === "private")) return;
+  catalog.groups.push({ ...PRIVATE_GROUP_LABEL });
+  await textarea.fill(JSON.stringify(catalog, null, 2));
+  await page.getByRole("button", { name: "Save label catalog" }).click();
+  await expect(page.getByText("Label catalog saved.")).toBeVisible();
+}
+
+async function waitForFanoutComplete(
+  page: Page,
+  messageId: string,
+  expectedTarget?: number,
+): Promise<string> {
+  const deadline = Date.now() + 25_000;
+  for (;;) {
+    await page.goto(`/messages/outbox/${encodeURIComponent(messageId)}`);
+    await page
+      .locator('section[aria-labelledby="email-jobs-heading"]')
+      .waitFor({ state: "visible" });
+    const fanout = page.locator('section[aria-labelledby="fanout-heading"]');
+    if ((await fanout.count()) > 0) {
+      await fanout.waitFor({ state: "visible" });
+      const text = await fanout.innerText();
+      const match = text.match(
+        /Complete\s*·\s*(\d+)\s+of\s+(\d+)\s+deliveries/,
+      );
+      if (match) {
+        const delivered = Number(match[1]);
+        const target = Number(match[2]);
+        if (
+          delivered === target &&
+          (expectedTarget === undefined || target === expectedTarget)
+        ) {
+          return text;
+        }
+      }
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`fan-out for ${messageId} did not complete as expected`);
+    }
+    await page.waitForTimeout(500);
+  }
+}
+
+async function waitForBroadcastStatus(
+  page: Page,
+  broadcastUrl: string,
+  status: string,
+): Promise<void> {
+  const deadline = Date.now() + 25_000;
+  for (;;) {
+    await page.goto(broadcastUrl);
+    const section = page.locator(
+      'section[aria-labelledby="current-broadcast-heading"]',
+    );
+    if ((await section.count()) > 0) {
+      await section.waitFor({ state: "visible" });
+      const text = await section.innerText();
+      if (new RegExp(`Status\\s+${status}\\b`).test(text)) return;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`broadcast did not reach ${status}`);
+    }
+    await page.waitForTimeout(500);
   }
 }
 
@@ -214,7 +315,7 @@ test("cross-user point-to-point labels, reply, and display name update", async (
     const originalHref = await sentOriginal.locator(".message-card-link").getAttribute("href");
     const followUpHref = await sentFollowUp.locator(".message-card-link").getAttribute("href");
     expect(originalHref).not.toBe(followUpHref);
-    expect(await page.locator("main").innerText()).not.toMatch(/thread/i);
+    expect(await messageMainText(page)).not.toMatch(/thread/i);
 
     const updatedName = `Updated ${runId}`;
     await peerPage.goto("/messages/settings");
@@ -238,7 +339,7 @@ test("cross-user point-to-point labels, reply, and display name update", async (
     await updatedReplyCard.locator(".message-card-link").click();
     await expect(page.locator(".message-meta-list").first()).toContainText(updatedName);
     await expect(page.locator(".badge-admin")).toHaveCount(0);
-    await expect(page.locator("main")).not.toContainText(peer.displayName);
+    await expect(page.locator(".message-container")).not.toContainText(peer.displayName);
     expect(page.url()).not.toContain(updatedName);
   } finally {
     await peerContext.close();
@@ -459,7 +560,7 @@ test("address verification, cooldown, forwarding, and removal", async ({
     await expect(confirmPage).toHaveURL(/\/messages\/settings\?verified=1$/);
     await expect(confirmPage.getByText("Email address verified.")).toBeVisible();
     await expect(confirmPage.getByText("Verified", { exact: true })).toBeVisible();
-    expect(await confirmPage.locator("main").innerText()).not.toContain(confirm.token);
+    expect(await messageMainText(confirmPage)).not.toContain(confirm.token);
   } finally {
     await confirmContext.close();
   }
@@ -509,7 +610,7 @@ test("address verification, cooldown, forwarding, and removal", async ({
   expect(jobsText).not.toContain("deliveryId");
   expect(jobsText).not.toContain("toAddress");
   expect(jobsText).not.toContain("leasedUntil");
-  const outboxDetailText = await page.locator("main").innerText();
+  const outboxDetailText = await messageMainText(page);
   expect(outboxDetailText).not.toContain(address);
   expect(outboxDetailText).not.toContain(admin.sub);
   expect(outboxDetailText).not.toContain("idempotency");
@@ -589,6 +690,784 @@ test("address verification, cooldown, forwarding, and removal", async ({
   await expect(page.getByLabel("Forward a copy to my email")).toHaveCount(0);
 });
 
+test("admin label catalog validates reserved prefixes and saves visibility labels", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  await page.goto("/admin/messages");
+  await page.waitForLoadState("networkidle");
+  const textarea = page.getByLabel("Label catalog JSON");
+  const capInput = page.getByLabel("Non-admin group member limit cap");
+  const originalCatalog = JSON.parse(await textarea.inputValue()) as LabelCatalogJson;
+  await expect(capInput).toHaveValue("20");
+
+  const reservedCatalog = {
+    ...originalCatalog,
+    groups: [
+      ...originalCatalog.groups,
+      {
+        label: "bc-test",
+        displayName: "Reserved",
+        kind: "room",
+        postPolicy: "members",
+        memberVisibility: "members",
+        createPolicy: "users",
+        defaultForwardToEmail: false,
+      },
+    ],
+  };
+  const saveButton = page.getByRole("button", { name: "Save label catalog" });
+  await textarea.fill(JSON.stringify(reservedCatalog));
+  await saveButton.click();
+  await expect(page.getByText(/uses the reserved "bc-" prefix/)).toBeVisible();
+  // React resets uncontrolled form fields once a form action completes, so
+  // wait for the button to settle and re-fill before the next submission.
+  await expect(saveButton).toBeEnabled();
+
+  const nextCatalog = {
+    ...originalCatalog,
+    groups: [
+      ...originalCatalog.groups.filter((group) => group.label !== "private"),
+      { ...PRIVATE_GROUP_LABEL },
+    ],
+  };
+  await textarea.fill(JSON.stringify(nextCatalog, null, 2));
+  await capInput.fill("0");
+  await saveButton.click();
+  await expect(
+    page.getByText(/non-admin group member cap must be 1–1,?000/),
+  ).toBeVisible();
+  await expect(saveButton).toBeEnabled();
+
+  await textarea.fill(JSON.stringify(nextCatalog, null, 2));
+  await capInput.fill("20");
+  await saveButton.click();
+  await expect(page.getByText("Label catalog saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Label catalog JSON")).toHaveValue(/"label": "private"/);
+});
+
+test("durable groups: membership, visibility, and group fan-out", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  await ensurePrivateLabel(page);
+  const peerA = await createMessagePeer(`${runId}ga`);
+  const peerB = await createMessagePeer(`${runId}gb`);
+  const peerC = await createMessagePeer(`${runId}gc`);
+  const peerAContext = await browser.newContext();
+  const peerBContext = await browser.newContext();
+  const peerCContext = await browser.newContext();
+  const peerAPage = await peerAContext.newPage();
+  const peerBPage = await peerBContext.newPage();
+  const peerCPage = await peerCContext.newPage();
+  try {
+    await signInAs(peerAPage, peerA.username, peerA.password);
+    await signInAs(peerBPage, peerB.username, peerB.password);
+    await signInAs(peerCPage, peerC.username, peerC.password);
+
+    await page.goto("/messages/groups");
+    await expect(page.getByRole("heading", { name: "Your groups" })).toBeVisible();
+    await page.getByLabel("Group label").selectOption("general");
+    await page.getByLabel("Member limit").fill("10");
+    await page.getByRole("button", { name: "Create group" }).click();
+    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
+    generalGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    expect(generalGroupId).not.toBe("");
+    const groupDetail = page.locator("article.message-detail");
+    await expect(groupDetail).toContainText("General");
+    await expect(groupDetail).toContainText("Any member can post");
+    await expect(groupDetail).toContainText("Members can view the directory");
+
+    const addForm = page
+      .locator("form")
+      .filter({ has: page.getByRole("button", { name: "Add members" }) });
+    await addForm
+      .getByLabel("Add members (usernames)")
+      .fill(`${peerA.username} ${peerB.username} ${peerC.username}`);
+    await addForm.getByRole("button", { name: "Add members" }).click();
+    await expect(addForm.locator(".message-status")).toHaveText(
+      /Added 3; unchanged 0\. Member count 4\./,
+    );
+
+    const removeForm = page
+      .locator("form")
+      .filter({ has: page.getByRole("button", { name: "Remove members" }) });
+    await removeForm.getByLabel("Remove members (usernames)").fill(peerC.username);
+    await removeForm.getByRole("button", { name: "Remove members" }).click();
+    await expect(removeForm.locator(".message-status")).toHaveText(
+      /Removed 1; unchanged 0\. Member count 3\./,
+    );
+
+    await addForm.getByLabel("Add members (usernames)").fill(peerC.username);
+    await addForm.getByRole("button", { name: "Add members" }).click();
+    await expect(addForm.locator(".message-status")).toHaveText(
+      /Added 1; unchanged 0\. Member count 4\./,
+    );
+
+    const membersSection = page.locator(
+      'section[aria-labelledby="group-members-heading"]',
+    );
+    for (const peer of [peerA, peerB, peerC]) {
+      await expect(membersSection).toContainText(peer.displayName);
+    }
+    let text = await messageMainText(page);
+    for (const sub of [admin.sub, peerA.sub, peerB.sub, peerC.sub]) {
+      expect(text).not.toContain(sub);
+    }
+
+    await peerAPage.goto(`/messages/groups/${generalGroupId}`);
+    const peerMembers = peerAPage.locator(
+      'section[aria-labelledby="group-members-heading"]',
+    );
+    await expect(peerMembers).toContainText("You");
+    await expect(peerMembers).toContainText(peerB.displayName);
+    await expect(peerMembers).toContainText(peerC.displayName);
+    await expect(peerAPage.getByRole("heading", { name: "Send to group" })).toBeVisible();
+    await expect(
+      peerAPage.getByRole("button", { name: "Send group message" }),
+    ).toBeVisible();
+    await expect(
+      peerAPage.getByRole("heading", { name: "Manage members" }),
+    ).toHaveCount(0);
+    text = await messageMainText(peerAPage);
+    for (const sub of [admin.sub, peerA.sub]) expect(text).not.toContain(sub);
+
+    await page.goto("/messages/groups");
+    await page.getByLabel("Group label").selectOption("private");
+    await page.getByLabel("Member limit").fill("5");
+    await page.getByRole("button", { name: "Create group" }).click();
+    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
+    const privateGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    expect(privateGroupId).not.toBe("");
+    await expect(page.locator("article.message-detail")).toContainText("Private Room");
+    const privateAddForm = page
+      .locator("form")
+      .filter({ has: page.getByRole("button", { name: "Add members" }) });
+    await privateAddForm.getByLabel("Add members (usernames)").fill(peerA.username);
+    await privateAddForm.getByRole("button", { name: "Add members" }).click();
+    await expect(privateAddForm.locator(".message-status")).toHaveText(
+      /Added 1; unchanged 0\. Member count 2\./,
+    );
+    await expect(
+      page.locator('section[aria-labelledby="group-members-heading"]'),
+    ).toContainText(peerA.displayName);
+
+    await peerAPage.goto(`/messages/groups/${privateGroupId}`);
+    await expect(peerAPage.locator("article.message-detail")).toContainText("Private Room");
+    const hiddenMembers = peerAPage.locator(
+      'section[aria-labelledby="group-members-heading"]',
+    );
+    await expect(hiddenMembers).toContainText(
+      "The member directory is hidden for this group.",
+    );
+    await expect(hiddenMembers.locator(".message-detail-card")).toHaveCount(0);
+    await expect(
+      peerAPage.getByRole("button", { name: "Send group message" }),
+    ).toBeVisible();
+
+    await page.goto("/messages/groups");
+    await page.getByLabel("Group label").selectOption("announcements");
+    await page.getByLabel("Member limit").fill("5");
+    await page.getByRole("button", { name: "Create group" }).click();
+    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
+    const announcementsGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    expect(announcementsGroupId).not.toBe("");
+    await expect(page.locator("article.message-detail")).toContainText("Announcements");
+    await expect(page.locator("article.message-detail")).toContainText("List");
+    const announcementsAddForm = page
+      .locator("form")
+      .filter({ has: page.getByRole("button", { name: "Add members" }) });
+    await announcementsAddForm
+      .getByLabel("Add members (usernames)")
+      .fill(peerA.username);
+    await announcementsAddForm.getByRole("button", { name: "Add members" }).click();
+    await expect(announcementsAddForm.locator(".message-status")).toHaveText(
+      /Added 1; unchanged 0\. Member count 2\./,
+    );
+
+    await peerAPage.goto(`/messages/groups/${announcementsGroupId}`);
+    const announcementsMembers = peerAPage.locator(
+      'section[aria-labelledby="group-members-heading"]',
+    );
+    await expect(announcementsMembers).toContainText("You");
+    await expect(announcementsMembers).toContainText(admin.name);
+    await expect(
+      peerAPage.getByText("Only group owners can post in this group."),
+    ).toBeVisible();
+    await expect(
+      peerAPage.getByRole("button", { name: "Send group message" }),
+    ).toHaveCount(0);
+
+    await page.goto(`/messages/groups/${announcementsGroupId}`);
+    await expect(page.locator("article.message-detail")).toContainText("Announcements");
+    acceptDialogs(page);
+    await page.getByRole("button", { name: "Delete group" }).click();
+    await expect(page).toHaveURL(/\/messages\/groups$/);
+    await peerAPage.goto(`/messages/groups/${announcementsGroupId}`);
+    await expect(peerAPage.locator("article.message-detail")).toContainText(
+      "Announcements",
+    );
+    await expect(
+      peerAPage.getByText(
+        "This group is deleted; history stays readable and writes are disabled.",
+      ),
+    ).toBeVisible();
+    await expect(
+      peerAPage.getByRole("button", { name: "Send group message" }),
+    ).toHaveCount(0);
+
+    await page.goto(`/messages/groups/${generalGroupId}`);
+    const groupSubject = `Group hello ${runId}`;
+    const groupBody = `Group body ${runId}`;
+    const groupSend = page.locator('section[aria-labelledby="group-send-heading"]');
+    await groupSend.getByLabel("Subject").fill(groupSubject);
+    await groupSend.getByLabel("Message").fill(groupBody);
+    await groupSend.getByRole("button", { name: "Send group message" }).click();
+    await expect(groupSend.locator(".message-status")).toContainText("Message sent.");
+
+    await page.goto("/messages/outbox");
+    const sentCard = cardWithSubject(page, groupSubject);
+    await expect(sentCard).toBeVisible();
+    await sentCard.locator(".message-card-link").click();
+    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
+    const outboxMessageId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    expect(outboxMessageId).not.toBe("");
+    await expect(page.getByRole("heading", { name: groupSubject })).toBeVisible();
+    await expect(page.getByRole("link", { name: "General" })).toHaveAttribute(
+      "href",
+      `/messages/groups/${generalGroupId}`,
+    );
+    const fanoutText = await waitForFanoutComplete(page, outboxMessageId, 3);
+    expect(fanoutText).toContain("Complete");
+    const deliveriesSection = page.locator(
+      'section[aria-labelledby="deliveries-heading"]',
+    );
+    for (const peer of [peerA, peerB, peerC]) {
+      await expect(deliveriesSection).toContainText(peer.displayName);
+    }
+    text = await messageMainText(page);
+    for (const sub of [admin.sub, peerA.sub, peerB.sub, peerC.sub]) {
+      expect(text).not.toContain(sub);
+    }
+    expect(text).not.toContain("idempotency");
+    await expect(page.getByRole("link", { name: "More deliveries" })).toHaveCount(0);
+
+    await peerBPage.goto("/messages");
+    const peerBCard = cardWithSubject(peerBPage, groupSubject);
+    await expect(peerBCard).toBeVisible();
+    await expect(peerBCard.locator(".message-sender")).toHaveText(admin.name);
+    await expect(peerBCard.locator(".badge-admin")).toHaveText("Admin");
+    await peerBCard.locator(".message-card-link").click();
+    await expect(
+      peerBPage.getByRole("heading", { name: groupSubject }),
+    ).toBeVisible();
+    await expect(peerBPage.getByRole("link", { name: "General" })).toHaveAttribute(
+      "href",
+      `/messages/groups/${generalGroupId}`,
+    );
+  } finally {
+    await peerAContext.close();
+    await peerBContext.close();
+    await peerCContext.close();
+    await deleteMessagePeer(peerA.sub);
+    await deleteMessagePeer(peerB.sub);
+    await deleteMessagePeer(peerC.sub);
+  }
+});
+
+test("group and standalone threads enforce delivery-filtered private replies", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const peerA = await createMessagePeer(`${runId}ta`);
+  const peerB = await createMessagePeer(`${runId}tb`);
+  const peerC = await createMessagePeer(`${runId}tc`);
+  const peerAContext = await browser.newContext();
+  const peerBContext = await browser.newContext();
+  const peerCContext = await browser.newContext();
+  const peerAPage = await peerAContext.newPage();
+  const peerBPage = await peerBContext.newPage();
+  const peerCPage = await peerCContext.newPage();
+  try {
+    await signInAs(peerAPage, peerA.username, peerA.password);
+    await signInAs(peerBPage, peerB.username, peerB.password);
+    await signInAs(peerCPage, peerC.username, peerC.password);
+
+    await page.goto("/messages/groups");
+    await page.getByLabel("Group label").selectOption("general");
+    await page.getByLabel("Member limit").fill("10");
+    await page.getByRole("button", { name: "Create group" }).click();
+    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
+    const threadGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    expect(threadGroupId).not.toBe("");
+    const addForm = page
+      .locator("form")
+      .filter({ has: page.getByRole("button", { name: "Add members" }) });
+    await addForm
+      .getByLabel("Add members (usernames)")
+      .fill(`${peerA.username} ${peerB.username} ${peerC.username}`);
+    await addForm.getByRole("button", { name: "Add members" }).click();
+    // The shared "general" group may already exist from earlier serial tests
+    // via create-or-get, so assert the addition without assuming a fresh group.
+    await expect(addForm.locator(".message-status")).toHaveText(
+      /Added 3; unchanged 0\. Member count \d+\./,
+    );
+
+    const rootSubject = `Thread root ${runId}`;
+    const rootBody = `Thread root body ${runId}`;
+    const groupSend = page.locator('section[aria-labelledby="group-send-heading"]');
+    await groupSend.getByLabel("Subject").fill(rootSubject);
+    await groupSend.getByLabel("Message").fill(rootBody);
+    await groupSend.getByRole("button", { name: "Send group message" }).click();
+    await expect(groupSend.locator(".message-status")).toContainText("Message sent.");
+    await page.goto("/messages/outbox");
+    const rootCard = cardWithSubject(page, rootSubject);
+    await expect(rootCard).toBeVisible();
+    await rootCard.locator(".message-card-link").click();
+    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
+    const rootOutboxId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    await waitForFanoutComplete(page, rootOutboxId);
+
+    await peerAPage.goto("/messages");
+    const inboxCard = cardWithSubject(peerAPage, rootSubject);
+    await expect(inboxCard).toBeVisible();
+    await inboxCard.locator(".message-card-link").click();
+    await expect(peerAPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
+    await expect(
+      peerAPage.getByRole("heading", { name: rootSubject }),
+    ).toBeVisible();
+    await expect(peerAPage.getByRole("link", { name: "General" })).toHaveAttribute(
+      "href",
+      `/messages/groups/${threadGroupId}`,
+    );
+    const startSection = peerAPage.locator(
+      'section[aria-labelledby="start-thread-heading"]',
+    );
+    await expect(startSection).toBeVisible();
+    await startSection.getByLabel("Thread label").selectOption("general");
+    await startSection.getByLabel("Subject").fill(`Re: ${rootSubject}`);
+    const firstReply = `First thread reply ${runId}`;
+    await startSection.getByLabel("First reply").fill(firstReply);
+    await startSection.getByRole("button", { name: "Start thread" }).click();
+    await expect(peerAPage).toHaveURL(/\/messages\/threads\/[0-9a-f-]+$/);
+    groupThreadId = new URL(peerAPage.url()).pathname.split("/").pop() ?? "";
+    expect(groupThreadId).not.toBe("");
+    await expect(peerAPage.locator("article.message-detail")).toContainText(
+      "Group thread",
+    );
+    const groupThreadMessages = peerAPage.locator(
+      'section[aria-labelledby="thread-messages-heading"]',
+    );
+    await expect(groupThreadMessages).toContainText(rootSubject);
+    await expect(groupThreadMessages).toContainText(firstReply);
+
+    const replyForm = peerAPage.locator(
+      'section[aria-labelledby="thread-reply-heading"]',
+    );
+    const privateSubject = `Private reply ${runId}`;
+    const privateBody = `Only peer B ${runId}`;
+    await replyForm.getByLabel("Audience").selectOption("specific");
+    await replyForm
+      .locator(`input[name="recipients"][value="${peerB.username}"]`)
+      .check();
+    await replyForm.getByLabel("Subject").fill(privateSubject);
+    await replyForm.getByLabel("Reply", { exact: true }).fill(privateBody);
+    const replyResponse = peerAPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/messages/threads/${groupThreadId}`,
+    );
+    await replyForm.getByRole("button", { name: "Send reply" }).click();
+    await replyResponse;
+    await peerAPage.reload();
+    await expect(
+      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
+    ).toContainText(privateSubject);
+    await expect(
+      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
+    ).toContainText(privateBody);
+
+    await peerBPage.goto(`/messages/threads/${groupThreadId}`);
+    const peerBMessages = peerBPage.locator(
+      'section[aria-labelledby="thread-messages-heading"]',
+    );
+    await expect(peerBMessages).toContainText(privateSubject);
+    await expect(peerBMessages).toContainText(privateBody);
+    for (const sub of [admin.sub, peerA.sub, peerB.sub, peerC.sub]) {
+      expect(await messageMainText(peerBPage)).not.toContain(sub);
+    }
+
+    for (const viewerPage of [peerCPage, page]) {
+      await viewerPage.goto(`/messages/threads/${groupThreadId}`);
+      const visible = viewerPage.locator(
+        'section[aria-labelledby="thread-messages-heading"]',
+      );
+      await expect(visible).toContainText(rootSubject);
+      await expect(visible).toContainText(firstReply);
+      await expect(visible).not.toContainText(privateSubject);
+      await expect(visible).not.toContainText(privateBody);
+    }
+
+    await peerCPage.goto(`/messages/groups/${threadGroupId}`);
+    const peerCGroupMessages = peerCPage.locator(
+      'section[aria-labelledby="group-messages-heading"]',
+    );
+    await expect(peerCGroupMessages).toContainText(rootSubject);
+    await expect(peerCGroupMessages).not.toContainText(privateSubject);
+
+    await peerBPage.goto("/messages");
+    await expect(cardWithSubject(peerBPage, privateSubject)).toBeVisible();
+    await peerCPage.goto("/messages");
+    await expect(cardWithSubject(peerCPage, privateSubject)).toHaveCount(0);
+    await page.goto("/messages");
+    await expect(cardWithSubject(page, privateSubject)).toHaveCount(0);
+
+    const directSubject = `Direct root ${runId}`;
+    await page.goto("/messages/new");
+    await page.getByLabel("To (username)").fill(peerA.username);
+    await page.getByLabel("Subject").fill(directSubject);
+    await page.getByLabel("Message", { exact: true }).fill(`Direct body ${runId}`);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
+
+    await peerAPage.goto("/messages");
+    const directCard = cardWithSubject(peerAPage, directSubject);
+    await expect(directCard).toBeVisible();
+    await directCard.locator(".message-card-link").click();
+    await expect(peerAPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
+    const standaloneStart = peerAPage.locator(
+      'section[aria-labelledby="start-thread-heading"]',
+    );
+    await expect(standaloneStart).toBeVisible();
+    await standaloneStart.getByLabel("Thread label").selectOption("general");
+    await standaloneStart.getByLabel("Subject").fill(`Re: ${directSubject}`);
+    const standaloneReply = `Standalone first reply ${runId}`;
+    await standaloneStart.getByLabel("First reply").fill(standaloneReply);
+    await standaloneStart.getByRole("button", { name: "Start thread" }).click();
+    await expect(peerAPage).toHaveURL(/\/messages\/threads\/[0-9a-f-]+$/);
+    standaloneThreadId = new URL(peerAPage.url()).pathname.split("/").pop() ?? "";
+    expect(standaloneThreadId).not.toBe("");
+    await expect(peerAPage.locator("article.message-detail")).toContainText(
+      "Standalone thread",
+    );
+    const participants = peerAPage.locator(
+      'section[aria-labelledby="thread-participants-heading"]',
+    );
+    await expect(participants).toContainText("You");
+    await expect(participants).toContainText(admin.name);
+    const standaloneMessages = peerAPage.locator(
+      'section[aria-labelledby="thread-messages-heading"]',
+    );
+    await expect(standaloneMessages).toContainText(directSubject);
+    await expect(standaloneMessages).toContainText(standaloneReply);
+
+    const standaloneReplyForm = peerAPage.locator(
+      'section[aria-labelledby="thread-reply-heading"]',
+    );
+    const standalonePrivateSubject = `Standalone private ${runId}`;
+    const standalonePrivateBody = `Only admin ${runId}`;
+    await standaloneReplyForm.getByLabel("Audience").selectOption("specific");
+    await standaloneReplyForm
+      .locator(`input[name="recipients"][value="${ADMIN_USERNAME}"]`)
+      .check();
+    await standaloneReplyForm
+      .getByLabel("Subject")
+      .fill(standalonePrivateSubject);
+    await standaloneReplyForm
+      .getByLabel("Reply", { exact: true })
+      .fill(standalonePrivateBody);
+    const standaloneResponse = peerAPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          `/messages/threads/${standaloneThreadId}`,
+    );
+    await standaloneReplyForm.getByRole("button", { name: "Send reply" }).click();
+    await standaloneResponse;
+    await peerAPage.reload();
+    await expect(
+      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
+    ).toContainText(standalonePrivateSubject);
+    await expect(
+      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
+    ).toContainText(standalonePrivateBody);
+
+    await page.goto(`/messages/threads/${standaloneThreadId}`);
+    const adminStandaloneMessages = page.locator(
+      'section[aria-labelledby="thread-messages-heading"]',
+    );
+    await expect(adminStandaloneMessages).toContainText(standalonePrivateSubject);
+    await expect(adminStandaloneMessages).toContainText(standalonePrivateBody);
+    await expect(
+      page.locator('section[aria-labelledby="thread-participants-heading"]'),
+    ).toContainText(peerA.displayName);
+    const adminThreadText = await messageMainText(page);
+    for (const sub of [admin.sub, peerA.sub]) {
+      expect(adminThreadText).not.toContain(sub);
+    }
+  } finally {
+    await peerAContext.close();
+    await peerBContext.close();
+    await peerCContext.close();
+    await deleteMessagePeer(peerA.sub);
+    await deleteMessagePeer(peerB.sub);
+    await deleteMessagePeer(peerC.sub);
+  }
+});
+
+test("durable all-active broadcast resumes, sends once, and blocks recipients", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const peer1 = await createMessagePeer(`${runId}b1`);
+  const peer2 = await createMessagePeer(`${runId}b2`);
+  const peer1Context = await browser.newContext();
+  const peer2Context = await browser.newContext();
+  const peer1Page = await peer1Context.newPage();
+  const peer2Page = await peer2Context.newPage();
+  try {
+    await signInAs(peer1Page, peer1.username, peer1.password);
+    await signInAs(peer2Page, peer2.username, peer2.password);
+
+    await page.goto("/admin/messages/broadcast");
+    await expect(
+      page.getByRole("heading", { name: "All-active broadcast" }),
+    ).toBeVisible();
+    await expect(page.getByText("No broadcast records yet.")).toBeVisible();
+    await page.getByRole("button", { name: "Start new broadcast" }).click();
+    await expect(page).toHaveURL(
+      /\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]+$/,
+    );
+    const broadcastUrl = page.url();
+    const broadcastId = new URL(broadcastUrl).searchParams.get("broadcast") ?? "";
+    expect(broadcastId).not.toBe("");
+    let current = page.locator(
+      'section[aria-labelledby="current-broadcast-heading"]',
+    );
+    await expect(current).toContainText("Scanning");
+    const labelCode = (await current.locator("code").innerText()).trim();
+    expect(labelCode).toMatch(/^bc-[0-9a-f]{32}$/);
+    const groupHref = await current
+      .getByRole("link", { name: "View broadcast group" })
+      .getAttribute("href");
+    expect(groupHref).toMatch(/^\/messages\/groups\/[0-9a-f-]+$/);
+    const broadcastGroupId = (groupHref ?? "").split("/").pop() ?? "";
+    expect(broadcastGroupId).not.toBe("");
+
+    await page.reload();
+    current = page.locator(
+      'section[aria-labelledby="current-broadcast-heading"]',
+    );
+    await expect(current).toContainText("Scanning");
+    await expect(current.locator("code")).toHaveText(labelCode);
+    await expect(
+      current.getByRole("link", { name: "View broadcast group" }),
+    ).toHaveAttribute("href", groupHref ?? "");
+
+    const scanResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/admin/messages/broadcast",
+    );
+    await page.getByRole("button", { name: "Scan next window" }).click();
+    await scanResponse;
+    await waitForBroadcastStatus(page, broadcastUrl, "Sent");
+    current = page.locator(
+      'section[aria-labelledby="current-broadcast-heading"]',
+    );
+    await expect(current).toContainText(
+      "This broadcast was already sent and cannot send again.",
+    );
+    await expect(
+      page.getByRole("button", { name: "Scan next window" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Abandon broadcast" }),
+    ).toHaveCount(0);
+    const sentText = await current.innerText();
+    const eligibleMatch = sentText.match(/Eligible members\s+(\d+)/);
+    expect(Number(eligibleMatch?.[1] ?? "0")).toBeGreaterThanOrEqual(2);
+    const outboxHref = await current
+      .getByRole("link", {
+        name: "View outbox message and fan-out progress",
+      })
+      .getAttribute("href");
+    expect(outboxHref).toMatch(/^\/messages\/outbox\/[0-9a-f-]+$/);
+    const broadcastMessageId = (outboxHref ?? "").split("/").pop() ?? "";
+    expect(broadcastMessageId).not.toBe("");
+
+    await page.reload();
+    const reloaded = page.locator(
+      'section[aria-labelledby="current-broadcast-heading"]',
+    );
+    await expect(reloaded).toContainText(
+      "This broadcast was already sent and cannot send again.",
+    );
+    await expect(
+      reloaded.getByRole("link", {
+        name: "View outbox message and fan-out progress",
+      }),
+    ).toHaveAttribute("href", outboxHref ?? "");
+    await expect(
+      reloaded.getByRole("button", { name: "Scan next window" }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('section[aria-labelledby="broadcast-history-heading"]'),
+    ).toContainText("Sent");
+
+    await page.goto(outboxHref ?? "");
+    await expect(
+      page.getByRole("heading", { name: "Admin broadcast" }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Admin broadcast" })).toHaveAttribute(
+      "href",
+      `/messages/groups/${broadcastGroupId}`,
+    );
+    const outboxText = await messageMainText(page);
+    expect(outboxText).not.toContain("bc-");
+    await waitForFanoutComplete(page, broadcastMessageId);
+    const broadcastDeliveries = page.locator(
+      'section[aria-labelledby="deliveries-heading"]',
+    );
+    await expect(broadcastDeliveries).toContainText(peer1.displayName);
+    await expect(broadcastDeliveries).toContainText(peer2.displayName);
+    const afterFanoutText = await messageMainText(page);
+    for (const sub of [admin.sub, peer1.sub, peer2.sub]) {
+      expect(afterFanoutText).not.toContain(sub);
+    }
+    expect(afterFanoutText).not.toContain("message_broadcasts");
+
+    await peer1Page.goto("/messages");
+    const broadcastCard = cardWithSubject(peer1Page, "Admin broadcast");
+    await expect(broadcastCard).toBeVisible();
+    await broadcastCard.locator(".message-card-link").click();
+    await expect(
+      peer1Page.getByRole("heading", { name: "Admin broadcast" }),
+    ).toBeVisible();
+    await expect(peer1Page.locator("article.message-detail")).toContainText(
+      "An administrative broadcast was sent to all eligible users.",
+    );
+    await expect(
+      peer1Page.getByRole("link", { name: "Admin broadcast" }),
+    ).toHaveAttribute("href", `/messages/groups/${broadcastGroupId}`);
+    await peer1Page.getByRole("link", { name: "Admin broadcast" }).click();
+    await expect(peer1Page).toHaveURL(
+      new RegExp(`/messages/groups/${broadcastGroupId}$`),
+    );
+    await expect(peer1Page.locator("article.message-detail")).toContainText(
+      "Admin broadcast",
+    );
+    const hiddenMembers = peer1Page.locator(
+      'section[aria-labelledby="group-members-heading"]',
+    );
+    await expect(hiddenMembers).toContainText(
+      "The member directory is hidden for this group.",
+    );
+    await expect(hiddenMembers.locator(".message-detail-card")).toHaveCount(0);
+    await expect(
+      peer1Page.getByText("Only group owners can post in this group."),
+    ).toBeVisible();
+    await expect(
+      peer1Page.getByRole("button", { name: "Send group message" }),
+    ).toHaveCount(0);
+    const broadcastGroupMessages = peer1Page.locator(
+      'section[aria-labelledby="group-messages-heading"]',
+    );
+    await expect(broadcastGroupMessages).toContainText("Admin broadcast");
+    await expect(broadcastGroupMessages).toContainText(
+      "An administrative broadcast was sent to all eligible users.",
+    );
+
+    await peer2Page.goto("/messages");
+    await expect(cardWithSubject(peer2Page, "Admin broadcast")).toBeVisible();
+
+    await page.goto("/admin/messages/groups");
+    await expect(page.getByRole("heading", { name: "Groups", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Admin broadcast/ }).first(),
+    ).toHaveAttribute("href", `/messages/groups/${broadcastGroupId}`);
+    await expect(page.getByText("No failed fan-out jobs.")).toBeVisible();
+  } finally {
+    await peer1Context.close();
+    await peer2Context.close();
+    await deleteMessagePeer(peer1.sub);
+    await deleteMessagePeer(peer2.sub);
+  }
+});
+
+test("outbox pagination keeps cursors in a bounded stack", async ({ page }) => {
+  test.setTimeout(300_000);
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const subjects: string[] = [];
+  for (let index = 1; index <= 21; index += 1) {
+    const subject = `Outbox page ${runId} ${index}`;
+    subjects.push(subject);
+    await page.goto("/messages/new");
+    await page.getByLabel("To (username)").fill(ADMIN_USERNAME);
+    await page.getByLabel("Subject").fill(subject);
+    await page
+      .getByLabel("Message", { exact: true })
+      .fill(`Outbox page body ${index} ${runId}`);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
+  }
+
+  await page.goto("/messages/outbox");
+  await expect(page.getByRole("heading", { name: "Outbox" })).toBeVisible();
+  await expect(page.locator(".message-card").first()).toBeVisible();
+  expect(await page.locator(".message-card").count()).toBeLessThanOrEqual(20);
+  await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
+  const seenSubjects: string[] = [];
+  async function collectOutboxPage(): Promise<void> {
+    const pageSubjects = await page
+      .locator(".message-card .message-subject")
+      .allInnerTexts();
+    expect(pageSubjects.length).toBeLessThanOrEqual(20);
+    seenSubjects.push(...pageSubjects);
+  }
+  await collectOutboxPage();
+  await page.getByRole("link", { name: "Next" }).click();
+  await page.waitForURL(/cursor=/);
+  await expect(page.getByRole("link", { name: "Previous" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
+  await collectOutboxPage();
+  await page.getByRole("link", { name: "Previous" }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/messages/outbox" && url.search === "",
+  );
+  await expect(page.getByRole("link", { name: "Previous" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Next" }).click();
+  await page.waitForURL(/cursor=/);
+  let pages = 1;
+  while ((await page.getByRole("link", { name: "Next" }).count()) > 0) {
+    pages += 1;
+    expect(pages).toBeLessThan(20);
+    const previousUrl = page.url();
+    await page.getByRole("link", { name: "Next" }).click();
+    await page.waitForURL((url) => url.toString() !== previousUrl);
+    await collectOutboxPage();
+  }
+  for (const subject of subjects) {
+    expect(
+      seenSubjects.filter((seen) => seen === subject),
+      `${subject} should appear exactly once across outbox pages`,
+    ).toHaveLength(1);
+  }
+  await page.getByRole("link", { name: "Start over" }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/messages/outbox" && url.search === "",
+  );
+  expect(page.url()).not.toContain("cursor=");
+});
+
 test("admin message settings and cleanup", async ({ page }) => {
   test.setTimeout(180_000);
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
@@ -602,7 +1481,15 @@ test("admin message settings and cleanup", async ({ page }) => {
   await expect(statCards.filter({ hasText: "Email jobs sent" })).toHaveCount(1);
 
   const settingInputs = page.locator('.message-setting-field input[name^="setting_"]');
-  await expect(settingInputs).toHaveCount(19);
+  await expect(settingInputs).toHaveCount(34);
+  await expect(
+    page.getByLabel("Fan-out deliveries inserted per batch (deliveries)", {
+      exact: true,
+    }),
+  ).toHaveValue("1000");
+  await expect(
+    page.getByLabel("Failed fan-out retry retention (days)", { exact: true }),
+  ).toHaveValue("7");
   const tombstone = page.getByLabel("Idempotency tombstone retention (days)", {
     exact: true,
   });
@@ -643,6 +1530,8 @@ test("message pages fit phone widths", async ({ page }) => {
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
   expect(seededDeliveryId).not.toBe("");
   expect(adminSentMessageId).not.toBe("");
+  expect(generalGroupId).not.toBe("");
+  expect(groupThreadId).not.toBe("");
   const routes: Array<{ path: string; expectControls: () => Promise<void> }> = [
     {
       path: "/messages",
@@ -676,6 +1565,29 @@ test("message pages fit phone widths", async ({ page }) => {
         await expect(
           page.getByRole("heading", { name: "Deliveries", exact: true }),
         ).toBeVisible();
+      },
+    },
+    {
+      path: "/messages/groups",
+      expectControls: async () => {
+        await expect(page.getByRole("heading", { name: "Your groups" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Create group" })).toBeVisible();
+      },
+    },
+    {
+      path: `/messages/groups/${generalGroupId}`,
+      expectControls: async () => {
+        await expect(page.getByRole("heading", { name: "Send to group" })).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Send group message" }),
+        ).toBeVisible();
+      },
+    },
+    {
+      path: `/messages/threads/${groupThreadId}`,
+      expectControls: async () => {
+        await expect(page.getByRole("heading", { name: "Reply", exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Send reply" })).toBeVisible();
       },
     },
     {
@@ -738,6 +1650,7 @@ test("message forms and status regions are accessible", async ({ page }) => {
     ["/messages?state=archived", "Archived"],
     [`/messages/${detailId}`, "Inbox"],
     ["/messages/outbox", "Outbox"],
+    ["/messages/groups", "Groups"],
     ["/messages/new", "Send"],
     ["/messages/settings", "Settings"],
   ];

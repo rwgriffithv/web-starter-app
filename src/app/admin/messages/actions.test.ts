@@ -11,6 +11,11 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
   };
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/site-config", () => ({
+  getSiteConfig: vi.fn(),
+  setSiteConfig: vi.fn(),
+  setSiteConfigValues: vi.fn(),
+}));
 
 import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
@@ -32,13 +37,24 @@ import {
   MESSAGE_UNAVAILABLE_MESSAGE,
   MUTATION_TIMEOUT_MESSAGE,
 } from "@/app/messages/error-message";
-import { runMessageGcAction, saveMessageSettingsAction } from "./actions";
+import { setSiteConfig, setSiteConfigValues } from "@/lib/site-config";
+import {
+  MESSAGE_GROUP_NON_ADMIN_CAP_KEY,
+  MESSAGE_LABELS_CONFIG_KEY,
+} from "@/lib/message-labels";
+import {
+  runMessageGcAction,
+  saveMessageLabelCatalogAction,
+  saveMessageSettingsAction,
+} from "./actions";
 
 const mockIsAdmin = vi.mocked(isAdmin);
 const mockGetSettings = vi.mocked(getMessageSettings);
 const mockUpdateSettings = vi.mocked(updateMessageSettings);
 const mockRunGc = vi.mocked(runMessageGc);
 const mockRevalidate = vi.mocked(revalidatePath);
+const mockSetSiteConfig = vi.mocked(setSiteConfig);
+const mockSetSiteConfigValues = vi.mocked(setSiteConfigValues);
 
 const GC_RESULT = {
   deliveriesPurged: 1,
@@ -260,8 +276,132 @@ describe("admin message actions", () => {
     warn.mockRestore();
   });
 
-  it("ships all 19 service definition keys through the fixture", () => {
-    expect(MESSAGE_SETTING_DEFINITIONS).toHaveLength(19);
-    expect(new Set(MESSAGE_SETTING_DEFINITIONS.map((item) => item.key)).size).toBe(19);
+  it("ships all 34 service definition keys through the fixture", () => {
+    expect(MESSAGE_SETTING_DEFINITIONS).toHaveLength(34);
+    expect(new Set(MESSAGE_SETTING_DEFINITIONS.map((item) => item.key)).size).toBe(34);
+  });
+});
+
+describe("label catalog action", () => {
+  const validCatalog = JSON.stringify({
+    groups: [
+      {
+        label: "team",
+        displayName: "Team",
+        kind: "room",
+        postPolicy: "members",
+        memberVisibility: "members",
+        createPolicy: "users",
+        defaultForwardToEmail: false,
+        memberLimit: 25,
+      },
+    ],
+    threads: [{ label: "topic", displayName: "Topic", defaultForwardToEmail: true }],
+  });
+
+  it("requires an admin before parsing or writing", async () => {
+    mockIsAdmin.mockResolvedValueOnce(false);
+    expect(
+      await saveMessageLabelCatalogAction(
+        null,
+        formData([
+          ["catalog", validCatalog],
+          ["nonAdminCap", "20"],
+        ]),
+      ),
+    ).toEqual({ success: false, error: "Unauthorized." });
+    expect(mockSetSiteConfig).not.toHaveBeenCalled();
+    expect(mockSetSiteConfigValues).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown, duplicate, missing, or non-string fields", async () => {
+    const badForms = [
+      formData(),
+      formData([["catalog", validCatalog]]),
+      formData([["nonAdminCap", "20"]]),
+      formData([["catalog", validCatalog], ["nonAdminCap", "20"], ["extra", "x"]]),
+      formData([["catalog", validCatalog], ["catalog", validCatalog], ["nonAdminCap", "20"]]),
+      formData([["catalog", new File(["x"], "catalog.json")], ["nonAdminCap", "20"]]),
+    ];
+    for (const data of badForms) {
+      expect(await saveMessageLabelCatalogAction(null, data)).toEqual({
+        success: false,
+        error: "Check the label catalog form values and try again.",
+      });
+    }
+    expect(mockSetSiteConfig).not.toHaveBeenCalled();
+    expect(mockSetSiteConfigValues).not.toHaveBeenCalled();
+  });
+
+  it("validates catalog and cap before writing and normalizes display names", async () => {
+    const badCatalog = JSON.stringify({
+      groups: [
+        {
+          label: "bc-deadbeef",
+          displayName: "Reserved",
+          kind: "room",
+          postPolicy: "members",
+          memberVisibility: "members",
+          createPolicy: "users",
+          defaultForwardToEmail: false,
+        },
+      ],
+      threads: [],
+    });
+    expect(
+      await saveMessageLabelCatalogAction(
+        null,
+        formData([
+          ["catalog", badCatalog],
+          ["nonAdminCap", "20"],
+        ]),
+      ),
+    ).toMatchObject({ success: false });
+    expect(
+      await saveMessageLabelCatalogAction(
+        null,
+        formData([
+          ["catalog", validCatalog],
+          ["nonAdminCap", "1001"],
+        ]),
+      ),
+    ).toMatchObject({ success: false });
+    expect(mockSetSiteConfig).not.toHaveBeenCalled();
+    expect(mockSetSiteConfigValues).not.toHaveBeenCalled();
+
+    expect(
+      await saveMessageLabelCatalogAction(
+        null,
+        formData([
+          ["$ACTION_ID_ignored", "x"],
+          ["catalog", validCatalog],
+          ["nonAdminCap", "37"],
+        ]),
+      ),
+    ).toEqual({ success: true });
+    expect(mockSetSiteConfigValues).toHaveBeenCalledTimes(1);
+    expect(mockSetSiteConfigValues).toHaveBeenCalledWith([
+      { key: MESSAGE_GROUP_NON_ADMIN_CAP_KEY, value: "37" },
+      { key: MESSAGE_LABELS_CONFIG_KEY, value: expect.any(String) },
+    ]);
+    const saved = mockSetSiteConfigValues.mock.calls[0]?.[0]?.[1]?.value;
+    expect(JSON.parse(saved ?? "{}")).toEqual({
+      groups: [
+        {
+          label: "team",
+          displayName: "Team",
+          kind: "room",
+          postPolicy: "members",
+          memberVisibility: "members",
+          createPolicy: "users",
+          defaultForwardToEmail: false,
+          memberLimit: 25,
+        },
+      ],
+      threads: [{ label: "topic", displayName: "Topic", defaultForwardToEmail: true }],
+    });
+    expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages/groups");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages/new");
   });
 });

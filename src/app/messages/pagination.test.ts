@@ -3,14 +3,19 @@ import {
   MAX_CURSOR_STACK,
   MESSAGE_PAGE_LIMIT,
   MESSAGE_TAB_HREFS,
+  cursorStackHref,
   inboxHref,
+  nextCursorHref,
   nextCursorStack,
   nextHrefFor,
   normalizeInboxState,
   outboxHref,
   parseCursorStack,
+  parseOpaqueCursor,
+  previousCursorHref,
   previousCursorStack,
   previousHrefFor,
+  queryHref,
   startOverHrefFor,
   topCursor,
 } from "./pagination";
@@ -93,11 +98,55 @@ describe("list hrefs", () => {
       inbox: "/messages",
       archived: "/messages?state=archived",
       outbox: "/messages/outbox",
+      groups: "/messages/groups",
       send: "/messages/new",
       settings: "/messages/settings",
     });
     for (const href of Object.values(MESSAGE_TAB_HREFS)) {
       expect(href).not.toContain("cursor=");
     }
+  });
+});
+
+
+describe("opaque cursors and route query hrefs", () => {
+  it("validates single opaque cursor params and rejects repeated/blank/overlong/control values", () => {
+    expect(parseOpaqueCursor(undefined)).toEqual({ valid: true });
+    expect(parseOpaqueCursor("abc")).toEqual({ valid: true, cursor: "abc" });
+    expect(parseOpaqueCursor("x".repeat(1024))).toEqual({ valid: true, cursor: "x".repeat(1024) });
+    expect(parseOpaqueCursor("")).toEqual({ valid: false });
+    expect(parseOpaqueCursor(["a", "b"])).toEqual({ valid: false });
+    expect(parseOpaqueCursor("x".repeat(1025))).toEqual({ valid: false });
+    expect(parseOpaqueCursor("has space")).toEqual({ valid: false });
+    expect(parseOpaqueCursor("bad\u0000")).toEqual({ valid: false });
+    expect(parseOpaqueCursor("ok", 2)).toEqual({ valid: true, cursor: "ok" });
+    expect(parseOpaqueCursor("long", 2)).toEqual({ valid: false });
+  });
+
+  it("builds encoded query hrefs omitting undefined and empty values", () => {
+    expect(queryHref("/messages/groups/g1", [])).toBe("/messages/groups/g1");
+    expect(
+      queryHref("/messages/groups/g1", [
+        ["cursor", "a b"],
+        ["membersCursor", undefined],
+        ["empty", ""],
+        ["thread", "x&y"],
+      ]),
+    ).toBe("/messages/groups/g1?cursor=a+b&thread=x%26y");
+  });
+
+  it("builds route cursor stack links with sliding next and previous behavior", () => {
+    expect(cursorStackHref("/messages/groups", [])).toBe("/messages/groups");
+    expect(cursorStackHref("/messages/groups", ["a", "b"])).toBe(
+      "/messages/groups?cursor=a&cursor=b",
+    );
+    expect(nextCursorHref("/messages/groups", [], undefined)).toBeNull();
+    expect(nextCursorHref("/messages/groups", ["a"], "b")).toBe(
+      "/messages/groups?cursor=a&cursor=b",
+    );
+    expect(previousCursorHref("/messages/groups", [])).toBeNull();
+    expect(previousCursorHref("/messages/groups", ["a", "b"])).toBe(
+      "/messages/groups?cursor=a",
+    );
   });
 });

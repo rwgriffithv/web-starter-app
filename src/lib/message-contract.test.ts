@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MESSAGE_PURPOSE_ADDRESS,
+  MESSAGE_PURPOSE_GROUP_MANAGE,
   MESSAGE_PURPOSE_READ,
   MESSAGE_PURPOSE_SEND,
   getMessageCapabilityContract,
@@ -24,12 +25,15 @@ function jsonResponse(body: unknown, status = 200) {
 
 const readSchema = {
   required: ["box"],
-  properties: { box: { type: "string", enum: ["inbox", "outbox", "both"] } },
+  properties: {
+    box: { type: "string", enum: ["inbox", "outbox", "both", "none"] },
+    group_scope: { type: "string", enum: ["member", "all"] },
+  },
 };
 
 const sendSchema = {
   required: ["max_recipients"],
-  properties: { max_recipients: { type: "integer", minimum: 1, maximum: 100 } },
+  properties: { max_recipients: { type: "integer", minimum: 1, maximum: 1_000_000 } },
 };
 
 const addressSchema = {
@@ -37,8 +41,16 @@ const addressSchema = {
   properties: { action: { type: "string", enum: ["manage"] } },
 };
 
+const groupManageSchema = {
+  required: ["scope", "max_members"],
+  properties: {
+    scope: { type: "string", enum: ["owned", "all"] },
+    max_members: { type: "integer", minimum: 1, maximum: 1_000_000 },
+  },
+};
+
 const contract: MessageCapabilityContract = {
-  version: 1,
+  version: 2,
   audience: "message",
   purposes: [
     {
@@ -70,6 +82,17 @@ const contract: MessageCapabilityContract = {
       defaultTtlSeconds: 600,
       maxTtlSeconds: 3600,
       claimSchema: addressSchema,
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 600,
+    },
+    {
+      name: MESSAGE_PURPOSE_GROUP_MANAGE,
+      description: "Manage durable groups and memberships.",
+      audience: "message",
+      defaultTtlSeconds: 900,
+      maxTtlSeconds: 3600,
+      claimSchema: groupManageSchema,
       revocable: false,
       requireIntrospection: false,
       maxMintsPerMinute: 600,
@@ -156,10 +179,10 @@ describe("message capability contract", () => {
   });
 
   it("reports an unsupported contract version", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ ...contract, version: 2 }));
+    fetchMock.mockResolvedValue(jsonResponse({ ...contract, version: 1 }));
     await expect(getMessageCapabilityContract()).rejects.toMatchObject({
       name: "MessageContractError",
-      message: "unsupported message capability contract version 2; this app supports version 1",
+      message: "unsupported message capability contract version 1; this app supports version 2",
     });
   });
 
@@ -249,12 +272,22 @@ describe("message capability contract", () => {
     const result = await registerMessageCapabilityContract({
       appClientId: "app",
       appClientKind: "first_party",
-      requiredPurposes: [MESSAGE_PURPOSE_READ, MESSAGE_PURPOSE_SEND, MESSAGE_PURPOSE_ADDRESS],
+      requiredPurposes: [
+        MESSAGE_PURPOSE_READ,
+        MESSAGE_PURPOSE_SEND,
+        MESSAGE_PURPOSE_ADDRESS,
+        MESSAGE_PURPOSE_GROUP_MANAGE,
+      ],
       retry: { attempts: 1 },
     });
     expect(result).toEqual({
       skipped: false,
-      created: [MESSAGE_PURPOSE_READ, MESSAGE_PURPOSE_SEND, MESSAGE_PURPOSE_ADDRESS],
+      created: [
+        MESSAGE_PURPOSE_READ,
+        MESSAGE_PURPOSE_SEND,
+        MESSAGE_PURPOSE_ADDRESS,
+        MESSAGE_PURPOSE_GROUP_MANAGE,
+      ],
       existing: [],
     });
 
@@ -267,7 +300,7 @@ describe("message capability contract", () => {
     const putCalls = fetchMock.mock.calls.filter(
       ([, init]) => (init as RequestInit).method === "PUT",
     ) as [string, RequestInit][];
-    expect(putCalls).toHaveLength(3);
+    expect(putCalls).toHaveLength(4);
     expect(putCalls.map(([url]) => url)).toEqual(
       contract.purposes.map(
         (purpose) =>
@@ -361,10 +394,17 @@ describe("message capability contract", () => {
       registerMessageCapabilityContract({
         appClientId: "app",
         appClientKind: "first_party",
-        requiredPurposes: [MESSAGE_PURPOSE_READ, MESSAGE_PURPOSE_SEND, MESSAGE_PURPOSE_ADDRESS],
+        requiredPurposes: [
+          MESSAGE_PURPOSE_READ,
+          MESSAGE_PURPOSE_SEND,
+          MESSAGE_PURPOSE_ADDRESS,
+          MESSAGE_PURPOSE_GROUP_MANAGE,
+        ],
         retry: { attempts: 1 },
       }),
-    ).rejects.toThrow("message contract is missing required purpose(s): message_send, message_address");
+    ).rejects.toThrow(
+      "message contract is missing required purpose(s): message_send, message_address, message_group_manage",
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

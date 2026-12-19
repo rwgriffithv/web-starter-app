@@ -1,0 +1,104 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
+vi.mock("@/lib/message-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-client")>();
+  return { ...actual, retryFanoutJob: vi.fn() };
+});
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
+import { revalidatePath } from "next/cache";
+import { isAdmin } from "@/lib/auth";
+import { MessageServiceError, retryFanoutJob } from "@/lib/message-client";
+import { FANOUT_NOT_RETRYABLE_MESSAGE } from "../../error-message";
+import { retryFanoutAction } from "./actions";
+
+const mockAdmin = vi.mocked(isAdmin);
+const mockRetry = vi.mocked(retryFanoutJob);
+const mockRevalidate = vi.mocked(revalidatePath);
+
+const MESSAGE_ID = "11111111-1111-4111-8111-111111111111";
+
+function formData(messageId?: string | string[]): FormData {
+  const data = new FormData();
+  if (Array.isArray(messageId)) for (const value of messageId) data.append("messageId", value);
+  else if (messageId !== undefined) data.append("messageId", messageId);
+  return data;
+}
+
+function retryResult(state: "pending" | "failed" = "pending") {
+  return {
+    success: true,
+    job: {
+      messageId: MESSAGE_ID,
+      groupId: "g1",
+      state,
+      membershipVersion: 1,
+      targetCount: 1,
+      deliveredCount: 0,
+      attempts: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockAdmin.mockResolvedValue(true);
+  mockRetry.mockResolvedValue(retryResult());
+});
+
+describe("outbox fanout retry action", () => {
+  it("requires an admin and a valid visible message id", async () => {
+    mockAdmin.mockResolvedValueOnce(false);
+    expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
+      success: false,
+      error: "Unauthorized.",
+    });
+    for (const id of [
+      undefined,
+      "",
+      "bad id",
+      "bad\nid",
+      "x".repeat(129),
+      ["a", "b"],
+    ] as Array<string | string[] | undefined>) {
+      expect(await retryFanoutAction(null, formData(id))).toEqual({
+        success: false,
+        error: "This fan-out job is not available.",
+      });
+    }
+    expect(mockRetry).not.toHaveBeenCalled();
+  });
+
+  it("retries and revalidates detail plus admin groups", async () => {
+    expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
+      success: true,
+      message: "Retry queued; job state is pending.",
+    });
+    expect(mockRetry).toHaveBeenCalledWith(MESSAGE_ID);
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/outbox/${MESSAGE_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages/groups");
+  });
+
+  it("maps non-retryable and unavailable failures safely", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRetry.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 409, code: "fanout_not_retryable" }),
+    );
+    expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
+      success: false,
+      error: FANOUT_NOT_RETRYABLE_MESSAGE,
+    });
+    mockRetry.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
+    );
+    expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
+      success: false,
+      error: "The message service is unavailable. Try again shortly.",
+    });
+    expect(mockRevalidate).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

@@ -12,7 +12,7 @@ export function MessageSettingsForm({ settings }: { settings: MessageSettings })
   >(saveMessageSettingsAction, null);
 
   return (
-    <form key={JSON.stringify(settings.settings)} action={action}>
+    <form key={JSON.stringify(settings.settings)} action={action} noValidate>
       <div className="message-settings-grid">
         {settings.definitions.map((definition) => {
           const effective = settings.settings[definition.key] ?? definition.default;

@@ -3,12 +3,13 @@ export const MAX_CURSOR_STACK = 20;
 
 export type MessageListState = "active" | "archived";
 export type MessageListPath = "/messages" | "/messages/outbox";
-export type MessageTabKey = "inbox" | "archived" | "outbox" | "send" | "settings";
+export type MessageTabKey = "inbox" | "archived" | "outbox" | "groups" | "send" | "settings";
 
 export const MESSAGE_TAB_HREFS: Record<MessageTabKey, string> = {
   inbox: "/messages",
   archived: "/messages?state=archived",
   outbox: "/messages/outbox",
+  groups: "/messages/groups",
   send: "/messages/new",
   settings: "/messages/settings",
 };
@@ -113,4 +114,57 @@ export function previousHrefFor(
 
 export function startOverHrefFor(path: MessageListPath, state: MessageListState): string {
   return listHref(path, state, []);
+}
+
+/**
+ * Validate one optional opaque cursor query parameter (route-specific service
+ * cursors). Repeated or malformed values are rejected before calling the service.
+ */
+export function parseOpaqueCursor(
+  raw: string | string[] | undefined,
+  maxLength = 1024,
+): { valid: true; cursor?: string } | { valid: false } {
+  if (raw === undefined) return { valid: true };
+  if (typeof raw !== "string") return { valid: false };
+  const chars = Array.from(raw);
+  if (chars.length < 1 || chars.length > maxLength) return { valid: false };
+  if (!chars.every((ch) => !/\s/u.test(ch) && !/[\p{Cc}\p{Cf}]/u.test(ch))) {
+    return { valid: false };
+  }
+  return { valid: true, cursor: raw };
+}
+
+/** Build a path with optional single-value query entries, omitting undefined. */
+export function queryHref(
+  path: string,
+  entries: Array<[string, string | undefined]>,
+): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of entries) {
+    if (value !== undefined && value !== "") params.set(key, value);
+  }
+  const query = params.toString();
+  return query === "" ? path : `${path}?${query}`;
+}
+
+/** Build a route-specific cursor stack link for shared group/thread/admin lists. */
+export function cursorStackHref(path: string, cursors: string[]): string {
+  const params = new URLSearchParams();
+  for (const cursor of cursors) params.append("cursor", cursor);
+  const query = params.toString();
+  return query === "" ? path : `${path}?${query}`;
+}
+
+export function nextCursorHref(
+  path: string,
+  stack: string[],
+  nextCursor: string | undefined,
+): string | null {
+  if (nextCursor === undefined) return null;
+  return cursorStackHref(path, nextCursorStack(stack, nextCursor));
+}
+
+export function previousCursorHref(path: string, stack: string[]): string | null {
+  if (stack.length === 0) return null;
+  return cursorStackHref(path, previousCursorStack(stack));
 }

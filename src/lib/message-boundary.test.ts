@@ -2,10 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  toConversationMessageRowView,
+  toFanoutJobView,
+  toGroupMemberRowView,
+  toGroupView,
   toInboxDetailView,
   toInboxListRowView,
   toOutboxDetailView,
   toOutboxListRowView,
+  toThreadView,
 } from "@/app/messages/format";
 import {
   makeDelivery,
@@ -23,7 +28,11 @@ const SERVER_ONLY_MODULES = [
   "src/lib/auth-client.ts",
   "src/lib/app-origin.ts",
   "src/lib/message-recipients.ts",
+  "src/lib/message-labels.ts",
+  "src/lib/message-groups.ts",
+  "src/lib/message-broadcasts.ts",
   "src/app/messages/labels.ts",
+  "src/app/messages/conversation-form.ts",
 ];
 
 const BANNED_CLIENT_MODULE_PATHS = new Set(SERVER_ONLY_MODULES);
@@ -130,6 +139,13 @@ describe("message client/server boundary", () => {
     expect(rels).toContain("src/app/messages/new/send-form.tsx");
     expect(rels).toContain("src/app/messages/settings/confirm/confirm-form.tsx");
     expect(rels).toContain("src/app/admin/messages/message-settings-form.tsx");
+    expect(rels).toContain("src/app/messages/groups/create-group-form.tsx");
+    expect(rels).toContain("src/app/messages/groups/[id]/member-manager.tsx");
+    expect(rels).toContain("src/app/messages/groups/[id]/group-send-form.tsx");
+    expect(rels).toContain("src/app/messages/threads/start-thread-form.tsx");
+    expect(rels).toContain("src/app/messages/threads/[id]/reply-form.tsx");
+    expect(rels).toContain("src/app/admin/messages/broadcast/broadcast-controls.tsx");
+    expect(rels).toContain("src/app/admin/messages/label-catalog-form.tsx");
   });
 
   it("server-only modules never import a client component", () => {
@@ -230,7 +246,101 @@ describe("message client/server boundary", () => {
     const inboxDetail = JSON.stringify(toInboxDetailView({ delivery, message }, labels));
     const outboxList = JSON.stringify(toOutboxListRowView(message));
     const outboxDetail = JSON.stringify(
-      toOutboxDetailView({ message, deliveries: [delivery], emailJobs: [job] }, labels),
+      toOutboxDetailView(
+        {
+          message,
+          deliveries: [delivery],
+          emailJobs: [job],
+          recipientLimit: 1,
+          deliveriesHasMore: false,
+          emailJobsHasMore: false,
+          group: {
+            id: "g1",
+            label: "team",
+            kind: "list",
+            postPolicy: "owners",
+            memberVisibility: "owners",
+          },
+          thread: { id: "t1", label: "topic", rootMessageId: message.id },
+          fanout: {
+            state: "failed",
+            membershipVersion: 1,
+            recipientLimit: 1,
+            targetCount: 1,
+            deliveredCount: 0,
+            attempts: 1,
+            lastError: "failed",
+            failedAt: 1_700_000_005,
+          },
+        },
+        labels,
+        { group: "Team", thread: "Topic" },
+      ),
+    );
+    const groupView = JSON.stringify(
+      toGroupView(
+        {
+          id: "g1",
+          label: "team",
+          kind: "list",
+          postPolicy: "owners",
+          memberVisibility: "owners",
+          memberLimit: 10,
+          memberCount: 2,
+          membershipVersion: 1,
+          role: "owner",
+          createdAt: 1_700_000_000,
+          updatedAt: 1_700_000_000,
+        },
+        "Team",
+      ),
+    );
+    const memberRow = JSON.stringify(
+      toGroupMemberRowView(
+        { authSub: "sub-sender", role: "owner", addedAt: 1_700_000_000 },
+        labels,
+      ),
+    );
+    const conversationRow = JSON.stringify(
+      toConversationMessageRowView(
+        {
+          message: { ...message, replyToMessageId: "m2" },
+          delivery: {
+            id: "d1",
+            state: "unread",
+            createdAt: 1_700_000_000,
+            updatedAt: 1_700_000_000,
+          },
+          thread: { id: "t1", label: "topic" },
+        },
+        labels,
+        { threadDisplayName: "Topic" },
+      ),
+    );
+    const threadView = JSON.stringify(
+      toThreadView(
+        {
+          id: "t1",
+          label: "topic",
+          rootMessageId: message.id,
+          createdAt: 1_700_000_000,
+          updatedAt: 1_700_000_000,
+        },
+        "Topic",
+      ),
+    );
+    const fanoutJob = JSON.stringify(
+      toFanoutJobView({
+        messageId: message.id,
+        groupId: "g1",
+        state: "failed",
+        membershipVersion: 1,
+        targetCount: 1,
+        deliveredCount: 0,
+        attempts: 1,
+        createdAt: 1_700_000_000,
+        updatedAt: 1_700_000_000,
+      }),
     );
 
     const forbidden = [
@@ -246,12 +356,38 @@ describe("message client/server boundary", () => {
       "leasedUntil",
       "idempotencyKey",
     ];
-    for (const serialized of [inboxList, inboxDetail, outboxList, outboxDetail]) {
+    for (const serialized of [
+      inboxList,
+      inboxDetail,
+      outboxList,
+      outboxDetail,
+      groupView,
+      memberRow,
+      conversationRow,
+      threadView,
+      fanoutJob,
+    ]) {
       for (const field of forbidden) {
         expect(serialized).not.toContain(field);
       }
     }
     expect(outboxDetail).not.toContain("deliveryId");
     expect(outboxList).not.toContain("senderKind");
+  });
+
+  it("passes only the broadcast id from the server page to broadcast client controls", () => {
+    const page = fs.readFileSync(
+      path.resolve(ROOT, "src/app/admin/messages/broadcast/page.tsx"),
+      "utf8",
+    );
+    expect(page).toContain("<AdvanceBroadcastForm broadcastId={current.broadcastId} />");
+    expect(page).toContain("<AbandonBroadcastForm broadcastId={current.broadcastId} />");
+    expect(page).not.toMatch(/<(Advance|Abandon)BroadcastForm[^>]*\b(record|authOffset|lastError|eligibleCount|label|groupId)/);
+    const controls = fs.readFileSync(
+      path.resolve(ROOT, "src/app/admin/messages/broadcast/broadcast-controls.tsx"),
+      "utf8",
+    );
+    const props = [...controls.matchAll(/\{([^}]*)\}:\s*\{([^}]*)\}/g)];
+    expect(props.length).toBeGreaterThan(0);
   });
 });

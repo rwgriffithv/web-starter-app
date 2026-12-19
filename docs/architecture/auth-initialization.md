@@ -69,10 +69,13 @@ The seed stages are independent on purpose:
    first; invalid, missing, or disabled values fail the seed and write nothing.
    An existing selection is never read from the env or rewritten.
 6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
-   fetch the message contract, require `message_read`, `message_send`, and
-   `message_address`, fail closed on message-owned drift, create absent
-   purposes, and union in this app. An unset URL skips message registration
-   cleanly.
+   fetch the message contract **version 2**, require `message_read`,
+   `message_send`, `message_address`, and `message_group_manage`, fail closed
+   on message-owned drift, create absent purposes, and union in this app. An
+   unset URL skips message registration cleanly. A fresh auth database seeds
+   all four v2 purposes; an existing auth database needs the documented
+   operator auth-admin purpose update for `message_read`/`message_send` before
+   this stage passes (or a fresh auth reset).
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent and registers the media and message contracts
@@ -151,15 +154,33 @@ seed job fails closed.
 
 ### Message capability contract
 
-- Message owns the contract at `GET /message/api/v1/capability-contract`. When
-  `MESSAGE_SERVICE_URL` is configured, the seed fetches it with
-  `MESSAGE_API_TOKEN`, requires `message_read`, `message_send`, and
-  `message_address`, validates the version/shape/audience, and registers each
-  purpose through auth's management API.
+- Message owns the contract at `GET /message/api/v1/capability-contract`
+  (version 2). When `MESSAGE_SERVICE_URL` is configured, the seed fetches it
+  with `MESSAGE_API_TOKEN`, requires `message_read`, `message_send`,
+  `message_address`, and `message_group_manage`, validates the
+  version/shape/audience, and registers each absent purpose through auth's
+  management API. `message_read` accepts `box` `inbox|outbox|both|none` with
+  optional `group_scope` `member|all`; `message_send` accepts
+  `max_recipients` 1–1,000,000; `message_address` stays exact
+  (`action: "manage"`); `message_group_manage` requires `scope`
+  `owned|all` and `max_members` 1–1,000,000.
 - Message-owned fields use the same fail-closed drift comparison as media and
   speech; drift reports the purpose, field, expected value, and actual value
   without rewriting the operator's purpose. Existing extra minters are
   preserved and this app's first-party client is added as a session minter.
+- **Existing auth databases:** the seed never rewrites stored purposes. Before
+  running the new seed, the operator updates stored `message_read` and
+  `message_send` to the v2 claim schemas through the auth management API
+  (`PUT /auth/api/v1/admin/capability-purposes/{name}`) so the seed can create
+  absent `message_group_manage`; a fresh pre-release auth data reset is the
+  alternative. See
+  [`web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
+- **Rollback:** restore the version-1 `message_read`/`message_send`
+  definitions through the same auth-admin PUT before restarting the old
+  service/app (or reset pre-release auth data); `message_group_manage` is
+  additive and can remain or be removed. Existing direct token claims remain
+  valid under both versions until expiry (≤1 h). No message database migration
+  is involved.
 - An unset `MESSAGE_SERVICE_URL` skips message registration cleanly; local
   `npm run dev` points the app and message service at loopback, and Compose
   supplies the URL and token to the production seed.
@@ -196,7 +217,7 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
-| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract, require its three purposes, fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
+| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract v2, require its four purposes, fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
 | `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes (including `speech_phrases`), and union the app minter; also the server-only management client for the capability BFF, requested-profile verification, and `/admin/speech` reads/writes. |
 | `src/lib/speech-active-profile.ts` | App-owned active **interrupt** profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. Phrase-detection profiles are request-scoped and have no app key. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
@@ -212,8 +233,10 @@ env defaults.
 - [x] Seed creates the first-party client when absent and uses the auth
   management API for auth data and the app's own data layer for its role; no
   direct auth SQL or password hashing.
-- [x] Seed registers the media/message-owned contracts through auth's
-  management API, fails closed on owned drift, and preserves extra minters.
+- [x] Seed registers the media/message-owned contracts (message contract v2
+  with four purposes) through auth's management API, fails closed on owned
+  drift, and preserves extra minters; existing-auth purpose update/rollback is
+  documented for the operator.
 - [x] Missing `ADMIN_PASSWORD` skips only account reconciliation; client and
   contract registration still run.
 - [x] Seed is idempotent, env-driven, and touches only the configured client and

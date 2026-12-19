@@ -42,6 +42,18 @@ export const MUTATION_TIMEOUT_MESSAGE =
 export const SEND_TIMEOUT_MESSAGE =
   `${MUTATION_TIMEOUT_MESSAGE} Retrying the same message is safe because it is deduplicated.`;
 export const UNRECOGNIZED_MESSAGE = "The message action could not be completed.";
+export const GROUP_LABEL_TAKEN_MESSAGE = "That group label is already in use.";
+export const GROUP_DIRECTORY_FORBIDDEN_MESSAGE = "This group's member directory is hidden.";
+export const GROUP_OWNER_REQUIRED_MESSAGE = "A group must keep at least one owner.";
+export const GROUP_MEMBER_LIMIT_MESSAGE = "The group member limit would be exceeded.";
+export const GROUP_POST_FORBIDDEN_MESSAGE = "Only group owners can post in this group.";
+export const RECIPIENT_NOT_MEMBER_MESSAGE = "All selected recipients must be current group members.";
+export const RECIPIENT_LIMIT_MESSAGE = "Too many recipients for this message.";
+export const NO_RECIPIENTS_MESSAGE = "There are no recipients available for this message.";
+export const THREAD_EXISTS_MESSAGE = "This message already has a thread.";
+export const THREAD_PARTICIPANT_LIMIT_MESSAGE = "There are too many participants in this thread.";
+export const FANOUT_NOT_RETRYABLE_MESSAGE = "This fan-out job cannot be retried.";
+export const FANOUT_BACKLOG_FULL_MESSAGE = "The message queue is busy. Try again shortly.";
 
 export type MessageErrorContext = "default" | "send" | "settings" | "confirm" | "gc" | "admin";
 
@@ -87,6 +99,7 @@ export function messageActionErrorMessage(
   }
 
   if (error.code === "api_token_not_configured") return MESSAGE_NOT_CONFIGURED_MESSAGE;
+  if (error.code === "fanout_backlog_full") return FANOUT_BACKLOG_FULL_MESSAGE;
   if (error.code === "rate_limited" || error.status === 429) {
     return rateLimitedMessage(error.retryAfterSeconds);
   }
@@ -97,6 +110,17 @@ export function messageActionErrorMessage(
   ) {
     return ADMIN_CREDENTIALS_MESSAGE;
   }
+  if (error.code === "group_label_taken") return GROUP_LABEL_TAKEN_MESSAGE;
+  if (error.code === "group_directory_forbidden") return GROUP_DIRECTORY_FORBIDDEN_MESSAGE;
+  if (error.code === "group_owner_required") return GROUP_OWNER_REQUIRED_MESSAGE;
+  if (error.code === "group_member_limit") return GROUP_MEMBER_LIMIT_MESSAGE;
+  if (error.code === "group_post_forbidden") return GROUP_POST_FORBIDDEN_MESSAGE;
+  if (error.code === "recipient_not_member") return RECIPIENT_NOT_MEMBER_MESSAGE;
+  if (error.code === "recipient_limit") return RECIPIENT_LIMIT_MESSAGE;
+  if (error.code === "no_recipients") return NO_RECIPIENTS_MESSAGE;
+  if (error.code === "thread_exists") return THREAD_EXISTS_MESSAGE;
+  if (error.code === "thread_participant_limit") return THREAD_PARTICIPANT_LIMIT_MESSAGE;
+  if (error.code === "fanout_not_retryable") return FANOUT_NOT_RETRYABLE_MESSAGE;
   if (error.code === "email_disabled") return EMAIL_DISABLED_MESSAGE;
   if (error.code === "invalid_verification") return INVALID_VERIFICATION_MESSAGE;
   if (error.code === "invalid_state") return INVALID_STATE_MESSAGE;

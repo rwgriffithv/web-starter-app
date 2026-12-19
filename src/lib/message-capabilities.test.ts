@@ -8,6 +8,8 @@ import { mintCapability } from "./auth-client";
 import {
   MessageCapabilityError,
   mintMessageAddressCapability,
+  mintMessageGroupManageCapability,
+  mintMessageGroupReadCapability,
   mintMessageReadCapability,
   mintMessageSendCapability,
 } from "./message-capabilities";
@@ -68,8 +70,8 @@ describe("mintMessageReadCapability", () => {
 });
 
 describe("mintMessageSendCapability", () => {
-  it("always mints max_recipients: 1 for point-to-point sends", async () => {
-    await mintMessageSendCapability("session", { timeoutMs: 10_000 });
+  it("defaults to max_recipients: 1 for point-to-point sends", async () => {
+    await mintMessageSendCapability("session", undefined, { timeoutMs: 10_000 });
     expect(mockMint).toHaveBeenCalledWith(
       "session",
       "message_send",
@@ -78,6 +80,73 @@ describe("mintMessageSendCapability", () => {
       { timeoutMs: 10_000 },
     );
     expect(mockMint).toHaveBeenCalledTimes(1);
+  });
+
+  it("mints a bounded unified send budget for conversation sends", async () => {
+    await mintMessageSendCapability("session", 250);
+    expect(mockMint).toHaveBeenLastCalledWith(
+      "session",
+      "message_send",
+      { max_recipients: 250 },
+      undefined,
+      {},
+    );
+  });
+
+  it("rejects out-of-range and fractional budgets before calling auth", async () => {
+    for (const budget of [0, -1, 1.5, 1_000_001]) {
+      await expect(mintMessageSendCapability("session", budget)).rejects.toBeInstanceOf(
+        MessageCapabilityError,
+      );
+    }
+    expect(mockMint).not.toHaveBeenCalled();
+  });
+});
+
+describe("mintMessageGroupReadCapability", () => {
+  it("mints box none with the requested group scope", async () => {
+    await mintMessageGroupReadCapability("session", "all", { timeoutMs: 3_000 });
+    expect(mockMint).toHaveBeenLastCalledWith(
+      "session",
+      "message_read",
+      { box: "none", group_scope: "all" },
+      undefined,
+      { timeoutMs: 3_000 },
+    );
+  });
+
+  it("rejects unknown scopes before calling auth", async () => {
+    await expect(
+      mintMessageGroupReadCapability("session", "both" as "all"),
+    ).rejects.toBeInstanceOf(
+      MessageCapabilityError,
+    );
+    expect(mockMint).not.toHaveBeenCalled();
+  });
+});
+
+describe("mintMessageGroupManageCapability", () => {
+  it("mints scope and max_members for owned groups", async () => {
+    await mintMessageGroupManageCapability("session", "owned", 20, { timeoutMs: 5_000 });
+    expect(mockMint).toHaveBeenLastCalledWith(
+      "session",
+      "message_group_manage",
+      { scope: "owned", max_members: 20 },
+      undefined,
+      { timeoutMs: 5_000 },
+    );
+  });
+
+  it("rejects unknown scopes and out-of-range member budgets before calling auth", async () => {
+    await expect(
+      mintMessageGroupManageCapability("session", "member" as "owned", 20),
+    ).rejects.toBeInstanceOf(MessageCapabilityError);
+    for (const budget of [0, -1, 1.5, 1_000_001]) {
+      await expect(
+        mintMessageGroupManageCapability("session", "all", budget),
+      ).rejects.toBeInstanceOf(MessageCapabilityError);
+    }
+    expect(mockMint).not.toHaveBeenCalled();
   });
 });
 

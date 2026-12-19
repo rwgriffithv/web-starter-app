@@ -891,10 +891,16 @@ export async function findUserByUsername(
  * Exact lookup among tombstones. A soft-deleted account keeps its username
  * reserved, so the seed must refuse rather than silently create a new one.
  */
-export async function findDeletedUserByUsername(username: string): Promise<IdentityUser | null> {
+export async function findDeletedUserByUsername(
+  username: string,
+  options: AuthReadOptions = {},
+): Promise<IdentityUser | null> {
   const result = await authFetch<IdentityList>(
     `/auth/api/v1/admin/users?deleted=true&username=${encodeURIComponent(username)}&limit=1`,
-    { service: true },
+    {
+      service: true,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    },
     isIdentityList,
   );
   return result.items[0] ?? null;

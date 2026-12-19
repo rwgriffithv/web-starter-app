@@ -12,10 +12,60 @@ import {
   INVALID_SETTING_MESSAGE,
   actionFailure,
 } from "@/app/messages/error-message";
+import {
+  MessageLabelCatalogError,
+  parseMessageGroupNonAdminCap,
+  parseMessageLabelCatalog,
+  setMessageLabelConfig,
+} from "@/lib/message-labels";
 
 export interface MessageSettingsActionState {
   success: boolean;
   error?: string;
+}
+
+export interface MessageLabelCatalogActionState {
+  success: boolean;
+  error?: string;
+}
+
+const LABEL_CATALOG_FIELDS = new Set(["catalog", "nonAdminCap"]);
+
+export async function saveMessageLabelCatalogAction(
+  _prevState: MessageLabelCatalogActionState | null,
+  formData: FormData,
+): Promise<MessageLabelCatalogActionState> {
+  if (!(await isAdmin())) return { success: false, error: "Unauthorized." };
+
+  const fields = new Map<string, string>();
+  for (const [name, raw] of formData.entries()) {
+    if (name.startsWith("$ACTION_")) continue;
+    if (!LABEL_CATALOG_FIELDS.has(name) || typeof raw !== "string" || fields.has(name)) {
+      return { success: false, error: "Check the label catalog form values and try again." };
+    }
+    fields.set(name, raw);
+  }
+  const rawCatalog = fields.get("catalog");
+  const rawCap = fields.get("nonAdminCap");
+  if (rawCatalog === undefined || rawCap === undefined) {
+    return { success: false, error: "Check the label catalog form values and try again." };
+  }
+
+  try {
+    const catalog = parseMessageLabelCatalog(rawCatalog);
+    const cap = parseMessageGroupNonAdminCap(rawCap);
+    setMessageLabelConfig(catalog, cap);
+  } catch (error) {
+    if (error instanceof MessageLabelCatalogError) {
+      return { success: false, error: error.message };
+    }
+    return { success: false, error: "Could not save the label catalog." };
+  }
+
+  revalidatePath("/admin/messages");
+  revalidatePath("/messages/groups");
+  revalidatePath("/messages/new");
+  return { success: true };
 }
 
 export interface MessageGcActionState {

@@ -12,6 +12,7 @@ import {
 } from "../src/lib/media-contract";
 import {
   MESSAGE_PURPOSE_ADDRESS,
+  MESSAGE_PURPOSE_GROUP_MANAGE,
   MESSAGE_PURPOSE_READ,
   MESSAGE_PURPOSE_SEND,
   registerMessageCapabilityContract,
@@ -124,6 +125,7 @@ async function main(): Promise<void> {
       MESSAGE_PURPOSE_READ,
       MESSAGE_PURPOSE_SEND,
       MESSAGE_PURPOSE_ADDRESS,
+      MESSAGE_PURPOSE_GROUP_MANAGE,
     ],
   });
   if (message.skipped) {

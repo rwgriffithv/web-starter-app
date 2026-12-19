@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/auth", () => ({
   getCurrentUser: vi.fn(),
   getSessionToken: vi.fn(),
+  isAdmin: vi.fn(),
 }));
 vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
@@ -14,8 +15,13 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
   };
 });
 vi.mock("../../labels", () => ({ resolveUserLabels: vi.fn() }));
+vi.mock("./retry-button", () => ({
+  FanoutRetryButton: (props: { messageId: string }) => (
+    <div data-testid="retry-button" data-props={JSON.stringify(props)} />
+  ),
+}));
 
-import { getCurrentUser, getSessionToken } from "@/lib/auth";
+import { getCurrentUser, getSessionToken, isAdmin } from "@/lib/auth";
 import {
   MessageServiceError,
   getOutboxItem,
@@ -37,11 +43,15 @@ const mockToken = vi.mocked(getSessionToken);
 const mockConfigured = vi.mocked(isMessageConfigured);
 const mockGetOutboxItem = vi.mocked(getOutboxItem);
 const mockLabels = vi.mocked(resolveUserLabels);
+const mockAdmin = vi.mocked(isAdmin);
 
 const MESSAGE_ID = "11111111-1111-4111-8111-111111111111";
 
-function renderPage(id = MESSAGE_ID) {
-  return OutboxDetailPage({ params: Promise.resolve({ id }) });
+function renderPage(id = MESSAGE_ID, query: Record<string, string | string[] | undefined> = {}) {
+  return OutboxDetailPage({
+    params: Promise.resolve({ id }),
+    searchParams: Promise.resolve(query),
+  });
 }
 
 beforeEach(() => {
@@ -49,6 +59,7 @@ beforeEach(() => {
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
   mockConfigured.mockReturnValue(true);
+  mockAdmin.mockResolvedValue(false);
   mockGetOutboxItem.mockResolvedValue(makeOutboxDetail());
   mockLabels.mockResolvedValue(
     new Map([
@@ -112,7 +123,7 @@ describe("OutboxDetailPage", () => {
     );
 
     const { container } = render(await renderPage());
-    expect(mockGetOutboxItem).toHaveBeenCalledWith("session-token", MESSAGE_ID);
+    expect(mockGetOutboxItem).toHaveBeenCalledWith("session-token", MESSAGE_ID, {});
     expect(mockLabels).toHaveBeenCalledWith(
       ["sub-peer", "sub-admin", "sub-viewer"],
       { sub: VIEWER.sub, username: VIEWER.username },
@@ -210,5 +221,147 @@ describe("OutboxDetailPage", () => {
     );
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+
+describe("OutboxDetailPage pagination, fanout progress, and admin retry", () => {
+  it("rejects malformed page query cursors before calling the service", async () => {
+    render(await renderPage(MESSAGE_ID, { deliveriesCursor: ["a", "b"] }));
+    expect(screen.getByText("This page link is invalid.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
+      "href",
+      `/messages/outbox/${MESSAGE_ID}`,
+    );
+    expect(mockGetOutboxItem).not.toHaveBeenCalled();
+  });
+
+  it("passes pagination cursors and renders cursor-preserving next links plus summaries", async () => {
+    mockGetOutboxItem.mockResolvedValue(
+      makeOutboxDetail({
+        deliveriesHasMore: true,
+        emailJobsHasMore: true,
+        nextDeliveriesCursor: "dnext",
+        nextEmailJobsCursor: "enext",
+        fanout: {
+          state: "sending",
+          membershipVersion: 2,
+          recipientLimit: 100,
+          targetCount: 50,
+          deliveredCount: 20,
+          attempts: 1,
+        },
+        group: {
+          id: "g1",
+          label: "team",
+          kind: "list",
+          postPolicy: "owners",
+          memberVisibility: "owners",
+        },
+        thread: { id: "t1", label: "topic", rootMessageId: "m1" },
+      }),
+    );
+    render(
+      await renderPage(MESSAGE_ID, { deliveriesCursor: "dc", emailJobsCursor: "ec" }),
+    );
+    expect(mockGetOutboxItem).toHaveBeenCalledWith("session-token", MESSAGE_ID, {
+      deliveriesCursor: "dc",
+      emailJobsCursor: "ec",
+    });
+    expect(screen.getByRole("link", { name: "More deliveries" })).toHaveAttribute(
+      "href",
+      `/messages/outbox/${MESSAGE_ID}?deliveriesCursor=dnext&emailJobsCursor=ec`,
+    );
+    expect(screen.getByRole("link", { name: "More email jobs" })).toHaveAttribute(
+      "href",
+      `/messages/outbox/${MESSAGE_ID}?deliveriesCursor=dc&emailJobsCursor=enext`,
+    );
+    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
+      "href",
+      `/messages/outbox/${MESSAGE_ID}`,
+    );
+    expect(screen.getByText(/Total 1 · Unread 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Total 1 · Pending 0/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "team" })).toHaveAttribute(
+      "href",
+      "/messages/groups/g1",
+    );
+    expect(screen.getByRole("link", { name: "topic" })).toHaveAttribute(
+      "href",
+      "/messages/threads/t1",
+    );
+    expect(screen.getByText(/Sending · 20 of 50 deliveries/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Refresh progress" })).toHaveAttribute(
+      "href",
+      `/messages/outbox/${MESSAGE_ID}?deliveriesCursor=dc&emailJobsCursor=ec`,
+    );
+    expect(mockAdmin).not.toHaveBeenCalled();
+  });
+
+  it("shows progress-only empty states while fanout is active and admin retry once failed", async () => {
+    const pendingOutbox = makeOutboxDetail({
+      deliveries: [],
+      emailJobs: [],
+      fanout: {
+        state: "pending",
+        membershipVersion: 1,
+        recipientLimit: 100,
+        targetCount: 10,
+        deliveredCount: 0,
+        attempts: 0,
+      },
+    });
+    delete pendingOutbox.deliverySummary;
+    delete pendingOutbox.emailJobSummary;
+    mockGetOutboxItem.mockResolvedValue(pendingOutbox);
+    const pending = render(await renderPage());
+    expect(
+      screen.getByText(/Fan-out is still in progress; deliveries will appear/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Email jobs will appear as fan-out creates deliveries/)).toBeInTheDocument();
+    pending.unmount();
+
+    mockGetOutboxItem.mockResolvedValue(
+      makeOutboxDetail({
+        deliveries: [],
+        emailJobs: [],
+        fanout: {
+          state: "failed",
+          membershipVersion: 1,
+          recipientLimit: 100,
+          targetCount: 10,
+          deliveredCount: 4,
+          attempts: 5,
+          lastError: "db_busy",
+          failedAt: 1_700_000_020,
+        },
+      }),
+    );
+    mockAdmin.mockResolvedValueOnce(true);
+    const admin = render(await renderPage());
+    expect(screen.getByText("db_busy")).toBeInTheDocument();
+    expect(
+      JSON.parse(screen.getByTestId("retry-button").getAttribute("data-props") ?? "{}"),
+    ).toEqual({ messageId: MESSAGE_ID });
+    admin.unmount();
+
+    mockAdmin.mockResolvedValueOnce(false);
+    render(await renderPage());
+    expect(screen.queryByTestId("retry-button")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/An admin can retry this failed fan-out/),
+    ).toBeInTheDocument();
+  });
+
+  it("maps invalid_cursor from the service to the uniform page error", async () => {
+    mockGetOutboxItem.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 400, code: "invalid_cursor" }),
+    );
+    render(await renderPage());
+    expect(screen.getByText("This page link is invalid.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
+      "href",
+      `/messages/outbox/${MESSAGE_ID}`,
+    );
   });
 });

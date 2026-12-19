@@ -25,7 +25,7 @@ The chosen model is layered:
 | `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
 | `.env.speech` | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile | App, auth, or media values |
-| `.env.message` | Message runtime, optional SMTP forwarding, and first-boot rate-limit/retention/email settings seeds | App, auth, or other service values |
+| `.env.message` | Message runtime, optional SMTP forwarding, and first-boot settings seeds (34 settings including rate limits, retention, email, group/thread limits, fan-out/backlog admission) | App, auth, or other service values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
 | Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
@@ -85,6 +85,20 @@ row, including an empty value written by the admin's explicit **None**, is never
 rewritten. The app runtime reads only the database. `/admin/speech` is the live
 mutation path for interrupt, so changing the active profile does not require an
 env change or a restart. There is no runtime env fallback.
+
+Message policy follows the same split: the message service's 34 runtime
+settings are seeded on first boot from `.env.message`, then the service SQLite
+database is authoritative. The app owns consumer-side operational policy in
+`site_config` — the label catalog (`message_labels`, defaults applied when
+absent), the non-admin group member cap
+(`message_group_max_non_admin_members`, default 20), and server-only broadcast
+operation records (`message_broadcasts`) — edited through `/admin/messages` and
+`/admin/messages/broadcast`. No schema migration is added. The message service
+schema is fresh-data-only version 1 (12-table shape validation at startup); an
+existing or mutated message data directory must be backed up/wiped or restored
+to a matching shape. Auth purpose definitions are operator-owned; contract v2
+seeding follows the documented existing-auth purpose update/rollback procedure
+in [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
 
 Phrase-detection (`speech_phrases`) profiles are request-scoped: there is no
 app-wide phrases profile, default, env variable, or `site_config` key. A
@@ -203,6 +217,9 @@ Project-specific consequences:
 - [x] Fresh-data media schema (exact current-table-set validation, no
   schema-version tracking) requirement is documented in the media service docs,
   README, and app media docs.
+- [x] Fresh-data message schema v1 (12-table exact shape validation) and app
+  `site_config` message label/cap/broadcast keys are documented with the
+  service settings split and operator purpose update/rollback procedure.
 - [x] First-boot seeds are labeled and point to the settings API.
 - [x] Long-running services load only their own env file; the one-shot seed
   job also loads `.env.seed`; shared values are forwarded explicitly.
