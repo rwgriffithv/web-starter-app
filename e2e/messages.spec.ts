@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { adminCredentials } from "./credentials";
 import {
   acceptDialogs,
@@ -48,6 +48,14 @@ async function expectNoHorizontalOverflow(page: Page, context: string): Promise<
   expect(scrollWidth, `${context} scrolls horizontally`).toBeLessThanOrEqual(clientWidth);
 }
 
+async function expectStatusesLive(statuses: Locator): Promise<void> {
+  const count = await statuses.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    await expect(statuses.nth(index)).toHaveAttribute("aria-live", "polite");
+  }
+}
+
 test("signed-out and guest gates stay read-only", async ({ page, browser }) => {
   test.setTimeout(120_000);
 
@@ -57,11 +65,13 @@ test("signed-out and guest gates stay read-only", async ({ page, browser }) => {
 
   await page.goto("/messages/new");
   await expect(page.locator("main").getByText("Sign in to send messages.")).toBeVisible();
+  await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
 
   await page.goto("/messages/settings");
   await expect(
     page.locator("main").getByText("Sign in to manage your message settings."),
   ).toBeVisible();
+  await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
 
   await page.goto("/messages/settings/confirm?token=abc");
   const confirmMain = page.locator("main");
@@ -70,6 +80,11 @@ test("signed-out and guest gates stay read-only", async ({ page, browser }) => {
     confirmMain.getByText("Sign in in another tab, then reload this page."),
   ).toBeVisible();
   await expect(confirmMain.getByRole("link", { name: /sign in/i })).toHaveCount(0);
+  await expect(page.locator('meta[name="referrer"]')).toHaveAttribute(
+    "content",
+    "no-referrer",
+  );
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
 
   const before = await getMessageServiceStats();
   const guest = await createMessagePeer(runId);
@@ -136,6 +151,7 @@ test("cross-user point-to-point labels, reply, and display name update", async (
     await expect(deliveries.locator(".message-sender")).toHaveText(peer.displayName);
     await expect(deliveries.locator(".badge-admin")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(peer.sub);
+    await expect(page.locator("body")).not.toContainText(admin.sub);
 
     await page.goto("/messages/outbox");
     await expect(cardWithSubject(page, subject)).toBeVisible();
@@ -154,6 +170,8 @@ test("cross-user point-to-point labels, reply, and display name update", async (
     const from = peerPage.locator(".message-meta-list").first();
     await expect(from).toContainText(admin.name);
     await expect(from.locator(".badge-admin")).toHaveText("Admin");
+    await expect(peerPage.locator("body")).not.toContainText(admin.sub);
+    await expect(peerPage.locator("body")).not.toContainText(peer.sub);
 
     const replyLink = peerPage.getByRole("link", { name: "Reply" });
     await expect(replyLink).toBeVisible();
@@ -276,6 +294,8 @@ test("self-send inbox transitions, archive, and delete", async ({ page }) => {
   await expect(archivedCard).toBeVisible();
   await archivedCard.locator(".message-card-link").click();
   await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mark read" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mark unread" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Move to inbox" })).toHaveCount(0);
   await page.getByRole("button", { name: "Mark read" }).click();
   await expect(page.locator(".message-meta-list")).toContainText("Read");
@@ -439,6 +459,7 @@ test("address verification, cooldown, forwarding, and removal", async ({
     await expect(confirmPage).toHaveURL(/\/messages\/settings\?verified=1$/);
     await expect(confirmPage.getByText("Email address verified.")).toBeVisible();
     await expect(confirmPage.getByText("Verified", { exact: true })).toBeVisible();
+    expect(await confirmPage.locator("main").innerText()).not.toContain(confirm.token);
   } finally {
     await confirmContext.close();
   }
@@ -476,6 +497,8 @@ test("address verification, cooldown, forwarding, and removal", async ({
   expect(job?.sentAt).toBeTruthy();
   expect(job?.createdAt).toBeTruthy();
   expect(job?.updatedAt).toBeTruthy();
+  expect(job).not.toHaveProperty("skipReason");
+  expect(job).not.toHaveProperty("lastError");
   const jobsText = await page
     .locator('section[aria-labelledby="email-jobs-heading"]')
     .innerText();
@@ -486,6 +509,10 @@ test("address verification, cooldown, forwarding, and removal", async ({
   expect(jobsText).not.toContain("deliveryId");
   expect(jobsText).not.toContain("toAddress");
   expect(jobsText).not.toContain("leasedUntil");
+  const outboxDetailText = await page.locator("main").innerText();
+  expect(outboxDetailText).not.toContain(address);
+  expect(outboxDetailText).not.toContain(admin.sub);
+  expect(outboxDetailText).not.toContain("idempotency");
 
   await page.goto("/messages/settings");
   acceptDialogs(page);
@@ -558,6 +585,8 @@ test("address verification, cooldown, forwarding, and removal", async ({
   await expect(page.getByText("No forwarding address saved.")).toBeVisible();
   await page.getByRole("button", { name: "Disable forwarding" }).click();
   await expect(page.getByText("Forwarding is disabled.")).toBeVisible();
+  await page.goto("/messages/new");
+  await expect(page.getByLabel("Forward a copy to my email")).toHaveCount(0);
 });
 
 test("admin message settings and cleanup", async ({ page }) => {
@@ -565,23 +594,30 @@ test("admin message settings and cleanup", async ({ page }) => {
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
   await page.goto("/admin/messages");
   await expect(page.locator(".admin-main")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Statistics" })).toBeVisible();
+  const statsSection = page.locator('section[aria-labelledby="message-stats-heading"]');
+  await expect(statsSection.getByRole("heading", { name: "Statistics" })).toBeVisible();
+  const statCards = statsSection.locator(".stat-card");
+  await expect(statCards).toHaveCount(17);
+  await expect(statCards.filter({ hasText: "Uptime" })).toHaveCount(1);
+  await expect(statCards.filter({ hasText: "Email jobs sent" })).toHaveCount(1);
 
   const settingInputs = page.locator('.message-setting-field input[name^="setting_"]');
   await expect(settingInputs).toHaveCount(19);
-  const tombstone = page.locator("#setting_idempotency_tombstone_days");
+  const tombstone = page.getByLabel("Idempotency tombstone retention (days)", {
+    exact: true,
+  });
   await expect(tombstone).toHaveValue("30");
   await tombstone.fill("31");
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByText("Message settings saved.")).toBeVisible();
   await page.reload();
-  await expect(page.locator("#setting_idempotency_tombstone_days")).toHaveValue("31");
+  await expect(tombstone).toHaveValue("31");
 
-  await page.locator("#setting_idempotency_tombstone_days").fill("30");
+  await tombstone.fill("30");
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByText("Message settings saved.")).toBeVisible();
   await page.reload();
-  await expect(page.locator("#setting_idempotency_tombstone_days")).toHaveValue("30");
+  await expect(tombstone).toHaveValue("30");
 
   acceptDialogs(page);
   await page.getByRole("button", { name: "Run cleanup" }).click();
@@ -605,6 +641,8 @@ test("admin message settings and cleanup", async ({ page }) => {
 test("message pages fit phone widths", async ({ page }) => {
   test.setTimeout(180_000);
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  expect(seededDeliveryId).not.toBe("");
+  expect(adminSentMessageId).not.toBe("");
   const routes: Array<{ path: string; expectControls: () => Promise<void> }> = [
     {
       path: "/messages",
@@ -681,6 +719,7 @@ test("message pages fit phone widths", async ({ page }) => {
     for (const { path, expectControls } of routes) {
       await page.goto(path);
       await expect(page.locator(".message-container")).toBeVisible();
+      await expect(page.locator(".message-nav")).toBeVisible();
       await expectControls();
       await expectNoHorizontalOverflow(page, `${path} at ${width}px`);
     }
@@ -690,24 +729,49 @@ test("message pages fit phone widths", async ({ page }) => {
 test("message forms and status regions are accessible", async ({ page }) => {
   test.setTimeout(120_000);
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const seeded = await seedInboxDeliveries(1);
+  const detailId = seeded.deliveryIds[0];
+  if (!detailId) throw new Error("seeded inbox delivery was not created");
+
+  const navRoutes: Array<[path: string, tab: string]> = [
+    ["/messages", "Inbox"],
+    ["/messages?state=archived", "Archived"],
+    [`/messages/${detailId}`, "Inbox"],
+    ["/messages/outbox", "Outbox"],
+    ["/messages/new", "Send"],
+    ["/messages/settings", "Settings"],
+  ];
+  for (const [path, tab] of navRoutes) {
+    await page.goto(path);
+    await expect(
+      page.locator(".message-nav").getByRole("link", { name: tab, exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+  }
+
+  await page.goto(`/messages/${detailId}`);
+  await expect(page.locator(".message-actions")).toBeVisible();
+  await expectStatusesLive(page.locator(".message-status"));
 
   await page.goto("/messages/new");
   await expect(page.getByLabel("To (username)")).toBeVisible();
   await expect(page.getByLabel("Subject")).toBeVisible();
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
-  await expect(page.locator(".message-form .message-status")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
   await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
+  await expectStatusesLive(page.locator(".message-status"));
 
-  await page.goto("/messages");
-  await expect(
-    page.locator(".message-nav").getByRole("link", { name: "Inbox", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
+  await page.goto("/messages/settings");
+  await expect(page.getByRole("textbox", { name: "Display name" })).toBeVisible();
+  await expectStatusesLive(page.locator(".message-status"));
+
+  await page.goto("/admin/messages");
+  await expectStatusesLive(page.locator(".message-status"));
 
   await page.goto("/messages/settings/confirm?token=x");
   await expect(page.getByRole("heading", { name: "Confirm email address" })).toBeVisible();
+  await expect(
+    page.locator(".message-nav").getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expectStatusesLive(page.locator(".message-status"));
   await expect(page.locator('meta[name="referrer"]')).toHaveAttribute(
     "content",
     "no-referrer",
