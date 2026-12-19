@@ -363,8 +363,10 @@ blank the others:
   window" ingests bounded auth pages fully before advancing the saved offset,
   adds eligible active/non-banned/non-deleted users in idempotent membership
   batches, excludes the sender, and only sends one logical message after a
-  complete window and membership-count verification; zero eligible users mark
-  `no_recipients` without sending. Status/reason/eligible count/offset/group/
+  complete window and membership-count verification; a change in the auth user
+  count between or within windows stops the record safely instead of risking
+  skipped accounts. Zero eligible users mark `no_recipients` without sending.
+  Status/reason/eligible count/offset/group/
   message links render in the current record; scanning offers advance/abandon,
   while terminal states (`sent`, `no_recipients`, `stopped`, `abandoned`)
   never resend. Abandon best-effort soft-deletes the group; errors either mark

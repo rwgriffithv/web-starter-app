@@ -259,6 +259,7 @@ export async function advanceBroadcastAction(
   const seenSubs = new Set<string>();
   let pagesScanned = 0;
   let complete = false;
+  let observedTotal: number | undefined;
 
   for (let pageIndex = 0; pageIndex < MESSAGE_BROADCAST_MAX_WINDOW_PAGES; pageIndex += 1) {
     const offset = record.authOffset + pagesScanned * pageLimit;
@@ -274,6 +275,22 @@ export async function advanceBroadcastAction(
         broadcastId,
         error: "The broadcast could not scan users right now. Try again shortly.",
       };
+    }
+    if (observedTotal === undefined) {
+      observedTotal = page.total;
+      if (record.authTotal !== undefined && record.authTotal !== observedTotal) {
+        return stopBroadcastWithReason(
+          broadcastId,
+          "The user list changed during the scan, so accounts could be skipped; start a new broadcast.",
+          now,
+        );
+      }
+    } else if (page.total !== observedTotal) {
+      return stopBroadcastWithReason(
+        broadcastId,
+        "The user list changed during the scan, so accounts could be skipped; start a new broadcast.",
+        now,
+      );
     }
     pagesScanned += 1;
     for (const item of page.items) {
@@ -309,7 +326,11 @@ export async function advanceBroadcastAction(
   const newEligibleCount = record.eligibleCount + eligibleSubs.length;
   const updated = updateBroadcastRecord(
     broadcastId,
-    { authOffset: newOffset, eligibleCount: newEligibleCount },
+    {
+      authOffset: newOffset,
+      eligibleCount: newEligibleCount,
+      ...(observedTotal === undefined ? {} : { authTotal: observedTotal }),
+    },
     now,
   );
   if (updated === null) {

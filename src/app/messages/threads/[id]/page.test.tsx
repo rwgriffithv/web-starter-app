@@ -278,6 +278,36 @@ describe("ThreadPage", () => {
     expect(screen.getByTestId("reply-form")).toBeInTheDocument();
   });
 
+  it("scans from the first participant page when a later page is displayed", async () => {
+    mockParticipants.mockReset();
+    mockParticipants
+      .mockResolvedValueOnce({
+        // Displayed page (cursor pc) does not contain the viewer.
+        participants: [{ authSub: "sub-other", addedAt: 1_700_000_004 }],
+        nextCursor: "pnext-display",
+      })
+      .mockResolvedValueOnce({
+        participants: [{ authSub: "sub-peer", addedAt: 1_700_000_002 }],
+        nextCursor: "p2",
+      })
+      .mockResolvedValueOnce({
+        participants: [{ authSub: "sub-viewer", addedAt: 1_700_000_001 }],
+      });
+    render(await renderPage({ participantsCursor: "pc" }));
+    expect(mockParticipants).toHaveBeenNthCalledWith(1, "session-token", "member", THREAD_ID, {
+      limit: 200,
+      cursor: "pc",
+    });
+    expect(mockParticipants).toHaveBeenNthCalledWith(2, "session-token", "member", THREAD_ID, {
+      limit: 200,
+    });
+    expect(mockParticipants).toHaveBeenNthCalledWith(3, "session-token", "member", THREAD_ID, {
+      limit: 200,
+      cursor: "p2",
+    });
+    expect(screen.getByTestId("reply-form")).toBeInTheDocument();
+  });
+
   it("hides the standalone reply form when the viewer is absent from all participant pages", async () => {
     mockParticipants.mockReset();
     mockParticipants

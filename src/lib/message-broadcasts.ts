@@ -30,6 +30,12 @@ export interface MessageBroadcastRecord {
   status: MessageBroadcastStatus;
   authOffset: number;
   eligibleCount: number;
+  /**
+   * Auth user count seen by the scan. A change between windows means offset
+   * pagination could skip an account, so the record stops instead of sending
+   * an incomplete broadcast.
+   */
+  authTotal?: number;
   messageId?: string;
   lastError?: string;
   createdAt: number;
@@ -74,6 +80,7 @@ function parseRecord(value: unknown): MessageBroadcastRecord | null {
   if (
     !isNonNegativeInteger(value.authOffset) ||
     !isNonNegativeInteger(value.eligibleCount) ||
+    (value.authTotal !== undefined && !isNonNegativeInteger(value.authTotal)) ||
     !isNonNegativeInteger(value.createdAt) ||
     !isNonNegativeInteger(value.updatedAt)
   ) {
@@ -93,6 +100,7 @@ function parseRecord(value: unknown): MessageBroadcastRecord | null {
     status: value.status as MessageBroadcastStatus,
     authOffset: value.authOffset,
     eligibleCount: value.eligibleCount,
+    ...(value.authTotal === undefined ? {} : { authTotal: value.authTotal }),
     ...(value.messageId === undefined ? {} : { messageId: value.messageId }),
     ...(value.lastError === undefined ? {} : { lastError: value.lastError }),
     createdAt: value.createdAt,
@@ -212,10 +220,6 @@ export function updateBroadcastRecord(
     nowSeconds,
   );
   return validated;
-}
-
-export function broadcastLabelFor(broadcastId: string): string {
-  return deriveBroadcastLabel(broadcastId);
 }
 
 export function broadcastIdempotencyKey(broadcastId: string): string {

@@ -232,19 +232,24 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
     if (participantsData.participants.some((participant) => participant.authSub === user.sub)) {
       standaloneCanReply = true;
     } else {
-      // The directory page shown may not contain the viewer; scan remaining
-      // bounded participant pages so eligibility never depends on page 1.
-      let scanCursor =
-        participantsCursorParsed.cursor === undefined
-          ? participantsData.nextCursor
-          : undefined;
-      let pagesScanned = 0;
-      while (scanCursor !== undefined && pagesScanned < PARTICIPANT_SCAN_MAX_PAGES) {
+      // The displayed directory page may be any page and may not contain the
+      // viewer; scan the bounded participant set from the beginning so reply
+      // eligibility never depends on which page is loaded.
+      let scanFromStart = participantsCursorParsed.cursor !== undefined;
+      let scanCursor: string | undefined = scanFromStart
+        ? undefined
+        : participantsData.nextCursor;
+      let pagesScanned = scanFromStart ? 0 : 1;
+      while (
+        pagesScanned < PARTICIPANT_SCAN_MAX_PAGES &&
+        (scanFromStart || scanCursor !== undefined)
+      ) {
         try {
           const page = await listThreadParticipants(token, scope, id, {
             limit: PARTICIPANT_PAGE_LIMIT,
-            cursor: scanCursor,
+            ...(scanCursor === undefined ? {} : { cursor: scanCursor }),
           });
+          scanFromStart = false;
           pagesScanned += 1;
           if (page.participants.some((participant) => participant.authSub === user.sub)) {
             standaloneCanReply = true;

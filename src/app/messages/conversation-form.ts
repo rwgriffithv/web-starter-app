@@ -1,28 +1,13 @@
-import { randomUUID } from "node:crypto";
-
 export const CONVERSATION_SUBJECT_BODY_ERROR =
   "Add a subject (1–200 characters) and a message (1–65,536 characters).";
 export const CONVERSATION_KEY_ERROR = "The request was rejected. Check the values and try again.";
 export const CONVERSATION_FORWARD_ERROR = "The forwarding choice was invalid. Try again.";
-
-export function newConversationIdempotencyKey(): string {
-  return randomUUID();
-}
 
 /** One hidden/form field value, rejecting duplicate submitted fields. */
 export function singleFormString(formData: FormData, name: string): string | null {
   const values = formData.getAll(name);
   if (values.length !== 1) return null;
   return typeof values[0] === "string" ? values[0] : null;
-}
-
-export function formStrings(formData: FormData, name: string): string[] {
-  const out: string[] = [];
-  for (const value of formData.getAll(name)) {
-    if (typeof value !== "string") return [];
-    out.push(value);
-  }
-  return out;
 }
 
 export function codePointLength(value: string): number {

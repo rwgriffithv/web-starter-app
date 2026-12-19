@@ -4,16 +4,11 @@ import {
   CONVERSATION_KEY_ERROR,
   CONVERSATION_SUBJECT_BODY_ERROR,
   codePointLength,
-  formStrings,
   isVisibleIdempotencyKey,
-  newConversationIdempotencyKey,
   parseConversationContentForm,
   parseUsernameList,
   singleFormString,
 } from "./conversation-form";
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function form(entries: Array<[string, string | File]>): FormData {
   const data = new FormData();
@@ -154,20 +149,11 @@ describe("form field and username helpers", () => {
       singleFormString(validForm([["body", new File(["x"], "body.txt")]]), "body"),
     ).toBeNull();
     expect(singleFormString(validForm(), "missing")).toBeNull();
-    expect(formStrings(validForm([["tag", "a"], ["tag", "b"]]), "tag")).toEqual(["a", "b"]);
-    expect(
-      formStrings(validForm([["tag", "a"], ["tag", new File(["x"], "t.txt")]]), "tag"),
-    ).toEqual([]);
-    expect(formStrings(validForm(), "missing")).toEqual([]);
   });
 
   it("splits bounded username lists on whitespace and commas", () => {
     expect(parseUsernameList(" alice , bob\n carol\t")).toEqual(["alice", "bob", "carol"]);
     expect(parseUsernameList(" , \n ")).toEqual([]);
     expect(parseUsernameList("")).toEqual([]);
-  });
-
-  it("generates UUID idempotency keys", () => {
-    expect(newConversationIdempotencyKey()).toMatch(UUID_PATTERN);
   });
 });

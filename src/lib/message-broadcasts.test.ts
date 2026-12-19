@@ -16,7 +16,6 @@ import {
   MESSAGE_BROADCAST_RETENTION_DAYS,
   MESSAGE_BROADCASTS_CONFIG_KEY,
   broadcastIdempotencyKey,
-  broadcastLabelFor,
   broadcastPageLimit,
   broadcastTerminalReason,
   findBroadcastRecord,
@@ -65,7 +64,6 @@ describe("broadcast records", () => {
       createdAt: NOW,
       updatedAt: NOW,
     });
-    expect(broadcastLabelFor(ID_1)).toBe(record.label);
     expect(() => newBroadcastRecord("bad", NOW)).toThrow("invalid broadcast id");
     expect(broadcastIdempotencyKey(ID_1)).toBe(`broadcast:${ID_1}`);
   });

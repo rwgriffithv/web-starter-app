@@ -3,9 +3,6 @@ import type { AppRole } from "./db";
 import {
   MESSAGE_MAX_GROUP_MEMBERS,
   MESSAGE_MAX_RECIPIENTS,
-  MESSAGE_PURPOSE_GROUP_MANAGE,
-  MESSAGE_PURPOSE_READ,
-  MESSAGE_PURPOSE_SEND,
 } from "./message-contract";
 import {
   MESSAGE_GROUP_NON_ADMIN_CAP_MAX,
@@ -239,13 +236,6 @@ export function validateGroupCreatePolicy(
   return role === "admin" || config.createPolicy === "users";
 }
 
-export function canCreateAnyGroupLabel(
-  role: AppRole,
-  catalog: MessageLabelCatalog = getMessageLabelCatalog(),
-): boolean {
-  return catalog.groups.some((config) => role === "admin" || config.createPolicy === "users");
-}
-
 /** Whether the member directory should be requested/rendered for this group view. */
 export function canViewGroupMembers(input: {
   role: AppRole;
@@ -287,9 +277,3 @@ export function isBroadcastGroupMetadata(group: {
 }): boolean {
   return group.kind === "list" && group.postPolicy === "owners" && group.memberVisibility === "owners";
 }
-
-export const MESSAGE_GROUP_PURPOSES = {
-  read: MESSAGE_PURPOSE_READ,
-  send: MESSAGE_PURPOSE_SEND,
-  manage: MESSAGE_PURPOSE_GROUP_MANAGE,
-} as const;

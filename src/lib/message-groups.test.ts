@@ -24,9 +24,7 @@ import {
 import {
   MESSAGE_BROADCAST_LABEL_PATTERN,
   MESSAGE_BROADCAST_LABEL_PREFIX,
-  MESSAGE_GROUP_PURPOSES,
   MessageRuntimeLimitError,
-  canCreateAnyGroupLabel,
   canManageGroup,
   canPostInGroup,
   canViewGroupMembers,
@@ -264,11 +262,6 @@ describe("group policy validation and helpers", () => {
     expect(validateGroupCreatePolicy("guest", "announce", catalog)).toBe(false);
     expect(validateGroupCreatePolicy("admin", "announce", catalog)).toBe(true);
     expect(validateGroupCreatePolicy("admin", "missing", catalog)).toBe(false);
-    expect(canCreateAnyGroupLabel("guest", catalog)).toBe(true);
-    expect(canCreateAnyGroupLabel("admin", catalog)).toBe(true);
-    expect(canCreateAnyGroupLabel("guest", { ...catalog, groups: [catalog.groups[1]!] })).toBe(
-      false,
-    );
   });
 
   it("applies directory, management, posting, and broadcast metadata rules", () => {
@@ -391,11 +384,6 @@ describe("group policy validation and helpers", () => {
         memberVisibility: "members",
       }),
     ).toBe(false);
-    expect(MESSAGE_GROUP_PURPOSES).toEqual({
-      read: "message_read",
-      send: "message_send",
-      manage: "message_group_manage",
-    });
   });
 });
 

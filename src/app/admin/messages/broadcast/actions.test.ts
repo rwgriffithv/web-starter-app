@@ -141,8 +141,9 @@ function identityPage(
   items: IdentityUser[],
   limit = 50,
   offset = 0,
+  total = items.length,
 ): IdentityList {
-  return { items, total: items.length, limit, offset };
+  return { items, total, limit, offset };
 }
 
 beforeEach(() => {
@@ -364,6 +365,7 @@ describe("advanceBroadcastAction scanning, ingestion, and send", () => {
           ],
           5,
           0,
+          9,
         ),
       )
       .mockResolvedValueOnce(
@@ -376,6 +378,7 @@ describe("advanceBroadcastAction scanning, ingestion, and send", () => {
           ],
           5,
           5,
+          9,
         ),
       );
     mockGetGroup
@@ -460,6 +463,34 @@ describe("advanceBroadcastAction scanning, ingestion, and send", () => {
       authOffset: 2200,
       eligibleCount: 2000,
     });
+  });
+
+  it("stops safely when the auth user count changes between scan windows", async () => {
+    seedRecord(ADMIN_ID, { groupId: GROUP_ID, authTotal: 10 });
+    mockListUsers.mockResolvedValueOnce({
+      items: users(2),
+      total: 11,
+      limit: 200,
+      offset: 0,
+    });
+    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("user list changed");
+    expect(storedRecord()?.status).toBe("stopped");
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it("stops safely when the auth user count changes within one scan window", async () => {
+    seedRecord(ADMIN_ID, { groupId: GROUP_ID });
+    mockListUsers
+      .mockResolvedValueOnce({ items: users(200), total: 200, limit: 200, offset: 0 })
+      .mockResolvedValueOnce({ items: users(200), total: 201, limit: 200, offset: 200 });
+    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("user list changed");
+    expect(storedRecord()?.status).toBe("stopped");
+    expect(mockBatch).not.toHaveBeenCalled();
   });
 
   it("keeps the record resumable when scanning fails or a batch overflows the member cap", async () => {
