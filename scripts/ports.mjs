@@ -8,6 +8,9 @@ const E2E_PORT_SETTINGS = [
   { envName: "E2E_MEDIA_PORT", fallback: "3181", developerDefault: 8081 },
   { envName: "E2E_AUTH_PORT", fallback: "3182", developerDefault: 8082 },
   { envName: "E2E_SPEECH_PORT", fallback: "3183", developerDefault: null },
+  { envName: "E2E_MESSAGE_PORT", fallback: "3184", developerDefault: 8084 },
+  { envName: "E2E_SMTP_PORT", fallback: "3185", developerDefault: null },
+  { envName: "E2E_SMTP_HTTP_PORT", fallback: "3186", developerDefault: null },
 ];
 
 function connectOnce(host, port) {
@@ -36,7 +39,7 @@ export async function portInUse(port) {
 }
 
 /**
- * Resolve and validate the four disposable E2E ports. Empty values are unset.
+ * Resolve and validate the seven disposable E2E ports. Empty values are unset.
  * Refuse invalid ports, developer defaults, and duplicate ports before any
  * process starts.
  */

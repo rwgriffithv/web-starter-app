@@ -73,6 +73,9 @@ const appPort = ports.E2E_PORT;
 const mediaPort = ports.E2E_MEDIA_PORT;
 const authPort = ports.E2E_AUTH_PORT;
 const speechPort = ports.E2E_SPEECH_PORT;
+const messagePort = ports.E2E_MESSAGE_PORT;
+const smtpPort = ports.E2E_SMTP_PORT;
+const smtpHttpPort = ports.E2E_SMTP_HTTP_PORT;
 
 Object.assign(process.env, {
   E2E: "1",
@@ -82,10 +85,30 @@ Object.assign(process.env, {
   MEDIA_PORT: mediaPort,
   AUTH_PORT: authPort,
   SPEECH_PORT: speechPort,
+  MESSAGE_PORT: messagePort,
+  E2E_MESSAGE_PORT: messagePort,
+  E2E_SMTP_PORT: smtpPort,
+  E2E_SMTP_HTTP_PORT: smtpHttpPort,
   AUTH_API_TOKEN: "e2e-auth-token",
   MEDIA_API_TOKEN: "e2e-media-token",
   SPEECH_API_TOKEN: crypto.randomBytes(24).toString("hex"),
+  MESSAGE_API_TOKEN: crypto.randomBytes(24).toString("hex"),
   SPEECH_INTERRUPT_PROFILE: "interrupt",
+  // Fresh message databases read these as first-boot setting seeds.
+  MESSAGE_RATE_LIMIT_SEND: "100000",
+  MESSAGE_RATE_LIMIT_SEND_GLOBAL: "100000",
+  MESSAGE_RATE_LIMIT_READ: "100000",
+  MESSAGE_RATE_LIMIT_ADDRESS: "10000",
+  MESSAGE_RATE_LIMIT_GC: "1000",
+  MESSAGE_RATE_LIMIT_SETTINGS_WRITE: "1000",
+  MESSAGE_RATE_LIMIT_WINDOW_SECONDS: "60",
+  MESSAGE_VERIFICATION_RESEND_COOLDOWN_SECONDS: "10",
+  MESSAGE_EMAIL_MAX_ATTEMPTS: "3",
+  MESSAGE_EMAIL_BACKOFF_BASE_SECONDS: "1",
+  MESSAGE_EMAIL_BACKOFF_MAX_SECONDS: "2",
+  MESSAGE_EMAIL_GLOBAL_PER_MINUTE: "100000",
+  MESSAGE_EMAIL_PER_RECIPIENT_PER_HOUR: "100000",
+  MESSAGE_GC_INTERVAL_HOURS: "0",
 });
 
 const busy = await findBusyPorts([
@@ -93,6 +116,9 @@ const busy = await findBusyPorts([
   { label: "media", port: mediaPort, envName: "E2E_MEDIA_PORT" },
   { label: "auth", port: authPort, envName: "E2E_AUTH_PORT" },
   { label: "speech", port: speechPort, envName: "E2E_SPEECH_PORT" },
+  { label: "message", port: messagePort, envName: "E2E_MESSAGE_PORT" },
+  { label: "smtp", port: smtpPort, envName: "E2E_SMTP_PORT" },
+  { label: "smtp http", port: smtpHttpPort, envName: "E2E_SMTP_HTTP_PORT" },
 ]);
 if (busy.length > 0) {
   for (const { label, port, envName } of busy) {
@@ -130,6 +156,7 @@ function buildGo(label, dir, output) {
 await Promise.all([
   buildGo("auth server", "web-deploy-env/auth-server", path.join(binDir, "auth-server")),
   buildGo("media server", "web-deploy-env/media-server", path.join(binDir, "media-server")),
+  buildGo("message server", "web-deploy-env/message-server", path.join(binDir, "message-server")),
 ]);
 
 await ensureChromium();

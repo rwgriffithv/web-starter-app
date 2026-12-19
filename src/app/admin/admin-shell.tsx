@@ -13,6 +13,7 @@ const ADMIN_LINKS = [
   { href: "/admin/media", label: "Media" },
   { href: "/admin/media/library", label: "Library" },
   { href: "/admin/speech", label: "Speech" },
+  { href: "/admin/messages", label: "Messages" },
   { href: "/admin/settings", label: "Settings" },
 ] as const;
 

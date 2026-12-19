@@ -1,6 +1,6 @@
 # Admin Dashboard
 
-- **Date:** 2026-12-11
+- **Date:** 2026-12-19
 - **Scope:** Admin panel routes, sidebar layout, and page descriptions
 
 ## Overview
@@ -15,7 +15,7 @@ The admin layout (`src/app/admin/layout.tsx`) provides:
 - **Admin shell** (`admin-shell.tsx`, a Client Component) — Wraps the page in a collapsible sidebar and its toggle:
   - At 900px and wider the sidebar is inline; the **Admin menu** toggle collapses or restores it.
   - Below 900px it is an overlay drawer scoped to the admin area (it never covers the global site header or footer), closed by default. The scrim, the sidebar close button, Escape, or following a link closes it, and the page content is `inert` while it is open.
-- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, and Settings, plus **Back to Site**
+- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, Messages, and Settings, plus **Back to Site**
 - Session controls (sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none. The user marker is a floating translucent-white chip just below the header, left-aligned with the site name; it is hidden on admin routes so it cannot cover the sidebar heading or the Admin menu toggle.
 
 ```
@@ -120,6 +120,31 @@ route to publish `library:<assetId>`. Each item links to
 
 Speech configuration (`src/app/admin/speech/page.tsx`) backed by the speech service management API: service-defined settings grouped for display, phrase-profile create/edit/disable/delete with a row-based phrase editor (add/remove/order, counts, presets, duplicate hint), and an app-owned active interrupt-profile selector stored in `site_config.speech_interrupt_profile`. The selector applies to **interrupt only**; phrase-detection profiles are requested per feature/page through the capability endpoint and are not globally selected, so no phrases selector appears. The selector includes **None**, keeps a missing or disabled current selection visible, and changes new interrupt sessions and reconnects without an app or speech restart. Reads are bounded and independent; Server Actions re-check `isAdmin()`, map service failures to generic messages, and never stream the management token or raw management responses to the browser. See [speech-demo.md](speech-demo.md).
 
+### `/admin/messages` — Messages
+
+Message service administration (`src/app/admin/messages/page.tsx`) behind the
+admin layout guard, with every Server Action re-checking `isAdmin()` and all
+backend calls using the service token server-side only:
+
+- **Statistics** — uptime, request/rate-limit counters, message/delivery state
+  counts, address/preference/tombstone counts, and email-job state counts from
+  the service stats API, bounded by the 3 s read timeout.
+- **Settings** — fields are generated from the service's settings definitions
+  (no hardcoded key list). Inputs are validated server-side with strict
+  `/^-?\d+$/` plus each definition's range and sent as a flat numeric PATCH map;
+  invalid values return a friendly validation error.
+- **Maintenance** — retention GC asks for confirmation, validates the
+  `{ result }` envelope, and renders delivery/message/email-job/tombstone and
+  verification-hash counts. The client budget is 12 s, below the service's 15 s
+  write timeout; timeout or mid-call transport failure reports that cleanup may
+  have been partially applied. Email-job retry is not exposed because the
+  service has no failed-job listing endpoint (deferred).
+
+Stats and settings load independently, so one failure shows an inline error
+without blanking the other section. An admin service-token 401/403 maps to a
+rejected-app-credentials message, never an expired user session. See
+[messages.md](../features/messages.md).
+
 ### `/admin/settings` — General Settings
 
 General configuration (`src/app/admin/settings/page.tsx`):
@@ -139,10 +164,11 @@ admin/layout.tsx          ← Server Component (guard + background)
         ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
         ├── admin/media/page.tsx ← Server Component (media settings + client forms)
         ├── admin/speech/page.tsx ← Server Component (speech settings + profile forms)
+        ├── admin/messages/page.tsx ← Server Component (message stats + settings/GC client forms)
         └── admin/settings/page.tsx ← Server Component (general settings + client form)
 ```
 
-All admin pages are Server Components. `AdminShell` is the admin chrome Client Component that owns only the sidebar/drawer state; the media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), and the settings page renders `settings-forms.tsx`. Data fetching and mutations stay on the server.
+All admin pages are Server Components. `AdminShell` is the admin chrome Client Component that owns only the sidebar/drawer state; the media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), the messages page renders `message-settings-form.tsx` and `gc-form.tsx`, and the settings page renders `settings-forms.tsx`. Data fetching and mutations stay on the server.
 
 ## Styling
 

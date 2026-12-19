@@ -197,6 +197,10 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "MEDIA_DB_PATH",
   "MEDIA_SERVICE_URL",
   "MEDIA_TUS_DIR",
+  // Compose owns the message container paths; scripts/dev.mjs overrides them
+  // with local data/ paths.
+  "MESSAGE_DATA_DIR",
+  "MESSAGE_DB_PATH",
   "MESSAGE_SERVICE_URL",
   "SPEECH_SERVICE_URL",
 ]);

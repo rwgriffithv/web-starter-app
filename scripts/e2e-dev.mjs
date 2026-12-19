@@ -25,6 +25,9 @@ const appPort = ports.E2E_PORT;
 const mediaPort = ports.E2E_MEDIA_PORT;
 const authPort = ports.E2E_AUTH_PORT;
 const speechPort = ports.E2E_SPEECH_PORT;
+const messagePort = ports.E2E_MESSAGE_PORT;
+const smtpPort = ports.E2E_SMTP_PORT;
+const smtpHttpPort = ports.E2E_SMTP_HTTP_PORT;
 
 const children = new Set();
 let stopping = false;
@@ -197,6 +200,9 @@ async function main() {
     { label: "media", port: mediaPort, envName: "E2E_MEDIA_PORT" },
     { label: "auth", port: authPort, envName: "E2E_AUTH_PORT" },
     { label: "speech", port: speechPort, envName: "E2E_SPEECH_PORT" },
+    { label: "message", port: messagePort, envName: "E2E_MESSAGE_PORT" },
+    { label: "smtp", port: smtpPort, envName: "E2E_SMTP_PORT" },
+    { label: "smtp http", port: smtpHttpPort, envName: "E2E_SMTP_HTTP_PORT" },
   ]);
 
   removeDisposable(dataRoot);
@@ -204,12 +210,20 @@ async function main() {
 
   const seedPath = path.join(root, "dist", "scripts", "seed.js");
   if (!fs.existsSync(seedPath)) fail(`missing ${seedPath}; run npm run test:e2e`);
-  for (const binary of ["auth-server", "media-server"]) {
+  for (const binary of ["auth-server", "media-server", "message-server"]) {
     const target = path.join(binDir, binary);
     if (!fs.existsSync(target)) fail(`missing ${target}; run npm run test:e2e`);
   }
   await ensureChromium({ install: false });
   if (!process.env.SPEECH_API_TOKEN) fail("SPEECH_API_TOKEN is not set; run npm run test:e2e");
+  if (!process.env.MESSAGE_API_TOKEN) fail("MESSAGE_API_TOKEN is not set; run npm run test:e2e");
+
+  start(process.execPath, [path.join(root, "e2e", "support", "fake-smtp.mjs")], {
+    ...process.env,
+    E2E_SMTP_PORT: smtpPort,
+    E2E_SMTP_HTTP_PORT: smtpHttpPort,
+  });
+  await waitFor(`http://127.0.0.1:${smtpHttpPort}/healthz`, 30_000, "fake smtp");
 
   const fakeSpeech = start(process.execPath, [path.join(root, "e2e", "support", "fake-speech.mjs")], {
     ...process.env,
@@ -226,8 +240,10 @@ async function main() {
     MEDIA_PORT: mediaPort,
     AUTH_PORT: authPort,
     SPEECH_PORT: speechPort,
+    MESSAGE_PORT: messagePort,
     DEV_BIN_DIR: binDir,
     E2E_SKIP_GO_BUILD: "1",
+    APP_ORIGIN: `http://127.0.0.1:${appPort}`,
     DATABASE_URL: `file:${path.join(dataRoot, "app", "e2e.db")}`,
     AUTH_DATA_DIR: path.join(dataRoot, "auth"),
     AUTH_DB_PATH: path.join(dataRoot, "auth", "db", "e2e.db"),
@@ -235,10 +251,20 @@ async function main() {
     MEDIA_DATA_DIR: path.join(dataRoot, "media"),
     MEDIA_DB_PATH: path.join(dataRoot, "media", "db", "e2e.db"),
     MEDIA_TUS_DIR: path.join(dataRoot, "media", "tmp", "tus"),
+    MESSAGE_DATA_DIR: path.join(dataRoot, "message"),
+    MESSAGE_DB_PATH: path.join(dataRoot, "message", "db", "e2e.db"),
     AUTH_SERVICE_URL: `http://127.0.0.1:${authPort}`,
     MEDIA_SERVICE_URL: `http://127.0.0.1:${mediaPort}`,
     SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,
+    MESSAGE_SERVICE_URL: `http://127.0.0.1:${messagePort}`,
     AUTH_JWKS_URL: `http://127.0.0.1:${authPort}/auth/api/v1/jwks.json`,
+    MESSAGE_API_TOKEN: process.env.MESSAGE_API_TOKEN,
+    MESSAGE_HOST: "127.0.0.1",
+    MESSAGE_SMTP_HOST: "127.0.0.1",
+    MESSAGE_SMTP_PORT: String(smtpPort),
+    MESSAGE_SMTP_FROM: "noreply@example.test",
+    MESSAGE_SMTP_TLS: "none",
+    MESSAGE_EMAIL_ALLOWED_ORIGINS: `http://127.0.0.1:${appPort}`,
     AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
     AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
     AUTH_ACCOUNT_MUTATION_RATE_LIMIT_PER_IP: "1000",

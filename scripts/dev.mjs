@@ -1,6 +1,7 @@
 // Development wrapper: loads .env + .env.app for Next.js, .env + .env.media
-// for the media server, and .env + .env.auth for the auth server, then runs
-// everything (or one piece with `app` / `media` / `auth`).
+// for the media server, .env + .env.auth for the auth server, and
+// .env + .env.message for the message server, then runs everything (or one
+// piece with `app` / `media` / `auth` / `message`).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,18 +9,25 @@ import { loadEnv } from "./env.mjs";
 import { assertPortsFree } from "./ports.mjs";
 
 const mode = process.argv[2] ?? "all";
-if (!["all", "app", "media", "auth"].includes(mode)) {
-  console.error(`[dev] unknown mode '${mode}' (use app, media, auth, or all)`);
+if (!["all", "app", "media", "auth", "message"].includes(mode)) {
+  console.error(`[dev] unknown mode '${mode}' (use app, media, auth, message, or all)`);
   process.exit(1);
 }
 if (process.argv.length > 3) {
-  console.error(`[dev] unexpected argument '${process.argv[3]}' (use app, media, auth, or all)`);
+  console.error(
+    `[dev] unexpected argument '${process.argv[3]}' (use app, media, auth, message, or all)`,
+  );
   process.exit(1);
 }
 
 const mediaPort = loadEnv([".env", ".env.media"]).MEDIA_PORT || "8081";
 const authPort = loadEnv([".env", ".env.auth"]).AUTH_PORT || "8082";
+const messagePort = loadEnv([".env", ".env.message"]).MESSAGE_PORT || "8084";
 const appPort = loadEnv([".env", ".env.app"]).PORT || "3000";
+const messageToken =
+  process.env.MESSAGE_API_TOKEN?.trim() ||
+  loadEnv([".env", ".env.message"]).MESSAGE_API_TOKEN?.trim() ||
+  "dev-message-token";
 
 const appEnv = {
   // `.env.seed` supplies seed-only first-admin values for the dev fallback.
@@ -37,6 +45,14 @@ const appEnv = {
   // URLs; values in .env/.env.app are intentionally ignored here.
   MEDIA_SERVICE_URL: process.env.MEDIA_SERVICE_URL || `http://127.0.0.1:${mediaPort}`,
   AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
+  MESSAGE_SERVICE_URL:
+    process.env.MESSAGE_SERVICE_URL || `http://127.0.0.1:${messagePort}`,
+  // Canonical public app origin used to build verification links. Deployment
+  // files use https://${DOMAIN}; local dev defaults to localhost to match
+  // Next's printed URL and the host-only session cookie. Only the shell can
+  // override it.
+  APP_ORIGIN: process.env.APP_ORIGIN?.trim() || `http://localhost:${appPort}`,
+  MESSAGE_API_TOKEN: messageToken,
 };
 
 const mediaRoot = path.resolve("data", "media");
@@ -76,6 +92,20 @@ const authEnv = {
   }),
   AUTH_DATA_DIR: process.env.AUTH_DATA_DIR || authRoot,
   AUTH_DB_PATH: process.env.AUTH_DB_PATH || path.join(authRoot, "db", "auth.db"),
+};
+
+const messageRoot = path.resolve("data", "message");
+const messageEnv = {
+  ...loadEnv([".env", ".env.message"], { MESSAGE_API_TOKEN: messageToken }),
+  // Deployment files use container paths and Compose hostnames; local dev
+  // always reaches auth over loopback. Only the shell can override this URL.
+  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
+  MESSAGE_API_TOKEN: messageToken,
+  // The Go service runs with the module as cwd, and deployment files use
+  // container paths; pin the local roots to this project's message/.
+  MESSAGE_DATA_DIR: process.env.MESSAGE_DATA_DIR || messageRoot,
+  MESSAGE_DB_PATH:
+    process.env.MESSAGE_DB_PATH || path.join(messageRoot, "db", "message.db"),
 };
 
 const children = new Set();
@@ -143,6 +173,10 @@ function start(command, args, env, cwd) {
 // is the process that owns the port. The Go build cache keeps restarts fast.
 function startGoService(label, dir, env, binaryName) {
   if (!fs.existsSync(path.join(dir, "go.mod"))) {
+    if (process.env.E2E_SKIP_GO_BUILD === "1") {
+      fatal(`${label} source is missing at ${dir}/go.mod; run npm run test:e2e`);
+      return;
+    }
     console.warn(`[dev] ${dir}/go.mod missing; skipping ${label}`);
     return;
   }
@@ -180,6 +214,9 @@ const portChecks = [];
 if (mode === "all" || mode === "app") portChecks.push({ label: "app", port: appPort, envName: "PORT" });
 if (mode === "all" || mode === "media") portChecks.push({ label: "media", port: mediaPort, envName: "MEDIA_PORT" });
 if (mode === "all" || mode === "auth") portChecks.push({ label: "auth", port: authPort, envName: "AUTH_PORT" });
+if (mode === "all" || mode === "message") {
+  portChecks.push({ label: "message", port: messagePort, envName: "MESSAGE_PORT" });
+}
 await assertPortsFree(portChecks);
 
 async function waitForHealth(url, label, timeoutMs = 60_000) {
@@ -226,11 +263,20 @@ if (e2e) {
   // otherwise widen the E2E listener.
   authEnv.AUTH_HOST = "127.0.0.1";
   mediaEnv.MEDIA_HOST = "127.0.0.1";
+  messageEnv.MESSAGE_HOST = "127.0.0.1";
+  // E2E runs SMTP over loopback without auth; a developer's .env.message SMTP
+  // credentials would conflict with MESSAGE_SMTP_TLS=none. loadEnv drops
+  // empty values, so delete them explicitly after the merge.
+  delete messageEnv.MESSAGE_SMTP_USERNAME;
+  delete messageEnv.MESSAGE_SMTP_PASSWORD;
   if (mode === "all" || mode === "media") {
     startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
   }
   if (mode === "all" || mode === "auth") {
     startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
+  }
+  if (mode === "all" || mode === "message") {
+    startGoService("message server", path.join("web-deploy-env", "message-server"), messageEnv, "message-server");
   }
   let ready = true;
   try {
@@ -239,6 +285,9 @@ if (e2e) {
     }
     if (mode === "all" || mode === "media") {
       await waitForHealth(`http://127.0.0.1:${mediaPort}/healthz`, "media server");
+    }
+    if (mode === "all" || mode === "message") {
+      await waitForHealth(`http://127.0.0.1:${messagePort}/healthz`, "message server");
     }
   } catch (error) {
     console.error(`[dev] ${error instanceof Error ? error.message : String(error)}`);
@@ -256,18 +305,59 @@ if (e2e) {
       appEnv,
     );
   }
-} else {
-  if (mode === "all" || mode === "app") {
+} else if (mode === "all") {
+  // Start every selected Go service, then wait for its health endpoint before
+  // Next.js so instrumentation contract registration does not exhaust its
+  // retries on a cold Go build. Missing modules warn and are skipped.
+  const healthWaits = [];
+  const mediaChild = startGoService(
+    "media server",
+    path.join("web-deploy-env", "media-server"),
+    mediaEnv,
+    "media-server",
+  );
+  if (mediaChild) {
+    healthWaits.push({ url: `http://127.0.0.1:${mediaPort}/healthz`, label: "media server" });
+  }
+  const authChild = startGoService(
+    "auth server",
+    path.join("web-deploy-env", "auth-server"),
+    authEnv,
+    "auth-server",
+  );
+  if (authChild) {
+    healthWaits.push({ url: `http://127.0.0.1:${authPort}/healthz`, label: "auth server" });
+  }
+  const messageChild = startGoService(
+    "message server",
+    path.join("web-deploy-env", "message-server"),
+    messageEnv,
+    "message-server",
+  );
+  if (messageChild) {
+    healthWaits.push({ url: `http://127.0.0.1:${messagePort}/healthz`, label: "message server" });
+  }
+  let ready = true;
+  try {
+    for (const wait of healthWaits) {
+      await waitForHealth(wait.url, wait.label, 60_000);
+    }
+  } catch (error) {
+    console.error(`[dev] ${error instanceof Error ? error.message : String(error)}`);
+    ready = false;
+    stopAll("SIGTERM", 1);
+  }
+  if (ready) {
     start(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "dev"], appEnv);
   }
-
-  if (mode === "all" || mode === "media") {
-    startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
-  }
-
-  if (mode === "all" || mode === "auth") {
-    startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
-  }
+} else if (mode === "app") {
+  start(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "dev"], appEnv);
+} else if (mode === "media") {
+  startGoService("media server", path.join("web-deploy-env", "media-server"), mediaEnv, "media-server");
+} else if (mode === "auth") {
+  startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
+} else if (mode === "message") {
+  startGoService("message server", path.join("web-deploy-env", "message-server"), messageEnv, "message-server");
 }
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

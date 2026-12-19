@@ -24,10 +24,10 @@ export default async function HomePage() {
       )}
       <div className="container">
         <section className="hero">
-          <h1>A production-ready Next.js starter with media, speech, and agentic development.</h1>
+          <h1>A production-ready Next.js starter with media, speech, messages, and agentic development.</h1>
           <p>
-            Next.js App Router, SQLite, an admin dashboard, shared Go media and speech
-            services, capability-based auth, and Docker-based deployment — all
+            Next.js App Router, SQLite, an admin dashboard, shared Go media, speech, and
+            message services, capability-based auth, and Docker-based deployment — all
             pre-configured and ready to go.
           </p>
           <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center" }}>
@@ -47,7 +47,7 @@ export default async function HomePage() {
           </div>
           <div className="card">
             <h3>Capability-Based Auth</h3>
-            <p>Password login, revocable sessions, short-lived access tokens, and scoped capabilities for media and speech.</p>
+            <p>Password login, revocable sessions, short-lived access tokens, and scoped capabilities for media, speech, and messages.</p>
           </div>
           <div className="card">
             <h3>Content-Addressed Media</h3>

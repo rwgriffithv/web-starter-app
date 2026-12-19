@@ -407,6 +407,30 @@ describe("checkConfiguration", () => {
     expect(errorsFor(root)).toEqual([]);
   });
 
+  it("allows the dev runner's message path overrides and commented APP_ORIGIN", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/templates/.env.app.example",
+      "# app runtime keys are appended from the parent example\n# APP_ORIGIN=https://app.example.com\n",
+    );
+    writeFixture(root, "src/app-origin.ts", "process.env.APP_ORIGIN;\n");
+    writeFixture(
+      root,
+      "scripts/dev.mjs",
+      "process.env.MESSAGE_DATA_DIR;\nprocess.env.MESSAGE_DB_PATH;\n",
+    );
+
+    expect(errorsFor(root)).toEqual([]);
+    const appExample = parseExample(
+      readFileSync(
+        path.join(root, "web-deploy-env/templates/.env.app.example"),
+        "utf8",
+      ),
+    );
+    expect(appExample.documented.has("APP_ORIGIN")).toBe(true);
+    expect(appExample.active.has("APP_ORIGIN")).toBe(false);
+  });
+
   it("rejects a removed media signing-secret keys with a removal instruction", () => {
     writeFixture(root, ".env.media", "MEDIA_SIGNING_SECRET=old\n", 0o600);
 

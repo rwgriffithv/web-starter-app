@@ -10,6 +10,7 @@
     "dev:app": "node scripts/dev.mjs app",
     "media:dev": "node scripts/dev.mjs media",
     "auth:dev": "node scripts/dev.mjs auth",
+    "message:dev": "node scripts/dev.mjs message",
     "build": "next build",
     "build:seed": "tsc -p tsconfig.seed.json",
     "seed": "node dist/scripts/seed.js",

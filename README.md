@@ -18,7 +18,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
 | **Speech** | Shared speech service (streaming STT, detection-only phrase matching on finalized text, ASR interrupt detection, and Piper/VITS TTS); capability-gated recognition/synthesis routes, edge-public client assets, backend-only management | `web-deploy-env` + parent client |
-| **Message** | Shared message service (backend-only inbox/outbox, optional verified email forwarding, durable email queue, capability/service-token API); deployment seed registers its three capability purposes | `web-deploy-env` |
+| **Message** | Shared message service (backend-only inbox/outbox, optional verified email forwarding, durable email queue, capability/service-token API) plus the parent `/messages` inbox/outbox, point-to-point send/reply, forwarding settings, and `/admin/messages` panels | `web-deploy-env` + parent UI |
 | **Development** | Dev Container, agent skills | `agent-dev-env` |
 | **Testing** | Playwright (E2E), Vitest (unit) | Parent project |
 | **Deployment** | Docker Compose, Caddy, Cloudflare Tunnel, backups | `web-deploy-env` |
@@ -87,7 +87,7 @@ npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
 
-`npm run dev` also starts the shared media and auth servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run dev:app` starts only Next.js). For browser tests, `npm run test:e2e` starts its own disposable stack instead of attaching to the developer server: it builds the seed and Go services, starts auth, media, Next.js, and a test-only speech fixture (management routes plus a scripted recognition WebSocket; no browser client or synthesis), and keeps all state under `.cache/e2e`. It never reads or deletes `data/` or `.next/`.
+`npm run dev` also starts the shared media, auth, and message servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run message:dev` starts only the message service and `npm run dev:app` starts only Next.js). In the default `all` mode the Go services start and are health-waited before Next.js so dev contract registration succeeds on a cold build; a health failure aborts before Next starts. Local dev supplies a loopback `APP_ORIGIN` (`http://localhost:${PORT}`) and runs message with SMTP disabled unless `.env.message` configures it. For browser tests, `npm run test:e2e` starts its own disposable stack instead of attaching to the developer server: it builds the seed and Go services, starts auth, media, message, Next.js, a test-only speech fixture (management routes plus a scripted recognition WebSocket; no browser client or synthesis), and a test-only loopback fake SMTP/HTTP sink for address verification and forwarding, and keeps all state under `.cache/e2e`. It never reads or deletes `data/` or `.next/`.
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by setting the loopback ports in its own `.env` (each directory has its own `.env*`, `data/`, and `node_modules`) or overriding them in the shell:
 
@@ -95,16 +95,17 @@ A second dev checkout (clone or `git worktree`) runs alongside this one by setti
 PORT=3100 MEDIA_PORT=8181 AUTH_PORT=8182 npm run dev
 ```
 
-`npm run test:e2e` uses fixed non-default ports (`E2E_PORT=3100`, `E2E_MEDIA_PORT=3181`, `E2E_AUTH_PORT=3182`, `E2E_SPEECH_PORT=3183`), refuses the developer default ports, and refuses to start when one is occupied. Two E2E runs in one workspace are also blocked by a PID lock; set the `E2E_*` port variables in a second checkout only when the other run has finished.
+`npm run test:e2e` uses fixed non-default ports (`E2E_PORT=3100`, `E2E_MEDIA_PORT=3181`, `E2E_AUTH_PORT=3182`, `E2E_SPEECH_PORT=3183`, `E2E_MESSAGE_PORT=3184`, `E2E_SMTP_PORT=3185`, `E2E_SMTP_HTTP_PORT=3186`), refuses the developer default ports, and refuses to start when one is occupied. Two E2E runs in one workspace are also blocked by a PID lock; set the `E2E_*` port variables in a second checkout only when the other run has finished.
 
-The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults (`admin`/`admin-password`) only when both are absent; a partial pair fails with an actionable message. The wrapper generates a per-run `SPEECH_API_TOKEN`. Chromium is cached under `.cache/ms-playwright`; `npm run e2e:install` warms it without running the suite.
+The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with the same precedence as the dev runner (the shell wins), including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults (`admin`/`admin-password`) only when both are absent; a partial pair fails with an actionable message. The wrapper generates per-run `SPEECH_API_TOKEN` and `MESSAGE_API_TOKEN` values, seeds fresh message databases with test-only rate-limit/resend-cooldown/GC settings, and runs message with `APP_ORIGIN` and `MESSAGE_EMAIL_ALLOWED_ORIGINS` pinned to `http://127.0.0.1:${E2E_PORT}` and SMTP pointed at the fake sink. Chromium is cached under `.cache/ms-playwright`; `npm run e2e:install` warms it without running the suite.
 
-To exercise the production seed path locally, start auth and media first (for example `npm run auth:dev` and `npm run media:dev`), load the same env with `AUTH_SERVICE_URL` and `MEDIA_SERVICE_URL` pointed at loopback, then compile and run the command. Speech and message contract seeding are skipped when `SPEECH_SERVICE_URL` or `MESSAGE_SERVICE_URL` is unset, as in the local dev runner:
+To exercise the production seed path locally, start auth, media, and message first (for example `npm run auth:dev`, `npm run media:dev`, and `npm run message:dev`), load the same env with `AUTH_SERVICE_URL`, `MEDIA_SERVICE_URL`, and `MESSAGE_SERVICE_URL` pointed at loopback, then compile and run the command. Speech contract seeding is skipped when `SPEECH_SERVICE_URL` is unset; local `npm run dev` does not start speech, and its dev fallback registers media and message contracts on startup:
 
 ```bash
 set -a; . ./.env; . ./.env.app; . ./.env.seed; set +a
 export AUTH_SERVICE_URL="http://127.0.0.1:${AUTH_PORT:-8082}"
 export MEDIA_SERVICE_URL="http://127.0.0.1:${MEDIA_PORT:-8081}"
+export MESSAGE_SERVICE_URL="http://127.0.0.1:${MESSAGE_PORT:-8084}"
 npm run build:seed
 npm run seed
 ```
@@ -174,7 +175,7 @@ matching backup when upgrading across this revision. See
 
 ### Deployment
 
-The application runs as the `app` service alongside `media`, `auth`, `speech`, `message`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. The `message` service is backend-only (no Caddy route and no browser client); the seed registers its `message_read`, `message_send`, and `message_address` purposes during deployment. See [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
+The application runs as the `app` service alongside `media`, `auth`, `speech`, `message`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. The `message` service is backend-only (no Caddy route and no browser client); the parent app provides `/messages` and `/admin/messages` through server-side clients, and Compose supplies the app's canonical `APP_ORIGIN=https://${DOMAIN}` for verification links. The seed registers the service's `message_read`, `message_send`, and `message_address` purposes during deployment. See [Messages](docs/features/messages.md) and [web-deploy-env/README.md](web-deploy-env/README.md) for the authoritative service architecture, networks, and hardening.
 
 Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
@@ -271,6 +272,6 @@ Improvements to the toolkits propagate to all downstream projects via `git submo
 ## Documentation
 
 - [docs/architecture/](docs/architecture/) — Architecture decision records and design docs
-- [docs/features/](docs/features/) — Feature specifications
+- [docs/features/](docs/features/) — Feature specifications, including [Messages](docs/features/messages.md)
 - [agent-dev-env/README.md](agent-dev-env/README.md) — Development toolkit reference
 - [web-deploy-env/docs/](web-deploy-env/docs/) — Deployment guides and runbooks

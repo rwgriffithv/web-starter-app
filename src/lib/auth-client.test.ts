@@ -10,6 +10,7 @@ import {
   createUser,
   deleteUser,
   findDeletedUserByUsername,
+  findUserByUsername,
   getAuthConfig,
   getAuthSettings,
   getCapabilityPurpose,
@@ -32,6 +33,7 @@ import {
   revokeUserSessions,
   setUserActive,
   unbanUser,
+  updateOwnProfile,
   upsertCapabilityPurpose,
   upsertClient,
 } from "./auth-client";
@@ -723,5 +725,56 @@ describe("auth-client", () => {
       serviceMinters: [],
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates the signed-in display name with a bearer session, name-only body, client IP, and timeout", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock.mockResolvedValue(okJson({ ...identity, name: "Alice Renamed" }));
+    const updated = await updateOwnProfile(
+      "session-token",
+      { name: "Alice Renamed" },
+      { timeoutMs: 10_000, clientIp: "203.0.113.7" },
+    );
+    expect(updated.name).toBe("Alice Renamed");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://auth.test:8082/auth/api/v1/me");
+    expect(init.method).toBe("PATCH");
+    expect(init.headers).toMatchObject({
+      authorization: "Bearer session-token",
+      "x-client-ip": "203.0.113.7",
+      "content-type": "application/json",
+    });
+    expect(init.headers).not.toHaveProperty("x-api-token");
+    expect(JSON.parse(String(init.body))).toEqual({ name: "Alice Renamed" });
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([10_000]);
+    timeout.mockRestore();
+  });
+
+  it("omits the client-IP header and uses the default timeout when options are absent", async () => {
+    fetchMock.mockResolvedValue(okJson(identity));
+    await updateOwnProfile("session-token", { name: "Alice" });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).not.toHaveProperty("x-client-ip");
+    expect(JSON.parse(String(init.body))).toEqual({ name: "Alice" });
+  });
+
+  it("rejects a malformed profile response without leaking the service body", async () => {
+    fetchMock.mockResolvedValue(okJson({ sub: "s1" }));
+    await expect(updateOwnProfile("session-token", { name: "Alice" })).rejects.toMatchObject({
+      name: "AuthServiceError",
+      status: 0,
+      message: "invalid auth service response",
+    });
+  });
+
+  it("forwards optional lookup timeouts for getUser and findUserByUsername", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    fetchMock
+      .mockResolvedValueOnce(okJson(identity))
+      .mockResolvedValueOnce(okJson({ items: [identity], total: 1, limit: 1, offset: 0 }));
+    await getUser("s1", { timeoutMs: 1_250 });
+    await findUserByUsername("alice", { timeoutMs: 2_000 });
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([1_250, 2_000]);
+    timeout.mockRestore();
   });
 });

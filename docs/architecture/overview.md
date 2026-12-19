@@ -1,6 +1,6 @@
 # Architecture Overview
 
-- **Date:** 2026-12-11
+- **Date:** 2026-12-19
 - **Scope:** Full-stack architecture of the web-starter-app project
 
 ## Design Philosophy
@@ -77,7 +77,7 @@ From inside the devcontainer:
 npm run dev
 ```
 
-This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081) and the auth server on `AUTH_PORT` (default 8082) when their dependencies are installed (`npm run dev:app` starts only Next.js). The speech and message services are not part of the local dev runner; speech runs in the deployed Docker/Caddy stack and behind the E2E fixture, while message runs in the deployed backend network. The dev server supports hot module replacement and displays errors in-browser.
+This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081), the auth server on `AUTH_PORT` (default 8082), and the message server on `MESSAGE_PORT` (default 8084) when their dependencies are installed (`npm run dev:app` starts only Next.js; `npm run message:dev` starts only the message service). In `all` mode the Go services start and are health-waited before Next.js so dev contract registration succeeds on a cold build; a missing `go.mod` is skipped with a warning and a health failure aborts before Next starts. Local dev supplies a loopback `MESSAGE_SERVICE_URL`, a shared `MESSAGE_API_TOKEN`, and a default `APP_ORIGIN` of `http://localhost:${PORT}`; message SMTP is disabled unless `.env.message` configures it. The speech service is not part of the local dev runner; speech runs in the deployed Docker/Caddy stack and behind the E2E fixture. The dev server supports hot module replacement and displays errors in-browser.
 
 In production, `deploy.sh` starts auth, media, speech, and message, waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the media/speech/message capability contracts, creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
 
@@ -102,15 +102,17 @@ npm run test:e2e:ui   # wrapper: isolated stack + playwright test --ui
 ```
 
 E2E tests are in `e2e/`. `npm run test:e2e` is the authoritative entry point: it
-preflights non-default loopback ports, generates a per-run speech management
-token, builds the seed and Go services, ensures Chromium under
+preflights non-default loopback ports, generates per-run speech and message
+management tokens, builds the seed and Go services, ensures Chromium under
 `.cache/ms-playwright`, then starts a disposable stack under `.cache/e2e` and
-launches Playwright. The stack includes auth, media, Next.js, and a test-only
-speech fixture that serves the management routes and a scripted recognition
-WebSocket; it does not serve the browser client or synthesis, so real
-microphone, AEC, Opus, WSS, and TTS verification stays on the deployed
-Docker/Caddy stack. The suite never attaches to the developer `.next` or
-`data/` directories.
+launches Playwright. The stack includes auth, media, message, Next.js, a
+test-only speech fixture that serves the management routes and a scripted
+recognition WebSocket (no browser client or synthesis), and a test-only
+loopback fake SMTP/HTTP sink for address verification and forwarding capture;
+the app uses `APP_ORIGIN=http://127.0.0.1:${E2E_PORT}` with the message service
+allowlist pinned to the same origin. Real microphone, AEC, Opus, WSS, TTS, and
+live SMTP verification stay on the deployed Docker/Caddy stack. The suite never
+attaches to the developer `.next` or `data/` directories.
 
 Both suites run inside the devcontainer. Playwright's Chromium cache is warmed
 by `npm run e2e:install` or automatically by the wrapper; see
@@ -163,6 +165,13 @@ Host: ./deploy.sh (production deploy)
 | `/` | Dynamic | Landing page with feature cards and optional background |
 | `/features` | Dynamic | Full feature listing |
 | `/features/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
+| `/messages` | Dynamic | Signed-in message inbox (`?state=archived` for archived) |
+| `/messages/[id]` | Dynamic | Signed-in delivery detail, transitions, delete, and reply |
+| `/messages/outbox` | Dynamic | Signed-in sent messages list |
+| `/messages/outbox/[id]` | Dynamic | Signed-in sent message detail with deliveries and email jobs |
+| `/messages/new` | Dynamic | Signed-in point-to-point send/reply form |
+| `/messages/settings` | Dynamic | Signed-in display name and forwarding-address settings |
+| `/messages/settings/confirm` | Dynamic | Signed-in explicit confirm action for the emailed verification token |
 | `/about` | Dynamic | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
 | `/verify` | Dynamic | One-time verification link (generic account-token demo) |
@@ -176,6 +185,7 @@ Host: ./deploy.sh (production deploy)
 | `/admin/media/library` | Dynamic | Library grid + tus uploader (protected) |
 | `/admin/media/asset/[id]` | Dynamic | Asset detail with one asset capability (protected) |
 | `/admin/speech` | Dynamic | Speech settings, phrase profiles, and active interrupt profile (protected) |
+| `/admin/messages` | Dynamic | Message stats, settings, and retention cleanup (protected) |
 | `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/session` | Dynamic | Current-session probe |

@@ -22,11 +22,11 @@ export default function AboutPage() {
             application code and SQLite schema. <strong>agent-dev-env</strong> owns
             the development environment: the Dev Container, reusable skills,
             shared rules, and an optional browser-based remote dev shell.
-            <strong>web-deploy-env</strong> owns deployment: six long-running
-            Docker services (app, media, auth, speech, Caddy, and Cloudflare
+            <strong>web-deploy-env</strong> owns deployment: seven long-running
+            Docker services (app, media, auth, speech, message, Caddy, and Cloudflare
             Tunnel) plus a one-shot seed job, across two networks, with the
             backend network internal-only. The app is TypeScript; the provided
-            media, auth, and speech services are Go binaries shipped by
+            media, auth, speech, and message services are Go binaries shipped by
             web-deploy-env.
           </p>
           <p style={{ marginBottom: "1rem", color: "var(--color-muted)" }}>
@@ -36,8 +36,8 @@ export default function AboutPage() {
             stores only the identity subject plus its own role assignments in
             <strong>user_roles</strong>, enforces admin access with an
             <strong> isAdmin()</strong> check in the admin layout, and asks the auth
-            service for the short-lived capabilities the browser presents to
-            media and speech &mdash; service tokens never reach the browser.
+            service for short-lived scoped capabilities &mdash; service tokens never
+            reach the browser.
           </p>
 
           <h2 style={{ margin: "2rem 0 1rem" }}>Hardening</h2>
@@ -46,7 +46,8 @@ export default function AboutPage() {
             ingress, and Caddy is the only service bridging the frontend and backend
             networks. Containers run with read-only root filesystems, all capabilities
             dropped, and no-new-privileges. Persistent state is bind-mounted per
-            service, so the app, media, auth, and speech containers never share a volume.
+            service, so the app, media, auth, speech, and message containers never
+            share a volume.
           </p>
 
           <h2 style={{ margin: "2rem 0 1rem" }}>Stack</h2>
@@ -54,7 +55,7 @@ export default function AboutPage() {
             <li><strong>Framework:</strong> Next.js 16 (App Router)</li>
             <li><strong>Language:</strong> TypeScript (strict mode)</li>
             <li><strong>Database:</strong> SQLite via better-sqlite3 (WAL mode), one database per service</li>
-            <li><strong>Services:</strong> Go media, auth, and speech servers (web-deploy-env)</li>
+            <li><strong>Services:</strong> Go media, auth, speech, and message servers (web-deploy-env)</li>
             <li><strong>Deployment:</strong> Docker Compose + Caddy + Cloudflare Tunnel</li>
             <li><strong>Testing:</strong> Vitest (unit) + Playwright (E2E)</li>
             <li><strong>AI Development:</strong> OpenCode (Ollama optional)</li>

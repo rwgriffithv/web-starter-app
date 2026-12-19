@@ -1,6 +1,6 @@
 # Authentication
 
-- **Date:** 2026-12-11
+- **Date:** 2026-12-19
 - **Scope:** Login flow, session cookie, and access control — via the shared auth service
 
 ## Design Decision: Shared Auth Server, App-Owned Roles
@@ -49,6 +49,7 @@ for the password minimum and displays it in the create-user form.
 - `getCurrentUser()` returns the auth identity plus this app's role; `isAdmin()` checks `role === "admin"`.
 - **Verification demo (generic account token):** on `/admin/users` an admin can mint a one-time verification link per user (auth purpose `verify`, 1 hour). `/verify?token=…` renders a confirm form; submitting it posts the token server-side to `POST /auth/api/v1/admin/account-tokens/confirm`, which consumes it once and returns the identity; the app then upserts `verified_identities` (shown as a `verified` badge). The effect is an upsert only so that a successful confirmation is idempotent. Confirmation is deliberately at-most-once: if the app's local write fails after the token is consumed, that token cannot be retried, and the app must log the failure and show a generic message telling the user to request a new verification link. The token travels in the URL (browser history) by design of link-based flows; the 1-hour TTL and single use bound the exposure.
 - Admin pages read identities from the auth service (management API) and join them with `user_roles` for badges/counts.
+- **Display names and message labels (`/messages/settings`):** Auth remains the identity and display-name source of truth. Signed-in users can update their own display name through the self-service message settings form, which calls `PATCH /auth/api/v1/me` from a Server Action (10 s timeout) and forwards the client IP via `forwardedClientIp()` for auth's per-client account-mutation rate limit. The trimmed name must be 1–128 UTF-8 bytes, matching auth's limit. Message pages resolve current sender/recipient labels from auth at render time and join local `user_roles` for a display-time Admin badge on live identities; the message service stores no display-name snapshot. See [messages.md](messages.md).
 - **User management (`/admin/users`, admin role only):** admins can create accounts (username, name, password; role defaults to `guest`, selectable `admin`), remove accounts, ban/unban them, and open a per-user sessions view. Server Actions re-check `isAdmin()` on every call; removing your own account or the last **usable** admin is refused (the guard resolves the local admin rows against the live auth service and does not count deleted, inactive, or currently banned accounts; app-initiated removals are serialized in-process, and an out-of-band management-API deletion can still race). Disabled self-removal/self-ban controls show an inline explanation, and any Server Action refusal is rendered next to the button. Removal is a soft delete that revokes sessions and **keeps the username reserved**; `/admin/users/deleted` lists tombstones and offers **Delete permanently**, which frees the username for a new account. Everyone else gets the default `guest` role — they can sign in but never reach `/admin`. The listing is paginated (20/page via `?page=`), and bans are timed only (1 hour/24 hours/7 days/30 days): a ban revokes the account's sessions immediately, sign-in answers "This account is banned…", and the ban lifts on its own when it expires. The create form's password minimum comes from `GET /config`.
 - **Sessions (`/admin/sessions`, admin role only):** lists the signed-in admin's active sessions via `GET /auth/api/v1/sessions` (paginated, 20 per page via `?page=`), with public session ID, client, created, last seen, idle/absolute expiry, and a current marker. Revoking one calls `DELETE /auth/api/v1/sessions/{id}`; **Sign out other sessions** calls `POST /auth/api/v1/sessions/revoke-others`. A client panel probes `GET /api/auth/session` (`{authenticated, username, isAdmin}`) without exposing tokens to the browser.
 - **Another user's sessions (`/admin/users/{sub}/sessions`, admin role only):** lists that account's sessions through `GET /auth/api/v1/admin/users/{sub}/sessions` (paginated, 20 per page), revokes one via the matching `DELETE`, and signs the account out everywhere with `POST /auth/api/v1/admin/users/{sub}/sessions/revoke-all`.
@@ -80,6 +81,12 @@ capability tokens (short-lived, operation-scoped grants) are issued by auth.
   `media` access-token audience/scope. Speech server-side modules follow the
   same pattern, and a source-boundary test prevents client components from
   importing speech management modules or referencing `SPEECH_API_TOKEN`.
+  Message capabilities (`message_read` with box `inbox`/`outbox`,
+  `message_send` with `max_recipients: 1`, `message_address` with
+  `action: "manage"`) are minted and used entirely server-side; the app never
+  registers a message browser capability route, and the boundary test prevents
+  client components from referencing capability tokens,
+  `MESSAGE_API_TOKEN`, or `MESSAGE_SERVICE_URL`. See [messages.md](messages.md).
 
 The media service owns its capability contract. `src/lib/media-contract.ts`
 fetches and validates it during the seed, fails closed on media-owned drift,
@@ -124,6 +131,9 @@ Logout: destroySession() → DELETE /sessions/current + clear cookie → /
 | `src/lib/media-contract.ts` | Fetches/validates media's contract, compares media-owned fields, registers purposes and unions minters in the seed. |
 | `src/lib/speech-contract.ts` | Server-only speech management client and seed-time contract validation/registration; verifies requested phrase profiles for the capability BFF and backs `/admin/speech`. |
 | `src/lib/message-contract.ts` | Seed-time fetch/validation/registration of the message service's capability contract and three purposes, with fail-closed drift checking; skipped when `MESSAGE_SERVICE_URL` is unset. |
+| `src/lib/message-client.ts`, `src/lib/message-capabilities.ts` | Server-only runtime-guarded message data/admin clients and claim-validated capability minting; normalized errors and bounded timeouts. |
+| `src/app/messages/settings/` | Self-service display-name form (`PATCH /auth/api/v1/me` with forwarded client IP) and forwarding-address settings, plus the emailed confirm action. |
+| `src/lib/app-origin.ts` | Server-only canonical `APP_ORIGIN` validation used to build verification links without request headers. |
 | `src/lib/speech-active-profile.ts` | App-owned active interrupt profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. |
 | `scripts/seed.ts` (`dist/scripts/seed.js`) | One-shot production initialization entrypoint; registers the first-party client, reconciles the admin, registers the media/speech/message contracts, seeds the configured active interrupt profile, and exits non-zero on failure or `unavailable` |
 | `src/lib/auth.ts` | One-cookie handling, `getCurrentUser()`/`isAdmin()`, current-session validation/logout |

@@ -1,0 +1,159 @@
+import { logMessageFailure, MessageServiceError } from "@/lib/message-client";
+
+export const SESSION_EXPIRED_MESSAGE = "Your session expired. Sign in again.";
+export const MESSAGE_UNAVAILABLE_MESSAGE = "The message service is unavailable. Try again shortly.";
+export const MESSAGE_UNAVAILABLE_RETRY_MESSAGE =
+  "The message service is unavailable right now. Try again shortly.";
+export const AUTH_UNAVAILABLE_MESSAGE = "The sign-in service is unavailable. Try again shortly.";
+export const AUTH_CONTRACT_MESSAGE =
+  "The message service is unavailable right now. Try again shortly.";
+export const MESSAGE_NOT_CONFIGURED_MESSAGE = "The message service is not configured.";
+export const ADMIN_CREDENTIALS_MESSAGE =
+  "The message service rejected the app credentials.";
+export const INVALID_VERIFICATION_MESSAGE =
+  "This verification link is invalid or has expired. Request a new one in message settings.";
+export const INVALID_STATE_MESSAGE =
+  "That action is not available for this message's current state.";
+export const REQUEST_REJECTED_MESSAGE =
+  "The request was rejected. Check the values and try again.";
+export const INVALID_SETTING_MESSAGE =
+  "Some settings were rejected. Check the values and try again.";
+export const IDEMPOTENCY_CONFLICT_MESSAGE =
+  "This message request changed. Submit again to send it as a new message.";
+export const IDEMPOTENCY_EXPIRED_MESSAGE =
+  "This message was already sent and its duplicate window expired. Submit again to create a new message.";
+export const EMAIL_DISABLED_MESSAGE = "Email forwarding is not configured for this deployment.";
+export const DISPLAY_NAME_ERROR =
+  "Display name must be 1–128 UTF-8 bytes (shorter for non-Latin text).";
+export const ADDRESS_ERROR = "Enter a valid email address.";
+export const RECIPIENT_GRAMMAR_ERROR = "Enter a valid username.";
+export const RECIPIENT_UNAVAILABLE_ERROR = "That username is not available.";
+export const SUBJECT_BODY_ERROR =
+  "Add a subject (1–200 characters) and a message (1–65,536 characters).";
+export const FORWARDING_INELIGIBLE_ERROR =
+  "Forwarding requires a verified email address with forwarding enabled in message settings.";
+export const VERIFICATION_LINK_ERROR = "Could not build the verification link.";
+export const NOT_FOUND_MESSAGE = "The message is no longer available.";
+export const INVALID_PAGE_LINK_MESSAGE = "This page link is invalid.";
+export const GC_PARTIAL_MESSAGE =
+  "The cleanup may have been partially applied. Refresh to check the result.";
+export const MUTATION_TIMEOUT_MESSAGE =
+  "The message service timed out. The change may have been applied; refresh to check.";
+export const SEND_TIMEOUT_MESSAGE =
+  `${MUTATION_TIMEOUT_MESSAGE} Retrying the same message is safe because it is deduplicated.`;
+export const UNRECOGNIZED_MESSAGE = "The message action could not be completed.";
+
+export type MessageErrorContext = "default" | "send" | "settings" | "confirm" | "gc" | "admin";
+
+function rateLimitedMessage(retryAfterSeconds: number | undefined): string {
+  if (retryAfterSeconds !== undefined) {
+    return `Too many requests. Try again in ${retryAfterSeconds} seconds.`;
+  }
+  return "Too many requests. Try again shortly.";
+}
+
+function mutationTimeoutMessage(context: MessageErrorContext): string {
+  return context === "send" ? SEND_TIMEOUT_MESSAGE : MUTATION_TIMEOUT_MESSAGE;
+}
+
+/** Map a normalized message/auth failure to one of the reviewed safe messages. */
+export function messageActionErrorMessage(
+  error: unknown,
+  context: MessageErrorContext = "default",
+): string {
+  if (!(error instanceof MessageServiceError)) return UNRECOGNIZED_MESSAGE;
+
+  if (error.source === "config") return MESSAGE_NOT_CONFIGURED_MESSAGE;
+
+  if (error.source === "auth") {
+    switch (error.code) {
+      case "session_invalid":
+        return SESSION_EXPIRED_MESSAGE;
+      case "auth_contract_error":
+        return AUTH_CONTRACT_MESSAGE;
+      case "rate_limited":
+        return rateLimitedMessage(error.retryAfterSeconds);
+      case "auth_unavailable":
+        return AUTH_UNAVAILABLE_MESSAGE;
+      case "name_required":
+      case "name_too_long":
+      case "no_fields_provided":
+        return DISPLAY_NAME_ERROR;
+      case "not_found":
+        return NOT_FOUND_MESSAGE;
+      default:
+        return UNRECOGNIZED_MESSAGE;
+    }
+  }
+
+  if (error.code === "api_token_not_configured") return MESSAGE_NOT_CONFIGURED_MESSAGE;
+  if (error.code === "rate_limited" || error.status === 429) {
+    return rateLimitedMessage(error.retryAfterSeconds);
+  }
+  if (
+    error.code === "unauthorized" ||
+    ((context === "admin" || context === "gc") &&
+      (error.status === 401 || error.status === 403))
+  ) {
+    return ADMIN_CREDENTIALS_MESSAGE;
+  }
+  if (error.code === "email_disabled") return EMAIL_DISABLED_MESSAGE;
+  if (error.code === "invalid_verification") return INVALID_VERIFICATION_MESSAGE;
+  if (error.code === "invalid_state") return INVALID_STATE_MESSAGE;
+  if (
+    error.code === "invalid_request" ||
+    error.code === "invalid_json_body" ||
+    error.code === "payload_too_large"
+  ) {
+    return REQUEST_REJECTED_MESSAGE;
+  }
+  if (error.code === "invalid_setting") return INVALID_SETTING_MESSAGE;
+  if (error.code === "idempotency_conflict") return IDEMPOTENCY_CONFLICT_MESSAGE;
+  if (error.code === "idempotency_expired") return IDEMPOTENCY_EXPIRED_MESSAGE;
+  if (error.code === "not_found") return NOT_FOUND_MESSAGE;
+  if (error.code === "invalid_cursor") return INVALID_PAGE_LINK_MESSAGE;
+  if (
+    error.code === "capability_required" ||
+    error.code === "invalid_capability" ||
+    error.code === "capability_scope" ||
+    (error.status === 401 || error.status === 403) ||
+    error.code === "auth_unavailable"
+  ) {
+    return MESSAGE_UNAVAILABLE_RETRY_MESSAGE;
+  }
+
+  if (
+    context === "gc" &&
+    (error.code === "gc_partial" || error.timedOut || error.status === 0)
+  ) {
+    return GC_PARTIAL_MESSAGE;
+  }
+  if (error.timedOut || error.code === "timeout") {
+    return mutationTimeoutMessage(context);
+  }
+  if (
+    error.code === "invalid_response" ||
+    error.status === 0 ||
+    error.status >= 500
+  ) {
+    return MESSAGE_UNAVAILABLE_MESSAGE;
+  }
+  return UNRECOGNIZED_MESSAGE;
+}
+
+export function actionFailure(
+  operation: string,
+  error: unknown,
+  context: MessageErrorContext = "default",
+): { success: false; error: string; regenerateKey?: boolean } {
+  const message = messageActionErrorMessage(error, context);
+  logMessageFailure(operation, error);
+  if (
+    context === "send" &&
+    error instanceof MessageServiceError &&
+    (error.code === "idempotency_conflict" || error.code === "idempotency_expired")
+  ) {
+    return { success: false, error: message, regenerateKey: true };
+  }
+  return { success: false, error: message };
+}

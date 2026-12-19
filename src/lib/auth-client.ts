@@ -132,6 +132,14 @@ export interface MintCapabilityOptions {
   timeoutMs?: number;
 }
 
+export interface AuthReadOptions {
+  timeoutMs?: number;
+}
+
+export interface UpdateOwnProfileOptions extends AuthReadOptions {
+  clientIp?: string;
+}
+
 type CapabilityPurposeWire = Omit<CapabilityPurpose, "claimSchema"> & {
   claimSchema: string;
 };
@@ -640,6 +648,28 @@ export function getCurrentSession(sessionToken: string): Promise<CurrentSession>
   );
 }
 
+/**
+ * Update the signed-in user's display name only. The request body carries
+ * `{ name }` and never `username`; auth retains ownership of the profile.
+ */
+export function updateOwnProfile(
+  sessionToken: string,
+  input: { name: string },
+  options: UpdateOwnProfileOptions = {},
+): Promise<IdentityUser> {
+  return authFetch<IdentityUser>(
+    "/auth/api/v1/me",
+    {
+      method: "PATCH",
+      body: { name: input.name },
+      sessionToken,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+      ...(options.clientIp === undefined ? {} : { clientIp: options.clientIp }),
+    },
+    isIdentityUser,
+  );
+}
+
 /** List the signed-in user's active sessions. */
 export function listSessions(
   sessionToken: string,
@@ -842,10 +872,16 @@ export function listDeletedUsers(limit = 50, offset = 0): Promise<IdentityList> 
 }
 
 /** Exact username lookup via the management list filter (case-insensitive). */
-export async function findUserByUsername(username: string): Promise<IdentityUser | null> {
+export async function findUserByUsername(
+  username: string,
+  options: AuthReadOptions = {},
+): Promise<IdentityUser | null> {
   const result = await authFetch<IdentityList>(
     `/auth/api/v1/admin/users?username=${encodeURIComponent(username)}&limit=1`,
-    { service: true },
+    {
+      service: true,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    },
     isIdentityList,
   );
   return result.items[0] ?? null;
@@ -912,10 +948,13 @@ export function revokeUserSessions(sub: string): Promise<SuccessResult> {
   );
 }
 
-export function getUser(sub: string): Promise<IdentityUser> {
+export function getUser(sub: string, options: AuthReadOptions = {}): Promise<IdentityUser> {
   return authFetch<IdentityUser>(
     userPath(sub),
-    { service: true },
+    {
+      service: true,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    },
     isIdentityUser,
   );
 }

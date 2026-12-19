@@ -39,4 +39,34 @@ export async function register(): Promise<void> {
         }`,
     );
   }
+
+  // Message registration stays independent of media: either contract can fail
+  // alone without skipping the other or blocking the dev server.
+  try {
+    const { configuredClientId } = await import("./lib/auth-client");
+    const {
+      MESSAGE_PURPOSE_ADDRESS,
+      MESSAGE_PURPOSE_READ,
+      MESSAGE_PURPOSE_SEND,
+      registerMessageCapabilityContract,
+    } = await import("./lib/message-contract");
+    await ensureFirstPartyClient();
+    await registerMessageCapabilityContract({
+      appClientId: configuredClientId(),
+      appClientKind: "first_party",
+      requiredPurposes: [
+        MESSAGE_PURPOSE_READ,
+        MESSAGE_PURPOSE_SEND,
+        MESSAGE_PURPOSE_ADDRESS,
+      ],
+      retry: { attempts: 10, delayMs: 1000 },
+    });
+  } catch (error) {
+    console.warn(
+      "[instrumentation] message capability registration failed; message pages " +
+        `will fail closed until the seed succeeds: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+    );
+  }
 }

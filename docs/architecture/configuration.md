@@ -1,6 +1,6 @@
 # Configuration Architecture
 
-- **Date:** 2026-12-10
+- **Date:** 2026-12-19
 - **Scope:** How `web-starter-app`, `web-deploy-env`, and
   `agent-dev-env/remote-dev` split configuration across env files, Compose,
   service code, and database settings.
@@ -156,16 +156,34 @@ Project-specific consequences:
   then dev-only defaults. Next.js and the E2E wrapper load `.env` + `.env.app` +
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
   dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
-  `.env.auth`. The parent dev runner does not start the speech or message
-  services; their deployment env files load from `.env` + `.env.speech` and
-  `.env` + `.env.message` when those services run. Empty values are unset
-  (`env-standards.md` §4).
+  `.env.auth`; the message dev process loads `.env` + `.env.message` (with
+  `MESSAGE_API_TOKEN` resolved from the shell, then `.env.message`, then the dev
+  default and shared with the app). The parent dev runner starts media, auth,
+  and message when their `go.mod` files are present; it does not start speech,
+  whose deployment env loads from `.env` + `.env.speech` when that service runs.
+  Empty values are unset (`env-standards.md` §4).
+- **`APP_ORIGIN` ownership and precedence:** the app's canonical public origin
+  used to build message verification links is owned by the app runtime env, not
+  derived from request headers. Compose forwards `APP_ORIGIN=https://${DOMAIN}`
+  to the app container, local dev defaults to `http://localhost:${PORT}`
+  (ignoring `.env`/`.env.app` values and honoring only a shell override), and
+  E2E sets `http://127.0.0.1:${E2E_PORT}`. It must be one canonical
+  `http://`/`https://` origin (lowercase host, no trailing slash, no explicit
+  default port; see [Messages](../features/messages.md)). When SMTP is enabled,
+  `.env.message`'s `MESSAGE_EMAIL_ALLOWED_ORIGINS` must list this same canonical
+  origin as the service-side allowlist; `.env.app.example` documents
+  `APP_ORIGIN` as a commented line, never an active template value.
 - `npm run test:e2e` adds test-only values after that merge: `E2E=1`, the
-  `E2E_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/`E2E_SPEECH_PORT` loopback ports,
-  `DEV_BIN_DIR`, `E2E_SKIP_GO_BUILD`, and a generated `SPEECH_API_TOKEN`. The
-  disposable dev runner also pins `AUTH_HOST`/`MEDIA_HOST` to loopback. These
-  are not deployment configuration and do not override `PORT`; the E2E stack
-  is disposable under `.cache/e2e`.
+  `E2E_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/`E2E_SPEECH_PORT`/
+  `E2E_MESSAGE_PORT`/`E2E_SMTP_PORT`/`E2E_SMTP_HTTP_PORT` loopback ports,
+  `APP_ORIGIN=http://127.0.0.1:${E2E_PORT}` with matching
+  `MESSAGE_EMAIL_ALLOWED_ORIGINS`, `DEV_BIN_DIR`, `E2E_SKIP_GO_BUILD`, generated
+  `SPEECH_API_TOKEN` and `MESSAGE_API_TOKEN` values, and fresh message database
+  first-boot seeds (rate limits, resend cooldown, GC interval, email backoff).
+  The disposable dev runner also pins `AUTH_HOST`/`MEDIA_HOST`/`MESSAGE_HOST` to
+  loopback and deletes SMTP credentials from the E2E message env. These are not
+  deployment configuration and do not override `PORT`; the E2E stack is
+  disposable under `.cache/e2e`.
 
 ## Compliance Checklist
 

@@ -1,6 +1,6 @@
 # Auth Initialization
 
-- **Date:** 2026-12-11
+- **Date:** 2026-12-19
 - **Scope:** First-account and resource-contract initialization for this demo
   web app, including missing-database bootstrap and host-persistent storage.
 
@@ -72,12 +72,13 @@ The seed stages are independent on purpose:
    fetch the message contract, require `message_read`, `message_send`, and
    `message_address`, fail closed on message-owned drift, create absent
    purposes, and union in this app. An unset URL skips message registration
-   cleanly, as in the local dev runner.
+   cleanly.
 
 Any stage failure fails the production seed. The development startup fallback
-keeps account seeding independent: a media outage or contract-drift warning does
-not block the dev server, but private capability reads fail closed until the
-shared seed succeeds.
+keeps account seeding independent and registers the media and message contracts
+in separate guarded blocks: a media or message outage or contract-drift warning
+does not block the dev server or the other contract, but affected private
+capability reads fail closed until registration succeeds.
 
 ### Credential separation
 
@@ -159,8 +160,9 @@ seed job fails closed.
   speech; drift reports the purpose, field, expected value, and actual value
   without rewriting the operator's purpose. Existing extra minters are
   preserved and this app's first-party client is added as a session minter.
-- An unset `MESSAGE_SERVICE_URL` skips message registration cleanly for local
-  runs; Compose supplies the URL and token to the production seed.
+- An unset `MESSAGE_SERVICE_URL` skips message registration cleanly; local
+  `npm run dev` points the app and message service at loopback, and Compose
+  supplies the URL and token to the production seed.
 
 ### Storage
 
