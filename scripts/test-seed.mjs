@@ -143,7 +143,7 @@ const contract = {
 };
 
 const messageContract = {
-  version: 2,
+  version: 1,
   audience: "message",
   purposes: MESSAGE_PURPOSE_DEFINITIONS.map((purpose) => ({
     ...purpose,

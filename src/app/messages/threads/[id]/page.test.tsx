@@ -126,7 +126,7 @@ beforeEach(() => {
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
   mockConfigured.mockReturnValue(true);
-  mockThread.mockResolvedValue({ thread: thread() });
+  mockThread.mockResolvedValue({ thread: thread(), callerIsParticipant: true });
   mockGroup.mockResolvedValue({
     group: {
       id: "g1",
@@ -254,78 +254,30 @@ describe("ThreadPage", () => {
     expect(container.innerHTML).not.toContain("secret-key");
   });
 
-  it("scans bounded participant pages when the viewer is not on the loaded page", async () => {
-    mockParticipants.mockReset();
-    mockParticipants
-      .mockResolvedValueOnce({
-        participants: [{ authSub: "sub-peer", addedAt: 1_700_000_002 }],
-        nextCursor: "pnext",
-      })
-      .mockResolvedValueOnce({
-        participants: [
-          { authSub: "sub-other", addedAt: 1_700_000_003 },
-          { authSub: "sub-viewer", addedAt: 1_700_000_001 },
-        ],
-      });
+  it("shows the reply form for a participant even when the displayed directory page omits them", async () => {
+    mockParticipants.mockResolvedValueOnce({
+      participants: [{ authSub: "sub-other", addedAt: 1_700_000_003 }],
+    });
     render(await renderPage());
-    expect(mockParticipants).toHaveBeenNthCalledWith(1, "session-token", "member", THREAD_ID, {
-      limit: 200,
-    });
-    expect(mockParticipants).toHaveBeenNthCalledWith(2, "session-token", "member", THREAD_ID, {
-      limit: 200,
-      cursor: "pnext",
-    });
+    expect(mockParticipants).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("reply-form")).toBeInTheDocument();
   });
 
-  it("scans from the first participant page when a later page is displayed", async () => {
-    mockParticipants.mockReset();
-    mockParticipants
-      .mockResolvedValueOnce({
-        // Displayed page (cursor pc) does not contain the viewer.
-        participants: [{ authSub: "sub-other", addedAt: 1_700_000_004 }],
-        nextCursor: "pnext-display",
-      })
-      .mockResolvedValueOnce({
-        participants: [{ authSub: "sub-peer", addedAt: 1_700_000_002 }],
-        nextCursor: "p2",
-      })
-      .mockResolvedValueOnce({
-        participants: [{ authSub: "sub-viewer", addedAt: 1_700_000_001 }],
-      });
+  it("uses the service participation flag instead of scanning participant pages", async () => {
+    mockThread.mockResolvedValueOnce({ thread: thread(), callerIsParticipant: false });
     render(await renderPage({ participantsCursor: "pc" }));
-    expect(mockParticipants).toHaveBeenNthCalledWith(1, "session-token", "member", THREAD_ID, {
+    expect(mockParticipants).toHaveBeenCalledTimes(1);
+    expect(mockParticipants).toHaveBeenCalledWith("session-token", "member", THREAD_ID, {
       limit: 200,
       cursor: "pc",
     });
-    expect(mockParticipants).toHaveBeenNthCalledWith(2, "session-token", "member", THREAD_ID, {
-      limit: 200,
-    });
-    expect(mockParticipants).toHaveBeenNthCalledWith(3, "session-token", "member", THREAD_ID, {
-      limit: 200,
-      cursor: "p2",
-    });
-    expect(screen.getByTestId("reply-form")).toBeInTheDocument();
-  });
-
-  it("hides the standalone reply form when the viewer is absent from all participant pages", async () => {
-    mockParticipants.mockReset();
-    mockParticipants
-      .mockResolvedValueOnce({
-        participants: [{ authSub: "sub-peer", addedAt: 1_700_000_002 }],
-        nextCursor: "pnext",
-      })
-      .mockResolvedValueOnce({
-        participants: [{ authSub: "sub-other", addedAt: 1_700_000_003 }],
-      });
-    render(await renderPage());
-    expect(mockParticipants).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("reply-form")).not.toBeInTheDocument();
     expect(screen.getByText(/Only thread participants can reply/)).toBeInTheDocument();
   });
 
   it("ignores replyTo values outside the visible page and handles error metadata reads", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockThread.mockResolvedValueOnce({ thread: thread(), callerIsParticipant: false });
     mockMessages.mockResolvedValueOnce({
       messages: [listItem("m1", "Reply subject", { replyToMessageId: "not-visible" })],
     });

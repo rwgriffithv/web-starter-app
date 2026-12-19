@@ -50,7 +50,7 @@ const groupManageSchema = {
 };
 
 const contract: MessageCapabilityContract = {
-  version: 2,
+  version: 1,
   audience: "message",
   purposes: [
     {
@@ -179,10 +179,10 @@ describe("message capability contract", () => {
   });
 
   it("reports an unsupported contract version", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ ...contract, version: 1 }));
+    fetchMock.mockResolvedValue(jsonResponse({ ...contract, version: 2 }));
     await expect(getMessageCapabilityContract()).rejects.toMatchObject({
       name: "MessageContractError",
-      message: "unsupported message capability contract version 1; this app supports version 2",
+      message: "unsupported message capability contract version 2; this app supports version 1",
     });
   });
 

@@ -1,7 +1,7 @@
 # Messages
 
 - **Date:** 2026-12-19
-- **Scope:** Signed-in inbox/outbox, point-to-point sends/replies, durable groups and threads with fan-out, optional verified email forwarding, label catalog and admin panels (groups, broadcast, settings, GC) — backed by the shared `message-server` service under capability contract version 2
+- **Scope:** Signed-in inbox/outbox, point-to-point sends/replies, durable groups and threads with fan-out, optional verified email forwarding, label catalog and admin panels (groups, broadcast, settings, GC) — backed by the shared `message-server` service
 
 ## Overview
 
@@ -21,7 +21,7 @@ All message data goes through server-only modules:
 |---|---|
 | `src/lib/message-client.ts` | Runtime-guarded client for inbox/outbox/detail/send/address/settings/stats/GC, group/member/group-message, thread/participant/thread-message, conversation sends, fan-out admin list/retry, and outbox pagination; normalized `MessageServiceError`; source- and credential-specific error mapping; bounded timeouts |
 | `src/lib/message-capabilities.ts` | Claim validation and capability minting for `message_read`, `message_send`, `message_address`, and `message_group_manage` |
-| `src/lib/message-contract.ts` | Seed-time registration/validation of the message capability contract v2 and its four purposes, fail-closed on owned drift |
+| `src/lib/message-contract.ts` | Seed-time registration/validation of the message capability contract and its four purposes, fail-closed on owned drift |
 | `src/lib/message-recipients.ts` | Server-only username grammar, active/non-banned/non-deleted eligibility predicate (reuses `isUsableIdentity`), bounded concurrency/deadline username resolution, dedupe, and group/member/participant resolution helpers; raw auth subs never leave the server |
 | `src/lib/message-labels.ts` | Server-only `site_config.message_labels` catalog and `message_group_max_non_admin_members` validation/defaults, group/thread label policy helpers, reserved `bc-` prefix rejection |
 | `src/lib/message-groups.ts` | Server-only group policy/create/visibility/cap helpers, runtime limit reads, send budgets, broadcast label derivation/validation and metadata checks |
@@ -106,7 +106,7 @@ broadcast sending live on their dedicated routes.
 ## Durable Groups
 
 Groups, memberships, labels, and message history are durable service data
-(contract v2 / schema v1). The app configures **labels**, while the service
+(schema v1). The app configures **labels**, while the service
 owns the rows and policy checks.
 
 - **Label catalog (`site_config.message_labels`):** Defaults are the `general`
@@ -191,8 +191,8 @@ owns the rows and policy checks.
   participant directory (`participantsCursor`) and seed participants from the
   root sender/deliveries plus the creator. The page lists participants only to
   members/participants under the read access matrix; reply candidates exclude
-  the viewer, and standalone reply eligibility is checked across all bounded
-  participant pages rather than only the displayed directory page.
+  the viewer, and the thread read reports `callerIsParticipant` so reply
+  eligibility never depends on the displayed directory page.
 - **Responses and errors:** Conversation responses return the logical message,
   thread, `idempotentReplay`, and optional fan-out summary, never delivery
   rows. Idempotency lookup runs before mutable group/thread checks, so replays
@@ -380,7 +380,7 @@ expired user session.
 
 ## Capability and Security Boundary
 
-- **Contract version 2 (four purposes):** Seed registration requires and
+- **Four purposes:** Seed registration requires and
   fail-closed validates all four message purposes:
   - `message_read` — required `box` in `inbox|outbox|both|none`, optional
     `group_scope` in `member|all`.
@@ -389,8 +389,8 @@ expired user session.
   - `message_group_manage` — required `scope` in `owned|all` and
     `max_members` integer 1–1,000,000.
 
-  TTLs, mint rates, and the stored-purpose rollout procedure are owned by
-  [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
+  TTLs, mint rates, and purpose registration are owned by
+  [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#purpose-registration).
 - **Minting:** Every user operation mints only the needed purpose with
   validated claims; no custom TTL is sent (auth applies registered defaults).
   Direct inbox/outbox reads mint `message_read` with `box: "inbox"` or
@@ -433,25 +433,6 @@ expired user session.
 - **Logging:** Application failure logs contain only the operation and normalized
   source/status/code — never raw response bodies, message content, subjects,
   addresses, names, or tokens.
-
-### Stored-purpose rollout and rollback (operator)
-
-The seed never rewrites stored auth purpose definitions. A fresh auth database
-receives all four v2 purposes automatically. On an existing auth database the
-seed remains fail-closed on owned drift until the operator updates the stored
-`message_read` and `message_send` definitions via the auth management API
-(`PUT /auth/api/v1/admin/capability-purposes/{name}` with `AUTH_API_TOKEN`) to
-the v2 claim schemas above; the seed then creates the absent
-`message_group_manage` purpose. A fresh pre-release auth data reset is the
-alternative. Existing direct claim values (`box: inbox|outbox|both`,
-`max_recipients: 1..100`) remain valid under the v2 schemas until their
-short TTL expires; old app builds reject contract v2 fail-closed, so deploy
-service, app, and seed together. Rollback restores the two version-1 purpose
-definitions with the same auth-admin PUT before restarting the old
-service/app (or resets pre-release auth data); `message_group_manage` is
-additive and may remain or be removed. No message database migration is
-involved. Exact definitions and procedure:
-[`web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
 
 ## Data, Schema, and Retention
 
@@ -542,8 +523,8 @@ involved. Exact definitions and procedure:
   `APP_ORIGIN` defaults to `http://localhost:${PORT}` and only the shell
   overrides it (values in `.env`/`.env.app` are ignored). In `all` mode the Go
   services start and are health-waited before Next so the dev-only
-  instrumentation contract registration works on a cold build (message contract
-  v2 with four purposes); a health failure aborts before Next starts. Without
+  instrumentation contract registration works on a cold build (the message
+  contract with four purposes); a health failure aborts before Next starts. Without
   SMTP in `.env.message`, inbox/outbox/send/groups/threads work while address
   writes return the friendly `email_disabled` message. `src/instrumentation.ts`
   registers media and message in independent guarded blocks. Local dev uses a
@@ -567,4 +548,4 @@ involved. Exact definitions and procedure:
   delete readability, group send/outbox fan-out/pagination, group/standalone
   thread privacy/participants, durable broadcast resume/terminal/recipient
   restrictions, phone-width layout, and live status/accessibility regressions.
-  E2E runs on fresh auth/message data, so the seed sees contract v2 directly.
+  E2E runs on fresh auth/message data, so the seed registers the current contract directly.

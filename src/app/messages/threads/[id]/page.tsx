@@ -42,9 +42,6 @@ export const metadata: Metadata = {
 };
 
 const PARTICIPANT_PAGE_LIMIT = 200;
-// Service settings cap standalone participants at min(max_group_batch_recipients,
-// max_sync_recipients) <= 10,000, so at most 50 pages of 200 can exist.
-const PARTICIPANT_SCAN_MAX_PAGES = 50;
 
 interface ThreadPageProps {
   params: Promise<{ id: string }>;
@@ -223,44 +220,9 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
     }
   }
 
-  let standaloneCanReply = false;
-  if (standalone && participantsData !== null) {
-    if (participantsData.participants.some((participant) => participant.authSub === user.sub)) {
-      standaloneCanReply = true;
-    } else {
-      // The displayed directory page may be any page and may not contain the
-      // viewer; scan the bounded participant set from the beginning so reply
-      // eligibility never depends on which page is loaded.
-      let scanFromStart = participantsCursorParsed.cursor !== undefined;
-      let scanCursor: string | undefined = scanFromStart
-        ? undefined
-        : participantsData.nextCursor;
-      let pagesScanned = scanFromStart ? 0 : 1;
-      while (
-        pagesScanned < PARTICIPANT_SCAN_MAX_PAGES &&
-        (scanFromStart || scanCursor !== undefined)
-      ) {
-        try {
-          const page = await listThreadParticipants(token, scope, id, {
-            limit: PARTICIPANT_PAGE_LIMIT,
-            ...(scanCursor === undefined ? {} : { cursor: scanCursor }),
-          });
-          scanFromStart = false;
-          pagesScanned += 1;
-          if (page.participants.some((participant) => participant.authSub === user.sub)) {
-            standaloneCanReply = true;
-            break;
-          }
-          scanCursor = page.nextCursor;
-        } catch (error) {
-          if (!(error instanceof MessageServiceError && error.code === "invalid_cursor")) {
-            logMessageFailure("thread participant membership", error);
-          }
-          break;
-        }
-      }
-    }
-  }
+  // The service reports standalone participation on the thread read, so reply
+  // eligibility never depends on which participant directory page is loaded.
+  const standaloneCanReply = standalone && threadResult.callerIsParticipant === true;
 
   const authSubs: string[] = [];
   for (const item of messagesData?.messages ?? []) {

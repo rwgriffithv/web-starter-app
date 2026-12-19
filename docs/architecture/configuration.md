@@ -96,9 +96,8 @@ operation records (`message_broadcasts`) — edited through `/admin/messages` an
 `/admin/messages/broadcast`. No schema migration is added. The message service
 schema is fresh-data-only version 1 (12-table shape validation at startup); an
 existing or mutated message data directory must be backed up/wiped or restored
-to a matching shape. Auth purpose definitions are operator-owned; contract v2
-seeding follows the documented existing-auth purpose update/rollback procedure
-in [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
+to a matching shape. Auth purpose definitions are owned by the message contract;
+see [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#purpose-registration).
 
 Phrase-detection (`speech_phrases`) profiles are request-scoped: there is no
 app-wide phrases profile, default, env variable, or `site_config` key. A
@@ -219,7 +218,7 @@ Project-specific consequences:
   README, and app media docs.
 - [x] Fresh-data message schema v1 (12-table exact shape validation) and app
   `site_config` message label/cap/broadcast keys are documented with the
-  service settings split and operator purpose update/rollback procedure.
+  service settings split.
 - [x] First-boot seeds are labeled and point to the settings API.
 - [x] Long-running services load only their own env file; the one-shot seed
   job also loads `.env.seed`; shared values are forwarded explicitly.

@@ -45,7 +45,7 @@ for the password minimum and displays it in the create-user form.
 ### Roles (this app)
 
 - `user_roles(auth_sub, role)` in the app database is the only role store. Roles are `admin` (privileged) and `guest` (the default); a missing row means `guest`.
-- **First-party client and first admin (one-shot seed job):** production runs `dist/scripts/seed.js` from the app image after auth, media, speech, and message are healthy and before the new app release starts (`web-deploy-env/scripts/deploy.sh` → `docker compose --profile seed run --rm seed`). The job registers the media, speech, and message capability contracts (message contract version 2 with four purposes; see below) and reuses `src/lib/initial-admin.ts`. It first registers this app's first-party client only if it is absent, using `PUT /auth/api/v1/admin/clients/{AUTH_CLIENT_ID}` (`AUTH_CLIENT_ID` defaults to `app`; login rejects an unregistered client). An existing client is left untouched, so operator-managed enablement, audiences, and scopes survive redeploys; a warning is logged when the seed's expected values differ. It then reconciles the configured account: if the auth service has no accounts, it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed` and grants it the `admin` role. If the env username already exists, it enforces the password through the auth service's idempotent reset and then ensures the role; an inactive account has its password enforced and is only then reactivated. A ban revokes sessions, so reactivation does not revive old credentials. A banned or soft-deleted account fails with instructions instead of being restored. The seed service loads `.env.app` plus `.env.seed`; the long-running app loads only `.env.app` and never receives the password. `npm run dev` keeps a dev-only startup fallback (`src/instrumentation.ts`), so local work needs no separate job. An empty `ADMIN_PASSWORD` skips only account reconciliation and logs one warning; client and contract registration still run. A missing `ADMIN_USERNAME` outside development fails closed, even when the password is also empty.
+- **First-party client and first admin (one-shot seed job):** production runs `dist/scripts/seed.js` from the app image after auth, media, speech, and message are healthy and before the new app release starts (`web-deploy-env/scripts/deploy.sh` → `docker compose --profile seed run --rm seed`). The job registers the media, speech, and message capability contracts (the message contract has four purposes) and reuses `src/lib/initial-admin.ts`. It first registers this app's first-party client only if it is absent, using `PUT /auth/api/v1/admin/clients/{AUTH_CLIENT_ID}` (`AUTH_CLIENT_ID` defaults to `app`; login rejects an unregistered client). An existing client is left untouched, so operator-managed enablement, audiences, and scopes survive redeploys; a warning is logged when the seed's expected values differ. It then reconciles the configured account: if the auth service has no accounts, it creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed` and grants it the `admin` role. If the env username already exists, it enforces the password through the auth service's idempotent reset and then ensures the role; an inactive account has its password enforced and is only then reactivated. A ban revokes sessions, so reactivation does not revive old credentials. A banned or soft-deleted account fails with instructions instead of being restored. The seed service loads `.env.app` plus `.env.seed`; the long-running app loads only `.env.app` and never receives the password. `npm run dev` keeps a dev-only startup fallback (`src/instrumentation.ts`), so local work needs no separate job. An empty `ADMIN_PASSWORD` skips only account reconciliation and logs one warning; client and contract registration still run. A missing `ADMIN_USERNAME` outside development fails closed, even when the password is also empty.
 - `getCurrentUser()` returns the auth identity plus this app's role; `isAdmin()` checks `role === "admin"`.
 - **Verification demo (generic account token):** on `/admin/users` an admin can mint a one-time verification link per user (auth purpose `verify`, 1 hour). `/verify?token=…` renders a confirm form; submitting it posts the token server-side to `POST /auth/api/v1/admin/account-tokens/confirm`, which consumes it once and returns the identity; the app then upserts `verified_identities` (shown as a `verified` badge). The effect is an upsert only so that a successful confirmation is idempotent. Confirmation is deliberately at-most-once: if the app's local write fails after the token is consumed, that token cannot be retried, and the app must log the failure and show a generic message telling the user to request a new verification link. The token travels in the URL (browser history) by design of link-based flows; the 1-hour TTL and single use bound the exposure.
 - Admin pages read identities from the auth service (management API) and join them with `user_roles` for badges/counts.
@@ -81,7 +81,7 @@ capability tokens (short-lived, operation-scoped grants) are issued by auth.
   `media` access-token audience/scope. Speech server-side modules follow the
   same pattern, and a source-boundary test prevents client components from
   importing speech management modules or referencing `SPEECH_API_TOKEN`.
-  Message capabilities under contract version 2 — `message_read` with box
+  Message capabilities — `message_read` with box
   `inbox`/`outbox` for direct mail or `box: "none"` plus `group_scope`
   `member`/`all` for groups/threads, `message_send` with validated
   `max_recipients` (default 1 for direct sends; runtime group/thread budget up
@@ -92,7 +92,7 @@ capability tokens (short-lived, operation-scoped grants) are issued by auth.
   client components from referencing capability tokens, `MESSAGE_API_TOKEN`,
   `MESSAGE_SERVICE_URL`, raw auth subjects, broadcast records, or server-only
   message modules. See [messages.md](messages.md) and
-  [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
+  [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#purpose-registration).
 
 The media service owns its capability contract. `src/lib/media-contract.ts`
 fetches and validates it during the seed, fails closed on media-owned drift,
@@ -136,7 +136,7 @@ Logout: destroySession() → DELETE /sessions/current + clear cookie → /
 | `src/lib/auth-client.ts` | Server-only typed client for the auth service (login, current session, session list/revoke, access tokens, capability mint/purpose management, management reads/writes, config discovery) |
 | `src/lib/media-contract.ts` | Fetches/validates media's contract, compares media-owned fields, registers purposes and unions minters in the seed. |
 | `src/lib/speech-contract.ts` | Server-only speech management client and seed-time contract validation/registration; verifies requested phrase profiles for the capability BFF and backs `/admin/speech`. |
-| `src/lib/message-contract.ts` | Seed-time fetch/validation/registration of the message service's capability contract **version 2** and four purposes (`message_read`, `message_send`, `message_address`, `message_group_manage`), with fail-closed owned-drift checking; skipped when `MESSAGE_SERVICE_URL` is unset. |
+| `src/lib/message-contract.ts` | Seed-time fetch/validation/registration of the message service's capability contract and four purposes (`message_read`, `message_send`, `message_address`, `message_group_manage`), with fail-closed owned-drift checking; skipped when `MESSAGE_SERVICE_URL` is unset. |
 | `src/lib/message-client.ts`, `src/lib/message-capabilities.ts` | Server-only runtime-guarded message data/admin clients (inbox/outbox, groups, memberships, threads, conversation sends, fan-out admin, outbox pagination) and claim-validated capability minting; normalized errors and bounded timeouts. |
 | `src/lib/message-labels.ts`, `src/lib/message-groups.ts`, `src/lib/message-broadcasts.ts`, `src/lib/message-recipients.ts` | Server-only app-owned label catalog/non-admin cap, group policy/runtime limits, bounded broadcast operation records/state helpers, and bounded username/member/participant resolution with eligibility filtering. |
 | `src/app/messages/settings/` | Self-service display-name form (`PATCH /auth/api/v1/me` with forwarded client IP) and forwarding-address settings, plus the emailed confirm action. |
@@ -170,22 +170,6 @@ Server Actions use Next.js's built-in Origin check. The cookie-authenticated med
 The check compares the browser's `Origin` host to the public request host: `X-Forwarded-Host` first, then `Host`, then `request.url`. It cannot use `request.url` alone because the standalone server builds it from `HOSTNAME`/`PORT` (`http://0.0.0.0:3000`), not the public `Host`. The scheme is deliberately ignored: Cloudflare terminates TLS and Caddy forwards HTTP, so the browser sends `https://<host>` while the app sees `http://<host>`. Caddy sets `X-Forwarded-Host` from `Host` and discards client values (this deployment configures no trusted proxies); see [`web-deploy-env/docs/client-ip.md`](../../web-deploy-env/docs/client-ip.md).
 
 A missing `Origin` is allowed so server-to-server calls work; a foreign, `null`, or hostless Origin is rejected. This is CSRF defense only. Authorization still comes from the session cookie and `isAdmin()`. Rejection logs include the Origin and host values with control characters stripped and length clamped; cookies, bodies, and query strings are never logged.
-
-### Message contract v2 stored-purpose rollout
-
-A fresh auth database receives the four version-2 message purposes from the
-one-shot seed. On an existing auth database the seed remains fail-closed on
-message-owned drift and never rewrites stored purpose definitions: the operator
-must update stored `message_read` and `message_send` to the v2 claim schemas
-(and let the seed create absent `message_group_manage`) through the auth
-management API before seeding, or reset pre-release auth data. Existing direct
-claim values remain valid until their short TTL expires. Rollback restores the
-version-1 definitions via the same auth-admin put before restarting the old
-app/service (or resets pre-release auth data); no message database migration is
-involved. Exact definitions and procedure are in
-[`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2)
-and summarized in [messages.md](messages.md#stored-purpose-rollout-and-rollback-operator).
-Host verification remains operator-run/pending.
 
 ## Known Limits & Design Boundaries
 

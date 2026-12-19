@@ -248,6 +248,12 @@ export interface GroupMessagesList {
 
 export interface ThreadResult {
   thread: Thread;
+  /**
+   * Standalone threads only: whether the caller is in the participant set.
+   * Group-bound threads omit it because reply eligibility follows group
+   * membership and posting policy instead.
+   */
+  callerIsParticipant?: boolean;
 }
 
 export interface ThreadMessagesList {
@@ -686,7 +692,11 @@ export function isGroupMessagesList(value: unknown): value is GroupMessagesList 
 }
 
 export function isThreadResult(value: unknown): value is ThreadResult {
-  return isRecord(value) && isThread(value.thread);
+  return (
+    isRecord(value) &&
+    isThread(value.thread) &&
+    (value.callerIsParticipant === undefined || isBoolean(value.callerIsParticipant))
+  );
 }
 
 export function isThreadMessagesList(value: unknown): value is ThreadMessagesList {
