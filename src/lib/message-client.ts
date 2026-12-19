@@ -927,10 +927,6 @@ export function isMessageConfigured(): boolean {
   return configuredServiceUrl() !== null;
 }
 
-export function isMessageAdminConfigured(): boolean {
-  return configuredServiceUrl() !== null && configuredServiceToken() !== null;
-}
-
 function configError(): MessageServiceError {
   return new MessageServiceError({ source: "config", status: 0, code: "not_configured" });
 }

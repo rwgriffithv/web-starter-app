@@ -473,7 +473,7 @@ describe("group membership and message actions", () => {
           ["threadLabel", ""],
         ]),
       ),
-    ).toEqual({ success: true, message: "Message sent." });
+    ).toEqual({ success: true, message: "Message sent.", regenerateKey: true });
     expect(mockSend).toHaveBeenCalledWith(
       "session-token",
       100_000,

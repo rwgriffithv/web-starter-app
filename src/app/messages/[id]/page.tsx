@@ -9,9 +9,8 @@ import {
   isMessageConfigured,
   logMessageFailure,
   MessageServiceError,
-  type GroupReadScope,
 } from "@/lib/message-client";
-import { resolveGroupLabelView, resolveThreadLabelView } from "@/lib/message-groups";
+import { groupReadScope, resolveGroupLabelView, resolveThreadLabelView } from "@/lib/message-groups";
 import { getMessageLabelCatalog } from "@/lib/message-labels";
 import { resolveUserLabels } from "../labels";
 import { replySubjectFor, toInboxDetailView } from "../format";
@@ -28,10 +27,6 @@ export const metadata: Metadata = {
 interface InboxDetailPageProps {
   params: Promise<{ id: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
-}
-
-function readScopeFor(role: "admin" | "guest"): GroupReadScope {
-  return role === "admin" ? "all" : "member";
 }
 
 export default async function InboxDetailPage({ params, searchParams }: InboxDetailPageProps) {
@@ -117,7 +112,7 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
   });
   const view = toInboxDetailView(detail, labels);
   const active = view.state === "archived" ? "archived" : "inbox";
-  const scope = readScopeFor(user.role);
+  const scope = groupReadScope(user.role);
   const catalog = getMessageLabelCatalog();
 
   let groupDisplayName: string | undefined;

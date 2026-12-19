@@ -50,7 +50,7 @@ const BANNED_CLIENT_REFERENCES: Array<[RegExp, string]> = [
   [/\brecipientAuthSub\b/, "recipientAuthSub"],
   [/\bauth_sub\b/, "auth_sub"],
   [
-    /\b(listInbox|getInboxItem|updateInboxState|deleteInboxItem|listOutbox|getOutboxItem|sendMessage|getAddress|putAddress|confirmAddress|deleteAddress|setForwarding|getMessageStats|getMessageSettings|updateMessageSettings|runMessageGc|mintMessageReadCapability|mintMessageSendCapability|mintMessageAddressCapability|updateOwnProfile|findUserByUsername|parseAppOrigin|getAppOrigin|normalizeMessageUsername|usernameMatches|isMessageEligibleUser|resolveUserLabels|normalizeAuthError|logMessageFailure|isMessageConfigured|isMessageAdminConfigured)\b/,
+    /\b(listInbox|getInboxItem|updateInboxState|deleteInboxItem|listOutbox|getOutboxItem|sendMessage|getAddress|putAddress|confirmAddress|deleteAddress|setForwarding|getMessageStats|getMessageSettings|updateMessageSettings|runMessageGc|mintMessageReadCapability|mintMessageSendCapability|mintMessageAddressCapability|updateOwnProfile|findUserByUsername|parseAppOrigin|getAppOrigin|normalizeMessageUsername|usernameMatches|isMessageEligibleUser|resolveUserLabels|normalizeAuthError|logMessageFailure|isMessageConfigured)\b/,
     "management helper",
   ],
 ];

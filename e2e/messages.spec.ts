@@ -88,7 +88,6 @@ async function messageMainText(page: Page): Promise<string> {
 
 async function ensurePrivateLabel(page: Page): Promise<void> {
   await page.goto("/admin/messages");
-  await page.waitForLoadState("networkidle");
   const textarea = page.getByLabel("Label catalog JSON");
   const catalog = JSON.parse(await textarea.inputValue()) as LabelCatalogJson;
   if (catalog.groups.some((group) => group.label === "private")) return;
@@ -696,7 +695,6 @@ test("admin label catalog validates reserved prefixes and saves visibility label
   test.setTimeout(120_000);
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
   await page.goto("/admin/messages");
-  await page.waitForLoadState("networkidle");
   const textarea = page.getByLabel("Label catalog JSON");
   const capInput = page.getByLabel("Non-admin group member limit cap");
   const originalCatalog = JSON.parse(await textarea.inputValue()) as LabelCatalogJson;

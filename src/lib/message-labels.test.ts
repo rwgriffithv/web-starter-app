@@ -6,7 +6,7 @@ vi.mock("./site-config", () => ({
   setSiteConfigValues: vi.fn(),
 }));
 
-import { getSiteConfig, setSiteConfig, setSiteConfigValues } from "./site-config";
+import { getSiteConfig, setSiteConfigValues } from "./site-config";
 import {
   DEFAULT_MESSAGE_LABEL_CATALOG,
   MESSAGE_BROADCAST_LABEL_PREFIX,
@@ -15,21 +15,16 @@ import {
   MESSAGE_GROUP_NON_ADMIN_CAP_KEY,
   MessageLabelCatalogError,
   findGroupLabelConfig,
-  findThreadLabelConfig,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
   isMessageLabelToken,
   parseMessageGroupNonAdminCap,
   parseMessageLabelCatalog,
-  serializeMessageLabelCatalog,
-  setMessageGroupNonAdminCap,
-  setMessageLabelCatalog,
   setMessageLabelConfig,
   type MessageLabelCatalog,
 } from "./message-labels";
 
 const mockGet = vi.mocked(getSiteConfig);
-const mockSet = vi.mocked(setSiteConfig);
 const mockSetValues = vi.mocked(setSiteConfigValues);
 
 const fullCatalog: MessageLabelCatalog = {
@@ -126,14 +121,6 @@ describe("message label catalog parsing", () => {
       threads: [
         { label: "topic", displayName: "Topic", defaultForwardToEmail: false },
       ],
-    });
-  });
-
-  it("round-trips serialized catalogs", () => {
-    const serialized = serializeMessageLabelCatalog(fullCatalog);
-    expect(parseMessageLabelCatalog(serialized)).toEqual({
-      groups: [{ ...fullCatalog.groups[0], displayName: "Team Chat" }],
-      threads: [{ ...fullCatalog.threads[0], displayName: "Topic" }],
     });
   });
 
@@ -271,8 +258,6 @@ describe("message label catalog parsing", () => {
     const catalog = parseMessageLabelCatalog(JSON.stringify(fullCatalog));
     expect(findGroupLabelConfig(catalog, "team.chat")?.displayName).toBe("Team Chat");
     expect(findGroupLabelConfig(catalog, "missing")).toBeNull();
-    expect(findThreadLabelConfig(catalog, "topic_1")?.displayName).toBe("Topic");
-    expect(findThreadLabelConfig(catalog, "missing")).toBeNull();
     expect(isMessageLabelToken("team.chat")).toBe(true);
     expect(isMessageLabelToken("bc-deadbeef")).toBe(false);
     expect(isMessageLabelToken("UPPER")).toBe(false);
@@ -291,24 +276,6 @@ describe("label catalog storage and non-admin cap", () => {
     expect(getMessageLabelCatalog()).toEqual(DEFAULT_MESSAGE_LABEL_CATALOG);
     mockGet.mockReturnValueOnce(undefined);
     expect(getMessageLabelCatalog()).toEqual(DEFAULT_MESSAGE_LABEL_CATALOG);
-  });
-
-  it("validates before writing the label catalog", () => {
-    setMessageLabelCatalog(fullCatalog);
-    expect(mockSet).toHaveBeenCalledTimes(1);
-    const [key, raw] = mockSet.mock.calls[0] as [string, string];
-    expect(key).toBe(MESSAGE_LABELS_CONFIG_KEY);
-    expect(JSON.parse(raw)).toEqual({
-      groups: [{ ...fullCatalog.groups[0], displayName: "Team Chat" }],
-      threads: [{ ...fullCatalog.threads[0], displayName: "Topic" }],
-    });
-    expect(() =>
-      setMessageLabelCatalog({
-        groups: [{ ...fullCatalog.groups[0]!, label: "bc-bad" }],
-        threads: [],
-      }),
-    ).toThrow(MessageLabelCatalogError);
-    expect(mockSet).toHaveBeenCalledTimes(1);
   });
 
   it("parses bounded non-admin member caps with default fallback", () => {
@@ -332,11 +299,6 @@ describe("label catalog storage and non-admin cap", () => {
       throw new Error("db unavailable");
     });
     expect(getMessageGroupNonAdminCap()).toBe(MESSAGE_GROUP_NON_ADMIN_CAP_DEFAULT);
-
-    setMessageGroupNonAdminCap(55);
-    expect(mockSet).toHaveBeenLastCalledWith(MESSAGE_GROUP_NON_ADMIN_CAP_KEY, "55");
-    expect(() => setMessageGroupNonAdminCap(0)).toThrow(MessageLabelCatalogError);
-    expect(() => setMessageGroupNonAdminCap(1001)).toThrow(MessageLabelCatalogError);
   });
 
   it("validates and writes the catalog and cap in one transactional call", () => {

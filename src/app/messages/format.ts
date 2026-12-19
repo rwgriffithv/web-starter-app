@@ -606,7 +606,6 @@ export function toConversationMessageRowView(
       : {
           state: delivery.state,
           stateLabel: deliveryStateLabel(delivery.state),
-          unread: delivery.state === "unread",
         }),
     unread: delivery?.state === "unread",
     ...(threadId === undefined ? {} : { threadId }),

@@ -5,16 +5,16 @@ import {
   MESSAGE_MAX_RECIPIENTS,
 } from "./message-contract";
 import {
+  MESSAGE_BROADCAST_LABEL_PREFIX,
   MESSAGE_GROUP_NON_ADMIN_CAP_MAX,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
   isMessageLabelToken,
   type MessageLabelCatalog,
 } from "./message-labels";
-import { getMessageSettings, type MessageSettingDefinition } from "./message-client";
+import { getMessageSettings, type GroupReadScope, type MessageSettingDefinition } from "./message-client";
 
 export const MESSAGE_GROUP_BATCH_MAX = 10_000;
-export const MESSAGE_BROADCAST_LABEL_PREFIX = "bc-";
 export const MESSAGE_BROADCAST_LABEL_PATTERN = /^bc-[0-9a-f]{32}$/;
 
 const RUNTIME_KEYS = [
@@ -108,6 +108,11 @@ export function groupManageGrantSpec(
     MESSAGE_MAX_GROUP_MEMBERS,
   );
   return { scope: "owned", maxMembers: cap };
+}
+
+/** Read scope for a signed-in role: admins see all metadata, others memberships. */
+export function groupReadScope(role: AppRole): GroupReadScope {
+  return role === "admin" ? "all" : "member";
 }
 
 export interface GroupSendBudget {

@@ -162,9 +162,5 @@ export async function resolveMessageRecipientUsernames(
     seenSubs.add(result.authSub);
     resolved.push(result);
   }
-  // Any username skipped because the deadline elapsed counts as rejected.
-  for (const username of normalizedOrder) {
-    if (!results.has(username) && !rejected.includes(username)) rejected.push(username);
-  }
   return { resolved, rejected };
 }

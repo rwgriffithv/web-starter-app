@@ -103,7 +103,7 @@ function group(overrides: Record<string, unknown> = {}) {
     memberLimit: 100_000,
     memberCount: 1,
     membershipVersion: 1,
-    role: null,
+    role: "owner" as const,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -463,6 +463,19 @@ describe("advanceBroadcastAction scanning, ingestion, and send", () => {
       authOffset: 2200,
       eligibleCount: 2000,
     });
+  });
+
+  it("refuses to advance a broadcast group the admin has not joined", async () => {
+    seedRecord(ADMIN_ID, { groupId: GROUP_ID });
+    mockGetGroup.mockResolvedValueOnce({ group: group({ role: null }) });
+    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(result).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      error: "Join the broadcast group before continuing this broadcast.",
+    });
+    expect(storedRecord()?.status).toBe("scanning");
+    expect(mockListUsers).not.toHaveBeenCalled();
   });
 
   it("stops safely when the auth user count changes between scan windows", async () => {

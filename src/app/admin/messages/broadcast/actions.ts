@@ -76,8 +76,22 @@ function stopBroadcastWithReason(
   now: number,
 ): BroadcastActionState {
   const safe = truncateBroadcastError(reason);
-  updateBroadcastRecord(broadcastId, { status: "stopped", lastError: safe }, now);
+  const updated = updateBroadcastRecord(
+    broadcastId,
+    { status: "stopped", lastError: safe },
+    now,
+    { allowedStatuses: ["scanning"] },
+  );
   revalidatePath(BROADCAST_PATH);
+  if (updated === null) {
+    const current = findBroadcastRecord(broadcastId, readBroadcastRecords(now));
+    if (current !== null) return terminalError(current);
+    return {
+      success: false,
+      broadcastId,
+      error: "This broadcast record is not available. Start a new broadcast.",
+    };
+  }
   return {
     success: false,
     broadcastId,
@@ -227,7 +241,9 @@ export async function advanceBroadcastAction(
       );
     }
     groupId = created.group.id;
-    const saved = updateBroadcastRecord(broadcastId, { groupId }, now);
+    const saved = updateBroadcastRecord(broadcastId, { groupId }, now, {
+      allowedStatuses: ["scanning"],
+    });
     if (saved === null) {
       return {
         success: false,
@@ -249,6 +265,15 @@ export async function advanceBroadcastAction(
         "The broadcast group no longer matches its reserved configuration; start a new broadcast.",
         now,
       );
+    }
+    if (group.role === null) {
+      // The membership-count verification assumes the scanning admin is one of
+      // the group's members; a non-member scan would double-count the owner.
+      return {
+        success: false,
+        broadcastId,
+        error: "Join the broadcast group before continuing this broadcast.",
+      };
     }
   } catch (error) {
     return stopBroadcast(broadcastId, error, now, "group verify");
@@ -307,13 +332,6 @@ export async function advanceBroadcastAction(
   }
 
   const batches = splitMembershipBatches(eligibleSubs, limits.maxGroupBatchRecipients);
-  if (batches.length > MESSAGE_BROADCAST_MAX_WINDOW_PAGES) {
-    return stopBroadcastWithReason(
-      broadcastId,
-      "The scanned window exceeded the bounded membership batch limit.",
-      now,
-    );
-  }
   for (const batch of batches) {
     try {
       await batchGroupMembers(session.token, grant, groupId, { add: batch });
@@ -332,11 +350,16 @@ export async function advanceBroadcastAction(
       ...(observedTotal === undefined ? {} : { authTotal: observedTotal }),
     },
     now,
+    { allowedStatuses: ["scanning"] },
   );
   if (updated === null) {
+    const current = findBroadcastRecord(broadcastId, readBroadcastRecords(now));
+    if (current !== null && isTerminalBroadcastStatus(current.status)) {
+      return terminalError(current);
+    }
     return {
       success: false,
-      error: "This broadcast record could not be updated. Start a new broadcast.",
+      error: "This broadcast changed in another session. Reload and try again.",
     };
   }
   record = updated;
@@ -366,8 +389,18 @@ export async function advanceBroadcastAction(
   }
   const targetCount = memberCount - 1;
   if (newEligibleCount === 0 || targetCount === 0) {
-    updateBroadcastRecord(broadcastId, { status: "no_recipients" }, now);
+    const finished = updateBroadcastRecord(
+      broadcastId,
+      { status: "no_recipients" },
+      now,
+      { allowedStatuses: ["scanning"] },
+    );
     revalidatePath(BROADCAST_PATH);
+    if (finished === null) {
+      const current = findBroadcastRecord(broadcastId, readBroadcastRecords(now));
+      if (current !== null) return terminalError(current);
+      return { success: false, broadcastId, error: "This broadcast record is not available." };
+    }
     return {
       success: true,
       broadcastId,
@@ -384,10 +417,27 @@ export async function advanceBroadcastAction(
       idempotencyKey: broadcastIdempotencyKey(broadcastId),
       forwardToEmail: false,
     });
-    updateBroadcastRecord(broadcastId, { status: "sent", messageId: result.message.id }, now);
+    const recorded = updateBroadcastRecord(
+      broadcastId,
+      { status: "sent", messageId: result.message.id },
+      now,
+      { allowedStatuses: ["scanning"] },
+    );
     revalidatePath(BROADCAST_PATH);
     revalidatePath("/messages/outbox");
     revalidatePath(`/messages/outbox/${encodeURIComponent(result.message.id)}`);
+    if (recorded === null) {
+      const current = findBroadcastRecord(broadcastId, readBroadcastRecords(now));
+      if (current?.status === "sent" && current.messageId === result.message.id) {
+        return {
+          success: true,
+          broadcastId,
+          message: `Broadcast sent to ${targetCount} recipient(s).`,
+        };
+      }
+      if (current !== null) return terminalError(current);
+      return { success: false, broadcastId, error: "This broadcast record is not available." };
+    }
     return {
       success: true,
       broadcastId,
@@ -429,7 +479,20 @@ export async function abandonBroadcastAction(
     };
   }
   if (isTerminalBroadcastStatus(record.status)) return terminalError(record);
-  updateBroadcastRecord(broadcastId, { status: "abandoned" }, now);
+  const abandoned = updateBroadcastRecord(
+    broadcastId,
+    { status: "abandoned" },
+    now,
+    { allowedStatuses: ["scanning"] },
+  );
+  if (abandoned === null) {
+    const current = findBroadcastRecord(broadcastId, readBroadcastRecords(now));
+    if (current !== null) return terminalError(current);
+    return {
+      success: false,
+      error: "This broadcast record is not available. Start a new broadcast.",
+    };
+  }
   if (record.groupId !== undefined) {
     try {
       const limits = await getMessageRuntimeLimits();

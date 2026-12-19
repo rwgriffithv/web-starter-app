@@ -12,7 +12,6 @@ import {
   listThreadParticipants,
   logMessageFailure,
   MessageServiceError,
-  type GroupReadScope,
   type GroupResult,
   type GroupMembersList,
   type ThreadMessagesList,
@@ -21,6 +20,7 @@ import {
 } from "@/lib/message-client";
 import {
   canViewGroupMembers,
+  groupReadScope,
   resolveGroupLabelView,
   resolveThreadLabelView,
 } from "@/lib/message-groups";
@@ -58,10 +58,6 @@ function singleQuery(raw: string | string[] | undefined): string | undefined {
 function isVisibleRef(value: string): boolean {
   if (value.length < 1 || value.length > 128) return false;
   return Array.from(value).every((ch) => !/\s/u.test(ch) && !/[\p{Cc}\p{Cf}]/u.test(ch));
-}
-
-function readScopeFor(role: "admin" | "guest"): GroupReadScope {
-  return role === "admin" ? "all" : "member";
 }
 
 export default async function ThreadPage({ params, searchParams }: ThreadPageProps) {
@@ -119,7 +115,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
     );
   }
 
-  const scope = readScopeFor(user.role);
+  const scope = groupReadScope(user.role);
   let threadResult: ThreadResult;
   try {
     threadResult = await getThread(token, scope, id);

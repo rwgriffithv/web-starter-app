@@ -1,3 +1,4 @@
+import { isRecord } from "./guards";
 import { getSiteConfig, setSiteConfig } from "./site-config";
 import { deriveBroadcastLabel, isBroadcastId, isBroadcastLabel } from "./message-groups";
 
@@ -48,10 +49,6 @@ export const MESSAGE_BROADCAST_TERMINAL_STATUSES: readonly MessageBroadcastStatu
   "stopped",
   "abandoned",
 ];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -197,14 +194,30 @@ export function saveBroadcastRecord(
   return writeBroadcastRecords([...existing, validated], nowSeconds);
 }
 
+export interface BroadcastUpdateGuard {
+  /**
+   * Abort with null unless the stored record is still in one of these states.
+   * The read-check-write runs synchronously, so it is atomic within the server
+   * process and a terminal state cannot be overwritten by a stale tab.
+   */
+  allowedStatuses?: MessageBroadcastStatus[];
+}
+
 export function updateBroadcastRecord(
   broadcastId: string,
   patch: Partial<Omit<MessageBroadcastRecord, "broadcastId" | "label" | "createdAt">>,
   nowSeconds: number = Math.floor(Date.now() / 1000),
+  guard: BroadcastUpdateGuard = {},
 ): MessageBroadcastRecord | null {
   const records = readBroadcastRecords(nowSeconds);
   const current = findBroadcastRecord(broadcastId, records);
   if (!current) return null;
+  if (
+    guard.allowedStatuses !== undefined &&
+    !guard.allowedStatuses.includes(current.status)
+  ) {
+    return null;
+  }
   const updated: MessageBroadcastRecord = {
     ...current,
     ...patch,

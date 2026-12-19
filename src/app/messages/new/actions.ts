@@ -24,6 +24,11 @@ import {
   actionFailure,
   type MessageErrorContext,
 } from "../error-message";
+import {
+  codePointLength,
+  isVisibleIdempotencyKey,
+  singleFormString,
+} from "../conversation-form";
 
 export interface SendMessageState {
   success: boolean;
@@ -32,25 +37,6 @@ export interface SendMessageState {
 }
 
 const RECIPIENT_LOOKUP_TIMEOUT_MS = 3_000;
-
-function singleString(formData: FormData, name: string): string | null {
-  const values = formData.getAll(name);
-  if (values.length !== 1) return null;
-  const value = values[0];
-  return typeof value === "string" ? value : null;
-}
-
-function codePointLength(value: string): number {
-  return Array.from(value).length;
-}
-
-function isVisibleIdempotencyKey(value: string): boolean {
-  const chars = Array.from(value);
-  if (chars.length < 8 || chars.length > 128) return false;
-  return chars.every(
-    (ch) => !/\s/u.test(ch) && !/[\p{Cc}\p{Cf}]/u.test(ch),
-  );
-}
 
 function failureContext(context: MessageErrorContext) {
   return (operation: string, error: unknown): SendMessageState => {
@@ -73,14 +59,14 @@ export async function sendMessageAction(
     return { success: false, error: SESSION_EXPIRED_MESSAGE };
   }
 
-  const recipientRaw = singleString(formData, "recipient");
+  const recipientRaw = singleFormString(formData, "recipient");
   const recipient = recipientRaw === null ? null : normalizeMessageUsername(recipientRaw);
   if (recipient === null) {
     return { success: false, error: RECIPIENT_GRAMMAR_ERROR };
   }
 
-  const subject = singleString(formData, "subject");
-  const body = singleString(formData, "body");
+  const subject = singleFormString(formData, "subject");
+  const body = singleFormString(formData, "body");
   if (
     subject === null ||
     body === null ||
@@ -92,7 +78,7 @@ export async function sendMessageAction(
     return { success: false, error: SUBJECT_BODY_ERROR };
   }
 
-  const idempotencyKey = singleString(formData, "idempotencyKey");
+  const idempotencyKey = singleFormString(formData, "idempotencyKey");
   if (idempotencyKey === null || !isVisibleIdempotencyKey(idempotencyKey)) {
     return { success: false, error: REQUEST_REJECTED_MESSAGE };
   }

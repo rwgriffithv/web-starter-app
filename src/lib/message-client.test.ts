@@ -44,7 +44,6 @@ import {
   isGroupResult,
   isInboxList,
   isMembershipBatchResult,
-  isMessageAdminConfigured,
   isMessageConfigured,
   isMessageGroup,
   isMessageListItem,
@@ -201,15 +200,12 @@ afterEach(() => {
 });
 
 describe("configuration", () => {
-  it("requires only the URL for user routes and URL + token for admin", () => {
+  it("requires only the URL for user routes", () => {
     expect(isMessageConfigured()).toBe(true);
-    expect(isMessageAdminConfigured()).toBe(true);
     delete process.env.MESSAGE_API_TOKEN;
     expect(isMessageConfigured()).toBe(true);
-    expect(isMessageAdminConfigured()).toBe(false);
     delete process.env.MESSAGE_SERVICE_URL;
     expect(isMessageConfigured()).toBe(false);
-    expect(isMessageAdminConfigured()).toBe(false);
   });
 
   it("fails before any auth or message fetch when unconfigured", async () => {

@@ -17,13 +17,13 @@ vi.mock("./message-labels", async (importOriginal) => {
 import { getMessageSettings } from "./message-client";
 import {
   DEFAULT_MESSAGE_LABEL_CATALOG,
+  MESSAGE_BROADCAST_LABEL_PREFIX,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
   type MessageLabelCatalog,
 } from "./message-labels";
 import {
   MESSAGE_BROADCAST_LABEL_PATTERN,
-  MESSAGE_BROADCAST_LABEL_PREFIX,
   MessageRuntimeLimitError,
   canManageGroup,
   canPostInGroup,

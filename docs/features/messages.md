@@ -80,8 +80,8 @@ broadcast sending live on their dedicated routes.
   `no-referrer` metadata. Durable group/thread replies are described below.
 - **Validation:** Subject is 1–200 code points and body is 1–65,536 code points.
   The fixed message kind is `demo_note`; the form exposes no `data`,
-  `actionUrl`, or `sourceRef` inputs. HTML `maxLength` is only a hint; the
-  Server Action validates code points authoritatively.
+  `actionUrl`, or `sourceRef` inputs. The Server Action validates code points
+  authoritatively.
 - **Idempotency:** The server generates an initial UUID for the form and passes
   it to the client leaf. The leaf binds that key to the exact payload
   (recipient, subject, body, forwarding choice): it reuses the key when retrying
@@ -142,13 +142,13 @@ owns the rows and policy checks.
   non-owner members (admins and owners always see it); the UI omits the
   directory request entirely when hidden.
 - **Posting and visibility:** `postPolicy: members` lets active members post;
-  `owners` limits posting to owners. Managing groups/members uses the app admin
-  role (admins manage through the service `all` grant), but posting and thread
-  replies always require an active membership and, under `owners`, the owner
-  role; a non-member admin cannot post. Group message history is
-  delivery-filtered: a message is visible to its sender/group members with a
-  live delivery (or creator), never as an unfiltered group-wide dump. New
-  members do not see old history.
+  `owners` limits posting to owners. Admins manage any group with
+  `scope: all`, while group owners manage their own group with `scope: owned`;
+  posting and thread replies always require an active membership and, under
+  `owners`, the owner role; a non-member admin cannot post. Group message
+  history is delivery-filtered: a message is visible to its sender/group
+  members with a live delivery (or creator), never as an unfiltered group-wide
+  dump. New members do not see old history.
 - **Sending and fan-out:** A group send creates one immutable logical message
   row and one durable fan-out job that snapshots the group membership version.
   The worker drains bounded batches (with lease/CAS/reclaim, retry/backoff, and
@@ -306,9 +306,9 @@ sessions and re-check authorization.
   `http://127.0.0.1:${E2E_PORT}`.
 - **Service allowlist:** `MESSAGE_EMAIL_ALLOWED_ORIGINS` remains the
   service-side authority and must list the app's canonical `APP_ORIGIN` when
-  SMTP is enabled (lowercase host, no trailing slash, no explicit default port;
-  the service treats an explicit default port as distinct). It is required only
-  when SMTP is enabled.
+  SMTP is enabled (the service lowercases scheme/host and drops an explicit
+  default port, but the canonical origin is the recommended value). It is
+  required only when SMTP is enabled.
 - **Confirmation:** The emailed link opens `/messages/settings/confirm?token=…`
   with `robots: noindex` and `referrer: no-referrer`. The page shows a hidden
   token field and requires an explicit POST ("Confirm email address") so mail
@@ -383,13 +383,14 @@ expired user session.
 - **Contract version 2 (four purposes):** Seed registration requires and
   fail-closed validates all four message purposes:
   - `message_read` — required `box` in `inbox|outbox|both|none`, optional
-    `group_scope` in `member|all`; TTL 600/3600; 6,000 mints/min.
-  - `message_send` — required `max_recipients` integer 1–1,000,000; TTL
-    900/3600; 600 mints/min.
-  - `message_address` — exact existing `action: "manage"`; TTL 600/3600; 600
-    mints/min.
+    `group_scope` in `member|all`.
+  - `message_send` — required `max_recipients` integer 1–1,000,000.
+  - `message_address` — exact existing `action: "manage"`.
   - `message_group_manage` — required `scope` in `owned|all` and
-    `max_members` integer 1–1,000,000; TTL 900/3600; 600 mints/min.
+    `max_members` integer 1–1,000,000.
+
+  TTLs, mint rates, and the stored-purpose rollout procedure are owned by
+  [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#stored-purpose-rollout-contract-v2).
 - **Minting:** Every user operation mints only the needed purpose with
   validated claims; no custom TTL is sent (auth applies registered defaults).
   Direct inbox/outbox reads mint `message_read` with `box: "inbox"` or
@@ -410,7 +411,9 @@ expired user session.
   object reaches a browser bundle or Client Component. A source-boundary test
   enforces module isolation and prop/view-model allowlists for direct, group,
   thread, fan-out, and broadcast surfaces; the confirm page's hidden token is
-  the sole input-token exception, and reply usernames are prefill-only.
+  the sole input-token exception, the settings Client Component receives only
+  the viewer's own forwarding address for display/resend, and reply usernames
+  are prefill-only.
 - **Error normalization:** `MessageServiceError` carries only source
   (`auth`/`message`/`config`), status, sanitized code, optional retry-after
   seconds, and timeout flag. Auth session-mint 401 means the session is invalid;
@@ -452,20 +455,15 @@ involved. Exact definitions and procedure:
 
 ## Data, Schema, and Retention
 
-- **Message service schema:** Fresh-data-only version 1 with the exact 12-table
-  set (`messages`, `deliveries`, `email_jobs`, `email_addresses`,
-  `email_preferences`, `idempotency_tombstones`, `settings`, `groups`,
-  `group_memberships`, `threads`, `thread_members`, `fanout_jobs`). Startup
-  validates the exact table/column/type/constraint/FK/index shape and refuses
-  legacy or mutated databases without writing. Back up or wipe
-  `HOST_MESSAGE_DATA_DIR` when changing schema across revisions; there is no
-  runtime migration or compatibility shim. Exact schema, GC, backup, and
-  failure rules are owned by
+- **Message service schema:** Fresh-data-only version 1 with the exact
+  12-table shape. Startup validates the exact
+  table/column/type/constraint/FK/index shape and refuses legacy or mutated
+  databases without writing. Back up or wipe `HOST_MESSAGE_DATA_DIR` when
+  changing schema across revisions; there is no runtime migration or
+  compatibility shim. Exact schema, GC, backup, and failure rules are owned by
   [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md).
 - **Settings:** 34 runtime settings seeded on first boot from `.env.message`
-  (existing 19 plus group member/recipient/batch/sync limits, fan-out batch/
-  attempt/backoff/failed-retention/backlog admission limits, membership
-  retention, and group manage/send rate limits); SQLite settings are
+  (the definition table is owned by `message-server.md`); SQLite settings are
   authoritative after first boot. Admin updates go through the existing
   settings API/UI, and the app records the definitions dynamically.
 - **App-owned state:** `site_config` stores `message_labels`,
@@ -485,8 +483,8 @@ involved. Exact definitions and procedure:
   malformed message-schema startup gates, group/thread/broadcast/fan-out
   flows, backup/restore, and edge 404/no-CORS checks are operator-run host
   checks documented in
-  [`web-deploy-env/docs/message-server.md#host-verification`](../../web-deploy-env/docs/message-server.md#host-verification)
-  and the implementation plan; their status remains **Operator — pending**
+  [`web-deploy-env/docs/message-server.md#host-verification`](../../web-deploy-env/docs/message-server.md#host-verification);
+  their status remains **Operator — pending**
   until the operator runs and records them.
 
 ## Known Limits and Residual Risks
@@ -555,8 +553,8 @@ involved. Exact definitions and procedure:
   and a loopback fake SMTP/HTTP sink under `.cache/e2e`, with a per-run
   `MESSAGE_API_TOKEN`, `APP_ORIGIN=http://127.0.0.1:${E2E_PORT}`, matching
   `MESSAGE_EMAIL_ALLOWED_ORIGINS`, and SMTP first-boot settings that keep send
-  rate limits high, resend cooldown short, GC interval disabled, and email
-  backlog capped high. The fixture acknowledges `DATA` with `250` (or `552`
+  rate limits and email send caps high, resend cooldown short, and GC interval
+  disabled. The fixture acknowledges `DATA` with `250` (or `552`
   over its size cap), dot-unstuffs, and captures mail for assertions. Ports are
   `E2E_PORT=3100`, `E2E_MEDIA_PORT=3181`, `E2E_AUTH_PORT=3182`,
   `E2E_SPEECH_PORT=3183`, `E2E_MESSAGE_PORT=3184`, `E2E_SMTP_PORT=3185`, and

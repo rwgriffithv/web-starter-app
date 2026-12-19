@@ -98,6 +98,15 @@ describe("broadcast records", () => {
     });
     expect(readBroadcastRecords(NOW + 5)).toEqual([updated]);
 
+    // A guarded update cannot overwrite a record that already left the
+    // expected state (for example a stale admin tab after a send).
+    expect(
+      updateBroadcastRecord(ID_1, { status: "stopped" }, NOW + 7, {
+        allowedStatuses: ["scanning"],
+      }),
+    ).toBeNull();
+    expect(readBroadcastRecords(NOW + 7)[0]?.status).toBe("sent");
+
     expect(updateBroadcastRecord(ID_2, { status: "stopped" }, NOW + 6)).toBeNull();
     expect(() => saveBroadcastRecord({ ...record, broadcastId: "bad" }, NOW)).toThrow(
       "invalid broadcast record",

@@ -1,4 +1,5 @@
-import { getSiteConfig, setSiteConfig, setSiteConfigValues } from "./site-config";
+import { isRecord } from "./guards";
+import { getSiteConfig, setSiteConfigValues } from "./site-config";
 
 /** Shared label token grammar (same pattern message-server validates). */
 export const MESSAGE_LABEL_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/;
@@ -72,10 +73,6 @@ export const DEFAULT_MESSAGE_LABEL_CATALOG: MessageLabelCatalog = {
   ],
   threads: [{ label: "general", displayName: "General", defaultForwardToEmail: false }],
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: Set<string>): boolean {
   return Object.keys(value).every((key) => allowed.has(key));
@@ -250,10 +247,6 @@ function cloneCatalog(catalog: MessageLabelCatalog): MessageLabelCatalog {
   };
 }
 
-export function serializeMessageLabelCatalog(catalog: MessageLabelCatalog): string {
-  return JSON.stringify(catalog, null, 2);
-}
-
 /** Read the stored catalog; malformed stored data falls back safely to defaults. */
 export function getMessageLabelCatalog(): MessageLabelCatalog {
   try {
@@ -263,23 +256,11 @@ export function getMessageLabelCatalog(): MessageLabelCatalog {
   }
 }
 
-export function setMessageLabelCatalog(catalog: MessageLabelCatalog): void {
-  const validated = parseMessageLabelCatalog(JSON.stringify(catalog));
-  setSiteConfig(MESSAGE_LABELS_CONFIG_KEY, JSON.stringify(validated));
-}
-
 export function findGroupLabelConfig(
   catalog: MessageLabelCatalog,
   label: string,
 ): MessageGroupLabelConfig | null {
   return catalog.groups.find((config) => config.label === label) ?? null;
-}
-
-export function findThreadLabelConfig(
-  catalog: MessageLabelCatalog,
-  label: string,
-): MessageThreadLabelConfig | null {
-  return catalog.threads.find((config) => config.label === label) ?? null;
 }
 
 export function parseMessageGroupNonAdminCap(raw: string | null | undefined): number {
@@ -308,11 +289,6 @@ export function getMessageGroupNonAdminCap(): number {
   } catch {
     return MESSAGE_GROUP_NON_ADMIN_CAP_DEFAULT;
   }
-}
-
-export function setMessageGroupNonAdminCap(value: number): void {
-  const normalized = parseMessageGroupNonAdminCap(String(value));
-  setSiteConfig(MESSAGE_GROUP_NON_ADMIN_CAP_KEY, String(normalized));
 }
 
 /** Validate and atomically persist the label catalog and non-admin cap together. */

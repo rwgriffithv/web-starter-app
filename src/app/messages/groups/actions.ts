@@ -13,13 +13,13 @@ import {
   sendGroupMessage,
   updateGroupMemberRole,
   type GroupManageGrant,
-  type GroupReadScope,
 } from "@/lib/message-client";
 import {
   MessageRuntimeLimitError,
   getMessageRuntimeLimits,
   groupManageGrantSpec,
   groupMemberLimitCap,
+  groupReadScope,
   groupSendBudget,
   validateGroupCreateInput,
 } from "@/lib/message-groups";
@@ -72,10 +72,6 @@ async function loadLimits() {
     }
     throw error;
   }
-}
-
-function readScopeFor(role: "admin" | "guest"): GroupReadScope {
-  return role === "admin" ? "all" : "member";
 }
 
 function failureState(operation: string, error: unknown): GroupActionState {
@@ -175,7 +171,7 @@ export async function updateGroupAction(
     const limits = await loadLimits();
     const current = await getGroup(
       session.token,
-      readScopeFor(session.user.role),
+      groupReadScope(session.user.role),
       groupId,
     );
     const config = findGroupLabelConfig(getMessageLabelCatalog(), current.group.label);
@@ -371,7 +367,7 @@ export async function sendGroupMessageAction(
     });
     revalidatePath(`/messages/groups/${groupId}`);
     revalidatePath("/messages/outbox");
-    return { success: true, message: "Message sent.", };
+    return { success: true, message: "Message sent.", regenerateKey: true };
   } catch (error) {
     const failure = actionFailure("group message send", error, "send");
     return {

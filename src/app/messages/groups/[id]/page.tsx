@@ -10,7 +10,6 @@ import {
   listGroupMessages,
   logMessageFailure,
   MessageServiceError,
-  type GroupReadScope,
   type GroupMembersList,
   type GroupMessagesList,
   type GroupResult,
@@ -19,6 +18,7 @@ import {
   canManageGroup,
   canPostInGroup,
   canViewGroupMembers,
+  groupReadScope,
   resolveGroupLabelView,
   resolveThreadLabelView,
 } from "@/lib/message-groups";
@@ -63,10 +63,6 @@ function PageFrame({ children }: { children: React.ReactNode }) {
       </div>
     </main>
   );
-}
-
-function readScopeFor(role: "admin" | "guest"): GroupReadScope {
-  return role === "admin" ? "all" : "member";
 }
 
 export default async function MessageGroupDetailPage({
@@ -120,7 +116,7 @@ export default async function MessageGroupDetailPage({
     );
   }
 
-  const scope = readScopeFor(user.role);
+  const scope = groupReadScope(user.role);
   let groupResult: GroupResult;
   try {
     groupResult = await getGroup(token, scope, id);
