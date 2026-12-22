@@ -8,7 +8,7 @@ vi.mock("@/lib/site-config", () => ({
     config.set(key, value);
   }),
 }));
-vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getCurrentUser: vi.fn() }));
 vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
   return { ...actual, isMessageConfigured: vi.fn() };
@@ -23,28 +23,33 @@ vi.mock("./broadcast-controls", () => ({
   ),
 }));
 
-import { isAdmin } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { isMessageConfigured } from "@/lib/message-client";
-import { deriveBroadcastLabel } from "@/lib/message-groups";
 import {
   MESSAGE_BROADCASTS_CONFIG_KEY,
   newBroadcastRecord,
   type MessageBroadcastRecord,
 } from "@/lib/message-broadcasts";
+import { makeAppUser } from "@/test/message-fixtures";
 import AdminMessageBroadcastPage from "./page";
 
-const mockAdmin = vi.mocked(isAdmin);
+const mockUser = vi.mocked(getCurrentUser);
 const mockConfigured = vi.mocked(isMessageConfigured);
 
+const ADMIN_SUB = "sub-admin";
 const SCANNING_ID = "11111111-1111-4111-8111-111111111111";
 const SENT_ID = "22222222-2222-4222-8222-222222222222";
+const AUDIENCE_ID = "33333333-3333-4333-8333-333333333333";
 const NOW = Math.floor(Date.now() / 1000);
 
 function record(
   broadcastId: string,
   overrides: Partial<MessageBroadcastRecord> = {},
 ): MessageBroadcastRecord {
-  return { ...newBroadcastRecord(broadcastId, NOW), ...overrides };
+  return {
+    ...newBroadcastRecord(broadcastId, ADMIN_SUB, NOW),
+    ...overrides,
+  };
 }
 
 function seed(records: MessageBroadcastRecord[]) {
@@ -59,13 +64,13 @@ function renderPage(searchParams: Record<string, string | string[] | undefined> 
 beforeEach(() => {
   vi.clearAllMocks();
   config.clear();
-  mockAdmin.mockResolvedValue(true);
+  mockUser.mockResolvedValue(makeAppUser({ sub: ADMIN_SUB, role: "admin" }));
   mockConfigured.mockReturnValue(true);
 });
 
 describe("AdminMessageBroadcastPage", () => {
   it("shows Unauthorized for non-admins and a config notice when messages are unset", async () => {
-    mockAdmin.mockResolvedValueOnce(false);
+    mockUser.mockResolvedValueOnce(makeAppUser({ sub: "sub-guest", role: "guest" }));
     const denied = render(await renderPage());
     expect(screen.getByText("Unauthorized.")).toBeInTheDocument();
     expect(screen.queryByTestId("start-form")).not.toBeInTheDocument();
@@ -80,31 +85,36 @@ describe("AdminMessageBroadcastPage", () => {
     expect(screen.getByText("No broadcast records yet.")).toBeInTheDocument();
   });
 
-  it("renders a resumable broadcast with safe fields, links, and controls receiving only broadcastId", async () => {
+  it("renders a resumable explicit audience with safe fields and controls receiving only broadcastId", async () => {
     seed([
       record(SCANNING_ID, {
-        groupId: "group-1",
+        audienceId: AUDIENCE_ID,
         authOffset: 400,
         eligibleCount: 7,
+        entryCount: 5,
         lastError: "transient",
       }),
     ]);
     const { container } = render(
       await renderPage({ broadcast: SCANNING_ID }),
     );
-    expect(screen.getByRole("heading", { name: "Broadcast: Admin broadcast" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: `Broadcast: ${SCANNING_ID}` })).toBeInTheDocument();
     const current = screen
-      .getByRole("heading", { name: "Broadcast: Admin broadcast" })
+      .getByRole("heading", { name: `Broadcast: ${SCANNING_ID}` })
       .closest("section") as HTMLElement;
     expect(within(current).getByText("Scanning")).toBeInTheDocument();
-    expect(within(current).getByText(deriveBroadcastLabel(SCANNING_ID))).toBeInTheDocument();
-    expect(within(current).getByRole("link", { name: "View broadcast group" })).toHaveAttribute(
-      "href",
-      "/messages/groups/group-1",
+    expect(within(current).getByText("Explicit audience")).toBeInTheDocument();
+    expect(within(current).getByText(AUDIENCE_ID)).toBeInTheDocument();
+    expect(within(current).getByText("Audience entries").nextElementSibling).toHaveTextContent("5");
+    expect(within(current).getByText("Eligible users scanned").nextElementSibling).toHaveTextContent(
+      "7",
     );
-    expect(within(current).getByText("400")).toBeInTheDocument();
-    expect(within(current).getByText("7")).toBeInTheDocument();
+    expect(within(current).getByText("Auth offset scanned").nextElementSibling).toHaveTextContent(
+      "400",
+    );
     expect(within(current).getByText("transient")).toBeInTheDocument();
+    expect(container.innerHTML).not.toContain("/messages/groups/");
+    expect(container.innerHTML).not.toContain("bc-");
     expect(
       JSON.parse(
         screen.getByTestId("advance-form").getAttribute("data-props") ?? "{}",
@@ -117,20 +127,53 @@ describe("AdminMessageBroadcastPage", () => {
     ).toEqual({ broadcastId: SCANNING_ID });
     expect(container.innerHTML).not.toContain("authSub");
     expect(container.innerHTML).not.toContain("cap-token");
+    const history = screen
+      .getByRole("heading", { name: "Recent broadcasts" })
+      .closest("section") as HTMLElement;
+    expect(within(history).getByText(/Started by you/)).toBeInTheDocument();
+  });
+
+  it("shows another admin's record read-only with an ownership notice and no controls", async () => {
+    seed([
+      record(SCANNING_ID, {
+        audienceId: AUDIENCE_ID,
+        eligibleCount: 4,
+        entryCount: 2,
+        excludeAuthSub: "sub-other-admin",
+      }),
+    ]);
+    const { container } = render(await renderPage({ broadcast: SCANNING_ID }));
+    const current = screen
+      .getByRole("heading", { name: `Broadcast: ${SCANNING_ID}` })
+      .closest("section") as HTMLElement;
+    expect(within(current).getByText("Scanning")).toBeInTheDocument();
+    expect(within(current).getByText(AUDIENCE_ID)).toBeInTheDocument();
+    expect(
+      within(current).getByText(/Only the admin who started this broadcast can continue or clean it up/),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("advance-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("abandon-form")).not.toBeInTheDocument();
+    expect(screen.getByTestId("start-form")).toBeInTheDocument();
+    const history = screen
+      .getByRole("heading", { name: "Recent broadcasts" })
+      .closest("section") as HTMLElement;
+    expect(within(history).getByText(/Started by another admin/)).toBeInTheDocument();
+    expect(container.innerHTML).not.toContain("sub-other-admin");
+    expect(container.innerHTML).not.toContain("excludeAuthSub");
   });
 
   it("renders terminal sent records without resume controls and links the sent message", async () => {
     seed([
       record(SENT_ID, {
-        groupId: "group-2",
         status: "sent",
         eligibleCount: 3,
+        entryCount: 2,
         messageId: "message-1",
       }),
     ]);
     const { container } = render(await renderPage({ broadcast: SENT_ID }));
     const current = screen
-      .getByRole("heading", { name: "Broadcast: Admin broadcast" })
+      .getByRole("heading", { name: `Broadcast: ${SENT_ID}` })
       .closest("section") as HTMLElement;
     expect(within(current).getByText("Sent")).toBeInTheDocument();
     expect(within(current).getByText(/already sent and cannot send again/)).toBeInTheDocument();
@@ -141,17 +184,37 @@ describe("AdminMessageBroadcastPage", () => {
     expect(screen.queryByTestId("abandon-form")).not.toBeInTheDocument();
     expect(screen.getByTestId("start-form")).toBeInTheDocument();
     // History cards and links include the record id but never raw auth subs.
-    expect(screen.getAllByRole("link", { name: /Admin broadcast/ }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: /Broadcast 22222222/ })).toBeInTheDocument();
     expect(container.innerHTML).not.toContain("senderAuthSub");
+    expect(container.innerHTML).not.toContain("/messages/groups/");
+    expect(container.innerHTML).not.toContain("bc-");
+  });
+
+  it("shows terminal sent records without a message link after message GC", async () => {
+    seed([
+      record(SENT_ID, {
+        status: "sent",
+        eligibleCount: 2,
+        entryCount: 2,
+      }),
+    ]);
+    render(await renderPage({ broadcast: SENT_ID }));
+    const current = screen
+      .getByRole("heading", { name: `Broadcast: ${SENT_ID}` })
+      .closest("section") as HTMLElement;
+    expect(within(current).getByText("Sent")).toBeInTheDocument();
+    expect(
+      within(current).queryByRole("link", { name: "View outbox message and fan-out progress" }),
+    ).not.toBeInTheDocument();
   });
 
   it("reports missing or invalid query records and lists history entries", async () => {
     seed([
-      record(SCANNING_ID, { eligibleCount: 4 }),
-      record(SENT_ID, { status: "sent", eligibleCount: 2 }),
+      record(SCANNING_ID, { eligibleCount: 4, entryCount: 3 }),
+      record(SENT_ID, { status: "sent", eligibleCount: 2, entryCount: 2 }),
     ]);
     const missing = render(
-      await renderPage({ broadcast: "33333333-3333-4333-8333-333333333333" }),
+      await renderPage({ broadcast: "44444444-4444-4444-8444-444444444444" }),
     );
     expect(
       screen.getByText(/This broadcast record is not available/),
@@ -166,7 +229,7 @@ describe("AdminMessageBroadcastPage", () => {
       .getByRole("heading", { name: "Recent broadcasts" })
       .closest("section") as HTMLElement;
     expect(within(history).getAllByRole("link")).toHaveLength(2);
-    expect(within(history).getByText(/Eligible members 4/)).toBeInTheDocument();
-    expect(within(history).getByText(/Eligible members 2/)).toBeInTheDocument();
+    expect(within(history).getByText(/Audience entries 3 · eligible 4/)).toBeInTheDocument();
+    expect(within(history).getByText(/Audience entries 2 · eligible 2/)).toBeInTheDocument();
   });
 });

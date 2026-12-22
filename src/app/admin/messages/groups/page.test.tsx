@@ -66,6 +66,7 @@ function group(overrides: Record<string, unknown> = {}) {
 function fanoutJob(overrides: Record<string, unknown> = {}) {
   return {
     messageId: "77777777-7777-4777-8777-777777777777",
+    audienceKind: "group" as const,
     groupId: GROUP_ID,
     state: "failed" as const,
     membershipVersion: 2,

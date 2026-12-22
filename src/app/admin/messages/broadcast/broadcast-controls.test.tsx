@@ -54,7 +54,7 @@ describe("broadcast controls", () => {
     render(<AbandonBroadcastForm broadcastId="bc-1" />);
     fireEvent.click(screen.getByRole("button", { name: "Abandon broadcast" }));
     expect(confirm).toHaveBeenCalledWith(
-      "Abandon this broadcast? It will not send or resume; start a new broadcast to send.",
+      "Abandon this broadcast? It will not send or resume and cleanup will retry before the next broadcast.",
     );
     expect(mockAbandon).not.toHaveBeenCalled();
 

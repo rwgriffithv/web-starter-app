@@ -99,7 +99,6 @@ const COMPOSE_CONTRACTS = [
     example: "web-deploy-env/templates/.env.example",
     allow: [
       "SPEECH_SERVICE_URL",
-      "SPEECH_PUBLIC_ORIGIN",
       "SPEECH_AUTH_SERVICE_URL",
       "SPEECH_DATA_DIR",
       "SPEECH_DB_PATH",
@@ -147,7 +146,7 @@ const SOURCE_CONTRACTS = [
     allow: [
       "SPEECH_DATA_DIR",
       "SPEECH_DB_PATH",
-      "SPEECH_PUBLIC_ORIGIN",
+      "PUBLIC_ORIGIN",
       "SPEECH_AUTH_SERVICE_URL",
     ],
   },
@@ -158,10 +157,12 @@ const SOURCE_CONTRACTS = [
       "web-deploy-env/templates/.env.message.example",
       "web-deploy-env/templates/.env.example",
     ],
-    // Compose owns the container paths and the backend auth origins.
+    // Compose owns the container paths, the shared public origin, and the
+    // backend auth origins.
     allow: [
       "MESSAGE_DATA_DIR",
       "MESSAGE_DB_PATH",
+      "PUBLIC_ORIGIN",
       "AUTH_SERVICE_URL",
       "AUTH_JWKS_URL",
     ],
@@ -189,7 +190,9 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "E2E_PORT",
   "DEV_BIN_DIR",
   "E2E_SKIP_GO_BUILD",
-  // Compose-owned container paths and runtime URLs, overridden by the dev runner.
+  // Compose-owned container paths, runtime URLs, and shared public origin,
+  // overridden by the dev runner.
+  "PUBLIC_ORIGIN",
   "AUTH_DATA_DIR",
   "AUTH_DB_PATH",
   "AUTH_SERVICE_URL",
@@ -204,6 +207,11 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "MESSAGE_SERVICE_URL",
   "SPEECH_SERVICE_URL",
 ]);
+
+// Service-only keys that the local dev runner wires to a backend child process
+// from that service's env file/shell. This exception is limited to
+// scripts/dev.mjs; app code must never read these keys.
+const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY"]);
 
 // Values consumed only by host lifecycle scripts, not by a service or by
 // Compose interpolation. Keep this list explicit; an unused documented key is
@@ -296,7 +304,7 @@ export function extractGoEnvKeys(contents) {
   const keys = new Set();
   for (const line of contents.split("\n")) {
     if (isSlashCommentLine(line)) continue;
-    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv|secondsEnv|env|parseOrigins)\s*\(/.test(line)) {
+    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv|secondsEnv|env)\s*\(/.test(line)) {
       continue;
     }
     for (const match of line.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {
@@ -541,8 +549,13 @@ function collectJsSourceKeys(root) {
 
 function checkJsSources(root, allowed, errors) {
   for (const { file, keys } of collectJsSourceKeys(root)) {
+    const isDevRunner = relative(root, file) === "scripts/dev.mjs";
     for (const key of keys) {
-      if (!allowed.has(key) && !GLOBAL_SOURCE_ALLOW.has(key)) {
+      if (
+        !allowed.has(key) &&
+        !GLOBAL_SOURCE_ALLOW.has(key) &&
+        !(isDevRunner && DEV_RUNNER_SOURCE_ALLOW.has(key))
+      ) {
         addIssue(
           errors,
           `${relative(root, file)}: ${key} is read but is not documented in the app examples and is not an intentional exception`,

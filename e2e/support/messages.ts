@@ -101,7 +101,7 @@ function appPort(): string {
   return process.env.E2E_PORT || "3100";
 }
 
-/** The configured app origin (APP_ORIGIN) for this disposable E2E stack. */
+/** The configured app origin (PUBLIC_ORIGIN) for this disposable E2E stack. */
 export function appOrigin(): string {
   return `http://127.0.0.1:${appPort()}`;
 }
@@ -332,6 +332,94 @@ export async function deleteMessagePeer(sub: string): Promise<void> {
     method: "DELETE",
   });
   await readJson(response, "delete message peer");
+}
+
+interface AuthUserListingItem {
+  sub: string;
+  username: string;
+  isActive: boolean;
+}
+
+async function listVisibleAuthUsers(): Promise<AuthUserListingItem[]> {
+  const users: AuthUserListingItem[] = [];
+  for (let offset = 0; offset < 10_000; offset += 200) {
+    const response = await authAdmin(
+      `/auth/api/v1/admin/users?limit=200&offset=${offset}`,
+    );
+    const payload = await readJson(response, "auth admin user list");
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !Array.isArray((payload as { items?: unknown }).items) ||
+      typeof (payload as { total?: unknown }).total !== "number"
+    ) {
+      throw new Error("auth admin user list returned an unexpected payload");
+    }
+    const items = (payload as { items: unknown[] }).items;
+    for (const item of items) {
+      if (
+        typeof item !== "object" ||
+        item === null ||
+        typeof (item as { sub?: unknown }).sub !== "string" ||
+        typeof (item as { username?: unknown }).username !== "string" ||
+        typeof (item as { isActive?: unknown }).isActive !== "boolean"
+      ) {
+        throw new Error("auth admin user list item was malformed");
+      }
+      users.push({
+        sub: (item as { sub: string }).sub,
+        username: (item as { username: string }).username,
+        isActive: (item as { isActive: boolean }).isActive,
+      });
+    }
+    const total = (payload as { total: number }).total;
+    if (items.length < 200 || offset + items.length >= total) return users;
+  }
+  throw new Error("auth admin user list exceeded pagination bounds");
+}
+
+/** Resolve an active auth account's sub by username for local assertions. */
+export async function getAuthUserSub(username: string): Promise<string> {
+  const users = await listVisibleAuthUsers();
+  const match = users.find(
+    (user) => user.username.toLowerCase() === username.toLowerCase(),
+  );
+  if (!match) {
+    throw new Error(`could not resolve the auth sub for "${username}"`);
+  }
+  return match.sub;
+}
+
+async function setAuthUserActive(sub: string, isActive: boolean): Promise<void> {
+  const response = await authAdmin(`/auth/api/v1/admin/users/${encodeURIComponent(sub)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ isActive }),
+  });
+  await readJson(response, isActive ? "reactivate auth user" : "deactivate auth user");
+}
+
+/**
+ * Temporarily deactivate every other visible active auth account so a
+ * UI-driven all-active scan observes zero eligible recipients. Returns the
+ * deactivated subs for `reactivateAuthUsers`. Deactivation revokes their
+ * sessions, so callers must not rely on those pages until sign-in again.
+ */
+export async function deactivateOtherAuthUsers(keepSub: string): Promise<string[]> {
+  const users = await listVisibleAuthUsers();
+  const deactivated: string[] = [];
+  for (const user of users) {
+    if (user.sub === keepSub || !user.isActive) continue;
+    await setAuthUserActive(user.sub, false);
+    deactivated.push(user.sub);
+  }
+  return deactivated;
+}
+
+export async function reactivateAuthUsers(subs: readonly string[]): Promise<void> {
+  for (const sub of subs) {
+    await setAuthUserActive(sub, true);
+  }
 }
 
 export async function getMessageServiceStats(): Promise<MessageServiceStats> {

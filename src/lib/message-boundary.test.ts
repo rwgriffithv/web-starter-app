@@ -31,6 +31,7 @@ const SERVER_ONLY_MODULES = [
   "src/lib/message-labels.ts",
   "src/lib/message-groups.ts",
   "src/lib/message-broadcasts.ts",
+  "src/lib/message-audiences.ts",
   "src/app/messages/labels.ts",
   "src/app/messages/conversation-form.ts",
 ];
@@ -39,9 +40,10 @@ const BANNED_CLIENT_MODULE_PATHS = new Set(SERVER_ONLY_MODULES);
 
 const BANNED_CLIENT_REFERENCES: Array<[RegExp, string]> = [
   [/\bMESSAGE_API_TOKEN\b/, "MESSAGE_API_TOKEN"],
+  [/\bMESSAGE_CURSOR_KEY\b/, "MESSAGE_CURSOR_KEY"],
   [/\bMESSAGE_SERVICE_URL\b/, "MESSAGE_SERVICE_URL"],
   [/\bAUTH_API_TOKEN\b/, "AUTH_API_TOKEN"],
-  [/\bAPP_ORIGIN\b/, "APP_ORIGIN"],
+  [/\bPUBLIC_ORIGIN\b/, "PUBLIC_ORIGIN"],
   [/\bmintCapability\b/, "mintCapability"],
   [/\/message\/api/, "/message/api"],
   [/\bauthSub\b/, "authSub"],
@@ -264,7 +266,7 @@ describe("message client/server boundary", () => {
           thread: { id: "t1", label: "topic", rootMessageId: message.id },
           fanout: {
             state: "failed",
-            membershipVersion: 1,
+            audienceKind: "explicit",
             recipientLimit: 1,
             targetCount: 1,
             deliveredCount: 0,
@@ -332,6 +334,7 @@ describe("message client/server boundary", () => {
     const fanoutJob = JSON.stringify(
       toFanoutJobView({
         messageId: message.id,
+        audienceKind: "group",
         groupId: "g1",
         state: "failed",
         membershipVersion: 1,

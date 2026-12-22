@@ -5,10 +5,13 @@ import { redirect } from "next/navigation";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   MessageServiceError,
-  createThread,
+  createGroupThreadSnapshot,
+  createStandaloneThread,
   getInboxItem,
   getOutboxItem,
-  sendThreadMessage,
+  sendGroupThreadSelectedSubset,
+  sendGroupThreadSnapshotReply,
+  sendStandaloneThreadReply,
 } from "@/lib/message-client";
 import {
   MessageRuntimeLimitError,
@@ -88,6 +91,10 @@ export async function startThreadAction(
   if (rootMessageId === null || !isVisibleRef(rootMessageId)) {
     return { success: false, error: NOT_FOUND_MESSAGE };
   }
+  const threadScope = singleFormString(formData, "threadScope");
+  if (threadScope !== "group" && threadScope !== "standalone") {
+    return { success: false, error: REQUEST_REJECTED_MESSAGE };
+  }
   const parsed = parseConversationContentForm(formData);
   if (!parsed.ok) return { success: false, error: parsed.error };
   const labelField = optionalSingleString(formData, "threadLabel");
@@ -107,11 +114,15 @@ export async function startThreadAction(
   try {
     const limits = await loadLimits();
     const budget = groupSendBudget(limits);
-    result = await createThread(session.token, budget.maxRecipients, {
+    const createInput = {
       ...parsed.content,
       rootMessageId,
       ...(threadLabel === undefined ? {} : { label: threadLabel }),
-    });
+    };
+    result =
+      threadScope === "group"
+        ? await createGroupThreadSnapshot(session.token, budget.maxRecipients, createInput)
+        : await createStandaloneThread(session.token, budget.maxRecipients, createInput);
   } catch (error) {
     if (error instanceof MessageServiceError && error.code === "thread_exists") {
       revalidatePath(`/messages/${encodeURIComponent(rootMessageId)}`);
@@ -166,6 +177,10 @@ export async function sendThreadReplyAction(
   }
   const parsed = parseConversationContentForm(formData);
   if (!parsed.ok) return { success: false, error: parsed.error };
+  const threadScope = singleFormString(formData, "threadScope");
+  if (threadScope !== "group" && threadScope !== "standalone") {
+    return { success: false, error: REQUEST_REJECTED_MESSAGE };
+  }
   const scope = singleFormString(formData, "scope");
   if (scope !== "all" && scope !== "specific") {
     return { success: false, error: "Choose who should receive this reply." };
@@ -208,11 +223,32 @@ export async function sendThreadReplyAction(
     }
 
     const budget = groupSendBudget(limits);
-    const result = await sendThreadMessage(session.token, budget.maxRecipients, threadId, {
+    const replyInput = {
       ...parsed.content,
       ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
       ...(recipients === undefined ? {} : { recipients }),
-    });
+    };
+    const result =
+      threadScope === "group"
+        ? scope === "specific"
+          ? await sendGroupThreadSelectedSubset(
+              session.token,
+              budget.maxRecipients,
+              threadId,
+              replyInput,
+            )
+          : await sendGroupThreadSnapshotReply(
+              session.token,
+              budget.maxRecipients,
+              threadId,
+              replyInput,
+            )
+        : await sendStandaloneThreadReply(
+            session.token,
+            budget.maxRecipients,
+            threadId,
+            replyInput,
+          );
     revalidatePath(`/messages/threads/${encodeURIComponent(threadId)}`);
     revalidatePath(`/messages/outbox/${encodeURIComponent(result.message.id)}`);
     const groupId = result.thread?.groupId;

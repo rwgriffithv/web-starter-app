@@ -30,7 +30,7 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
     deleteGroup: vi.fn(),
     batchGroupMembers: vi.fn(),
     updateGroupMemberRole: vi.fn(),
-    sendGroupMessage: vi.fn(),
+    sendGroupSnapshotMessage: vi.fn(),
   };
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -51,7 +51,7 @@ import {
   getGroup,
   getMessageSettings,
   patchGroup,
-  sendGroupMessage,
+  sendGroupSnapshotMessage,
   updateGroupMemberRole,
 } from "@/lib/message-client";
 import { MESSAGE_GROUP_NON_ADMIN_CAP_KEY, MESSAGE_LABELS_CONFIG_KEY } from "@/lib/message-labels";
@@ -82,7 +82,7 @@ const mockPatch = vi.mocked(patchGroup);
 const mockDelete = vi.mocked(deleteGroup);
 const mockBatch = vi.mocked(batchGroupMembers);
 const mockRole = vi.mocked(updateGroupMemberRole);
-const mockSend = vi.mocked(sendGroupMessage);
+const mockSend = vi.mocked(sendGroupSnapshotMessage);
 const mockRevalidate = vi.mocked(revalidatePath);
 const mockRedirect = vi.mocked(redirect);
 

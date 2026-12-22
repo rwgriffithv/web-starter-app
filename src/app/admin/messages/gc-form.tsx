@@ -7,6 +7,7 @@ const GC_COUNT_FIELDS = [
   { key: "deliveriesPurged", label: "Deliveries purged" },
   { key: "messagesPurged", label: "Messages purged" },
   { key: "emailJobsPurged", label: "Email jobs purged" },
+  { key: "audiencesPurged", label: "Audiences purged" },
   { key: "tombstonesCreated", label: "Tombstones created" },
   { key: "tombstonesPurged", label: "Tombstones purged" },
   { key: "verificationHashesCleared", label: "Verification hashes cleared" },
@@ -21,8 +22,9 @@ export function GcForm() {
   return (
     <div>
       <p>
-        Retention cleanup permanently purges soft-deleted or expired deliveries and old
-        terminal email jobs. Deliveries with pending or sending email jobs are skipped.
+        Retention cleanup permanently purges soft-deleted or expired deliveries, old
+        terminal email jobs, and unreferenced audiences past their retention window.
+        Deliveries with pending or sending email jobs are skipped.
       </p>
       <form
         action={action}

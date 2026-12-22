@@ -3,8 +3,6 @@ import { getSiteConfig, setSiteConfigValues } from "./site-config";
 
 /** Shared label token grammar (same pattern message-server validates). */
 export const MESSAGE_LABEL_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/;
-/** Reserved prefix for system/admin broadcast groups. */
-export const MESSAGE_BROADCAST_LABEL_PREFIX = "bc-";
 /** Config keys the message UI owns (no schema migration). */
 export const MESSAGE_LABELS_CONFIG_KEY = "message_labels";
 export const MESSAGE_GROUP_NON_ADMIN_CAP_KEY = "message_group_max_non_admin_members";
@@ -85,12 +83,8 @@ function isDisplayName(value: unknown): value is string {
   return trimmed.length > 0 && bytes <= MESSAGE_LABEL_DISPLAY_NAME_MAX;
 }
 
-function isReservedLabel(label: string): boolean {
-  return label.startsWith(MESSAGE_BROADCAST_LABEL_PREFIX);
-}
-
 export function isMessageLabelToken(value: string): boolean {
-  return MESSAGE_LABEL_PATTERN.test(value) && !isReservedLabel(value);
+  return MESSAGE_LABEL_PATTERN.test(value);
 }
 
 function parseGroupConfig(value: unknown, index: number): MessageGroupLabelConfig {
@@ -109,11 +103,6 @@ function parseGroupConfig(value: unknown, index: number): MessageGroupLabelConfi
   }
   if (typeof value.label !== "string" || !MESSAGE_LABEL_PATTERN.test(value.label)) {
     throw new MessageLabelCatalogError(`groups[${index}].label must be a lowercase label token`);
-  }
-  if (isReservedLabel(value.label)) {
-    throw new MessageLabelCatalogError(
-      `groups[${index}].label "${value.label}" uses the reserved "${MESSAGE_BROADCAST_LABEL_PREFIX}" prefix`,
-    );
   }
   if (!isDisplayName(value.displayName)) {
     throw new MessageLabelCatalogError(
@@ -172,11 +161,6 @@ function parseThreadConfig(value: unknown, index: number): MessageThreadLabelCon
   }
   if (typeof value.label !== "string" || !MESSAGE_LABEL_PATTERN.test(value.label)) {
     throw new MessageLabelCatalogError(`threads[${index}].label must be a lowercase label token`);
-  }
-  if (isReservedLabel(value.label)) {
-    throw new MessageLabelCatalogError(
-      `threads[${index}].label "${value.label}" uses the reserved "${MESSAGE_BROADCAST_LABEL_PREFIX}" prefix`,
-    );
   }
   if (!isDisplayName(value.displayName)) {
     throw new MessageLabelCatalogError(

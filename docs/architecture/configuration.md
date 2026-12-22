@@ -25,9 +25,9 @@ The chosen model is layered:
 | `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
 | `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
 | `.env.speech` | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile | App, auth, or media values |
-| `.env.message` | Message runtime, optional SMTP forwarding, and first-boot settings seeds (34 settings including rate limits, retention, email, group/thread limits, fan-out/backlog admission) | App, auth, or other service values |
+| `.env.message` | Message runtime, service-only cursor key, optional SMTP forwarding, and first-boot settings seeds (definitions owned by [`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)) | App, auth, or other service values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
-| `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs | Application defaults or secrets |
+| `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs, and the shared `PUBLIC_ORIGIN` | Application defaults or secrets |
 | Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
 | SQLite settings | Live, structured policy after first boot | Initial deployment secrets |
 
@@ -37,7 +37,7 @@ The authoritative variable names, defaults, and comments are the
 §1. This document explains the parent ownership model and points to the
 submodule-owned configuration references: [`auth-server.md`](../../web-deploy-env/docs/auth-server.md#configuration),
 [`media-server.md`](../../web-deploy-env/docs/media-server.md#configuration),
-[`speech-server.md`](../../web-deploy-env/docs/speech-server.md#configuration),
+[`speech-server.md`](../../web-deploy-env/docs/speech-server.md#configuration-and-data),
 [`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention), and the
 [`remote-dev` README](../../agent-dev-env/remote-dev/README.md#configuration).
 It does not duplicate key lists or service-specific setting behavior.
@@ -86,18 +86,20 @@ rewritten. The app runtime reads only the database. `/admin/speech` is the live
 mutation path for interrupt, so changing the active profile does not require an
 env change or a restart. There is no runtime env fallback.
 
-Message policy follows the same split: the message service's 34 runtime
-settings are seeded on first boot from `.env.message`, then the service SQLite
-database is authoritative. The app owns consumer-side operational policy in
-`site_config` — the label catalog (`message_labels`, defaults applied when
-absent), the non-admin group member cap
-(`message_group_max_non_admin_members`, default 20), and server-only broadcast
-operation records (`message_broadcasts`) — edited through `/admin/messages` and
-`/admin/messages/broadcast`. No schema migration is added. The message service
-schema is fresh-data-only version 1 (12-table shape validation at startup); an
-existing or mutated message data directory must be backed up/wiped or restored
-to a matching shape. Auth purpose definitions are owned by the message contract;
-see [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#purpose-registration).
+Message policy follows the same split: the message service's runtime settings
+are seeded on first boot from `.env.message`, then the service SQLite database
+is authoritative (definitions and schema validation are owned by
+[`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)).
+The app owns consumer-side operational policy in `site_config` — the label
+catalog (`message_labels`, defaults applied when absent), the non-admin group
+member cap (`message_group_max_non_admin_members`), and server-only broadcast
+operation records (`message_broadcasts`, which reference staged explicit
+audiences by `audienceId` and hold no group or label) — edited through
+`/admin/messages` and `/admin/messages/broadcast`. No schema migration is
+added; the message service schema is fresh-data-only, so an existing or mutated
+message data directory must be backed up, wiped, or restored to a matching
+shape. Auth purpose definitions are owned by the message contract; see
+[`web-deploy-env/docs/message-server.md#purpose-registration`](../../web-deploy-env/docs/message-server.md#purpose-registration).
 
 Phrase-detection (`speech_phrases`) profiles are request-scoped: there is no
 app-wide phrases profile, default, env variable, or `site_config` key. A
@@ -138,7 +140,7 @@ runs it without that flag.
 | `web-deploy-env/templates/.env.media.example` | Media runtime and first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
 | `web-deploy-env/templates/.env.speech.example` | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile |
-| `web-deploy-env/templates/.env.message.example` | Message runtime, optional SMTP forwarding, and first-boot rate-limit/retention/email seeds |
+| `web-deploy-env/templates/.env.message.example` | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP forwarding, and first-boot settings seeds |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
 | `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Remote-dev topology |
@@ -170,29 +172,41 @@ Project-specific consequences:
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
   dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
   `.env.auth`; the message dev process loads `.env` + `.env.message` (with
-  `MESSAGE_API_TOKEN` resolved from the shell, then `.env.message`, then the dev
-  default and shared with the app). The parent dev runner starts media, auth,
+  `MESSAGE_API_TOKEN` resolved from the shell, then `.env`, then the dev
+  default and shared with the app, plus a service-only `MESSAGE_CURSOR_KEY`
+  resolved from the shell, then `.env.message`, or a dev-only 32-byte default
+  that is stripped from non-message child environments and never passed to the
+  app or seed; the service rejects a missing/blank token or a missing/short
+  cursor key at startup). The parent dev runner starts media, auth,
   and message when their `go.mod` files are present; it does not start speech,
   whose deployment env loads from `.env` + `.env.speech` when that service runs.
   Empty values are unset (`env-standards.md` §4).
-- **`APP_ORIGIN` ownership and precedence:** the app's canonical public origin
-  used to build message verification links is owned by the app runtime env, not
-  derived from request headers. Compose forwards `APP_ORIGIN=https://${DOMAIN}`
-  to the app container, local dev defaults to `http://localhost:${PORT}`
-  (ignoring `.env`/`.env.app` values and honoring only a shell override), and
+- **`PUBLIC_ORIGIN` ownership and precedence:** the shared canonical public
+  origin used to build message verification links, validate message
+  verification-link origins, and check Speech browser `Origin` headers is
+  Compose/runtime-owned, not derived from request headers or duplicated in
+  service env templates. Compose forwards
+  `PUBLIC_ORIGIN=https://${DOMAIN}` to the app, message, and speech containers.
+  Local dev defaults it to `http://localhost:${PORT}` (ignoring
+  `.env`/`.env.app`/`.env.message` values and honoring only a shell override);
   E2E sets `http://127.0.0.1:${E2E_PORT}`. It must be one canonical
   `http://`/`https://` origin (lowercase host, no trailing slash, no explicit
-  default port; see [Messages](../features/messages.md)). When SMTP is enabled,
-  `.env.message`'s `MESSAGE_EMAIL_ALLOWED_ORIGINS` must list this same canonical
-  origin as the service-side allowlist; `.env.app.example` documents
-  `APP_ORIGIN` as a commented line, never an active template value.
+  default port; see [Messages](../features/messages.md)). The app builds
+  message verification links from it, and the message service requires it at
+  startup: it rejects verification URLs from any other origin. It does not
+  derive SMTP sender identity from `PUBLIC_ORIGIN`; `MESSAGE_SMTP_FROM`,
+  `MESSAGE_SMTP_USERNAME`, and `MESSAGE_SMTP_PASSWORD` are configured
+  explicitly in `.env.message` when email is enabled.
+  Speech also requires it at startup for browser `Origin` checks. Media does
+  not read `PUBLIC_ORIGIN`; it serves relative routes and constructs no public
+  URLs.
 - `npm run test:e2e` adds test-only values after that merge: `E2E=1`, the
   `E2E_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/`E2E_SPEECH_PORT`/
   `E2E_MESSAGE_PORT`/`E2E_SMTP_PORT`/`E2E_SMTP_HTTP_PORT` loopback ports,
-  `APP_ORIGIN=http://127.0.0.1:${E2E_PORT}` with matching
-  `MESSAGE_EMAIL_ALLOWED_ORIGINS`, `DEV_BIN_DIR`, `E2E_SKIP_GO_BUILD`, generated
-  `SPEECH_API_TOKEN` and `MESSAGE_API_TOKEN` values, and fresh message database
-  first-boot seeds (rate limits, resend cooldown, GC interval, email backoff).
+  `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}`, `DEV_BIN_DIR`,
+  `E2E_SKIP_GO_BUILD`, generated `SPEECH_API_TOKEN`, `MESSAGE_API_TOKEN`, and
+  `MESSAGE_CURSOR_KEY` values, and fresh message database first-boot seeds
+  (rate limits, resend cooldown, GC interval, email backoff).
   The disposable dev runner also pins `AUTH_HOST`/`MEDIA_HOST`/`MESSAGE_HOST` to
   loopback and deletes SMTP credentials from the E2E message env. These are not
   deployment configuration and do not override `PORT`; the E2E stack is
@@ -216,9 +230,10 @@ Project-specific consequences:
 - [x] Fresh-data media schema (exact current-table-set validation, no
   schema-version tracking) requirement is documented in the media service docs,
   README, and app media docs.
-- [x] Fresh-data message schema v1 (12-table exact shape validation) and app
-  `site_config` message label/cap/broadcast keys are documented with the
-  service settings split.
+- [x] Fresh-data message schema, required `MESSAGE_API_TOKEN` and
+  `MESSAGE_CURSOR_KEY` startup failure, creator-only `/audiences`
+  authorization, owner-only broadcast workflow, and app `site_config` message
+  label/cap/broadcast keys are documented with the service settings split.
 - [x] First-boot seeds are labeled and point to the settings API.
 - [x] Long-running services load only their own env file; the one-shot seed
   job also loads `.env.seed`; shared values are forwarded explicitly.

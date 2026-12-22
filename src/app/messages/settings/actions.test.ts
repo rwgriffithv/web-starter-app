@@ -163,7 +163,7 @@ describe("message settings actions", () => {
     warn.mockRestore();
   });
 
-  it("validates forwarding addresses and builds the verification URL from APP_ORIGIN", async () => {
+  it("validates forwarding addresses and builds the verification URL from PUBLIC_ORIGIN", async () => {
     for (const data of [
       formData({}),
       formData({ address: "" }),
@@ -192,7 +192,7 @@ describe("message settings actions", () => {
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/new");
   });
 
-  it("fails before the service call when APP_ORIGIN is missing or invalid", async () => {
+  it("fails before the service call when PUBLIC_ORIGIN is missing or invalid", async () => {
     mockGetOrigin.mockReturnValue(null);
     expect(await saveAddressAction(null, formData({ address: "peer@example.test" }))).toEqual({
       success: false,

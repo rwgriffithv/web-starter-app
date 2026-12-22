@@ -232,14 +232,20 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
           <section className="message-section" aria-labelledby="fanout-heading">
             <h2 id="fanout-heading">Fan-out</h2>
             <div className="message-status" aria-live="polite">
-              {fanout.stateLabel} · {fanout.deliveredCount} of {fanout.targetCount} deliveries ·{" "}
-              {fanout.attempts} attempt(s)
+              {fanout.stateLabel} · {fanout.audienceKindLabel} · {fanout.deliveredCount} of{" "}
+              {fanout.targetCount} deliveries · {fanout.attempts} attempt(s)
             </div>
             <dl className="message-meta-list">
               <dt>State</dt>
               <dd>{fanout.stateLabel}</dd>
-              <dt>Membership version</dt>
-              <dd>{fanout.membershipVersion}</dd>
+              <dt>Audience</dt>
+              <dd>{fanout.audienceKindLabel}</dd>
+              {fanout.membershipVersion !== undefined ? (
+                <>
+                  <dt>Membership version</dt>
+                  <dd>{fanout.membershipVersion}</dd>
+                </>
+              ) : null}
               <dt>Target count</dt>
               <dd>{fanout.targetCount}</dd>
               <dt>Delivered count</dt>

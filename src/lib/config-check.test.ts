@@ -102,13 +102,13 @@ describe("message service fixtures", () => {
     expect(keys).toEqual([
       "LOG_LEVEL",
       "MESSAGE_API_TOKEN",
-      "MESSAGE_EMAIL_ALLOWED_ORIGINS",
       "MESSAGE_PORT",
       "MESSAGE_RATE_LIMIT_SEND",
       "MESSAGE_SMTP_FROM",
       "MESSAGE_SMTP_HOST",
       "MESSAGE_SMTP_PORT",
       "MESSAGE_SMTP_TLS",
+      "PUBLIC_ORIGIN",
     ]);
   });
 });
@@ -182,7 +182,6 @@ describe("checkConfiguration", () => {
         "# MESSAGE_SMTP_PORT=587",
         "# MESSAGE_SMTP_FROM=noreply@example.com",
         "# MESSAGE_SMTP_TLS=starttls",
-        "# MESSAGE_EMAIL_ALLOWED_ORIGINS=https://example.com",
         "# MESSAGE_PORT=8084",
         "# MESSAGE_RATE_LIMIT_SEND=30",
         "# MESSAGE_API_TOKEN=",
@@ -393,6 +392,16 @@ describe("checkConfiguration", () => {
     );
   });
 
+  it("allows the dev runner to wire MESSAGE_CURSOR_KEY but not app sources", () => {
+    writeFixture(root, "scripts/dev.mjs", "process.env.MESSAGE_CURSOR_KEY;\n");
+    expect(errorsFor(root)).toEqual([]);
+
+    writeFixture(root, "src/cursor-leak.ts", "process.env.MESSAGE_CURSOR_KEY;\n");
+    expect(errorsFor(root)).toContain(
+      "src/cursor-leak.ts: MESSAGE_CURSOR_KEY is read but is not documented in the app examples and is not an intentional exception",
+    );
+  });
+
   it("allows the Compose-owned message service URL in app sources", () => {
     writeFixture(
       root,
@@ -407,13 +416,8 @@ describe("checkConfiguration", () => {
     expect(errorsFor(root)).toEqual([]);
   });
 
-  it("allows the dev runner's message path overrides and commented APP_ORIGIN", () => {
-    writeFixture(
-      root,
-      "web-deploy-env/templates/.env.app.example",
-      "# app runtime keys are appended from the parent example\n# APP_ORIGIN=https://app.example.com\n",
-    );
-    writeFixture(root, "src/app-origin.ts", "process.env.APP_ORIGIN;\n");
+  it("allows the dev runner's message path overrides and Compose-owned PUBLIC_ORIGIN", () => {
+    writeFixture(root, "src/app-origin.ts", "process.env.PUBLIC_ORIGIN;\n");
     writeFixture(
       root,
       "scripts/dev.mjs",
@@ -421,14 +425,6 @@ describe("checkConfiguration", () => {
     );
 
     expect(errorsFor(root)).toEqual([]);
-    const appExample = parseExample(
-      readFileSync(
-        path.join(root, "web-deploy-env/templates/.env.app.example"),
-        "utf8",
-      ),
-    );
-    expect(appExample.documented.has("APP_ORIGIN")).toBe(true);
-    expect(appExample.active.has("APP_ORIGIN")).toBe(false);
   });
 
   it("rejects a removed media signing-secret keys with a removal instruction", () => {

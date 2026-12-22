@@ -1,4 +1,5 @@
 import type {
+  AudienceKind,
   Delivery,
   DeliveryState,
   EmailJob,
@@ -287,7 +288,10 @@ export interface OutboxThreadView {
 
 export interface OutboxFanoutView {
   state: string;
-  membershipVersion: number;
+  audienceKind: string;
+  audienceKindLabel: string;
+  groupId?: string;
+  membershipVersion?: number;
   recipientLimit: number;
   targetCount: number;
   deliveredCount: number;
@@ -364,7 +368,12 @@ export function toOutboxDetailView(
   const fanout = detail.fanout
     ? {
         state: detail.fanout.state,
-        membershipVersion: detail.fanout.membershipVersion,
+        audienceKind: detail.fanout.audienceKind,
+        audienceKindLabel: audienceKindLabel(detail.fanout.audienceKind),
+        ...(detail.fanout.groupId === undefined ? {} : { groupId: detail.fanout.groupId }),
+        ...(detail.fanout.membershipVersion === undefined
+          ? {}
+          : { membershipVersion: detail.fanout.membershipVersion }),
         recipientLimit: detail.fanout.recipientLimit,
         targetCount: detail.fanout.targetCount,
         deliveredCount: detail.fanout.deliveredCount,
@@ -648,16 +657,27 @@ const FANOUT_STATE_LABELS: Record<FanoutState, string> = {
   failed: "Failed",
 };
 
+const AUDIENCE_KIND_LABELS: Record<AudienceKind, string> = {
+  group: "Group snapshot",
+  explicit: "Explicit audience",
+};
+
 export function fanoutStateLabel(state: string): string {
   return FANOUT_STATE_LABELS[state as FanoutState] ?? state;
 }
 
+export function audienceKindLabel(kind: string): string {
+  return AUDIENCE_KIND_LABELS[kind as AudienceKind] ?? kind;
+}
+
 export interface FanoutJobView {
   messageId: string;
-  groupId: string;
+  audienceKind: string;
+  audienceKindLabel: string;
+  groupId?: string;
   state: string;
   stateLabel: string;
-  membershipVersion: number;
+  membershipVersion?: number;
   targetCount: number;
   deliveredCount: number;
   attempts: number;
@@ -671,10 +691,14 @@ export interface FanoutJobView {
 export function toFanoutJobView(job: FanoutAdminJob): FanoutJobView {
   return {
     messageId: job.messageId,
-    groupId: job.groupId,
+    audienceKind: job.audienceKind,
+    audienceKindLabel: audienceKindLabel(job.audienceKind),
+    ...(job.groupId === undefined ? {} : { groupId: job.groupId }),
     state: job.state,
     stateLabel: fanoutStateLabel(job.state),
-    membershipVersion: job.membershipVersion,
+    ...(job.membershipVersion === undefined
+      ? {}
+      : { membershipVersion: job.membershipVersion }),
     targetCount: job.targetCount,
     deliveredCount: job.deliveredCount,
     attempts: job.attempts,
@@ -691,7 +715,10 @@ export function toFanoutJobView(job: FanoutAdminJob): FanoutJobView {
 export interface OutboxFanoutProgressView {
   state: string;
   stateLabel: string;
-  membershipVersion: number;
+  audienceKind: string;
+  audienceKindLabel: string;
+  groupId?: string;
+  membershipVersion?: number;
   recipientLimit: number;
   targetCount: number;
   deliveredCount: number;
@@ -708,7 +735,12 @@ export function toOutboxFanoutProgressView(
   return {
     state: fanout.state,
     stateLabel: fanoutStateLabel(fanout.state),
-    membershipVersion: fanout.membershipVersion,
+    audienceKind: fanout.audienceKind,
+    audienceKindLabel: audienceKindLabel(fanout.audienceKind),
+    ...(fanout.groupId === undefined ? {} : { groupId: fanout.groupId }),
+    ...(fanout.membershipVersion === undefined
+      ? {}
+      : { membershipVersion: fanout.membershipVersion }),
     recipientLimit: fanout.recipientLimit,
     targetCount: fanout.targetCount,
     deliveredCount: fanout.deliveredCount,

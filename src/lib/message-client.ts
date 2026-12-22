@@ -145,6 +145,8 @@ export type GroupRole = "owner" | "member";
 export type GroupManageScope = "owned" | "all";
 export type GroupReadScope = "member" | "all";
 export type FanoutState = "pending" | "sending" | "complete" | "failed";
+export type AudienceKind = "group" | "explicit";
+export type AudienceState = "collecting" | "sealed" | "sent";
 
 export interface MessageGroup {
   id: string;
@@ -268,7 +270,9 @@ export interface ThreadParticipantsList {
 
 export interface FanoutView {
   state: FanoutState;
-  membershipVersion: number;
+  audienceKind: AudienceKind;
+  groupId?: string;
+  membershipVersion?: number;
   recipientLimit: number;
   targetCount: number;
   deliveredCount: number;
@@ -284,7 +288,9 @@ export interface ConversationResult {
 
 export interface OutboxFanout {
   state: FanoutState;
-  membershipVersion: number;
+  audienceKind: AudienceKind;
+  groupId?: string;
+  membershipVersion?: number;
   recipientLimit: number;
   targetCount: number;
   deliveredCount: number;
@@ -312,9 +318,10 @@ export interface EmailJobSummary {
 
 export interface FanoutAdminJob {
   messageId: string;
-  groupId: string;
+  audienceKind: AudienceKind;
+  groupId?: string;
   state: FanoutState;
-  membershipVersion: number;
+  membershipVersion?: number;
   targetCount: number;
   deliveredCount: number;
   attempts: number;
@@ -417,9 +424,39 @@ export interface GcResult {
   deliveriesPurged: number;
   messagesPurged: number;
   emailJobsPurged: number;
+  audiencesPurged: number;
   tombstonesCreated: number;
   tombstonesPurged: number;
   verificationHashesCleared: number;
+}
+
+export interface AudienceMetadata {
+  id: string;
+  kind: AudienceKind;
+  state: AudienceState;
+  entryCount?: number;
+  groupId?: string;
+  membershipVersion?: number;
+  targetCount?: number;
+  createdAt: number;
+  sealedAt?: number;
+  sentAt?: number;
+  messageId?: string;
+}
+
+export interface CreateAudienceInput {
+  clientKey?: string;
+}
+
+export interface CreateAudienceResult {
+  audience: AudienceMetadata;
+  created: boolean;
+}
+
+export interface AudienceEntriesResult {
+  added: number;
+  unchanged: number;
+  entryCount: number;
 }
 
 export interface GcResponse {
@@ -561,6 +598,90 @@ function isGroupRole(value: unknown): value is GroupRole {
 function isFanoutState(value: unknown): value is FanoutState {
   return (
     value === "pending" || value === "sending" || value === "complete" || value === "failed"
+  );
+}
+
+function isAudienceState(value: unknown): value is AudienceState {
+  return value === "collecting" || value === "sealed" || value === "sent";
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return isInteger(value) && value >= 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return isInteger(value) && value >= 1;
+}
+
+function isExplicitAudienceMetadata(value: unknown): value is AudienceMetadata {
+  if (!isRecord(value)) return false;
+  if (
+    value.kind !== "explicit" ||
+    !isString(value.id) ||
+    !isAudienceState(value.state) ||
+    !isNonNegativeInteger(value.entryCount) ||
+    !isFiniteNumber(value.createdAt) ||
+    value.groupId !== undefined ||
+    value.membershipVersion !== undefined
+  ) {
+    return false;
+  }
+  if (value.state === "collecting") {
+    return (
+      value.targetCount === undefined &&
+      value.sealedAt === undefined &&
+      value.sentAt === undefined &&
+      value.messageId === undefined
+    );
+  }
+  if (!isNonNegativeInteger(value.targetCount) || !isInteger(value.sealedAt)) {
+    return false;
+  }
+  if (value.state === "sealed") {
+    return value.sentAt === undefined && value.messageId === undefined;
+  }
+  return (
+    isPositiveInteger(value.targetCount) &&
+    isInteger(value.sentAt) &&
+    optionalString(value.messageId)
+  );
+}
+
+function isGroupAudienceMetadata(value: unknown): value is AudienceMetadata {
+  if (!isRecord(value)) return false;
+  return (
+    value.kind === "group" &&
+    value.state === "sent" &&
+    isString(value.id) &&
+    isString(value.groupId) &&
+    isPositiveInteger(value.membershipVersion) &&
+    isPositiveInteger(value.targetCount) &&
+    isFiniteNumber(value.createdAt) &&
+    isInteger(value.sealedAt) &&
+    isInteger(value.sentAt) &&
+    optionalString(value.messageId) &&
+    value.entryCount === undefined
+  );
+}
+
+export function isAudienceMetadata(value: unknown): value is AudienceMetadata {
+  return isExplicitAudienceMetadata(value) || isGroupAudienceMetadata(value);
+}
+
+export function isCreateAudienceResult(value: unknown): value is CreateAudienceResult {
+  return (
+    isRecord(value) &&
+    isExplicitAudienceMetadata(value.audience) &&
+    isBoolean(value.created)
+  );
+}
+
+export function isAudienceEntriesResult(value: unknown): value is AudienceEntriesResult {
+  return (
+    isRecord(value) &&
+    isNonNegativeInteger(value.added) &&
+    isNonNegativeInteger(value.unchanged) &&
+    isNonNegativeInteger(value.entryCount)
   );
 }
 
@@ -719,15 +840,25 @@ export function isThreadParticipantsList(value: unknown): value is ThreadPartici
   );
 }
 
+function isFanoutAudienceShape(value: Record<string, unknown>): boolean {
+  if (value.audienceKind === "group") {
+    return isString(value.groupId) && isInteger(value.membershipVersion);
+  }
+  if (value.audienceKind === "explicit") {
+    return value.groupId === undefined && value.membershipVersion === undefined;
+  }
+  return false;
+}
+
 export function isFanoutView(value: unknown): value is FanoutView {
   return (
     isRecord(value) &&
     isFanoutState(value.state) &&
-    isInteger(value.membershipVersion) &&
-    isInteger(value.recipientLimit) &&
-    isInteger(value.targetCount) &&
-    isInteger(value.deliveredCount) &&
-    isInteger(value.attempts)
+    isFanoutAudienceShape(value) &&
+    isNonNegativeInteger(value.recipientLimit) &&
+    isNonNegativeInteger(value.targetCount) &&
+    isNonNegativeInteger(value.deliveredCount) &&
+    isNonNegativeInteger(value.attempts)
   );
 }
 
@@ -741,22 +872,44 @@ export function isConversationResult(value: unknown): value is ConversationResul
   );
 }
 
+export function isImmediateConversationResult(value: unknown): value is ConversationResult {
+  return isConversationResult(value) && value.fanout === undefined;
+}
+
+export function isAsyncConversationResult(value: unknown): value is ConversationResult {
+  return isConversationResult(value) && value.fanout !== undefined;
+}
+
+export function isGroupSnapshotConversationResult(
+  value: unknown,
+): value is ConversationResult {
+  return (
+    isAsyncConversationResult(value) &&
+    value.fanout?.audienceKind === "group"
+  );
+}
+
+export function isStagedAudienceConversationResult(
+  value: unknown,
+): value is ConversationResult {
+  return (
+    isAsyncConversationResult(value) &&
+    value.fanout?.audienceKind === "explicit"
+  );
+}
+
 export function isOutboxFanout(value: unknown): value is OutboxFanout {
   return (
     isRecord(value) &&
     isFanoutState(value.state) &&
-    isInteger(value.membershipVersion) &&
-    isInteger(value.recipientLimit) &&
-    isInteger(value.targetCount) &&
-    isInteger(value.deliveredCount) &&
-    isInteger(value.attempts) &&
+    isFanoutAudienceShape(value) &&
+    isNonNegativeInteger(value.recipientLimit) &&
+    isNonNegativeInteger(value.targetCount) &&
+    isNonNegativeInteger(value.deliveredCount) &&
+    isNonNegativeInteger(value.attempts) &&
     optionalString(value.lastError) &&
     optionalInteger(value.failedAt)
   );
-}
-
-function isNonNegativeInteger(value: unknown): value is number {
-  return isInteger(value) && value >= 0;
 }
 
 export function isDeliverySummary(value: unknown): value is DeliverySummary {
@@ -786,12 +939,11 @@ export function isFanoutAdminJob(value: unknown): value is FanoutAdminJob {
   return (
     isRecord(value) &&
     isString(value.messageId) &&
-    isString(value.groupId) &&
+    isFanoutAudienceShape(value) &&
     isFanoutState(value.state) &&
-    isInteger(value.membershipVersion) &&
-    isInteger(value.targetCount) &&
-    isInteger(value.deliveredCount) &&
-    isInteger(value.attempts) &&
+    isNonNegativeInteger(value.targetCount) &&
+    isNonNegativeInteger(value.deliveredCount) &&
+    isNonNegativeInteger(value.attempts) &&
     optionalString(value.lastError) &&
     optionalInteger(value.failedAt) &&
     isFiniteNumber(value.createdAt) &&
@@ -912,6 +1064,7 @@ function isGcResult(value: unknown): value is GcResult {
     isInteger(value.deliveriesPurged) &&
     isInteger(value.messagesPurged) &&
     isInteger(value.emailJobsPurged) &&
+    isInteger(value.audiencesPurged) &&
     isInteger(value.tombstonesCreated) &&
     isInteger(value.tombstonesPurged) &&
     isInteger(value.verificationHashesCleared)
@@ -989,7 +1142,10 @@ function errorCodeFromBody(body: string, status: number): string {
   }
   if (isRecord(parsed) && isString(parsed.error) && SAFE_CODE.test(parsed.error)) {
     if (status === 429) {
-      return parsed.error === "fanout_backlog_full" ? "fanout_backlog_full" : "rate_limited";
+      if (parsed.error === "fanout_backlog_full" || parsed.error === "audience_limit") {
+        return parsed.error;
+      }
+      return "rate_limited";
     }
     return parsed.error;
   }
@@ -1677,88 +1833,6 @@ export async function listGroupMessages(
   );
 }
 
-export interface ConversationContentInput {
-  kind: string;
-  subject: string;
-  body: string;
-  data?: unknown;
-  actionUrl?: string;
-  sourceRef?: string;
-  idempotencyKey: string;
-  forwardToEmail: boolean;
-}
-
-function conversationBody(input: ConversationContentInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    ...extra,
-    kind: input.kind,
-    subject: input.subject,
-    body: input.body,
-    ...(input.data === undefined ? {} : { data: input.data }),
-    ...(input.actionUrl === undefined ? {} : { actionUrl: input.actionUrl }),
-    ...(input.sourceRef === undefined ? {} : { sourceRef: input.sourceRef }),
-    idempotencyKey: input.idempotencyKey,
-    forwardToEmail: input.forwardToEmail,
-  };
-}
-
-export interface SendGroupMessageInput extends ConversationContentInput {
-  threadLabel?: string;
-}
-
-export async function sendGroupMessage(
-  sessionToken: string,
-  maxRecipients: number,
-  groupId: string,
-  input: SendGroupMessageInput,
-): Promise<ConversationResult> {
-  const url = requireServiceUrl();
-  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
-  return messageFetch(
-    url,
-    `/message/api/v1/groups/${encodeURIComponent(groupId)}/messages`,
-    {
-      method: "POST",
-      body: conversationBody(input, {
-        ...(input.threadLabel === undefined ? {} : { threadLabel: input.threadLabel }),
-      }),
-      auth: capabilityAuth(capability),
-      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
-    },
-    isConversationResult,
-  );
-}
-
-export interface CreateThreadInput extends ConversationContentInput {
-  rootMessageId?: string;
-  label?: string;
-  recipients?: string[];
-}
-
-export async function createThread(
-  sessionToken: string,
-  maxRecipients: number,
-  input: CreateThreadInput,
-): Promise<ConversationResult> {
-  const url = requireServiceUrl();
-  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
-  return messageFetch(
-    url,
-    "/message/api/v1/threads",
-    {
-      method: "POST",
-      body: conversationBody(input, {
-        ...(input.rootMessageId === undefined ? {} : { rootMessageId: input.rootMessageId }),
-        ...(input.label === undefined ? {} : { label: input.label }),
-        ...(input.recipients === undefined ? {} : { recipients: input.recipients }),
-      }),
-      auth: capabilityAuth(capability),
-      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
-    },
-    isConversationResult,
-  );
-}
-
 export async function getThread(
   sessionToken: string,
   scope: GroupReadScope,
@@ -1810,16 +1884,147 @@ export async function listThreadParticipants(
   );
 }
 
-export interface SendThreadMessageInput extends ConversationContentInput {
+export interface ConversationContentInput {
+  kind: string;
+  subject: string;
+  body: string;
+  data?: unknown;
+  actionUrl?: string;
+  sourceRef?: string;
+  idempotencyKey: string;
+  forwardToEmail: boolean;
+}
+
+function conversationBody(input: ConversationContentInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...extra,
+    kind: input.kind,
+    subject: input.subject,
+    body: input.body,
+    ...(input.data === undefined ? {} : { data: input.data }),
+    ...(input.actionUrl === undefined ? {} : { actionUrl: input.actionUrl }),
+    ...(input.sourceRef === undefined ? {} : { sourceRef: input.sourceRef }),
+    idempotencyKey: input.idempotencyKey,
+    forwardToEmail: input.forwardToEmail,
+  };
+}
+
+export interface SendGroupSnapshotMessageInput extends ConversationContentInput {
+  threadLabel?: string;
+}
+
+function clientInvalidRequest(): MessageServiceError {
+  return new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+}
+
+export async function sendGroupSnapshotMessage(
+  sessionToken: string,
+  maxRecipients: number,
+  groupId: string,
+  input: SendGroupSnapshotMessageInput,
+): Promise<ConversationResult> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    `/message/api/v1/groups/${encodeURIComponent(groupId)}/messages`,
+    {
+      method: "POST",
+      body: conversationBody(input, {
+        ...(input.threadLabel === undefined ? {} : { threadLabel: input.threadLabel }),
+      }),
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isGroupSnapshotConversationResult,
+  );
+}
+
+export interface CreateThreadInput extends ConversationContentInput {
+  rootMessageId?: string;
+  label?: string;
+  recipients?: string[];
+}
+
+async function createThreadRequest(
+  sessionToken: string,
+  maxRecipients: number,
+  input: CreateThreadInput,
+  guard: (value: unknown) => value is ConversationResult,
+): Promise<ConversationResult> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    "/message/api/v1/threads",
+    {
+      method: "POST",
+      body: conversationBody(input, {
+        ...(input.rootMessageId === undefined ? {} : { rootMessageId: input.rootMessageId }),
+        ...(input.label === undefined ? {} : { label: input.label }),
+        ...(input.recipients === undefined ? {} : { recipients: input.recipients }),
+      }),
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    guard,
+  );
+}
+
+/** Immediate standalone thread create or standalone root-message attach. */
+export async function createStandaloneThread(
+  sessionToken: string,
+  maxRecipients: number,
+  input: CreateThreadInput,
+): Promise<ConversationResult> {
+  if (input.recipients !== undefined && input.recipients.length === 0) {
+    throw clientInvalidRequest();
+  }
+  if (input.rootMessageId === undefined && input.recipients === undefined) {
+    throw clientInvalidRequest();
+  }
+  return createThreadRequest(sessionToken, maxRecipients, input, isImmediateConversationResult);
+}
+
+/** Async group-snapshot thread root attach (group-bound, recipients omitted). */
+export async function createGroupThreadSnapshot(
+  sessionToken: string,
+  maxRecipients: number,
+  input: CreateThreadInput,
+): Promise<ConversationResult> {
+  if (input.rootMessageId === undefined || input.recipients !== undefined) {
+    throw clientInvalidRequest();
+  }
+  return createThreadRequest(sessionToken, maxRecipients, input, isGroupSnapshotConversationResult);
+}
+
+/** Immediate group-thread root attach to selected active members for this message only. */
+export async function createGroupThreadSelectedSubset(
+  sessionToken: string,
+  maxRecipients: number,
+  input: CreateThreadInput,
+): Promise<ConversationResult> {
+  if (
+    input.rootMessageId === undefined ||
+    input.recipients === undefined ||
+    input.recipients.length === 0
+  ) {
+    throw clientInvalidRequest();
+  }
+  return createThreadRequest(sessionToken, maxRecipients, input, isImmediateConversationResult);
+}
+
+export interface SendThreadReplyInput extends ConversationContentInput {
   replyToMessageId?: string;
   recipients?: string[];
 }
 
-export async function sendThreadMessage(
+async function sendThreadReplyRequest(
   sessionToken: string,
   maxRecipients: number,
   threadId: string,
-  input: SendThreadMessageInput,
+  input: SendThreadReplyInput,
+  guard: (value: unknown) => value is ConversationResult,
 ): Promise<ConversationResult> {
   const url = requireServiceUrl();
   const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
@@ -1837,7 +2042,180 @@ export async function sendThreadMessage(
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
-    isConversationResult,
+    guard,
+  );
+}
+
+/** Immediate standalone thread reply; supplied recipients extend thread participants. */
+export async function sendStandaloneThreadReply(
+  sessionToken: string,
+  maxRecipients: number,
+  threadId: string,
+  input: SendThreadReplyInput,
+): Promise<ConversationResult> {
+  if (input.recipients !== undefined && input.recipients.length === 0) {
+    throw clientInvalidRequest();
+  }
+  return sendThreadReplyRequest(
+    sessionToken,
+    maxRecipients,
+    threadId,
+    input,
+    isImmediateConversationResult,
+  );
+}
+
+/** Immediate group-thread reply to selected active members for this message only. */
+export async function sendGroupThreadSelectedSubset(
+  sessionToken: string,
+  maxRecipients: number,
+  threadId: string,
+  input: SendThreadReplyInput,
+): Promise<ConversationResult> {
+  if (input.recipients === undefined || input.recipients.length === 0) {
+    throw clientInvalidRequest();
+  }
+  return sendThreadReplyRequest(
+    sessionToken,
+    maxRecipients,
+    threadId,
+    input,
+    isImmediateConversationResult,
+  );
+}
+
+/** Async group-snapshot group-thread reply (recipients omitted). */
+export async function sendGroupThreadSnapshotReply(
+  sessionToken: string,
+  maxRecipients: number,
+  threadId: string,
+  input: SendThreadReplyInput,
+): Promise<ConversationResult> {
+  if (input.recipients !== undefined) {
+    throw clientInvalidRequest();
+  }
+  return sendThreadReplyRequest(
+    sessionToken,
+    maxRecipients,
+    threadId,
+    input,
+    isGroupSnapshotConversationResult,
+  );
+}
+
+export async function createAudience(
+  sessionToken: string,
+  maxRecipients: number,
+  input: CreateAudienceInput = {},
+): Promise<CreateAudienceResult> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  const body = input.clientKey === undefined ? {} : { clientKey: input.clientKey };
+  return messageFetch(
+    url,
+    "/message/api/v1/audiences",
+    {
+      method: "POST",
+      body,
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isCreateAudienceResult,
+  );
+}
+
+export async function getAudience(
+  sessionToken: string,
+  maxRecipients: number,
+  audienceId: string,
+): Promise<AudienceMetadata> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_READ_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    `/message/api/v1/audiences/${encodeURIComponent(audienceId)}`,
+    { auth: capabilityAuth(capability), timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    isAudienceMetadata,
+  );
+}
+
+export async function addAudienceEntries(
+  sessionToken: string,
+  maxRecipients: number,
+  audienceId: string,
+  add: string[],
+): Promise<AudienceEntriesResult> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    `/message/api/v1/audiences/${encodeURIComponent(audienceId)}/entries`,
+    {
+      method: "POST",
+      body: { add },
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isAudienceEntriesResult,
+  );
+}
+
+export async function sealAudience(
+  sessionToken: string,
+  maxRecipients: number,
+  audienceId: string,
+): Promise<AudienceMetadata> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    `/message/api/v1/audiences/${encodeURIComponent(audienceId)}/seal`,
+    {
+      method: "POST",
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isAudienceMetadata,
+  );
+}
+
+export async function deleteAudience(
+  sessionToken: string,
+  maxRecipients: number,
+  audienceId: string,
+): Promise<SuccessResult> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    `/message/api/v1/audiences/${encodeURIComponent(audienceId)}`,
+    {
+      method: "DELETE",
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isSuccessResult,
+  );
+}
+
+export async function sendAudienceMessage(
+  sessionToken: string,
+  maxRecipients: number,
+  audienceId: string,
+  input: ConversationContentInput,
+): Promise<ConversationResult> {
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    `/message/api/v1/audiences/${encodeURIComponent(audienceId)}/messages`,
+    {
+      method: "POST",
+      body: conversationBody(input),
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isStagedAudienceConversationResult,
   );
 }
 

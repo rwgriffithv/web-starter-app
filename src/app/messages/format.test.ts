@@ -7,6 +7,7 @@ import type {
   OutboxDetail,
 } from "@/lib/message-client";
 import {
+  audienceKindLabel,
   deliveryStateLabel,
   fanoutStateLabel,
   formatUtcTimestamp,
@@ -502,6 +503,8 @@ describe("group, thread, and fanout view mappers", () => {
         thread: { id: "t1", label: "topic", rootMessageId: "m1" },
         fanout: {
           state: "failed",
+          audienceKind: "group",
+          groupId: "g1",
           membershipVersion: 4,
           recipientLimit: 100,
           targetCount: 10,
@@ -533,6 +536,9 @@ describe("group, thread, and fanout view mappers", () => {
     });
     expect(view.fanout).toEqual({
       state: "failed",
+      audienceKind: "group",
+      audienceKindLabel: "Group snapshot",
+      groupId: "g1",
       membershipVersion: 4,
       recipientLimit: 100,
       targetCount: 10,
@@ -566,6 +572,7 @@ describe("group, thread, and fanout view mappers", () => {
   it("projects fanout jobs and progress with retry and terminal flags", () => {
     const job = {
       messageId: "m1",
+      audienceKind: "group" as const,
       groupId: "g1",
       state: "failed" as const,
       membershipVersion: 4,
@@ -587,6 +594,7 @@ describe("group, thread, and fanout view mappers", () => {
     expect(
       toFanoutJobView({
         messageId: job.messageId,
+        audienceKind: "group",
         groupId: job.groupId,
         state: "pending",
         membershipVersion: job.membershipVersion,
@@ -608,13 +616,77 @@ describe("group, thread, and fanout view mappers", () => {
     expect(
       toOutboxFanoutProgressView({
         state: "complete",
-        membershipVersion: 4,
+        audienceKind: "explicit",
         recipientLimit: 100,
         targetCount: 10,
         deliveredCount: 10,
         attempts: 1,
       }),
     ).toMatchObject({ complete: true, failed: false });
+  });
+
+  it("renders per-kind audience metadata and omits group fields for explicit audiences", () => {
+    const explicitJob = {
+      messageId: "m1",
+      audienceKind: "explicit" as const,
+      state: "failed" as const,
+      recipientLimit: 100,
+      targetCount: 10,
+      deliveredCount: 9,
+      attempts: 5,
+      lastError: "db_busy",
+      failedAt: 1_700_000_020,
+      createdAt: 1_700_000_000,
+      updatedAt: 1_700_000_020,
+    };
+    const jobView = toFanoutJobView(explicitJob);
+    expect(jobView).toMatchObject({
+      audienceKind: "explicit",
+      audienceKindLabel: "Explicit audience",
+      stateLabel: "Failed",
+    });
+    expect(jobView).not.toHaveProperty("groupId");
+    expect(jobView).not.toHaveProperty("membershipVersion");
+
+    const progress = toOutboxFanoutProgressView(explicitJob);
+    expect(progress).toMatchObject({
+      audienceKind: "explicit",
+      audienceKindLabel: "Explicit audience",
+    });
+    expect(progress).not.toHaveProperty("groupId");
+    expect(progress).not.toHaveProperty("membershipVersion");
+
+    const outboxView = toOutboxDetailView(
+      {
+        message,
+        deliveries: [delivery],
+        emailJobs: [],
+        recipientLimit: 100,
+        deliveriesHasMore: false,
+        emailJobsHasMore: false,
+        fanout: {
+          state: "pending",
+          audienceKind: "explicit",
+          recipientLimit: 100,
+          targetCount: 2,
+          deliveredCount: 0,
+          attempts: 0,
+        },
+      },
+      labels,
+    );
+    expect(outboxView.fanout).toEqual({
+      state: "pending",
+      audienceKind: "explicit",
+      audienceKindLabel: "Explicit audience",
+      recipientLimit: 100,
+      targetCount: 2,
+      deliveredCount: 0,
+      attempts: 0,
+    });
+    expect(audienceKindLabel("group")).toBe("Group snapshot");
+    expect(audienceKindLabel("explicit")).toBe("Explicit audience");
+    expect(audienceKindLabel("unknown")).toBe("unknown");
   });
 
   it("adds group/thread/reply context to inbox view and suppresses direct reply on group messages", () => {

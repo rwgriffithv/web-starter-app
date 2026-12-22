@@ -30,7 +30,7 @@ describe("MessageSettingsForm", () => {
       },
     });
     const { container } = render(<MessageSettingsForm settings={settings} />);
-    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(34);
+    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(36);
     expect(
       screen.getByLabelText("Idempotency tombstone retention (days)"),
     ).toHaveValue(31);
@@ -76,6 +76,7 @@ describe("GcForm", () => {
         deliveriesPurged: 1,
         messagesPurged: 2,
         emailJobsPurged: 3,
+        audiencesPurged: 4,
         tombstonesCreated: 4,
         tombstonesPurged: 5,
         verificationHashesCleared: 6,
@@ -91,10 +92,12 @@ describe("GcForm", () => {
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Run cleanup" }));
     await waitFor(() => expect(mockGc).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByLabelText("Cleanup result")).toBeInTheDocument());
     const pairs: Array<[string, string]> = [
       ["Deliveries purged", "1"],
       ["Messages purged", "2"],
       ["Email jobs purged", "3"],
+      ["Audiences purged", "4"],
       ["Tombstones created", "4"],
       ["Tombstones purged", "5"],
       ["Verification hashes cleared", "6"],

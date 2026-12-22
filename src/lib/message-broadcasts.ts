@@ -1,8 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { isRecord } from "./guards";
 import { getSiteConfig, setSiteConfig } from "./site-config";
-import { deriveBroadcastLabel, isBroadcastId, isBroadcastLabel } from "./message-groups";
 
-export { isBroadcastId };
+export function isBroadcastId(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+export function newBroadcastId(): string {
+  return randomUUID();
+}
 
 export const MESSAGE_BROADCASTS_CONFIG_KEY = "message_broadcasts";
 export const MESSAGE_BROADCAST_MAX_RECORDS = 50;
@@ -24,13 +32,26 @@ export const MESSAGE_BROADCAST_STATUSES: readonly MessageBroadcastStatus[] = [
   "abandoned",
 ];
 
+export const MESSAGE_BROADCAST_TERMINAL_NON_SENT_STATUSES = [
+  "stopped",
+  "no_recipients",
+  "abandoned",
+] as const;
+
 export interface MessageBroadcastRecord {
   broadcastId: string;
-  label: string;
-  groupId?: string;
   status: MessageBroadcastStatus;
+  /** One-shot explicit audience resource; retained until cleanup succeeds/404. */
+  audienceId?: string;
+  /**
+   * Initiating admin's auth sub. It is both the scan-time exclusion entry and
+   * the broadcast record's owner identity for resume/abandon/cleanup.
+   */
+  excludeAuthSub: string;
   authOffset: number;
   eligibleCount: number;
+  /** Unique entries last reported by the service for this audience. */
+  entryCount: number;
   /**
    * Auth user count seen by the scan. A change between windows means offset
    * pagination could skip an account, so the record stops instead of sending
@@ -50,6 +71,27 @@ export const MESSAGE_BROADCAST_TERMINAL_STATUSES: readonly MessageBroadcastStatu
   "abandoned",
 ];
 
+const RECORD_KEYS = new Set([
+  "broadcastId",
+  "status",
+  "audienceId",
+  "excludeAuthSub",
+  "authOffset",
+  "eligibleCount",
+  "entryCount",
+  "authTotal",
+  "messageId",
+  "lastError",
+  "createdAt",
+  "updatedAt",
+]);
+
+const OPCODE_ID_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,128}$/;
+
+function isOpaqueId(value: unknown): value is string {
+  return typeof value === "string" && OPCODE_ID_PATTERN.test(value);
+}
+
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -58,45 +100,45 @@ function optionalString(value: unknown): value is string | undefined {
   return value === undefined || (typeof value === "string" && value.length <= 512);
 }
 
+function isBroadcastStatus(value: unknown): value is MessageBroadcastStatus {
+  return (
+    typeof value === "string" &&
+    MESSAGE_BROADCAST_STATUSES.includes(value as MessageBroadcastStatus)
+  );
+}
+
 function parseRecord(value: unknown): MessageBroadcastRecord | null {
   if (!isRecord(value)) return null;
-  if (typeof value.broadcastId !== "string" || !isBroadcastId(value.broadcastId)) return null;
-  if (typeof value.label !== "string" || !isBroadcastLabel(value.label)) return null;
+  if (!Object.keys(value).every((key) => RECORD_KEYS.has(key))) return null;
+  if (!isBroadcastId(value.broadcastId as string)) return null;
+  if (!isBroadcastStatus(value.status)) return null;
+  if (!isOpaqueId(value.excludeAuthSub)) return null;
   if (
-    value.groupId !== undefined &&
-    (typeof value.groupId !== "string" || value.groupId.length === 0 || value.groupId.length > 128)
-  ) {
-    return null;
-  }
-  if (
-    typeof value.status !== "string" ||
-    !MESSAGE_BROADCAST_STATUSES.includes(value.status as MessageBroadcastStatus)
+    value.audienceId !== undefined &&
+    !isOpaqueId(value.audienceId)
   ) {
     return null;
   }
   if (
     !isNonNegativeInteger(value.authOffset) ||
     !isNonNegativeInteger(value.eligibleCount) ||
+    !isNonNegativeInteger(value.entryCount) ||
     (value.authTotal !== undefined && !isNonNegativeInteger(value.authTotal)) ||
     !isNonNegativeInteger(value.createdAt) ||
     !isNonNegativeInteger(value.updatedAt)
   ) {
     return null;
   }
-  if (
-    value.messageId !== undefined &&
-    (typeof value.messageId !== "string" || value.messageId.length === 0 || value.messageId.length > 128)
-  ) {
-    return null;
-  }
+  if (value.messageId !== undefined && !isOpaqueId(value.messageId)) return null;
   if (!optionalString(value.lastError)) return null;
   return {
-    broadcastId: value.broadcastId,
-    label: value.label,
-    ...(value.groupId === undefined ? {} : { groupId: value.groupId }),
-    status: value.status as MessageBroadcastStatus,
+    broadcastId: value.broadcastId as string,
+    status: value.status,
+    ...(value.audienceId === undefined ? {} : { audienceId: value.audienceId }),
+    excludeAuthSub: value.excludeAuthSub,
     authOffset: value.authOffset,
     eligibleCount: value.eligibleCount,
+    entryCount: value.entryCount,
     ...(value.authTotal === undefined ? {} : { authTotal: value.authTotal }),
     ...(value.messageId === undefined ? {} : { messageId: value.messageId }),
     ...(value.lastError === undefined ? {} : { lastError: value.lastError }),
@@ -107,6 +149,18 @@ function parseRecord(value: unknown): MessageBroadcastRecord | null {
 
 export function isTerminalBroadcastStatus(status: MessageBroadcastStatus): boolean {
   return MESSAGE_BROADCAST_TERMINAL_STATUSES.includes(status);
+}
+
+/** The initiating admin (stored as excludeAuthSub) is the sole record owner. */
+export function isBroadcastRecordOwner(
+  record: Pick<MessageBroadcastRecord, "excludeAuthSub">,
+  authSub: string,
+): boolean {
+  return record.excludeAuthSub === authSub;
+}
+
+export function isTerminalNonSentBroadcastStatus(status: MessageBroadcastStatus): boolean {
+  return (MESSAGE_BROADCAST_TERMINAL_NON_SENT_STATUSES as readonly string[]).includes(status);
 }
 
 /** Bound stored records to the latest 50 within the 90-day operational window. */
@@ -166,17 +220,22 @@ export function findBroadcastRecord(
 
 export function newBroadcastRecord(
   broadcastId: string,
+  excludeAuthSub: string,
   nowSeconds: number,
 ): MessageBroadcastRecord {
   if (!isBroadcastId(broadcastId)) {
     throw new Error("invalid broadcast id");
   }
+  if (!isOpaqueId(excludeAuthSub)) {
+    throw new Error("invalid broadcast exclude auth sub");
+  }
   return {
     broadcastId,
-    label: deriveBroadcastLabel(broadcastId),
     status: "scanning",
+    excludeAuthSub,
     authOffset: 0,
     eligibleCount: 0,
+    entryCount: 0,
     createdAt: nowSeconds,
     updatedAt: nowSeconds,
   };
@@ -194,6 +253,20 @@ export function saveBroadcastRecord(
   return writeBroadcastRecords([...existing, validated], nowSeconds);
 }
 
+export type BroadcastRecordPatch = Partial<
+  Omit<
+    MessageBroadcastRecord,
+    "broadcastId" | "excludeAuthSub" | "createdAt" | "audienceId" | "messageId" | "lastError"
+  >
+> & {
+  /** null clears the stored audience reference. */
+  audienceId?: string | null;
+  /** null clears the stored sent-message link. */
+  messageId?: string | null;
+  /** null clears the stored error text. */
+  lastError?: string | null;
+};
+
 export interface BroadcastUpdateGuard {
   /**
    * Abort with null unless the stored record is still in one of these states.
@@ -205,7 +278,7 @@ export interface BroadcastUpdateGuard {
 
 export function updateBroadcastRecord(
   broadcastId: string,
-  patch: Partial<Omit<MessageBroadcastRecord, "broadcastId" | "label" | "createdAt">>,
+  patch: BroadcastRecordPatch,
   nowSeconds: number = Math.floor(Date.now() / 1000),
   guard: BroadcastUpdateGuard = {},
 ): MessageBroadcastRecord | null {
@@ -218,14 +291,36 @@ export function updateBroadcastRecord(
   ) {
     return null;
   }
+  const { audienceId, messageId, lastError, ...rest } = patch;
   const updated: MessageBroadcastRecord = {
     ...current,
-    ...patch,
+    ...rest,
     broadcastId: current.broadcastId,
-    label: current.label,
+    excludeAuthSub: current.excludeAuthSub,
     createdAt: current.createdAt,
     updatedAt: nowSeconds,
   };
+  if (audienceId !== undefined) {
+    if (audienceId === null) {
+      delete updated.audienceId;
+    } else {
+      updated.audienceId = audienceId;
+    }
+  }
+  if (messageId !== undefined) {
+    if (messageId === null) {
+      delete updated.messageId;
+    } else {
+      updated.messageId = messageId;
+    }
+  }
+  if (lastError !== undefined) {
+    if (lastError === null) {
+      delete updated.lastError;
+    } else {
+      updated.lastError = lastError;
+    }
+  }
   const validated = parseRecord(updated);
   if (!validated) throw new Error("invalid broadcast record update");
   writeBroadcastRecords(
@@ -239,13 +334,17 @@ export function broadcastIdempotencyKey(broadcastId: string): string {
   return `broadcast:${broadcastId}`;
 }
 
+export function broadcastAudienceClientKey(broadcastId: string): string {
+  return broadcastIdempotencyKey(broadcastId);
+}
+
 /** Validate the pageLimit/window bounds derived from runtime settings. */
 export function broadcastPageLimit(maxGroupBatchRecipients: number): number {
   return Math.max(1, Math.min(200, maxGroupBatchRecipients));
 }
 
 /** Split one scanned window's eligible subs into bounded idempotent batches. */
-export function splitMembershipBatches(
+export function splitAudienceBatches(
   subs: readonly string[],
   maxBatchRecipients: number,
 ): string[][] {

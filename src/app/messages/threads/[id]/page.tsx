@@ -465,6 +465,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
             <ThreadReplyForm
               key={acceptedReplyTo ?? "root"}
               threadId={thread.id}
+              threadScope={standalone ? "standalone" : "group"}
               initialIdempotencyKey={randomUUID()}
               candidates={candidates}
               canForward={canForward}

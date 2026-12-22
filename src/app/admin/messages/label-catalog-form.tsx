@@ -34,7 +34,7 @@ export function LabelCatalogForm({
           Groups: label, displayName, kind (list/room), postPolicy (members/owners),
           memberVisibility (members/owners), createPolicy (admin/users), defaultForwardToEmail,
           optional memberLimit. Threads: label, displayName, defaultForwardToEmail. Labels must be
-          lowercase tokens without the reserved bc- prefix.
+          lowercase tokens.
         </p>
       </div>
       <div className="form-group">

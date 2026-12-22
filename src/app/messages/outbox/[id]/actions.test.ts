@@ -31,6 +31,7 @@ function retryResult(state: "pending" | "failed" = "pending") {
     success: true,
     job: {
       messageId: MESSAGE_ID,
+      audienceKind: "group" as const,
       groupId: "g1",
       state,
       membershipVersion: 1,

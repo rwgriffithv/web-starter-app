@@ -1,8 +1,8 @@
-const MAX_APP_ORIGIN_LENGTH = 512;
+const MAX_PUBLIC_ORIGIN_LENGTH = 512;
 const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /**
- * Validate and canonicalize APP_ORIGIN: one absolute http(s) origin with no
+ * Validate and canonicalize PUBLIC_ORIGIN: one absolute http(s) origin with no
  * credentials, path, query, fragment, whitespace, or list syntax. Returns the
  * canonical `scheme://host[:port]` form (`URL.origin`) or null.
  *
@@ -11,7 +11,7 @@ const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
  */
 export function parseAppOrigin(raw: string): string | null {
   if (typeof raw !== "string") return null;
-  if (raw.length === 0 || raw.length > MAX_APP_ORIGIN_LENGTH) return null;
+  if (raw.length === 0 || raw.length > MAX_PUBLIC_ORIGIN_LENGTH) return null;
   if (!/^https?:\/\//i.test(raw)) return null;
   if (WHITESPACE_OR_CONTROL.test(raw)) return null;
   if (raw.includes(",") || raw.includes("?") || raw.includes("#") || raw.includes("\\")) {
@@ -37,11 +37,11 @@ export function parseAppOrigin(raw: string): string | null {
 }
 
 /**
- * Read APP_ORIGIN from the environment, trimming only outer whitespace. There
+ * Read PUBLIC_ORIGIN from the environment, trimming only outer whitespace. There
  * is no fallback to DOMAIN or request headers.
  */
 export function getAppOrigin(): string | null {
-  const raw = process.env.APP_ORIGIN;
+  const raw = process.env.PUBLIC_ORIGIN;
   if (raw === undefined) return null;
   return parseAppOrigin(raw.trim());
 }

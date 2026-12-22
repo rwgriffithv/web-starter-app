@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Header } from "@/components/header";
-import { isAdmin } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { isMessageConfigured } from "@/lib/message-client";
-import { resolveGroupLabelView } from "@/lib/message-groups";
-import { getMessageLabelCatalog } from "@/lib/message-labels";
 import {
   broadcastTerminalReason,
   findBroadcastRecord,
   isBroadcastId,
+  isBroadcastRecordOwner,
   isTerminalBroadcastStatus,
   readBroadcastRecords,
   type MessageBroadcastStatus,
@@ -44,6 +43,10 @@ function singleQuery(raw: string | string[] | undefined): string | undefined {
   return typeof raw === "string" && raw.length > 0 ? raw : undefined;
 }
 
+function broadcastShortId(broadcastId: string): string {
+  return broadcastId.slice(0, 8);
+}
+
 export default async function AdminMessageBroadcastPage({
   searchParams,
 }: BroadcastPageProps) {
@@ -54,7 +57,8 @@ export default async function AdminMessageBroadcastPage({
       ? rawBroadcastId
       : undefined;
 
-  if (!(await isAdmin())) {
+  const currentUser = await getCurrentUser();
+  if (!currentUser || currentUser.role !== "admin") {
     return (
       <>
         <Header title="All-active broadcast" description="One-shot admin broadcast." />
@@ -68,20 +72,23 @@ export default async function AdminMessageBroadcastPage({
     validBroadcastId === undefined
       ? null
       : findBroadcastRecord(validBroadcastId, records);
-  const catalog = getMessageLabelCatalog();
   const configured = isMessageConfigured();
   const recordViews = records.map((record) => ({
     broadcastId: record.broadcastId,
-    displayName: resolveGroupLabelView(record.label, catalog).displayName,
+    displayName: `Broadcast ${broadcastShortId(record.broadcastId)}`,
     status: record.status,
     statusLabel: STATUS_LABELS[record.status],
+    startedByLabel: isBroadcastRecordOwner(record, currentUser.sub)
+      ? "Started by you"
+      : "Started by another admin",
+    entryCount: record.entryCount,
     eligibleCount: record.eligibleCount,
     updatedAtLabel: formatUtcTimestamp(record.updatedAt),
   }));
 
-  const currentDisplayName = current
-    ? resolveGroupLabelView(current.label, catalog).displayName
-    : undefined;
+  const ownsCurrent = current
+    ? isBroadcastRecordOwner(current, currentUser.sub)
+    : false;
   const currentTerminal = current ? isTerminalBroadcastStatus(current.status) : false;
   const currentTerminalReason = current ? broadcastTerminalReason(current) : null;
 
@@ -89,7 +96,7 @@ export default async function AdminMessageBroadcastPage({
     <>
       <Header
         title="All-active broadcast"
-        description="One-shot durable broadcast to all eligible users through a reserved owner-only group."
+        description="One-shot durable broadcast to all eligible users through an explicit audience."
       />
       <div className="message-admin">
         <p className="message-back">
@@ -111,27 +118,25 @@ export default async function AdminMessageBroadcastPage({
 
         {current ? (
           <section className="message-section" aria-labelledby="current-broadcast-heading">
-            <h2 id="current-broadcast-heading">
-              Broadcast: {currentDisplayName}
-            </h2>
+            <h2 id="current-broadcast-heading">Broadcast: {current.broadcastId}</h2>
             <dl className="message-meta-list">
               <dt>Status</dt>
               <dd>{STATUS_LABELS[current.status]}</dd>
-              <dt>Label</dt>
+              <dt>Broadcast ID</dt>
               <dd>
-                <code>{current.label}</code>
+                <code>{current.broadcastId}</code>
               </dd>
-              {current.groupId ? (
+              {current.audienceId ? (
                 <>
-                  <dt>Group</dt>
+                  <dt>Explicit audience</dt>
                   <dd>
-                    <Link href={`/messages/groups/${encodeURIComponent(current.groupId)}`}>
-                      View broadcast group
-                    </Link>
+                    <code>{current.audienceId}</code>
                   </dd>
                 </>
               ) : null}
-              <dt>Eligible members</dt>
+              <dt>Audience entries</dt>
+              <dd>{current.entryCount}</dd>
+              <dt>Eligible users scanned</dt>
               <dd>{current.eligibleCount}</dd>
               <dt>Auth offset scanned</dt>
               <dd>{current.authOffset}</dd>
@@ -160,21 +165,29 @@ export default async function AdminMessageBroadcastPage({
             </dl>
             {currentTerminal ? (
               <p className="message-notice">{currentTerminalReason}</p>
-            ) : (
+            ) : null}
+            {!ownsCurrent ? (
+              <p className="message-notice">
+                Only the admin who started this broadcast can continue or clean it up. You are
+                viewing this record read-only.
+              </p>
+            ) : null}
+            {!currentTerminal && ownsCurrent ? (
               <div className="message-actions">
                 <AdvanceBroadcastForm broadcastId={current.broadcastId} />
                 <AbandonBroadcastForm broadcastId={current.broadcastId} />
               </div>
-            )}
+            ) : null}
           </section>
         ) : null}
 
         <section className="message-section" aria-labelledby="start-broadcast-heading">
           <h2 id="start-broadcast-heading">Start a new broadcast</h2>
           <p className="message-help">
-            Each broadcast gets a new id and reserved label, creates an owner-only private list
-            group, scans eligible users in bounded windows, and sends one message only when
-            recipients exist. Terminal broadcasts never resend.
+            Each broadcast gets a new id and one-shot explicit audience. Starting retries pending
+            cleanup first; scanning adds eligible users in bounded idempotent batches, sealing
+            freezes the target count, and one message is sent only when recipients exist. Terminal
+            broadcasts never resend.
           </p>
           <StartBroadcastForm />
         </section>
@@ -196,7 +209,8 @@ export default async function AdminMessageBroadcastPage({
                       <span className="badge badge-guest">{record.statusLabel}</span>
                     </span>
                     <span className="message-meta-line">
-                      Eligible members {record.eligibleCount} · updated {record.updatedAtLabel}
+                      {record.startedByLabel} · Audience entries {record.entryCount} · eligible{" "}
+                      {record.eligibleCount} · updated {record.updatedAtLabel}
                     </span>
                   </Link>
                 </li>

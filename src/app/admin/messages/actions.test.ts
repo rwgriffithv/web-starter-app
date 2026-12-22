@@ -60,6 +60,7 @@ const GC_RESULT = {
   deliveriesPurged: 1,
   messagesPurged: 2,
   emailJobsPurged: 3,
+  audiencesPurged: 4,
   tombstonesCreated: 4,
   tombstonesPurged: 5,
   verificationHashesCleared: 6,
@@ -276,9 +277,9 @@ describe("admin message actions", () => {
     warn.mockRestore();
   });
 
-  it("ships all 34 service definition keys through the fixture", () => {
-    expect(MESSAGE_SETTING_DEFINITIONS).toHaveLength(34);
-    expect(new Set(MESSAGE_SETTING_DEFINITIONS.map((item) => item.key)).size).toBe(34);
+  it("ships all 36 service definition keys through the fixture", () => {
+    expect(MESSAGE_SETTING_DEFINITIONS).toHaveLength(36);
+    expect(new Set(MESSAGE_SETTING_DEFINITIONS.map((item) => item.key)).size).toBe(36);
   });
 });
 
@@ -337,8 +338,8 @@ describe("label catalog action", () => {
     const badCatalog = JSON.stringify({
       groups: [
         {
-          label: "bc-deadbeef",
-          displayName: "Reserved",
+          label: "Invalid Label",
+          displayName: "Invalid",
           kind: "room",
           postPolicy: "members",
           memberVisibility: "members",

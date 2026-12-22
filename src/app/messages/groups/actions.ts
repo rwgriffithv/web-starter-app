@@ -10,7 +10,7 @@ import {
   deleteGroup,
   getGroup,
   patchGroup,
-  sendGroupMessage,
+  sendGroupSnapshotMessage,
   updateGroupMemberRole,
   type GroupManageGrant,
 } from "@/lib/message-client";
@@ -361,7 +361,7 @@ export async function sendGroupMessageAction(
   try {
     const limits = await loadLimits();
     const budget = groupSendBudget(limits);
-    await sendGroupMessage(session.token, budget.maxRecipients, groupId, {
+    await sendGroupSnapshotMessage(session.token, budget.maxRecipients, groupId, {
       ...parsed.content,
       ...(threadLabel === undefined ? {} : { threadLabel }),
     });

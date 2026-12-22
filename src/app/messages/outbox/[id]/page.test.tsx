@@ -245,6 +245,8 @@ describe("OutboxDetailPage pagination, fanout progress, and admin retry", () => 
         nextEmailJobsCursor: "enext",
         fanout: {
           state: "sending",
+          audienceKind: "group",
+          groupId: "g1",
           membershipVersion: 2,
           recipientLimit: 100,
           targetCount: 50,
@@ -290,7 +292,9 @@ describe("OutboxDetailPage pagination, fanout progress, and admin retry", () => 
       "href",
       "/messages/threads/t1",
     );
-    expect(screen.getByText(/Sending · 20 of 50 deliveries/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Sending · Group snapshot · 20 of 50 deliveries/),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Refresh progress" })).toHaveAttribute(
       "href",
       `/messages/outbox/${MESSAGE_ID}?deliveriesCursor=dc&emailJobsCursor=ec`,
@@ -304,7 +308,7 @@ describe("OutboxDetailPage pagination, fanout progress, and admin retry", () => 
       emailJobs: [],
       fanout: {
         state: "pending",
-        membershipVersion: 1,
+        audienceKind: "explicit",
         recipientLimit: 100,
         targetCount: 10,
         deliveredCount: 0,
@@ -327,7 +331,7 @@ describe("OutboxDetailPage pagination, fanout progress, and admin retry", () => 
         emailJobs: [],
         fanout: {
           state: "failed",
-          membershipVersion: 1,
+          audienceKind: "explicit",
           recipientLimit: 100,
           targetCount: 10,
           deliveredCount: 4,

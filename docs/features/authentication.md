@@ -84,14 +84,16 @@ capability tokens (short-lived, operation-scoped grants) are issued by auth.
   Message capabilities — `message_read` with box
   `inbox`/`outbox` for direct mail or `box: "none"` plus `group_scope`
   `member`/`all` for groups/threads, `message_send` with validated
-  `max_recipients` (default 1 for direct sends; runtime group/thread budget up
-  to 1,000,000), `message_address` with `action: "manage"`, and
-  `message_group_manage` with `scope` `owned`/`all` and `max_members`
-  1–1,000,000 — are minted and used entirely server-side; the app never
-  registers a message browser capability route, and the boundary test prevents
-  client components from referencing capability tokens, `MESSAGE_API_TOKEN`,
-  `MESSAGE_SERVICE_URL`, raw auth subjects, broadcast records, or server-only
-  message modules. See [messages.md](messages.md) and
+  `max_recipients` (default 1 for direct sends; runtime group/thread/audience
+  budget up to 1,000,000, enforced at staged-audience entry add/seal and send),
+  `message_address` with `action: "manage"`, and `message_group_manage` with
+  `scope` `owned`/`all` and `max_members` 1–1,000,000 — are minted and used
+  entirely server-side; the app never registers a message browser capability
+  route, and the boundary test prevents client components from referencing
+  capability tokens, `MESSAGE_API_TOKEN`, `MESSAGE_CURSOR_KEY`,
+  `MESSAGE_SERVICE_URL`, raw auth
+  subjects, broadcast records, or server-only message modules. See
+  [messages.md](messages.md) and
   [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#purpose-registration).
 
 The media service owns its capability contract. `src/lib/media-contract.ts`
@@ -137,10 +139,10 @@ Logout: destroySession() → DELETE /sessions/current + clear cookie → /
 | `src/lib/media-contract.ts` | Fetches/validates media's contract, compares media-owned fields, registers purposes and unions minters in the seed. |
 | `src/lib/speech-contract.ts` | Server-only speech management client and seed-time contract validation/registration; verifies requested phrase profiles for the capability BFF and backs `/admin/speech`. |
 | `src/lib/message-contract.ts` | Seed-time fetch/validation/registration of the message service's capability contract and four purposes (`message_read`, `message_send`, `message_address`, `message_group_manage`), with fail-closed owned-drift checking; skipped when `MESSAGE_SERVICE_URL` is unset. |
-| `src/lib/message-client.ts`, `src/lib/message-capabilities.ts` | Server-only runtime-guarded message data/admin clients (inbox/outbox, groups, memberships, threads, conversation sends, fan-out admin, outbox pagination) and claim-validated capability minting; normalized errors and bounded timeouts. |
-| `src/lib/message-labels.ts`, `src/lib/message-groups.ts`, `src/lib/message-broadcasts.ts`, `src/lib/message-recipients.ts` | Server-only app-owned label catalog/non-admin cap, group policy/runtime limits, bounded broadcast operation records/state helpers, and bounded username/member/participant resolution with eligibility filtering. |
+| `src/lib/message-client.ts`, `src/lib/message-capabilities.ts` | Server-only runtime-guarded message data/admin clients (inbox/outbox with sealed-cursor pagination, groups, memberships, threads, distinct call-shape sends, audience metadata/entries/seal/delete, fan-out admin, paginated outbox) and claim-validated capability minting; normalized errors and bounded timeouts. |
+| `src/lib/message-audiences.ts`, `src/lib/message-labels.ts`, `src/lib/message-groups.ts`, `src/lib/message-broadcasts.ts`, `src/lib/message-recipients.ts` | Server-only staged explicit-audience wrappers/cleanup sweep, app-owned label catalog/non-admin cap, group policy/runtime limits, bounded broadcast operation records/state helpers, and bounded username/member/participant resolution with eligibility filtering. |
 | `src/app/messages/settings/` | Self-service display-name form (`PATCH /auth/api/v1/me` with forwarded client IP) and forwarding-address settings, plus the emailed confirm action. |
-| `src/lib/app-origin.ts` | Server-only canonical `APP_ORIGIN` validation used to build verification links without request headers. |
+| `src/lib/app-origin.ts` | Server-only canonical `PUBLIC_ORIGIN` validation used to build verification links without request headers. |
 | `src/lib/speech-active-profile.ts` | App-owned active interrupt profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. |
 | `scripts/seed.ts` (`dist/scripts/seed.js`) | One-shot production initialization entrypoint; registers the first-party client, reconciles the admin, registers the media/speech/message contracts, seeds the configured active interrupt profile, and exits non-zero on failure or `unavailable` |
 | `src/lib/auth.ts` | One-cookie handling, `getCurrentUser()`/`isAdmin()`, current-session validation/logout |

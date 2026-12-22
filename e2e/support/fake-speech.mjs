@@ -415,12 +415,12 @@ function handleRecognitionUpgrade(request, socket) {
     writeHttpError(socket, 401, "invalid_capability");
     return;
   }
-  // E2E does not set SPEECH_PUBLIC_ORIGIN for the fixture; only enforce the
+  // E2E does not set PUBLIC_ORIGIN for the fixture; only enforce the
   // exact-origin contract when it is explicitly configured.
   if (
-    process.env.SPEECH_PUBLIC_ORIGIN &&
+    process.env.PUBLIC_ORIGIN &&
     request.headers.origin &&
-    request.headers.origin !== process.env.SPEECH_PUBLIC_ORIGIN
+    request.headers.origin !== process.env.PUBLIC_ORIGIN
   ) {
     writeHttpError(socket, 403, "forbidden_origin");
     return;

@@ -45,6 +45,7 @@ function effectiveRecipients(selected: string[], extraRaw: string): string[] {
 
 export function ThreadReplyForm({
   threadId,
+  threadScope,
   initialIdempotencyKey,
   candidates,
   canForward,
@@ -53,6 +54,7 @@ export function ThreadReplyForm({
   replyToSubject,
 }: {
   threadId: string;
+  threadScope: "standalone" | "group";
   initialIdempotencyKey: string;
   candidates: ReplyCandidate[];
   canForward: boolean;
@@ -121,6 +123,7 @@ export function ThreadReplyForm({
       }}
     >
       <input type="hidden" name="threadId" value={threadId} />
+      <input type="hidden" name="threadScope" value={threadScope} />
       {replyToMessageId ? (
         <input type="hidden" name="replyToMessageId" value={replyToMessageId} />
       ) : null}
@@ -130,20 +133,42 @@ export function ThreadReplyForm({
         </p>
       ) : null}
       <div className="form-group">
-        <label htmlFor="thread-reply-scope">Audience</label>
+        <label htmlFor="thread-reply-scope">Recipients</label>
         <select
           id="thread-reply-scope"
           name="scope"
           value={scope}
           onChange={(event) => setScope(event.target.value === "specific" ? "specific" : "all")}
         >
-          <option value="all">Everyone in group/thread</option>
-          {candidates.length > 0 ? <option value="specific">Specific members</option> : null}
+          {threadScope === "group" ? (
+            <>
+              <option value="all">Reply to group</option>
+              {candidates.length > 0 ? (
+                <option value="specific">Reply to selected members (this message only)</option>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <option value="all">Reply to thread participants</option>
+              {candidates.length > 0 ? (
+                <option value="specific">Add participants</option>
+              ) : null}
+            </>
+          )}
         </select>
+        <p className="message-help">
+          {threadScope === "group"
+            ? "Reply to group targets the current group snapshot. Selected members receive only this message; the group roster is unchanged and the next reply to the group still targets the full current group."
+            : "Selected participants are added to this thread and receive this reply; future replies to the thread include them."}
+        </p>
       </div>
       {scope === "specific" ? (
         <fieldset className="form-group">
-          <legend>Specific members</legend>
+          <legend>
+            {threadScope === "group"
+              ? "Reply to selected members (this message only)"
+              : "Add participants"}
+          </legend>
           {candidates.map((candidate) => {
             const checked = selected.includes(candidate.username);
             return (
@@ -177,6 +202,9 @@ export function ThreadReplyForm({
             />
             <p className="message-help">
               Separate multiple exact usernames with commas or spaces.
+              {threadScope === "group"
+                ? " Selected members must be active members of this group."
+                : ""}
             </p>
           </div>
         </fieldset>

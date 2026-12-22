@@ -32,6 +32,7 @@ beforeEach(() => {
     success: true,
     job: {
       messageId: MESSAGE_ID,
+      audienceKind: "group",
       groupId: "g1",
       state: "pending",
       membershipVersion: 1,

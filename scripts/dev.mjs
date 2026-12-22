@@ -26,8 +26,12 @@ const messagePort = loadEnv([".env", ".env.message"]).MESSAGE_PORT || "8084";
 const appPort = loadEnv([".env", ".env.app"]).PORT || "3000";
 const messageToken =
   process.env.MESSAGE_API_TOKEN?.trim() ||
-  loadEnv([".env", ".env.message"]).MESSAGE_API_TOKEN?.trim() ||
+  loadEnv([".env"], {}, {}).MESSAGE_API_TOKEN?.trim() ||
   "dev-message-token";
+const messageCursorKey =
+  process.env.MESSAGE_CURSOR_KEY?.trim() ||
+  loadEnv([".env.message"], {}, {}).MESSAGE_CURSOR_KEY?.trim() ||
+  "dev-message-cursor-key-32-bytes-minimum";
 
 const appEnv = {
   // `.env.seed` supplies seed-only first-admin values for the dev fallback.
@@ -51,9 +55,16 @@ const appEnv = {
   // files use https://${DOMAIN}; local dev defaults to localhost to match
   // Next's printed URL and the host-only session cookie. Only the shell can
   // override it.
-  APP_ORIGIN: process.env.APP_ORIGIN?.trim() || `http://localhost:${appPort}`,
+  PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN?.trim() || `http://localhost:${appPort}`,
   MESSAGE_API_TOKEN: messageToken,
 };
+
+// `MESSAGE_CURSOR_KEY` belongs only to the message process. The shell or E2E
+// wrapper may supply it to this runner so the message child can receive it,
+// but `loadEnv` merges the process environment into every child env; strip the
+// key from every non-message child so the app, seed, media, and auth never see
+// it.
+delete appEnv.MESSAGE_CURSOR_KEY;
 
 const mediaRoot = path.resolve("data", "media");
 const mediaEnv = {
@@ -74,6 +85,7 @@ const mediaEnv = {
   MEDIA_DB_PATH: process.env.MEDIA_DB_PATH || path.join(mediaRoot, "db", "media.db"),
   MEDIA_TUS_DIR: process.env.MEDIA_TUS_DIR || path.join(mediaRoot, "tmp", "tus"),
 };
+delete mediaEnv.MESSAGE_CURSOR_KEY;
 
 const authRoot = path.resolve("data", "auth");
 const authEnv = {
@@ -93,20 +105,28 @@ const authEnv = {
   AUTH_DATA_DIR: process.env.AUTH_DATA_DIR || authRoot,
   AUTH_DB_PATH: process.env.AUTH_DB_PATH || path.join(authRoot, "db", "auth.db"),
 };
+delete authEnv.MESSAGE_CURSOR_KEY;
 
 const messageRoot = path.resolve("data", "message");
 const messageEnv = {
-  ...loadEnv([".env", ".env.message"], { MESSAGE_API_TOKEN: messageToken }),
+  ...loadEnv([".env", ".env.message"], {
+    MESSAGE_API_TOKEN: messageToken,
+    MESSAGE_CURSOR_KEY: messageCursorKey,
+  }),
   // Deployment files use container paths and Compose hostnames; local dev
   // always reaches auth over loopback. Only the shell can override this URL.
   AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
   MESSAGE_API_TOKEN: messageToken,
+  MESSAGE_CURSOR_KEY: messageCursorKey,
   // The Go service runs with the module as cwd, and deployment files use
   // container paths; pin the local roots to this project's message/.
   MESSAGE_DATA_DIR: process.env.MESSAGE_DATA_DIR || messageRoot,
   MESSAGE_DB_PATH:
     process.env.MESSAGE_DB_PATH || path.join(messageRoot, "db", "message.db"),
 };
+// Compose supplies the shared canonical public origin; local dev uses the same
+// localhost origin for the app and message service.
+messageEnv.PUBLIC_ORIGIN = appEnv.PUBLIC_ORIGIN;
 
 const children = new Set();
 let stopping = false;

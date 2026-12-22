@@ -9,23 +9,27 @@ vi.mock("./site-config", () => ({
 }));
 
 import { setSiteConfig } from "./site-config";
-import { deriveBroadcastLabel } from "./message-groups";
 import {
   MESSAGE_BROADCAST_MAX_RECORDS,
   MESSAGE_BROADCAST_MAX_WINDOW_PAGES,
   MESSAGE_BROADCAST_RETENTION_DAYS,
   MESSAGE_BROADCASTS_CONFIG_KEY,
+  broadcastAudienceClientKey,
   broadcastIdempotencyKey,
   broadcastPageLimit,
   broadcastTerminalReason,
   findBroadcastRecord,
+  isBroadcastId,
+  isBroadcastRecordOwner,
   isShortAuthPage,
   isTerminalBroadcastStatus,
+  isTerminalNonSentBroadcastStatus,
+  newBroadcastId,
   newBroadcastRecord,
   pruneBroadcastRecords,
   readBroadcastRecords,
   saveBroadcastRecord,
-  splitMembershipBatches,
+  splitAudienceBatches,
   truncateBroadcastError,
   updateBroadcastRecord,
   type MessageBroadcastRecord,
@@ -35,6 +39,7 @@ const mockSet = vi.mocked(setSiteConfig);
 
 const ID_1 = "11111111-1111-4111-8111-111111111111";
 const ID_2 = "22222222-2222-4222-8222-222222222222";
+const AUDIENCE_1 = "33333333-3333-4333-8333-333333333333";
 const NOW = 1_800_000_000;
 
 function makeRecord(
@@ -42,7 +47,7 @@ function makeRecord(
   overrides: Partial<MessageBroadcastRecord> = {},
 ): MessageBroadcastRecord {
   return {
-    ...newBroadcastRecord(broadcastId, NOW),
+    ...newBroadcastRecord(broadcastId, "sub-admin", NOW),
     ...overrides,
   };
 }
@@ -54,18 +59,32 @@ beforeEach(() => {
 
 describe("broadcast records", () => {
   it("creates deterministic scanning records and rejects invalid broadcast ids", () => {
-    const record = newBroadcastRecord(ID_1, NOW);
+    const record = newBroadcastRecord(ID_1, "sub-admin", NOW);
     expect(record).toEqual({
       broadcastId: ID_1,
-      label: deriveBroadcastLabel(ID_1),
       status: "scanning",
+      excludeAuthSub: "sub-admin",
       authOffset: 0,
       eligibleCount: 0,
+      entryCount: 0,
       createdAt: NOW,
       updatedAt: NOW,
     });
-    expect(() => newBroadcastRecord("bad", NOW)).toThrow("invalid broadcast id");
+    expect(record).not.toHaveProperty("label");
+    expect(record).not.toHaveProperty("groupId");
+    expect(() => newBroadcastRecord("bad", "sub-admin", NOW)).toThrow("invalid broadcast id");
+    expect(() => newBroadcastRecord(ID_1, "bad sub", NOW)).toThrow(
+      "invalid broadcast exclude auth sub",
+    );
     expect(broadcastIdempotencyKey(ID_1)).toBe(`broadcast:${ID_1}`);
+    expect(broadcastAudienceClientKey(ID_1)).toBe(`broadcast:${ID_1}`);
+    expect(isBroadcastRecordOwner(record, "sub-admin")).toBe(true);
+    expect(isBroadcastRecordOwner(record, "sub-other")).toBe(false);
+    expect(isBroadcastId(ID_1)).toBe(true);
+    expect(isBroadcastId("bad")).toBe(false);
+    expect(newBroadcastId()).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
   });
 
   it("saves, finds, and updates records while preserving immutable identity fields", () => {
@@ -81,22 +100,40 @@ describe("broadcast records", () => {
     expect(findBroadcastRecord("bad", readBroadcastRecords(NOW))).toBeNull();
     expect(readBroadcastRecords(NOW)).toEqual([record]);
 
+    const withAudience = updateBroadcastRecord(
+      ID_1,
+      { audienceId: AUDIENCE_1 },
+      NOW + 1,
+    );
+    expect(withAudience).toMatchObject({
+      broadcastId: ID_1,
+      audienceId: AUDIENCE_1,
+      excludeAuthSub: "sub-admin",
+      createdAt: NOW,
+      updatedAt: NOW + 1,
+    });
+    expect(withAudience).not.toHaveProperty("groupId");
+    expect(withAudience).not.toHaveProperty("label");
+
     const updated = updateBroadcastRecord(
       ID_1,
-      { status: "sent", groupId: "group-1", messageId: "message-1", eligibleCount: 3 },
+      { status: "sent", audienceId: null, messageId: "message-1", eligibleCount: 3, entryCount: 2 },
       NOW + 5,
     );
     expect(updated).toMatchObject({
       broadcastId: ID_1,
-      label: record.label,
       status: "sent",
-      groupId: "group-1",
       messageId: "message-1",
       eligibleCount: 3,
+      entryCount: 2,
       createdAt: NOW,
       updatedAt: NOW + 5,
     });
+    expect(updated).not.toHaveProperty("audienceId");
     expect(readBroadcastRecords(NOW + 5)).toEqual([updated]);
+
+    const cleared = updateBroadcastRecord(ID_1, { lastError: null }, NOW + 6);
+    expect(cleared).toEqual({ ...updated, updatedAt: NOW + 6 });
 
     // A guarded update cannot overwrite a record that already left the
     // expected state (for example a stale admin tab after a send).
@@ -107,13 +144,37 @@ describe("broadcast records", () => {
     ).toBeNull();
     expect(readBroadcastRecords(NOW + 7)[0]?.status).toBe("sent");
 
-    expect(updateBroadcastRecord(ID_2, { status: "stopped" }, NOW + 6)).toBeNull();
+    expect(updateBroadcastRecord(ID_2, { status: "stopped" }, NOW + 8)).toBeNull();
     expect(() => saveBroadcastRecord({ ...record, broadcastId: "bad" }, NOW)).toThrow(
       "invalid broadcast record",
     );
     expect(() =>
       updateBroadcastRecord(ID_1, { status: "nope" as MessageBroadcastRecord["status"] }, NOW),
     ).toThrow("invalid broadcast record update");
+  });
+
+  it("keeps audienceId until cleanup clears it and allows terminal records without messageId", () => {
+    const record = makeRecord(ID_2, {
+      status: "no_recipients",
+      audienceId: AUDIENCE_1,
+      entryCount: 0,
+    });
+    saveBroadcastRecord(record, NOW);
+    expect(readBroadcastRecords(NOW)).toEqual([record]);
+
+    const retained = updateBroadcastRecord(ID_2, { lastError: "retry cleanup" }, NOW + 1, {
+      allowedStatuses: ["no_recipients"],
+    });
+    expect(retained?.audienceId).toBe(AUDIENCE_1);
+    expect(retained).not.toHaveProperty("messageId");
+
+    const cleared = updateBroadcastRecord(
+      ID_2,
+      { audienceId: null },
+      NOW + 2,
+      { allowedStatuses: ["no_recipients"] },
+    );
+    expect(cleared).not.toHaveProperty("audienceId");
   });
 
   it("rejects corrupt, oversized, duplicate, and malformed stored lists", () => {
@@ -137,15 +198,20 @@ describe("broadcast records", () => {
     const valid = makeRecord(ID_1);
     const malformed = [
       { ...valid, broadcastId: "bad" },
-      { ...valid, label: "not-reserved" },
+      { ...valid, label: "bc-legacy" },
+      { ...valid, groupId: "group-1" },
       { ...valid, status: "paused" },
+      { ...valid, excludeAuthSub: "" },
+      { ...valid, excludeAuthSub: "x".repeat(129) },
+      { ...valid, audienceId: "bad id" },
       { ...valid, authOffset: -1 },
       { ...valid, authOffset: 1.5 },
       { ...valid, eligibleCount: -1 },
+      { ...valid, entryCount: -1 },
+      { ...valid, entryCount: 1.5 },
+      { ...valid, authTotal: -1 },
       { ...valid, createdAt: -1 },
       { ...valid, updatedAt: 1.5 },
-      { ...valid, groupId: "" },
-      { ...valid, groupId: "x".repeat(129) },
       { ...valid, messageId: "" },
       { ...valid, messageId: "x".repeat(129) },
       { ...valid, lastError: 7 },
@@ -209,13 +275,18 @@ describe("broadcast state and window helpers", () => {
       expect(isTerminalBroadcastStatus(status)).toBe(true);
       expect(broadcastTerminalReason(makeRecord(ID_1, { status }))).toEqual(expect.any(String));
     }
+    for (const status of ["stopped", "no_recipients", "abandoned"] as const) {
+      expect(isTerminalNonSentBroadcastStatus(status)).toBe(true);
+    }
+    expect(isTerminalNonSentBroadcastStatus("sent")).toBe(false);
+    expect(isTerminalNonSentBroadcastStatus("scanning")).toBe(false);
     expect(isTerminalBroadcastStatus("scanning")).toBe(false);
     expect(broadcastTerminalReason(makeRecord(ID_1))).toBeNull();
     expect(
       broadcastTerminalReason(
-        makeRecord(ID_1, { status: "stopped", lastError: "group failed" }),
+        makeRecord(ID_1, { status: "stopped", lastError: "audience failed" }),
       ),
-    ).toContain("group failed");
+    ).toContain("audience failed");
   });
 
   it("bounds auth page sizes, short-page completion, idempotent batches, and errors", () => {
@@ -233,14 +304,14 @@ describe("broadcast state and window helpers", () => {
     expect(isShortAuthPage(0, 500)).toBe(true);
 
     const subs = Array.from({ length: 7 }, (_, index) => `sub-${index}`);
-    expect(splitMembershipBatches(subs, 3)).toEqual([
+    expect(splitAudienceBatches(subs, 3)).toEqual([
       ["sub-0", "sub-1", "sub-2"],
       ["sub-3", "sub-4", "sub-5"],
       ["sub-6"],
     ]);
-    expect(splitMembershipBatches(subs, 0)).toHaveLength(7);
-    expect(splitMembershipBatches([], 3)).toEqual([]);
-    expect(splitMembershipBatches(subs, 100_000)).toEqual([subs]);
+    expect(splitAudienceBatches(subs, 0)).toHaveLength(7);
+    expect(splitAudienceBatches([], 3)).toEqual([]);
+    expect(splitAudienceBatches(subs, 100_000)).toEqual([subs]);
 
     expect(truncateBroadcastError("x".repeat(600))).toHaveLength(512);
     expect(truncateBroadcastError("x".repeat(600)).endsWith("...")).toBe(true);

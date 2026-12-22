@@ -14,11 +14,13 @@ function payloadKey(label: string, subject: string, body: string): string {
 
 export function StartThreadForm({
   rootMessageId,
+  threadScope,
   initialIdempotencyKey,
   initialSubject,
   threadLabels,
 }: {
   rootMessageId: string;
+  threadScope: "standalone" | "group";
   initialIdempotencyKey: string;
   initialSubject: string;
   threadLabels: ThreadLabelChoice[];
@@ -68,6 +70,7 @@ export function StartThreadForm({
       }}
     >
       <input type="hidden" name="rootMessageId" value={rootMessageId} />
+      <input type="hidden" name="threadScope" value={threadScope} />
       <div className="form-group">
         <label htmlFor="thread-start-label">Thread label</label>
         <select
@@ -110,6 +113,11 @@ export function StartThreadForm({
       <button type="submit" className="btn btn-outline" disabled={pending}>
         {pending ? "Starting..." : "Start thread"}
       </button>
+      <p className="message-help">
+        {threadScope === "group"
+          ? "Starts a group thread; the first message is sent to the current group snapshot."
+          : "Starts a standalone thread with the existing participants."}
+      </p>
       <p className="message-status" aria-live="polite">
         {pending ? "Starting thread..." : (state?.error ?? "")}
       </p>

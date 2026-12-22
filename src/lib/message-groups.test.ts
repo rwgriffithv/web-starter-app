@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./message-client", async (importOriginal) => {
@@ -17,26 +16,19 @@ vi.mock("./message-labels", async (importOriginal) => {
 import { getMessageSettings } from "./message-client";
 import {
   DEFAULT_MESSAGE_LABEL_CATALOG,
-  MESSAGE_BROADCAST_LABEL_PREFIX,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
   type MessageLabelCatalog,
 } from "./message-labels";
 import {
-  MESSAGE_BROADCAST_LABEL_PATTERN,
   MessageRuntimeLimitError,
   canManageGroup,
   canPostInGroup,
   canViewGroupMembers,
-  deriveBroadcastLabel,
   getMessageRuntimeLimits,
   groupManageGrantSpec,
   groupMemberLimitCap,
   groupSendBudget,
-  isBroadcastGroupMetadata,
-  isBroadcastId,
-  isBroadcastLabel,
-  newBroadcastId,
   resolveGroupLabelView,
   resolveThreadLabelView,
   validateGroupCreateInput,
@@ -264,7 +256,7 @@ describe("group policy validation and helpers", () => {
     expect(validateGroupCreatePolicy("admin", "missing", catalog)).toBe(false);
   });
 
-  it("applies directory, management, posting, and broadcast metadata rules", () => {
+  it("applies directory, management, and posting rules", () => {
     expect(
       canViewGroupMembers({
         role: "guest",
@@ -355,81 +347,24 @@ describe("group policy validation and helpers", () => {
         isActiveMember: false,
       }),
     ).toBe(false);
-
-    expect(
-      isBroadcastGroupMetadata({
-        kind: "list",
-        postPolicy: "owners",
-        memberVisibility: "owners",
-      }),
-    ).toBe(true);
-    expect(
-      isBroadcastGroupMetadata({
-        kind: "room",
-        postPolicy: "owners",
-        memberVisibility: "owners",
-      }),
-    ).toBe(false);
-    expect(
-      isBroadcastGroupMetadata({
-        kind: "list",
-        postPolicy: "members",
-        memberVisibility: "owners",
-      }),
-    ).toBe(false);
-    expect(
-      isBroadcastGroupMetadata({
-        kind: "list",
-        postPolicy: "owners",
-        memberVisibility: "members",
-      }),
-    ).toBe(false);
   });
 });
 
-describe("broadcast label and id helpers", () => {
-  const broadcastId = "11111111-1111-4111-8111-111111111111";
-
-  it("derives a deterministic reserved bc- label from a broadcast UUID", () => {
-    const expectedDigest = createHash("sha256")
-      .update(`broadcast:v1:${broadcastId}`, "utf8")
-      .digest("hex");
-    const label = deriveBroadcastLabel(broadcastId);
-    expect(label).toBe(`${MESSAGE_BROADCAST_LABEL_PREFIX}${expectedDigest.slice(0, 32)}`);
-    expect(label).toHaveLength(35);
-    expect(label.startsWith("bc-")).toBe(true);
-    expect(MESSAGE_BROADCAST_LABEL_PATTERN.test(label)).toBe(true);
-    expect(isBroadcastLabel(label)).toBe(true);
-  });
-
-  it("validates broadcast labels and ids and generates UUID-shaped broadcast ids", () => {
-    for (const invalid of ["bc-", "bc-short", "bc-" + "g".repeat(32), "team"]) {
-      expect(isBroadcastLabel(invalid), invalid).toBe(false);
-    }
-    expect(isBroadcastId(broadcastId)).toBe(true);
-    expect(isBroadcastId("not-a-uuid")).toBe(false);
-    expect(isBroadcastId("11111111-1111-1111-1111-111111111111")).toBe(false);
-    const generated = newBroadcastId();
-    expect(isBroadcastId(generated)).toBe(true);
-  });
-
-  it("resolves catalog and system labels with safe fallbacks", () => {
+describe("label resolution helpers", () => {
+  it("resolves catalog and unknown labels with safe fallbacks and no reserved bc- prefix", () => {
     expect(resolveGroupLabelView("team", catalog)).toEqual({
       label: "team",
       displayName: "Team Room",
-      isBroadcast: false,
       config: catalog.groups[0],
     });
-    expect(resolveGroupLabelView("unknown", catalog)).toMatchObject({
+    expect(resolveGroupLabelView("unknown", catalog)).toEqual({
       label: "unknown",
       displayName: "unknown",
-      isBroadcast: false,
       config: null,
     });
     expect(resolveGroupLabelView("bc-" + "a".repeat(32), catalog)).toEqual({
       label: "bc-" + "a".repeat(32),
-      displayName: "Admin broadcast",
-      isBroadcast: true,
+      displayName: "bc-" + "a".repeat(32),
       config: null,
     });
     expect(resolveThreadLabelView(undefined, catalog)).toBeNull();
@@ -443,7 +378,7 @@ describe("broadcast label and id helpers", () => {
     });
     expect(resolveThreadLabelView("bc-deadbeef", catalog)).toEqual({
       label: "bc-deadbeef",
-      displayName: "Uncategorized thread",
+      displayName: "bc-deadbeef",
     });
     expect(resolveThreadLabelView("Bad Label", catalog)).toEqual({
       label: "Bad Label",
@@ -455,7 +390,6 @@ describe("broadcast label and id helpers", () => {
     mockGetCatalog.mockReturnValue(DEFAULT_MESSAGE_LABEL_CATALOG);
     expect(resolveGroupLabelView("general")).toMatchObject({
       displayName: "General",
-      isBroadcast: false,
     });
     expect(resolveThreadLabelView("general")).toEqual({
       label: "general",

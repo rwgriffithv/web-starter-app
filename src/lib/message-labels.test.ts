@@ -9,7 +9,6 @@ vi.mock("./site-config", () => ({
 import { getSiteConfig, setSiteConfigValues } from "./site-config";
 import {
   DEFAULT_MESSAGE_LABEL_CATALOG,
-  MESSAGE_BROADCAST_LABEL_PREFIX,
   MESSAGE_GROUP_NON_ADMIN_CAP_DEFAULT,
   MESSAGE_LABELS_CONFIG_KEY,
   MESSAGE_GROUP_NON_ADMIN_CAP_KEY,
@@ -163,15 +162,8 @@ describe("message label catalog parsing", () => {
     ).toThrow(/too many entries/);
   });
 
-  it("validates label grammar, reserved bc- namespace, and display names", () => {
-    const invalidLabels = [
-      "",
-      "Upper",
-      "1start",
-      "with space",
-      "x".repeat(65),
-      `${MESSAGE_BROADCAST_LABEL_PREFIX}1234`,
-    ];
+  it("validates label grammar and display names without a reserved bc- prefix", () => {
+    const invalidLabels = ["", "Upper", "1start", "with space", "x".repeat(65)];
     for (const label of invalidLabels) {
       const raw = rawCatalog({
         groups: [
@@ -184,22 +176,33 @@ describe("message label catalog parsing", () => {
       });
       expect(() => parseMessageLabelCatalog(raw), label).toThrow(MessageLabelCatalogError);
     }
-    for (const label of ["bc-1234", "BC-abc"]) {
-      expect(() =>
-        parseMessageLabelCatalog(
-          JSON.stringify({
-            groups: [],
-            threads: [
-              {
-                label,
-                displayName: "Reserved",
-                defaultForwardToEmail: false,
-              },
-            ],
-          }),
-        ),
-      ).toThrow(MessageLabelCatalogError);
-    }
+    const bcCatalog = parseMessageLabelCatalog(
+      JSON.stringify({
+        groups: [],
+        threads: [
+          {
+            label: "bc-1234",
+            displayName: "Not reserved",
+            defaultForwardToEmail: false,
+          },
+        ],
+      }),
+    );
+    expect(bcCatalog.threads[0]?.label).toBe("bc-1234");
+    expect(() =>
+      parseMessageLabelCatalog(
+        JSON.stringify({
+          groups: [],
+          threads: [
+            {
+              label: "BC-abc",
+              displayName: "Invalid",
+              defaultForwardToEmail: false,
+            },
+          ],
+        }),
+      ),
+    ).toThrow(MessageLabelCatalogError);
     for (const displayName of ["", "   ", "x".repeat(81), "é".repeat(41)]) {
       expect(() =>
         parseMessageLabelCatalog(
@@ -254,12 +257,12 @@ describe("message label catalog parsing", () => {
     }
   });
 
-  it("looks up configured labels and distinguishes valid tokens from reserved prefixes", () => {
+  it("looks up configured labels and validates tokens including bc- labels", () => {
     const catalog = parseMessageLabelCatalog(JSON.stringify(fullCatalog));
     expect(findGroupLabelConfig(catalog, "team.chat")?.displayName).toBe("Team Chat");
     expect(findGroupLabelConfig(catalog, "missing")).toBeNull();
     expect(isMessageLabelToken("team.chat")).toBe(true);
-    expect(isMessageLabelToken("bc-deadbeef")).toBe(false);
+    expect(isMessageLabelToken("bc-deadbeef")).toBe(true);
     expect(isMessageLabelToken("UPPER")).toBe(false);
   });
 });
@@ -321,7 +324,7 @@ describe("label catalog storage and non-admin cap", () => {
     expect(() => setMessageLabelConfig(fullCatalog, 0)).toThrow(MessageLabelCatalogError);
     expect(() =>
       setMessageLabelConfig(
-        { groups: [{ ...fullCatalog.groups[0]!, label: "bc-bad" }], threads: [] },
+        { groups: [{ ...fullCatalog.groups[0]!, label: "Bad Label" }], threads: [] },
         20,
       ),
     ).toThrow(MessageLabelCatalogError);

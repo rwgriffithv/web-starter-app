@@ -217,6 +217,7 @@ async function main() {
   await ensureChromium({ install: false });
   if (!process.env.SPEECH_API_TOKEN) fail("SPEECH_API_TOKEN is not set; run npm run test:e2e");
   if (!process.env.MESSAGE_API_TOKEN) fail("MESSAGE_API_TOKEN is not set; run npm run test:e2e");
+  if (!process.env.MESSAGE_CURSOR_KEY) fail("MESSAGE_CURSOR_KEY is not set; run npm run test:e2e");
 
   start(process.execPath, [path.join(root, "e2e", "support", "fake-smtp.mjs")], {
     ...process.env,
@@ -243,7 +244,7 @@ async function main() {
     MESSAGE_PORT: messagePort,
     DEV_BIN_DIR: binDir,
     E2E_SKIP_GO_BUILD: "1",
-    APP_ORIGIN: `http://127.0.0.1:${appPort}`,
+    PUBLIC_ORIGIN: `http://127.0.0.1:${appPort}`,
     DATABASE_URL: `file:${path.join(dataRoot, "app", "e2e.db")}`,
     AUTH_DATA_DIR: path.join(dataRoot, "auth"),
     AUTH_DB_PATH: path.join(dataRoot, "auth", "db", "e2e.db"),
@@ -259,12 +260,12 @@ async function main() {
     MESSAGE_SERVICE_URL: `http://127.0.0.1:${messagePort}`,
     AUTH_JWKS_URL: `http://127.0.0.1:${authPort}/auth/api/v1/jwks.json`,
     MESSAGE_API_TOKEN: process.env.MESSAGE_API_TOKEN,
+    MESSAGE_CURSOR_KEY: process.env.MESSAGE_CURSOR_KEY,
     MESSAGE_HOST: "127.0.0.1",
     MESSAGE_SMTP_HOST: "127.0.0.1",
     MESSAGE_SMTP_PORT: String(smtpPort),
     MESSAGE_SMTP_FROM: "noreply@example.test",
     MESSAGE_SMTP_TLS: "none",
-    MESSAGE_EMAIL_ALLOWED_ORIGINS: `http://127.0.0.1:${appPort}`,
     AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
     AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
     AUTH_ACCOUNT_MUTATION_RATE_LIMIT_PER_IP: "1000",

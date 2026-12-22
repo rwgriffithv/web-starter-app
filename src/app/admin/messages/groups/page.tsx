@@ -204,12 +204,18 @@ export default async function AdminMessageGroupsPage({
                             View message
                           </Link>
                         </dd>
-                        <dt>Group</dt>
-                        <dd>
-                          <Link href={`/messages/groups/${encodeURIComponent(job.groupId)}`}>
-                            View group
-                          </Link>
-                        </dd>
+                        <dt>Audience</dt>
+                        <dd>{job.audienceKindLabel}</dd>
+                        {job.groupId ? (
+                          <>
+                            <dt>Group</dt>
+                            <dd>
+                              <Link href={`/messages/groups/${encodeURIComponent(job.groupId)}`}>
+                                View group
+                              </Link>
+                            </dd>
+                          </>
+                        ) : null}
                         <dt>State</dt>
                         <dd>{job.stateLabel}</dd>
                         <dt>Target count</dt>
@@ -218,8 +224,12 @@ export default async function AdminMessageGroupsPage({
                         <dd>{job.deliveredCount}</dd>
                         <dt>Attempts</dt>
                         <dd>{job.attempts}</dd>
-                        <dt>Membership version</dt>
-                        <dd>{job.membershipVersion}</dd>
+                        {job.membershipVersion !== undefined ? (
+                          <>
+                            <dt>Membership version</dt>
+                            <dd>{job.membershipVersion}</dd>
+                          </>
+                        ) : null}
                         {job.lastError ? (
                           <>
                             <dt>Last error</dt>

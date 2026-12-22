@@ -11,10 +11,14 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const THREAD_LABELS = [{ label: "topic", displayName: "Topic Thread" }];
 
-function renderForm(initialIdempotencyKey = "key-initial-0001") {
+function renderForm(
+  initialIdempotencyKey = "key-initial-0001",
+  threadScope: "standalone" | "group" = "standalone",
+) {
   return render(
     <StartThreadForm
       rootMessageId="m-root"
+      threadScope={threadScope}
       initialIdempotencyKey={initialIdempotencyKey}
       initialSubject="Re: Hello"
       threadLabels={THREAD_LABELS}
@@ -45,7 +49,11 @@ describe("StartThreadForm", () => {
     await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
     expect(submittedForm(0).get("idempotencyKey")).toBe("key-initial-0001");
     expect(submittedForm(0).get("rootMessageId")).toBe("m-root");
+    expect(submittedForm(0).get("threadScope")).toBe("standalone");
     expect(submittedForm(0).get("threadLabel")).toBe("");
+    expect(
+      screen.getByText("Starts a standalone thread with the existing participants."),
+    ).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("failed")).toBeInTheDocument());
 
     await waitFor(() =>
@@ -98,5 +106,15 @@ describe("StartThreadForm", () => {
     submitForm();
     await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(2));
     expect(submittedForm(1).get("idempotencyKey")).toBe(rotated);
+  });
+
+  it("carries the group scope and group-snapshot copy", async () => {
+    renderForm("key-initial-0001", "group");
+    expect(
+      screen.getByText("Starts a group thread; the first message is sent to the current group snapshot."),
+    ).toBeInTheDocument();
+    submitForm();
+    await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(submittedForm(0).get("threadScope")).toBe("group");
   });
 });

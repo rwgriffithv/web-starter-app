@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getAppOrigin, parseAppOrigin } from "./app-origin";
 
 afterEach(() => {
-  delete process.env.APP_ORIGIN;
+  delete process.env.PUBLIC_ORIGIN;
 });
 
 describe("parseAppOrigin", () => {
@@ -58,13 +58,13 @@ describe("parseAppOrigin", () => {
 describe("getAppOrigin", () => {
   it("returns null when unset and reads the trimmed environment value", () => {
     expect(getAppOrigin()).toBeNull();
-    process.env.APP_ORIGIN = "https://Example.com:443/";
+    process.env.PUBLIC_ORIGIN = "https://Example.com:443/";
     expect(getAppOrigin()).toBe("https://example.com");
-    process.env.APP_ORIGIN = "  http://localhost:3000/  ";
+    process.env.PUBLIC_ORIGIN = "  http://localhost:3000/  ";
     expect(getAppOrigin()).toBe("http://localhost:3000");
-    process.env.APP_ORIGIN = "  ";
+    process.env.PUBLIC_ORIGIN = "  ";
     expect(getAppOrigin()).toBeNull();
-    process.env.APP_ORIGIN = "https://example.com/path";
+    process.env.PUBLIC_ORIGIN = "https://example.com/path";
     expect(getAppOrigin()).toBeNull();
   });
 });

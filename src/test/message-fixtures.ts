@@ -118,7 +118,7 @@ export function makeOutboxDetail(overrides: Partial<OutboxDetail> = {}): OutboxD
   };
 }
 
-/** Mirrors the message-server's 34 definitions in service order. */
+/** Mirrors the message-server's 36 definitions in service order. */
 export const MESSAGE_SETTING_DEFINITIONS: MessageSettingDefinition[] = [
   { key: "rate_limit_send", label: "Messages sent per principal", default: 30, min: 1, max: 100000, unit: "req/window" },
   { key: "rate_limit_send_global", label: "Messages sent globally", default: 300, min: 1, max: 100000, unit: "req/window" },
@@ -140,8 +140,8 @@ export const MESSAGE_SETTING_DEFINITIONS: MessageSettingDefinition[] = [
   { key: "email_global_per_minute", label: "Global email sends per minute", default: 60, min: 1, max: 100000, unit: "emails/min" },
   { key: "email_per_recipient_per_hour", label: "Email sends per recipient per hour", default: 20, min: 1, max: 100000, unit: "emails/hour" },
   { key: "max_group_members", label: "Maximum active members per group", default: 100000, min: 1, max: 1000000, unit: "members" },
-  { key: "max_group_recipients", label: "Maximum deliveries per group or thread send", default: 100000, min: 1, max: 1000000, unit: "recipients" },
-  { key: "max_group_batch_recipients", label: "Maximum entries in a membership batch or explicit recipient list", default: 1000, min: 1, max: 10000, unit: "entries" },
+  { key: "max_group_recipients", label: "Maximum deliveries per group/thread send or staged audience", default: 100000, min: 1, max: 1000000, unit: "recipients" },
+  { key: "max_group_batch_recipients", label: "Maximum entries in a membership batch, recipient list, or audience batch", default: 1000, min: 1, max: 10000, unit: "entries" },
   { key: "max_sync_recipients", label: "Maximum deliveries in a synchronous conversation send", default: 1000, min: 1, max: 10000, unit: "recipients" },
   { key: "fanout_batch_size", label: "Fan-out deliveries inserted per batch", default: 1000, min: 1, max: 10000, unit: "deliveries" },
   { key: "fanout_max_attempts", label: "Maximum fan-out attempts before failed", default: 5, min: 1, max: 20, unit: "attempts" },
@@ -150,7 +150,9 @@ export const MESSAGE_SETTING_DEFINITIONS: MessageSettingDefinition[] = [
   { key: "fanout_failed_retention_days", label: "Failed fan-out retry retention", default: 7, min: 1, max: 365, unit: "days" },
   { key: "fanout_max_pending_deliveries", label: "Global pending fan-out delivery cap (0 = disabled)", default: 1000000, min: 0, max: 100000000, unit: "deliveries" },
   { key: "fanout_max_pending_jobs_per_principal", label: "Pending fan-out jobs per principal (0 = disabled)", default: 10, min: 0, max: 10000, unit: "jobs" },
+  { key: "max_open_audiences_per_principal", label: "Open explicit audiences per creator (0 = disabled)", default: 4, min: 0, max: 1000, unit: "audiences" },
   { key: "group_membership_retention_days", label: "Removed membership interval retention", default: 90, min: 1, max: 3650, unit: "days" },
+  { key: "audience_retention_days", label: "Unreferenced audience retention", default: 90, min: 1, max: 3650, unit: "days" },
   { key: "rate_limit_group_manage", label: "Group management writes per principal", default: 60, min: 1, max: 100000, unit: "req/window" },
   { key: "rate_limit_group_send", label: "Group/thread sends per principal", default: 30, min: 1, max: 100000, unit: "req/window" },
   { key: "rate_limit_group_send_global", label: "Group/thread sends globally", default: 300, min: 1, max: 100000, unit: "req/window" },

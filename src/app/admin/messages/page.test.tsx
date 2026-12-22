@@ -89,7 +89,7 @@ describe("AdminMessagesPage", () => {
     const inputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[name^="setting_"]'),
     );
-    expect(inputs).toHaveLength(34);
+    expect(inputs).toHaveLength(36);
     expect(inputs.map((input) => input.name)).toEqual(
       MESSAGE_SETTING_DEFINITIONS.map((definition) => `setting_${definition.key}`),
     );
@@ -114,7 +114,7 @@ describe("AdminMessagesPage", () => {
     const { container } = render(await AdminMessagesPage());
     expect(screen.getByText(ADMIN_CREDENTIALS_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByText(/session expired/i)).not.toBeInTheDocument();
-    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(34);
+    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(36);
     expect(screen.getByRole("button", { name: "Run cleanup" })).toBeInTheDocument();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();

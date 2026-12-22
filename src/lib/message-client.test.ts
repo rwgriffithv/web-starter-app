@@ -11,14 +11,20 @@ import {
   MESSAGE_MUTATION_TIMEOUT_MS,
   MESSAGE_READ_TIMEOUT_MS,
   MessageServiceError,
+  addAudienceEntries,
   batchGroupMembers,
   confirmAddress,
+  createAudience,
   createGroup,
-  createThread,
+  createGroupThreadSelectedSubset,
+  createGroupThreadSnapshot,
+  createStandaloneThread,
   deleteAddress,
+  deleteAudience,
   deleteGroup,
   deleteInboxItem,
   getAddress,
+  getAudience,
   getGroup,
   getInboxItem,
   getMessageSettings,
@@ -26,7 +32,11 @@ import {
   getOutboxItem,
   getThread,
   isAddressState,
+  isAsyncConversationResult,
+  isAudienceEntriesResult,
+  isAudienceMetadata,
   isConversationResult,
+  isCreateAudienceResult,
   isCreateGroupResult,
   isDeliverySummary,
   isEmailJobSummary,
@@ -42,6 +52,8 @@ import {
   isGroupMessagesList,
   isGroupRef,
   isGroupResult,
+  isGroupSnapshotConversationResult,
+  isImmediateConversationResult,
   isInboxList,
   isMembershipBatchResult,
   isMessageConfigured,
@@ -51,6 +63,7 @@ import {
   isMessageStats,
   isOutboxDetail,
   isOutboxFanout,
+  isStagedAudienceConversationResult,
   isThread,
   isThreadMessagesList,
   isThreadParticipantsList,
@@ -70,9 +83,13 @@ import {
   putAddress,
   retryFanoutJob,
   runMessageGc,
-  sendGroupMessage,
+  sealAudience,
+  sendAudienceMessage,
+  sendGroupSnapshotMessage,
+  sendGroupThreadSelectedSubset,
+  sendGroupThreadSnapshotReply,
   sendMessage,
-  sendThreadMessage,
+  sendStandaloneThreadReply,
   setForwarding,
   updateGroupMemberRole,
   updateInboxState,
@@ -168,6 +185,7 @@ const gcResult = {
   deliveriesPurged: 1,
   messagesPurged: 1,
   emailJobsPurged: 2,
+  audiencesPurged: 0,
   tombstonesCreated: 1,
   tombstonesPurged: 0,
   verificationHashesCleared: 0,
@@ -264,7 +282,7 @@ describe("guards", () => {
         thread: { id: "t1", label: "topic", rootMessageId: message.id },
         fanout: {
           state: "pending",
-          membershipVersion: 1,
+          audienceKind: "explicit",
           recipientLimit: 10,
           targetCount: 2,
           deliveredCount: 1,
@@ -747,6 +765,8 @@ const listItem = {
 
 const fanout = {
   state: "pending" as const,
+  audienceKind: "group" as const,
+  groupId: group.id,
   membershipVersion: 3,
   recipientLimit: 1000,
   targetCount: 2,
@@ -819,9 +839,35 @@ describe("conversation guards", () => {
     expect(isThreadParticipantsList({ participants: [{ authSub: "sub-a" }] })).toBe(false);
     expect(isFanoutView(fanout)).toBe(true);
     expect(isFanoutView({ ...fanout, state: "paused" })).toBe(false);
+    const explicitFanout = {
+      state: "pending" as const,
+      audienceKind: "explicit" as const,
+      recipientLimit: 1000,
+      targetCount: 2,
+      deliveredCount: 1,
+      attempts: 1,
+    };
+    expect(isFanoutView(explicitFanout)).toBe(true);
+    expect(isFanoutView({ ...explicitFanout, groupId: group.id })).toBe(false);
+    expect(isFanoutView({ ...explicitFanout, membershipVersion: 1 })).toBe(false);
+    expect(isFanoutView({ ...fanout, groupId: undefined })).toBe(false);
+    expect(isFanoutView({ ...fanout, audienceKind: "broadcast" })).toBe(false);
+    expect(isFanoutView({ ...fanout, audienceKind: undefined })).toBe(false);
     expect(isConversationResult(conversation)).toBe(true);
     expect(isConversationResult({ ...conversation, idempotentReplay: "no" })).toBe(false);
     expect(isConversationResult({ message, idempotentReplay: false })).toBe(true);
+    expect(isImmediateConversationResult({ message, idempotentReplay: false })).toBe(true);
+    expect(isImmediateConversationResult(conversation)).toBe(false);
+    expect(isAsyncConversationResult(conversation)).toBe(true);
+    expect(isAsyncConversationResult({ message, idempotentReplay: false })).toBe(false);
+    expect(isGroupSnapshotConversationResult(conversation)).toBe(true);
+    expect(isGroupSnapshotConversationResult({ ...conversation, fanout: explicitFanout })).toBe(
+      false,
+    );
+    expect(isStagedAudienceConversationResult({ ...conversation, fanout: explicitFanout })).toBe(
+      true,
+    );
+    expect(isStagedAudienceConversationResult(conversation)).toBe(false);
     expect(
       isOutboxFanout({
         ...fanout,
@@ -849,6 +895,7 @@ describe("conversation guards", () => {
     expect(isEmailJobSummary({ pending: 1 })).toBe(false);
     const job = {
       messageId: message.id,
+      audienceKind: "group" as const,
       groupId: group.id,
       state: "failed" as const,
       membershipVersion: 3,
@@ -863,6 +910,16 @@ describe("conversation guards", () => {
     expect(isFanoutAdminJob(job)).toBe(true);
     expect(isFanoutAdminJob({ ...job, state: "complete" })).toBe(true);
     expect(isFanoutAdminJob({ ...job, attempts: 1.5 })).toBe(false);
+    const explicitJob = {
+      ...job,
+      audienceKind: "explicit" as const,
+      groupId: undefined,
+      membershipVersion: undefined,
+    };
+    expect(isFanoutAdminJob(explicitJob)).toBe(true);
+    expect(isFanoutAdminJob({ ...explicitJob, groupId: group.id })).toBe(false);
+    expect(isFanoutAdminJob({ ...job, audienceKind: undefined })).toBe(false);
+    expect(isFanoutAdminJob({ ...job, groupId: undefined })).toBe(false);
     expect(isFanoutJobsList({ jobs: [job], nextCursor: "next" })).toBe(true);
     expect(isFanoutJobsList({ jobs: [{}] })).toBe(false);
     expect(isFanoutRetryResult({ success: true, job })).toBe(true);
@@ -972,19 +1029,44 @@ describe("group helpers", () => {
 });
 
 describe("thread and conversation helpers", () => {
-  it("creates threads, reads thread pages/participants, and replies with exact payloads", async () => {
+  const immediateConversation = {
+    message: conversation.message,
+    thread,
+    idempotentReplay: false,
+  };
+  const explicitFanout = {
+    state: "pending" as const,
+    audienceKind: "explicit" as const,
+    recipientLimit: 1000,
+    targetCount: 2,
+    deliveredCount: 1,
+    attempts: 1,
+  };
+  const stagedConversation = {
+    message: conversation.message,
+    thread,
+    fanout: explicitFanout,
+    idempotentReplay: false,
+  };
+
+  it("routes each thread/conversation helper to its distinct path with exact payloads and guards", async () => {
     fetchMock
-      .mockResolvedValueOnce(jsonResponse({ thread, message: conversation.message, idempotentReplay: false }, 201))
+      .mockResolvedValueOnce(jsonResponse(immediateConversation, 201))
+      .mockResolvedValueOnce(jsonResponse(conversation, 201))
+      .mockResolvedValueOnce(jsonResponse(immediateConversation, 201))
       .mockResolvedValueOnce(jsonResponse({ thread }))
       .mockResolvedValueOnce(jsonResponse({ messages: [listItem], nextCursor: "tnext" }))
       .mockResolvedValueOnce(
         jsonResponse({ participants: [{ authSub: "sub-a", addedAt: 1 }], nextCursor: "pnext" }),
       )
+      .mockResolvedValueOnce(jsonResponse(immediateConversation))
+      .mockResolvedValueOnce(jsonResponse(immediateConversation))
       .mockResolvedValueOnce(jsonResponse(conversation))
       .mockResolvedValueOnce(jsonResponse(conversation))
-      .mockResolvedValueOnce(jsonResponse(conversation));
+      .mockResolvedValueOnce(jsonResponse(conversation))
+      .mockResolvedValueOnce(jsonResponse(stagedConversation, 201));
 
-    await createThread("session-token", 1_000, {
+    await createStandaloneThread("session-token", 1_000, {
       kind: "demo_note",
       subject: "Root",
       body: "Body",
@@ -994,22 +1076,51 @@ describe("thread and conversation helpers", () => {
       label: "topic",
       recipients: ["sub-b"],
     });
+    await createGroupThreadSnapshot("session-token", 1_000, {
+      kind: "demo_note",
+      subject: "Group root",
+      body: "Body",
+      idempotencyKey: "key-12345679",
+      forwardToEmail: false,
+      rootMessageId: message.id,
+    });
+    await createGroupThreadSelectedSubset("session-token", 1_000, {
+      kind: "demo_note",
+      subject: "Group subset",
+      body: "Body",
+      idempotencyKey: "key-12345680",
+      forwardToEmail: false,
+      rootMessageId: message.id,
+      recipients: ["sub-b"],
+    });
     await getThread("session-token", "member", thread.id);
     await listThreadMessages("session-token", "member", thread.id, { limit: 20, cursor: "c1" });
     await listThreadParticipants("session-token", "all", thread.id, { limit: 50, cursor: "p1" });
-    await sendThreadMessage("session-token", 1_000, thread.id, {
+    await sendStandaloneThreadReply("session-token", 1_000, thread.id, {
       kind: "demo_note",
-      subject: "Reply",
+      subject: "Standalone reply",
       body: "Body",
-      data: { key: 1 },
-      actionUrl: "https://app.example.test/x",
-      sourceRef: "ref-1",
       idempotencyKey: "key-12345678",
       forwardToEmail: true,
       replyToMessageId: message.id,
       recipients: ["sub-b"],
     });
-    await sendGroupMessage("session-token", 2_000, group.id, {
+    await sendGroupThreadSelectedSubset("session-token", 2_000, thread.id, {
+      kind: "demo_note",
+      subject: "Group subset reply",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+      recipients: ["sub-b"],
+    });
+    await sendGroupThreadSnapshotReply("session-token", 2_000, thread.id, {
+      kind: "demo_note",
+      subject: "Group snapshot reply",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    });
+    await sendGroupSnapshotMessage("session-token", 2_000, group.id, {
       kind: "demo_note",
       subject: "Group",
       body: "Body",
@@ -1017,15 +1128,24 @@ describe("thread and conversation helpers", () => {
       forwardToEmail: false,
       threadLabel: "topic",
     });
-    await sendGroupMessage("session-token", 2_000, group.id, {
+    await sendGroupSnapshotMessage("session-token", 2_000, group.id, {
       kind: "demo_note",
       subject: "Group 2",
       body: "Body",
       idempotencyKey: "key-12345679",
       forwardToEmail: false,
     });
+    await sendAudienceMessage("session-token", 2_000, "aud-1", {
+      kind: "demo_note",
+      subject: "Audience",
+      body: "Body",
+      idempotencyKey: "key-12345681",
+      forwardToEmail: false,
+    });
 
     expect(mockMint.mock.calls.map(([token, purpose, claims]) => [token, purpose, claims])).toEqual([
+      ["session-token", "message_send", { max_recipients: 1000 }],
+      ["session-token", "message_send", { max_recipients: 1000 }],
       ["session-token", "message_send", { max_recipients: 1000 }],
       ["session-token", "message_read", { box: "none", group_scope: "member" }],
       ["session-token", "message_read", { box: "none", group_scope: "member" }],
@@ -1033,16 +1153,28 @@ describe("thread and conversation helpers", () => {
       ["session-token", "message_send", { max_recipients: 1000 }],
       ["session-token", "message_send", { max_recipients: 2000 }],
       ["session-token", "message_send", { max_recipients: 2000 }],
+      ["session-token", "message_send", { max_recipients: 2000 }],
+      ["session-token", "message_send", { max_recipients: 2000 }],
+      ["session-token", "message_send", { max_recipients: 2000 }],
     ]);
     const calls = fetchMock.mock.calls as [string, RequestInit][];
     expect(calls.map(([url]) => url)).toEqual([
+      "http://message.test:8084/message/api/v1/threads",
+      "http://message.test:8084/message/api/v1/threads",
       "http://message.test:8084/message/api/v1/threads",
       `http://message.test:8084/message/api/v1/threads/${thread.id}`,
       `http://message.test:8084/message/api/v1/threads/${thread.id}/messages?limit=20&cursor=c1`,
       `http://message.test:8084/message/api/v1/threads/${thread.id}/participants?limit=50&cursor=p1`,
       `http://message.test:8084/message/api/v1/threads/${thread.id}/messages`,
+      `http://message.test:8084/message/api/v1/threads/${thread.id}/messages`,
+      `http://message.test:8084/message/api/v1/threads/${thread.id}/messages`,
       `http://message.test:8084/message/api/v1/groups/${group.id}/messages`,
       `http://message.test:8084/message/api/v1/groups/${group.id}/messages`,
+      "http://message.test:8084/message/api/v1/audiences/aud-1/messages",
+    ]);
+    expect(calls.map(([, init]) => init.method ?? "GET")).toEqual([
+      "POST", "POST", "POST", "GET", "GET", "GET",
+      "POST", "POST", "POST", "POST", "POST", "POST",
     ]);
     expect(JSON.parse(String(calls[0]![1].body))).toEqual({
       rootMessageId: message.id,
@@ -1054,19 +1186,48 @@ describe("thread and conversation helpers", () => {
       idempotencyKey: "key-12345678",
       forwardToEmail: false,
     });
-    expect(JSON.parse(String(calls[4]![1].body))).toEqual({
+    expect(JSON.parse(String(calls[1]![1].body))).toEqual({
+      rootMessageId: message.id,
+      kind: "demo_note",
+      subject: "Group root",
+      body: "Body",
+      idempotencyKey: "key-12345679",
+      forwardToEmail: false,
+    });
+    expect(JSON.parse(String(calls[2]![1].body))).toEqual({
+      rootMessageId: message.id,
+      recipients: ["sub-b"],
+      kind: "demo_note",
+      subject: "Group subset",
+      body: "Body",
+      idempotencyKey: "key-12345680",
+      forwardToEmail: false,
+    });
+    expect(JSON.parse(String(calls[6]![1].body))).toEqual({
       replyToMessageId: message.id,
       recipients: ["sub-b"],
       kind: "demo_note",
-      subject: "Reply",
+      subject: "Standalone reply",
       body: "Body",
-      data: { key: 1 },
-      actionUrl: "https://app.example.test/x",
-      sourceRef: "ref-1",
       idempotencyKey: "key-12345678",
       forwardToEmail: true,
     });
-    expect(JSON.parse(String(calls[5]![1].body))).toEqual({
+    expect(JSON.parse(String(calls[7]![1].body))).toEqual({
+      recipients: ["sub-b"],
+      kind: "demo_note",
+      subject: "Group subset reply",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    });
+    expect(JSON.parse(String(calls[8]![1].body))).toEqual({
+      kind: "demo_note",
+      subject: "Group snapshot reply",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    });
+    expect(JSON.parse(String(calls[9]![1].body))).toEqual({
       threadLabel: "topic",
       kind: "demo_note",
       subject: "Group",
@@ -1074,7 +1235,284 @@ describe("thread and conversation helpers", () => {
       idempotencyKey: "key-12345678",
       forwardToEmail: false,
     });
-    expect(JSON.parse(String(calls[6]![1].body))).not.toHaveProperty("threadLabel");
+    expect(JSON.parse(String(calls[10]![1].body))).not.toHaveProperty("threadLabel");
+    expect(JSON.parse(String(calls[11]![1].body))).not.toHaveProperty("threadId");
+    expect(JSON.parse(String(calls[11]![1].body))).not.toHaveProperty("recipients");
+  });
+
+  it("rejects mismatched recipient shapes before minting or fetching", async () => {
+    const base = {
+      kind: "demo_note",
+      subject: "Subject",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    };
+    const invalidCalls: Array<() => Promise<unknown>> = [
+      () => createStandaloneThread("session-token", 1_000, base),
+      () =>
+        createStandaloneThread("session-token", 1_000, {
+          ...base,
+          recipients: [],
+        }),
+      () =>
+        createGroupThreadSnapshot("session-token", 1_000, {
+          ...base,
+          rootMessageId: message.id,
+          recipients: ["sub-b"],
+        }),
+      () =>
+        createGroupThreadSnapshot("session-token", 1_000, {
+          ...base,
+        }),
+      () =>
+        createGroupThreadSelectedSubset("session-token", 1_000, {
+          ...base,
+          rootMessageId: message.id,
+        }),
+      () =>
+        createGroupThreadSelectedSubset("session-token", 1_000, {
+          ...base,
+          rootMessageId: message.id,
+          recipients: [],
+        }),
+      () =>
+        sendStandaloneThreadReply("session-token", 1_000, thread.id, {
+          ...base,
+          recipients: [],
+        }),
+      () =>
+        sendGroupThreadSelectedSubset("session-token", 1_000, thread.id, base),
+      () =>
+        sendGroupThreadSelectedSubset("session-token", 1_000, thread.id, {
+          ...base,
+          recipients: [],
+        }),
+      () =>
+        sendGroupThreadSnapshotReply("session-token", 1_000, thread.id, {
+          ...base,
+          recipients: ["sub-b"],
+        }),
+    ];
+    for (const call of invalidCalls) {
+      await expect(call()).rejects.toMatchObject({
+        name: "MessageServiceError",
+        code: "invalid_request",
+        status: 0,
+      });
+    }
+    expect(mockMint).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects async/sync envelope mismatches from the service", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(conversation, 201))
+      .mockResolvedValueOnce(jsonResponse(immediateConversation, 201))
+      .mockResolvedValueOnce(jsonResponse(immediateConversation, 201));
+    await expect(
+      createStandaloneThread("session-token", 1_000, {
+        kind: "demo_note",
+        subject: "Root",
+        body: "Body",
+        idempotencyKey: "key-12345678",
+        forwardToEmail: false,
+        rootMessageId: message.id,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(
+      createGroupThreadSnapshot("session-token", 1_000, {
+        kind: "demo_note",
+        subject: "Root",
+        body: "Body",
+        idempotencyKey: "key-12345679",
+        forwardToEmail: false,
+        rootMessageId: message.id,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(
+      sendAudienceMessage("session-token", 1_000, "aud-1", {
+        kind: "demo_note",
+        subject: "Audience",
+        body: "Body",
+        idempotencyKey: "key-12345680",
+        forwardToEmail: false,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+});
+
+describe("audience helpers and guards", () => {
+  const explicitMetadata = {
+    id: "aud-1",
+    kind: "explicit" as const,
+    state: "collecting" as const,
+    entryCount: 0,
+    createdAt: 1_700_000_000,
+  };
+  const groupMetadata = {
+    id: "aud-group",
+    kind: "group" as const,
+    state: "sent" as const,
+    groupId: group.id,
+    membershipVersion: 3,
+    targetCount: 2,
+    createdAt: 1_700_000_000,
+    sealedAt: 1_700_000_000,
+    sentAt: 1_700_000_000,
+  };
+
+  it("validates per-kind audience metadata, create results, and entry results", () => {
+    expect(isAudienceMetadata(explicitMetadata)).toBe(true);
+    expect(
+      isAudienceMetadata({
+        ...explicitMetadata,
+        entryCount: undefined,
+      }),
+    ).toBe(false);
+    expect(isAudienceMetadata({ ...explicitMetadata, entryCount: 2, targetCount: 2, sealedAt: 1, state: "sealed" })).toBe(true);
+    expect(
+      isAudienceMetadata({
+        ...explicitMetadata,
+        state: "sealed",
+        targetCount: 2,
+        sealedAt: 1,
+        sentAt: undefined,
+      }),
+    ).toBe(true);
+    expect(
+      isAudienceMetadata({
+        ...explicitMetadata,
+        state: "sent",
+        targetCount: 2,
+        sealedAt: 1,
+        sentAt: 2,
+      }),
+    ).toBe(true);
+    expect(isAudienceMetadata({ ...explicitMetadata, groupId: group.id })).toBe(false);
+    expect(isAudienceMetadata({ ...explicitMetadata, membershipVersion: 1 })).toBe(false);
+    expect(isAudienceMetadata({ ...explicitMetadata, entryCount: -1 })).toBe(false);
+    expect(isAudienceMetadata({ ...explicitMetadata, targetCount: 2 })).toBe(false);
+    expect(isAudienceMetadata({ ...explicitMetadata, sealedAt: 1 })).toBe(false);
+    expect(isAudienceMetadata(groupMetadata)).toBe(true);
+    expect(
+      isAudienceMetadata({
+        ...groupMetadata,
+        messageId: "m1",
+      }),
+    ).toBe(true);
+    expect(isAudienceMetadata({ ...groupMetadata, entryCount: 2 })).toBe(false);
+    expect(isAudienceMetadata({ ...groupMetadata, kind: "explicit" })).toBe(false);
+    expect(isAudienceMetadata({ ...groupMetadata, state: "collecting" })).toBe(false);
+    expect(isAudienceMetadata({ ...groupMetadata, groupId: undefined })).toBe(false);
+    expect(isAudienceMetadata({ ...groupMetadata, membershipVersion: 0 })).toBe(false);
+    expect(isAudienceMetadata({ ...groupMetadata, targetCount: 0 })).toBe(false);
+    expect(
+      isAudienceMetadata({
+        ...explicitMetadata,
+        state: "sent",
+        targetCount: 0,
+        sealedAt: 1,
+        sentAt: 2,
+      }),
+    ).toBe(false);
+    expect(isCreateAudienceResult({ audience: explicitMetadata, created: true })).toBe(true);
+    expect(isCreateAudienceResult({ audience: groupMetadata, created: true })).toBe(false);
+    expect(isCreateAudienceResult({ audience: explicitMetadata, created: "yes" })).toBe(false);
+    expect(
+      isAudienceEntriesResult({ added: 1, unchanged: 2, entryCount: 3 }),
+    ).toBe(true);
+    expect(
+      isAudienceEntriesResult({ added: -1, unchanged: 0, entryCount: 0 }),
+    ).toBe(false);
+  });
+
+  it("call create/get/add/seal/delete/send routes with the full budget capability", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ audience: explicitMetadata, created: true }, 201))
+      .mockResolvedValueOnce(jsonResponse(explicitMetadata))
+      .mockResolvedValueOnce(jsonResponse({ added: 1, unchanged: 0, entryCount: 1 }))
+      .mockResolvedValueOnce(
+        jsonResponse({ ...explicitMetadata, state: "sealed", targetCount: 1, sealedAt: 1_700_000_001 }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          message: conversation.message,
+          fanout: {
+            state: "pending",
+            audienceKind: "explicit",
+            recipientLimit: 1000,
+            targetCount: 1,
+            deliveredCount: 0,
+            attempts: 0,
+          },
+          idempotentReplay: false,
+        }, 201),
+      );
+    await createAudience("session-token", 1_000, { clientKey: "broadcast:id" });
+    await getAudience("session-token", 1_000, "aud/1");
+    await addAudienceEntries("session-token", 1_000, "aud/1", ["sub-a", "sub-b"]);
+    await sealAudience("session-token", 1_000, "aud/1");
+    await deleteAudience("session-token", 1_000, "aud/1");
+    await sendAudienceMessage("session-token", 1_000, "aud/1", {
+      kind: "demo_note",
+      subject: "Audience",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    });
+
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://message.test:8084/message/api/v1/audiences",
+      "http://message.test:8084/message/api/v1/audiences/aud%2F1",
+      "http://message.test:8084/message/api/v1/audiences/aud%2F1/entries",
+      "http://message.test:8084/message/api/v1/audiences/aud%2F1/seal",
+      "http://message.test:8084/message/api/v1/audiences/aud%2F1",
+      "http://message.test:8084/message/api/v1/audiences/aud%2F1/messages",
+    ]);
+    expect(calls.map(([, init]) => init.method ?? "GET")).toEqual([
+      "POST", "GET", "POST", "POST", "DELETE", "POST",
+    ]);
+    for (const call of mockMint.mock.calls) {
+      expect(call[1]).toBe("message_send");
+      expect(call[2]).toEqual({ max_recipients: 1000 });
+    }
+    expect(JSON.parse(String(calls[0]![1].body))).toEqual({ clientKey: "broadcast:id" });
+    expect(JSON.parse(String(calls[2]![1].body))).toEqual({ add: ["sub-a", "sub-b"] });
+    expect(JSON.parse(String(calls[5]![1].body))).toEqual({
+      kind: "demo_note",
+      subject: "Audience",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    });
+    expect(JSON.parse(String(calls[5]![1].body))).not.toHaveProperty("recipients");
+    expect(JSON.parse(String(calls[5]![1].body))).not.toHaveProperty("groupId");
+  });
+
+  it("omits clientKey when absent and preserves audience_limit and backlog error codes", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ audience: explicitMetadata, created: false }))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: "audience_limit", message: "too many open audiences" }, 429),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: "fanout_backlog_full", message: "backlog full" }, 429),
+      );
+    await createAudience("session-token", 1_000);
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toEqual(
+      {},
+    );
+    await expect(createAudience("session-token", 1_000)).rejects.toMatchObject({
+      code: "audience_limit",
+      status: 429,
+    });
+    await expect(addAudienceEntries("session-token", 1_000, "aud-1", ["sub-a"])).rejects.toMatchObject({
+      code: "fanout_backlog_full",
+      status: 429,
+    });
   });
 });
 
@@ -1130,6 +1568,7 @@ describe("outbox pagination and fanout admin helpers", () => {
   it("lists and retries failed fanout jobs with the service token and no query when empty", async () => {
     const job = {
       messageId: message.id,
+      audienceKind: "group" as const,
       groupId: group.id,
       state: "failed" as const,
       membershipVersion: 1,

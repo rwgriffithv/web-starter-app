@@ -16,6 +16,7 @@ const CANDIDATES = [
 
 function renderForm(
   overrides: Partial<{
+    threadScope: "standalone" | "group";
     canForward: boolean;
     defaultForwardToEmail: boolean;
     initialIdempotencyKey: string;
@@ -26,6 +27,7 @@ function renderForm(
   return render(
     <ThreadReplyForm
       threadId="t1"
+      threadScope={overrides.threadScope ?? "standalone"}
       initialIdempotencyKey={overrides.initialIdempotencyKey ?? "key-initial-0001"}
       candidates={CANDIDATES}
       canForward={overrides.canForward ?? false}
@@ -62,9 +64,12 @@ describe("ThreadReplyForm", () => {
     await waitFor(() => expect(mockReply).toHaveBeenCalledTimes(1));
     expect(submittedForm(0).get("idempotencyKey")).toBe("key-initial-0001");
     expect(submittedForm(0).get("threadId")).toBe("t1");
+    expect(submittedForm(0).get("threadScope")).toBe("standalone");
     expect(submittedForm(0).get("replyToMessageId")).toBe("m-selected");
     expect(submittedForm(0).get("scope")).toBe("all");
     expect(submittedForm(0).getAll("recipients")).toEqual([]);
+    expect(screen.getByRole("option", { name: "Reply to thread participants" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Add participants" })).toBeInTheDocument();
     expect(submittedForm(0).get("subject")).toBe("");
     expect(submittedForm(0).get("body")).toBe("");
     await waitFor(() => expect(screen.getByText("failed")).toBeInTheDocument());
@@ -85,7 +90,7 @@ describe("ThreadReplyForm", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Send reply" })).not.toBeDisabled(),
     );
-    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "specific" } });
+    fireEvent.change(screen.getByLabelText("Recipients"), { target: { value: "specific" } });
     fireEvent.click(screen.getByLabelText("Alice"));
     fireEvent.click(screen.getByLabelText("Bob"));
     submitForm();
@@ -118,7 +123,7 @@ describe("ThreadReplyForm", () => {
       'input[name="idempotencyKey"]',
     ) as HTMLInputElement;
     expect(screen.getByLabelText("Forward a copy to email")).toBeChecked();
-    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "specific" } });
+    fireEvent.change(screen.getByLabelText("Recipients"), { target: { value: "specific" } });
     fireEvent.click(screen.getByLabelText("Alice"));
     fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Reply" } });
     fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "body" } });
@@ -148,7 +153,7 @@ describe("ThreadReplyForm", () => {
   it("clears typed extra usernames after success and includes them with selected recipients", async () => {
     mockReply.mockResolvedValueOnce({ success: true, message: "Reply sent." });
     renderForm();
-    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "specific" } });
+    fireEvent.change(screen.getByLabelText("Recipients"), { target: { value: "specific" } });
     fireEvent.click(screen.getByLabelText("Alice"));
     fireEvent.change(screen.getByLabelText("Usernames not listed (optional)"), {
       target: { value: "carol, Alice  Bob" },
@@ -167,6 +172,7 @@ describe("ThreadReplyForm", () => {
     render(
       <ThreadReplyForm
         threadId="t1"
+        threadScope="standalone"
         initialIdempotencyKey="key-initial-0001"
         candidates={[]}
         canForward={false}
@@ -174,6 +180,25 @@ describe("ThreadReplyForm", () => {
       />,
     );
     expect(screen.queryByLabelText("Forward a copy to email")).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Specific members" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Add participants" })).not.toBeInTheDocument();
+  });
+
+  it("distinguishes group-thread replies from standalone participant additions", async () => {
+    renderForm({ threadScope: "group" });
+    expect(screen.getByRole("option", { name: "Reply to group" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Reply to selected members (this message only)" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Add participants" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Recipients"), { target: { value: "specific" } });
+    expect(
+      screen.getByRole("group", { name: "Reply to selected members (this message only)" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Alice"));
+    submitForm();
+    await waitFor(() => expect(mockReply).toHaveBeenCalledTimes(1));
+    expect(submittedForm(0).get("threadScope")).toBe("group");
+    expect(submittedForm(0).get("scope")).toBe("specific");
+    expect(submittedForm(0).getAll("recipients")).toEqual(["alice"]);
   });
 });

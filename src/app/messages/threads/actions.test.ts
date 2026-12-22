@@ -20,10 +20,14 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
   return {
     ...actual,
     getMessageSettings: vi.fn(),
-    createThread: vi.fn(),
+    createStandaloneThread: vi.fn(),
+    createGroupThreadSnapshot: vi.fn(),
+    createGroupThreadSelectedSubset: vi.fn(),
     getInboxItem: vi.fn(),
     getOutboxItem: vi.fn(),
-    sendThreadMessage: vi.fn(),
+    sendStandaloneThreadReply: vi.fn(),
+    sendGroupThreadSelectedSubset: vi.fn(),
+    sendGroupThreadSnapshotReply: vi.fn(),
   };
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -35,11 +39,15 @@ import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import { findUserByUsername } from "@/lib/auth-client";
 import {
   MessageServiceError,
-  createThread,
+  createGroupThreadSelectedSubset,
+  createGroupThreadSnapshot,
+  createStandaloneThread,
   getInboxItem,
   getMessageSettings,
   getOutboxItem,
-  sendThreadMessage,
+  sendGroupThreadSelectedSubset,
+  sendGroupThreadSnapshotReply,
+  sendStandaloneThreadReply,
 } from "@/lib/message-client";
 import { MESSAGE_LABELS_CONFIG_KEY } from "@/lib/message-labels";
 import {
@@ -64,10 +72,26 @@ const mockUser = vi.mocked(getCurrentUser);
 const mockToken = vi.mocked(getSessionToken);
 const mockLookup = vi.mocked(findUserByUsername);
 const mockSettings = vi.mocked(getMessageSettings);
-const mockCreate = vi.mocked(createThread);
+const mockCreateStandalone = vi.mocked(createStandaloneThread);
+const mockCreateGroupSnapshot = vi.mocked(createGroupThreadSnapshot);
+const mockCreateGroupSubset = vi.mocked(createGroupThreadSelectedSubset);
 const mockGetInbox = vi.mocked(getInboxItem);
 const mockGetOutbox = vi.mocked(getOutboxItem);
-const mockSend = vi.mocked(sendThreadMessage);
+const mockSendStandalone = vi.mocked(sendStandaloneThreadReply);
+const mockSendGroupSubset = vi.mocked(sendGroupThreadSelectedSubset);
+const mockSendGroupSnapshot = vi.mocked(sendGroupThreadSnapshotReply);
+
+function expectNoCreateCalls() {
+  expect(mockCreateStandalone).not.toHaveBeenCalled();
+  expect(mockCreateGroupSnapshot).not.toHaveBeenCalled();
+  expect(mockCreateGroupSubset).not.toHaveBeenCalled();
+}
+
+function expectNoSendCalls() {
+  expect(mockSendStandalone).not.toHaveBeenCalled();
+  expect(mockSendGroupSubset).not.toHaveBeenCalled();
+  expect(mockSendGroupSnapshot).not.toHaveBeenCalled();
+}
 const mockRevalidate = vi.mocked(revalidatePath);
 const mockRedirect = vi.mocked(redirect);
 
@@ -100,6 +124,7 @@ function formData(entries: Array<[string, string | string[]]> = []): FormData {
 function startForm(overrides: Array<[string, string | string[]]> = []): FormData {
   const entries = new Map<string, string | string[]>([
     ["rootMessageId", ROOT_ID],
+    ["threadScope", "standalone"],
     ["subject", "Root"],
     ["body", "Body"],
     ["idempotencyKey", "key-12345678"],
@@ -112,6 +137,7 @@ function startForm(overrides: Array<[string, string | string[]]> = []): FormData
 function replyForm(overrides: Array<[string, string | string[]]> = []): FormData {
   const entries = new Map<string, string | string[]>([
     ["threadId", THREAD_ID],
+    ["threadScope", "standalone"],
     ["scope", "all"],
     ["subject", "Reply"],
     ["body", "Reply body"],
@@ -128,22 +154,28 @@ beforeEach(() => {
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
   mockSettings.mockResolvedValue(makeMessageSettings());
-  mockCreate.mockResolvedValue({
+  const created = {
     message: makeMessage({ id: "msg-new", threadId: THREAD_ID }),
     thread,
     idempotentReplay: false,
-  });
+  };
+  mockCreateStandalone.mockResolvedValue(created);
+  mockCreateGroupSnapshot.mockResolvedValue(created);
+  mockCreateGroupSubset.mockResolvedValue(created);
   mockGetInbox.mockResolvedValue(
     makeInboxDetail({ message: makeMessage({ id: ROOT_ID, threadId: "thread-inbox" }) }),
   );
   mockGetOutbox.mockResolvedValue(
     makeOutboxDetail({ message: makeMessage({ id: ROOT_ID, threadId: "thread-outbox" }) }),
   );
-  mockSend.mockResolvedValue({
+  const replied = {
     message: makeMessage({ id: "reply-1", threadId: THREAD_ID }),
     thread,
     idempotentReplay: false,
-  });
+  };
+  mockSendStandalone.mockResolvedValue(replied);
+  mockSendGroupSubset.mockResolvedValue(replied);
+  mockSendGroupSnapshot.mockResolvedValue(replied);
   mockLookup.mockImplementation(async (username: string) =>
     username === "peer.user"
       ? makeIdentity({ sub: "sub-peer", username: "peer.user" })
@@ -179,6 +211,15 @@ describe("startThreadAction", () => {
       });
     }
     for (const overrides of [
+      ["threadScope", ""],
+      ["threadScope", "other"],
+    ] as Array<[string, string]>) {
+      expect(await startThreadAction(null, startForm([overrides]))).toEqual({
+        success: false,
+        error: REQUEST_REJECTED_MESSAGE,
+      });
+    }
+    for (const overrides of [
       ["subject", ""],
       ["body", ""],
       ["idempotencyKey", "short"],
@@ -189,7 +230,7 @@ describe("startThreadAction", () => {
     expect(
       await startThreadAction(null, startForm([["subject", ""]])),
     ).toEqual({ success: false, error: SUBJECT_BODY_ERROR });
-    expect(mockCreate).not.toHaveBeenCalled();
+    expectNoCreateCalls();
   });
 
   it("validates the thread label choice including duplicate fields", async () => {
@@ -199,16 +240,16 @@ describe("startThreadAction", () => {
     expect(
       await startThreadAction(null, startForm([["threadLabel", ["topic", "topic"]]])),
     ).toEqual({ success: false, error: "Thread choice was invalid." });
-    expect(mockCreate).not.toHaveBeenCalled();
+    expectNoCreateCalls();
   });
 
-  it("creates a standalone thread with the unified send budget and redirects to it", async () => {
+  it("starts standalone threads through the immediate standalone helper", async () => {
     const result = await startThreadAction(
       null,
       startForm([["threadLabel", "topic"]]),
     );
     expect(result).toBeUndefined();
-    expect(mockCreate).toHaveBeenCalledWith("session-token", 100_000, {
+    expect(mockCreateStandalone).toHaveBeenCalledWith("session-token", 100_000, {
       kind: "demo_note",
       subject: "Root",
       body: "Body",
@@ -217,14 +258,33 @@ describe("startThreadAction", () => {
       rootMessageId: ROOT_ID,
       label: "topic",
     });
+    expect(mockCreateGroupSnapshot).not.toHaveBeenCalled();
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${ROOT_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox/msg-new");
     expect(mockRedirect).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
   });
 
+  it("starts group threads through the group snapshot helper", async () => {
+    const result = await startThreadAction(
+      null,
+      startForm([["threadScope", "group"]]),
+    );
+    expect(result).toBeUndefined();
+    expect(mockCreateGroupSnapshot).toHaveBeenCalledWith("session-token", 100_000, {
+      kind: "demo_note",
+      subject: "Root",
+      body: "Body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+      rootMessageId: ROOT_ID,
+    });
+    expect(mockCreateStandalone).not.toHaveBeenCalled();
+    expect(mockRedirect).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
+  });
+
   it("returns a safe error when the service omits the created thread", async () => {
-    mockCreate.mockResolvedValueOnce({
+    mockCreateStandalone.mockResolvedValueOnce({
       message: makeMessage(),
       idempotentReplay: false,
     });
@@ -236,7 +296,7 @@ describe("startThreadAction", () => {
   });
 
   it("resolves thread_exists from inbox or outbox and redirects to the existing thread", async () => {
-    mockCreate.mockRejectedValueOnce(
+    mockCreateStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
     );
     await startThreadAction(null, startForm());
@@ -247,7 +307,7 @@ describe("startThreadAction", () => {
     mockGetInbox.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 404, code: "not_found" }),
     );
-    mockCreate.mockRejectedValueOnce(
+    mockCreateStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
     );
     await startThreadAction(null, startForm());
@@ -255,7 +315,7 @@ describe("startThreadAction", () => {
     expect(mockRedirect).toHaveBeenCalledWith("/messages/threads/thread-outbox");
 
     mockRedirect.mockClear();
-    mockCreate.mockRejectedValueOnce(
+    mockCreateStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
     );
     mockGetInbox.mockResolvedValueOnce(makeInboxDetail({ message: makeMessage() }));
@@ -269,7 +329,7 @@ describe("startThreadAction", () => {
 
   it("maps send failures and rotates idempotency keys on conflicts", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockCreate.mockRejectedValueOnce(
+    mockCreateStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "idempotency_conflict" }),
     );
     expect(await startThreadAction(null, startForm())).toMatchObject({
@@ -277,7 +337,7 @@ describe("startThreadAction", () => {
       regenerateKey: true,
     });
 
-    mockCreate.mockRejectedValueOnce(
+    mockCreateStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 403, code: "recipient_not_member" }),
     );
     expect(await startThreadAction(null, startForm())).toEqual({
@@ -324,6 +384,11 @@ describe("sendThreadReplyAction", () => {
         error: "Choose who should receive this reply.",
       });
     }
+    for (const threadScope of ["", "everyone", ["group", "group"]]) {
+      expect(
+        await sendThreadReplyAction(null, replyForm([["threadScope", threadScope]])),
+      ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
+    }
     expect(
       await sendThreadReplyAction(null, replyForm([["replyToMessageId", "bad id"]])),
     ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
@@ -333,7 +398,7 @@ describe("sendThreadReplyAction", () => {
         replyForm([["replyToMessageId", ["a", "b"]]]),
       ),
     ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
-    expect(mockSend).not.toHaveBeenCalled();
+    expectNoSendCalls();
   });
 
   it("sends to everyone without recipients and reports success with a new key", async () => {
@@ -344,7 +409,7 @@ describe("sendThreadReplyAction", () => {
         ["forwardToEmail", "on"],
       ]),
     );
-    expect(mockSend).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
+    expect(mockSendStandalone).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
       kind: "demo_note",
       subject: "Reply",
       body: "Reply body",
@@ -352,9 +417,43 @@ describe("sendThreadReplyAction", () => {
       forwardToEmail: true,
       replyToMessageId: "m0",
     });
+    expect(mockSendGroupSnapshot).not.toHaveBeenCalled();
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox/reply-1");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/groups/g1");
+  });
+
+  it("routes group thread replies to the snapshot or selected-subset helpers", async () => {
+    await sendThreadReplyAction(
+      null,
+      replyForm([["threadScope", "group"], ["scope", "all"]]),
+    );
+    expect(mockSendGroupSnapshot).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
+      kind: "demo_note",
+      subject: "Reply",
+      body: "Reply body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+    });
+    expect(mockSendGroupSubset).not.toHaveBeenCalled();
+    expect(mockSendStandalone).not.toHaveBeenCalled();
+
+    await sendThreadReplyAction(
+      null,
+      replyForm([
+        ["threadScope", "group"],
+        ["scope", "specific"],
+        ["recipients", "peer.user"],
+      ]),
+    );
+    expect(mockSendGroupSubset).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
+      kind: "demo_note",
+      subject: "Reply",
+      body: "Reply body",
+      idempotencyKey: "key-12345678",
+      forwardToEmail: false,
+      recipients: ["sub-peer"],
+    });
   });
 
   it("resolves specific recipients, rejects self/missing/ineligible, and omits ineligible-free fields", async () => {
@@ -402,7 +501,7 @@ describe("sendThreadReplyAction", () => {
       null,
       replyForm([["scope", "specific"], ["recipients", "peer.user"]]),
     );
-    expect(mockSend).toHaveBeenLastCalledWith("session-token", 100_000, THREAD_ID, {
+    expect(mockSendStandalone).toHaveBeenLastCalledWith("session-token", 100_000, THREAD_ID, {
       kind: "demo_note",
       subject: "Reply",
       body: "Reply body",
@@ -414,14 +513,14 @@ describe("sendThreadReplyAction", () => {
 
   it("maps reply failures and rotates keys on idempotency expiry", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockSend.mockRejectedValueOnce(
+    mockSendStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "idempotency_expired" }),
     );
     expect(await sendThreadReplyAction(null, replyForm())).toMatchObject({
       success: false,
       regenerateKey: true,
     });
-    mockSend.mockRejectedValueOnce(
+    mockSendStandalone.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
     );
     expect(await sendThreadReplyAction(null, replyForm())).toEqual({

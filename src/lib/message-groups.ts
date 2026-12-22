@@ -1,11 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
 import type { AppRole } from "./db";
 import {
   MESSAGE_MAX_GROUP_MEMBERS,
   MESSAGE_MAX_RECIPIENTS,
 } from "./message-contract";
 import {
-  MESSAGE_BROADCAST_LABEL_PREFIX,
   MESSAGE_GROUP_NON_ADMIN_CAP_MAX,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
@@ -15,7 +13,6 @@ import {
 import { getMessageSettings, type GroupReadScope, type MessageSettingDefinition } from "./message-client";
 
 export const MESSAGE_GROUP_BATCH_MAX = 10_000;
-export const MESSAGE_BROADCAST_LABEL_PATTERN = /^bc-[0-9a-f]{32}$/;
 
 const RUNTIME_KEYS = [
   "max_group_members",
@@ -123,31 +120,9 @@ export function groupSendBudget(limits: MessageRuntimeLimits): GroupSendBudget {
   return { maxRecipients: Math.min(Math.max(limits.maxGroupRecipients, 1), MESSAGE_MAX_RECIPIENTS) };
 }
 
-export function deriveBroadcastLabel(broadcastId: string): string {
-  const digest = createHash("sha256")
-    .update(`broadcast:v1:${broadcastId}`, "utf8")
-    .digest("hex");
-  return `${MESSAGE_BROADCAST_LABEL_PREFIX}${digest.slice(0, 32)}`;
-}
-
-export function isBroadcastLabel(label: string): boolean {
-  return MESSAGE_BROADCAST_LABEL_PATTERN.test(label);
-}
-
-export function newBroadcastId(): string {
-  return randomUUID();
-}
-
-export function isBroadcastId(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    value,
-  );
-}
-
 export interface GroupLabelResolution {
   label: string;
   displayName: string;
-  isBroadcast: boolean;
   config: ReturnType<typeof getMessageLabelCatalog>["groups"][number] | null;
 }
 
@@ -156,14 +131,10 @@ export function resolveGroupLabelView(
   label: string,
   catalog: MessageLabelCatalog = getMessageLabelCatalog(),
 ): GroupLabelResolution {
-  if (label.startsWith(MESSAGE_BROADCAST_LABEL_PREFIX)) {
-    return { label, displayName: "Admin broadcast", isBroadcast: true, config: null };
-  }
   const config = catalog.groups.find((item) => item.label === label) ?? null;
   return {
     label,
     displayName: config?.displayName ?? label,
-    isBroadcast: false,
     config,
   };
 }
@@ -173,7 +144,7 @@ export function resolveThreadLabelView(
   catalog: MessageLabelCatalog = getMessageLabelCatalog(),
 ): { label: string; displayName: string } | null {
   if (!label) return null;
-  if (label.startsWith(MESSAGE_BROADCAST_LABEL_PREFIX) || !isMessageLabelToken(label)) {
+  if (!isMessageLabelToken(label)) {
     return { label, displayName: "Uncategorized thread" };
   }
   const config = catalog.threads.find((item) => item.label === label);
@@ -272,13 +243,4 @@ export function canPostInGroup(input: {
   if (!active) return false;
   if (input.postPolicy === "members") return true;
   return input.membershipRole === "owner";
-}
-
-/** Keep only group targets that may receive admin-only or all-active broadcasts. */
-export function isBroadcastGroupMetadata(group: {
-  kind: string;
-  postPolicy: string;
-  memberVisibility: string;
-}): boolean {
-  return group.kind === "list" && group.postPolicy === "owners" && group.memberVisibility === "owners";
 }

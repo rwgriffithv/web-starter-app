@@ -219,6 +219,7 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
             <h2 id="start-thread-heading">Start a thread</h2>
             <StartThreadForm
               rootMessageId={detail.message.id}
+              threadScope={view.groupId !== undefined ? "group" : "standalone"}
               initialIdempotencyKey={randomUUID()}
               initialSubject={replySubjectFor(detail.message.subject)}
               threadLabels={catalog.threads.map((thread) => ({

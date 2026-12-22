@@ -71,7 +71,7 @@ const MESSAGE_PURPOSE_DEFINITIONS = [
   {
     name: "message_send",
     description:
-      "Send one logical message to explicit recipients or a group/thread with a total delivery budget of max_recipients.",
+      "Prepare and send one logical message to immediate recipients, a group/thread snapshot, or a staged explicit audience, with a total delivery budget of max_recipients enforced at add, seal, and send.",
     defaultTtlSeconds: 900,
     maxTtlSeconds: 3600,
     maxMintsPerMinute: 600,

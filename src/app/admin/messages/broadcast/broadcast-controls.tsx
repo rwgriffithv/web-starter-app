@@ -19,7 +19,9 @@ export function StartBroadcastForm() {
         {pending ? "Starting..." : "Start new broadcast"}
       </button>
       <p className="message-status" aria-live="polite">
-        {pending ? "Creating a new broadcast group..." : (state?.error ?? state?.message ?? "")}
+        {pending
+          ? "Starting a new broadcast and staging its explicit audience..."
+          : (state?.error ?? state?.message ?? "")}
       </p>
     </form>
   );
@@ -38,7 +40,7 @@ export function AdvanceBroadcastForm({ broadcastId }: { broadcastId: string }) {
       </button>
       <p className="message-status" aria-live="polite">
         {pending
-          ? "Scanning bounded auth window and ingesting members..."
+          ? "Scanning bounded auth window and staging the explicit audience..."
           : (state?.error ?? state?.message ?? "")}
       </p>
     </form>
@@ -57,7 +59,7 @@ export function AbandonBroadcastForm({ broadcastId }: { broadcastId: string }) {
       onSubmit={(event) => {
         if (
           !window.confirm(
-            "Abandon this broadcast? It will not send or resume; start a new broadcast to send.",
+            "Abandon this broadcast? It will not send or resume and cleanup will retry before the next broadcast.",
           )
         ) {
           event.preventDefault();
