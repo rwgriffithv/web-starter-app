@@ -175,11 +175,12 @@ Host: ./deploy.sh (production deploy)
 | `/` | Dynamic | Landing page with feature cards and optional background |
 | `/features` | Dynamic | Full feature listing |
 | `/features/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
-| `/messages` | Dynamic | Signed-in message inbox (`?state=archived` for archived) |
-| `/messages/[id]` | Dynamic | Signed-in delivery detail, transitions, delete, direct reply, conversation/thread links, and reply-in-thread entry |
-| `/messages/conversations` | Dynamic | Signed-in unified conversation list, fresh-create form (direct or labeled general) with explicit protection mode and bounded title |
-| `/messages/conversations/[id]` | Dynamic | Signed-in conversation detail: metadata, directory visibility, membership/roles, messages, send form, and E2EE setup/repair entry |
-| `/messages/threads/[id]` | Dynamic | Signed-in flat thread view starting at a root message's first reply, with reply controls |
+| `/messages` | Dynamic | Signed-in message home: unified conversation list and fresh-create form (direct or labeled general) with explicit protection mode and bounded title |
+| `/messages/[id]` | Dynamic | Signed-in conversation detail: metadata, directory visibility, membership/roles, root-only message timeline with thread links, send form, and E2EE setup/repair entry |
+| `/messages/conversations` | Dynamic | Redirect to `/messages` (the conversation list moved to the messages home) |
+| `/messages/inbox` | Dynamic | Signed-in flat delivery inbox (`?state=archived` for archived) |
+| `/messages/inbox/[id]` | Dynamic | Signed-in delivery detail, transitions, delete, direct reply, conversation/thread links, and reply-in-thread entry |
+| `/messages/threads/[id]` | Dynamic | Signed-in thread view starting at a root message's first reply, with nested reply tree and reply controls |
 | `/messages/outbox` | Dynamic | Signed-in sent messages list |
 | `/messages/outbox/[id]` | Dynamic | Signed-in sent message detail with group/thread metadata, fan-out progress, sender-only failed-fanout retry, and cursor-paginated deliveries (no notification job/skip state) |
 | `/messages/new` | Dynamic | Signed-in fresh conversation/compose form with explicit protection mode, required bounded title, and protection-aware content entry |
