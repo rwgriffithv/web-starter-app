@@ -11,7 +11,7 @@ export function MessageNav({ back = false }: { back?: boolean }) {
       {back ? <Link href="/messages">← Messages</Link> : null}
       <Link href="/messages/settings">Settings</Link>
       <span className="message-shortcuts-label">Under the hood:</span>
-      <Link href="/messages/inbox">Flat inbox</Link>
+      <Link href="/messages/inbox">Inbox</Link>
       <Link href="/messages/outbox">Outbox</Link>
       <Link href="/messages/new">Send form</Link>
     </nav>

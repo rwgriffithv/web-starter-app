@@ -70,7 +70,7 @@ describe("MessagesInboxPage", () => {
 
   it("renders the empty active inbox and marks Inbox as the active tab", async () => {
     render(await renderPage());
-    expect(screen.getByRole("link", { name: "Flat inbox" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
       "href",
       "/messages/inbox",
     );
@@ -175,7 +175,7 @@ describe("MessagesInboxPage", () => {
         state: "active",
         limit: 20,
       });
-      expect(screen.getByRole("link", { name: "Flat inbox" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
         "href",
         "/messages/inbox",
       );

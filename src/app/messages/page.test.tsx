@@ -163,7 +163,7 @@ describe("ConversationsPage", () => {
       "href",
       "/messages/settings",
     );
-    expect(screen.getByRole("link", { name: "Flat inbox" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
       "href",
       "/messages/inbox",
     );
@@ -248,9 +248,9 @@ describe("ConversationsPage", () => {
     expect(container.querySelector('[data-testid="create-conversation-form"]')).toBeNull();
   });
 
-  it("links to the flat inbox from the conversation home", async () => {
+  it("links to the inbox from the conversation home", async () => {
     render(await renderPage());
-    expect(screen.getByRole("link", { name: "View flat inbox" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "View inbox" })).toHaveAttribute(
       "href",
       "/messages/inbox",
     );
