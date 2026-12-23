@@ -2,164 +2,183 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { randomUUID } from "node:crypto";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
-import { findUserByUsername } from "@/lib/auth-client";
 import {
-  getAddress,
-  normalizeAuthError,
-  sendMessage,
+  MessageServiceError,
+  createDirectGroup,
+  sendGroupMessage,
 } from "@/lib/message-client";
 import {
-  isMessageEligibleUser,
-  normalizeMessageUsername,
-  usernameMatches,
-} from "@/lib/message-recipients";
+  MessageRuntimeLimitError,
+  getMessageRuntimeLimits,
+  groupSendBudget,
+  validateDirectGroupCreateInput,
+} from "@/lib/message-groups";
 import {
-  FORWARDING_INELIGIBLE_ERROR,
-  RECIPIENT_GRAMMAR_ERROR,
-  RECIPIENT_UNAVAILABLE_ERROR,
+  getE2eeRecipientReadiness,
+  resolveMessageRecipientUsernames,
+} from "@/lib/message-recipients";
+import { getCryptoReadiness } from "@/lib/message-crypto-store";
+import {
+  composeServerEnvelope,
+  conversationNotificationPath,
+  reservePreparedMessage,
+  senderNameForUser,
+} from "@/lib/message-server";
+import { messageSendRequestHash } from "@/lib/message-crypto-protocol";
+import { messageSourceApp } from "@/lib/message-server";
+import {
   REQUEST_REJECTED_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
-  SUBJECT_BODY_ERROR,
   actionFailure,
-  type MessageErrorContext,
-} from "../error-message";
+} from "@/app/messages/error-message";
 import {
-  codePointLength,
+  hasLegacyMessageFields,
   isVisibleIdempotencyKey,
+  optionalFormString,
+  parseConversationContentForm,
+  parseUsernameList,
   singleFormString,
-} from "../conversation-form";
+} from "@/app/messages/conversation-form";
+import type { MessageFormActionState } from "@/app/messages/action-state";
 
-export interface SendMessageState {
-  success: boolean;
-  error?: string;
-  regenerateKey?: boolean;
-}
+const E2EE_SETUP_REQUIRED_MESSAGE =
+  "Set up end-to-end encryption in Message settings before using encrypted conversations.";
+const E2EE_RECIPIENT_NOT_READY_MESSAGE =
+  "One or more recipients have not set up end-to-end encryption yet. No messages were sent.";
 
-const RECIPIENT_LOOKUP_TIMEOUT_MS = 3_000;
-
-function failureContext(context: MessageErrorContext) {
-  return (operation: string, error: unknown): SendMessageState => {
-    const result = actionFailure(operation, error, context);
-    return {
-      success: false,
-      error: result.error,
-      ...(result.regenerateKey ? { regenerateKey: true } : {}),
-    };
-  };
-}
-
-export async function sendMessageAction(
-  _prevState: SendMessageState | null,
+export async function sendDirectMessageAction(
+  _prevState: MessageFormActionState | null,
   formData: FormData,
-): Promise<SendMessageState> {
+): Promise<MessageFormActionState> {
   const user = await getCurrentUser();
   const token = await getSessionToken();
-  if (!user || !token) {
-    return { success: false, error: SESSION_EXPIRED_MESSAGE };
-  }
-
-  const recipientRaw = singleFormString(formData, "recipient");
-  const recipient = recipientRaw === null ? null : normalizeMessageUsername(recipientRaw);
-  if (recipient === null) {
-    return { success: false, error: RECIPIENT_GRAMMAR_ERROR };
-  }
-
-  const subject = singleFormString(formData, "subject");
-  const body = singleFormString(formData, "body");
-  if (
-    subject === null ||
-    body === null ||
-    codePointLength(subject) < 1 ||
-    codePointLength(subject) > 200 ||
-    codePointLength(body) < 1 ||
-    codePointLength(body) > 65_536
-  ) {
-    return { success: false, error: SUBJECT_BODY_ERROR };
-  }
-
-  const idempotencyKey = singleFormString(formData, "idempotencyKey");
-  if (idempotencyKey === null || !isVisibleIdempotencyKey(idempotencyKey)) {
+  if (!user || !token) return { success: false, error: SESSION_EXPIRED_MESSAGE };
+  if (hasLegacyMessageFields(formData)) {
     return { success: false, error: REQUEST_REJECTED_MESSAGE };
   }
-
-  const forwardValues = formData.getAll("forwardToEmail");
-  if (forwardValues.length > 1) {
+  const recipientsRaw = singleFormString(formData, "recipients");
+  if (recipientsRaw === null) return { success: false, error: "Enter at least one recipient." };
+  const usernames = parseUsernameList(recipientsRaw);
+  if (usernames.length === 0) return { success: false, error: "Enter at least one recipient." };
+  const parsed = parseConversationContentForm(formData);
+  if (!parsed.ok) return { success: false, error: parsed.error };
+  const displayNameValue = optionalFormString(formData, "displayName");
+  if (!displayNameValue.ok) return { success: false, error: REQUEST_REJECTED_MESSAGE };
+  const clientKeyValue = optionalFormString(formData, "clientKey");
+  if (!clientKeyValue.ok) return { success: false, error: REQUEST_REJECTED_MESSAGE };
+  let clientKey: string;
+  if (clientKeyValue.value === undefined || clientKeyValue.value === "") {
+    clientKey = randomUUID();
+  } else if (!isVisibleIdempotencyKey(clientKeyValue.value)) {
     return { success: false, error: REQUEST_REJECTED_MESSAGE };
-  }
-  let forwardToEmail = false;
-  const forwardRaw = forwardValues[0];
-  if (forwardRaw !== undefined) {
-    if (typeof forwardRaw !== "string") {
-      return { success: false, error: REQUEST_REJECTED_MESSAGE };
-    }
-    if (forwardRaw === "on" || forwardRaw === "true") forwardToEmail = true;
-    else if (forwardRaw === "false" || forwardRaw === "") forwardToEmail = false;
-    else return { success: false, error: REQUEST_REJECTED_MESSAGE };
-  }
-
-  const fail = failureContext("send");
-
-  let lookup;
-  try {
-    lookup = await findUserByUsername(recipient, {
-      timeoutMs: RECIPIENT_LOOKUP_TIMEOUT_MS,
-    });
-  } catch (error) {
-    const normalized = normalizeAuthError(error, "lookup");
-    if (normalized.code === "not_found") {
-      return { success: false, error: RECIPIENT_UNAVAILABLE_ERROR };
-    }
-    return fail("message recipient lookup", normalized);
-  }
-  if (
-    lookup === null ||
-    lookup.username.trim() === "" ||
-    !usernameMatches(lookup, recipient)
-  ) {
-    return { success: false, error: RECIPIENT_UNAVAILABLE_ERROR };
-  }
-
-  let recipientSub: string;
-  if (lookup.sub === user.sub) {
-    recipientSub = user.sub;
-  } else if (isMessageEligibleUser(lookup)) {
-    recipientSub = lookup.sub;
   } else {
-    return { success: false, error: RECIPIENT_UNAVAILABLE_ERROR };
+    clientKey = clientKeyValue.value;
   }
-
-  if (forwardToEmail) {
-    let addressState;
-    try {
-      addressState = await getAddress(token);
-    } catch (error) {
-      return fail("forwarding eligibility check", error);
-    }
-    if (
-      addressState.address === null ||
-      addressState.address === "" ||
-      !addressState.verified ||
-      !addressState.forwardToEmail
-    ) {
-      return { success: false, error: FORWARDING_INELIGIBLE_ERROR };
-    }
+  const recipientLookup = await resolveMessageRecipientUsernames(usernames);
+  if (recipientLookup.rejected.length > 0 || recipientLookup.resolved.length === 0) {
+    return { success: false, error: "Some recipients are not available." };
   }
-
-  let result;
+  const recipientSubs = recipientLookup.resolved.map((item) => item.authSub);
   try {
-    result = await sendMessage(token, recipientSub, {
-      subject,
-      body,
-      idempotencyKey,
-      forwardToEmail,
+    const limits = await getMessageRuntimeLimits();
+    const validated = validateDirectGroupCreateInput({
+      recipients: recipientSubs,
+      displayName: displayNameValue.value,
+      contentProtection: parsed.content.contentProtection,
+      viewerSub: user.sub,
+      ownerDisplayName: senderNameForUser(user) ?? null,
+      role: user.role,
+      limits,
     });
+    if (!validated.ok) return { success: false, error: validated.error };
+    const protection = validated.config.contentProtection;
+    if (protection === "e2ee") {
+      const readiness = getE2eeRecipientReadiness([user.sub, ...validated.config.initialMembers]);
+      if (!readiness.ready) {
+        const viewerReady = getCryptoReadiness(user.sub).ready;
+        return {
+          success: false,
+          error:
+            viewerReady && readiness.missingAuthSubs.length > 0
+              ? E2EE_RECIPIENT_NOT_READY_MESSAGE
+              : E2EE_SETUP_REQUIRED_MESSAGE,
+        };
+      }
+    }
+    const budget = groupSendBudget(limits);
+    const groupResult = await createDirectGroup(token, budget.maxRecipients, {
+      recipients: validated.config.initialMembers,
+      displayName: validated.config.displayName,
+      contentProtection: protection,
+      clientKey,
+    });
+    const groupId = groupResult.group.id;
+    if (protection === "e2ee") {
+      revalidatePath("/messages/conversations");
+      redirect(`/messages/conversations/${encodeURIComponent(groupId)}?setup=1`);
+    }
+    const envelope = await composeServerEnvelope({
+      protection: protection as "plaintext" | "managed",
+      payload: {
+        kind: parsed.content.kind,
+        subject: parsed.content.subject,
+        body: parsed.content.body,
+      },
+      groupId,
+    });
+    const notificationPath = conversationNotificationPath(groupId);
+    const prepared = await reservePreparedMessage({
+      authSub: user.sub,
+      route: "message.direct.create",
+      idempotencyKey: parsed.content.idempotencyKey,
+      contentProtection: protection,
+      contentEnvelope: envelope,
+      notificationPath,
+      hash: { groupId },
+    });
+    if (!prepared.ok) {
+      return {
+        success: false,
+        error: prepared.message,
+        ...(prepared.code === "idempotency_conflict" ? { regenerateKey: true } : {}),
+      };
+    }
+    const displayName = senderNameForUser(user);
+    await sendGroupMessage(token, budget.maxRecipients, groupId, {
+      ...prepared.envelopeInput,
+      notificationPath,
+      ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
+    });
+    revalidatePath("/messages");
+    revalidatePath("/messages/outbox");
+    revalidatePath("/messages/conversations");
+    redirect(`/messages/conversations/${encodeURIComponent(groupId)}`);
   } catch (error) {
-    return fail("send message", error);
+    if (
+      error instanceof Error &&
+      "digest" in error &&
+      typeof (error as { digest?: unknown }).digest === "string" &&
+      (error as { digest: string }).digest.startsWith("NEXT_REDIRECT")
+    ) {
+      throw error;
+    }
+    if (error instanceof MessageRuntimeLimitError) {
+      return { success: false, error: "The message service limits are unavailable right now." };
+    }
+    if (error instanceof MessageServiceError) {
+      const failure = actionFailure("send message", error, "send");
+      return {
+        success: false,
+        error: failure.error,
+        ...(failure.regenerateKey ? { regenerateKey: true } : {}),
+      };
+    }
+    const failure = actionFailure("send message", error, "send");
+    return { success: false, error: failure.error };
   }
-
-  revalidatePath("/messages");
-  revalidatePath("/messages/outbox");
-  revalidatePath(`/messages/outbox/${result.message.id}`);
-  redirect(`/messages/outbox/${result.message.id}`);
 }
+
+void messageSendRequestHash;
+void messageSourceApp;

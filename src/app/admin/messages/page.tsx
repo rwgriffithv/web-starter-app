@@ -9,7 +9,7 @@ import {
 } from "@/lib/message-client";
 import {
   getMessageGroupNonAdminCap,
-  getMessageLabelCatalog,
+  getMessageLabelCatalogState,
 } from "@/lib/message-labels";
 import { messageActionErrorMessage } from "@/app/messages/error-message";
 import { GcForm } from "./gc-form";
@@ -60,7 +60,8 @@ export default async function AdminMessagesPage() {
     settingsError = messageActionErrorMessage(settingsResult.reason, "admin");
   }
 
-  const labelCatalog = getMessageLabelCatalog();
+  const labelCatalogState = getMessageLabelCatalogState();
+  const labelCatalog = labelCatalogState.catalog;
   const labelCatalogJson = JSON.stringify(labelCatalog, null, 2);
   const nonAdminCap = getMessageGroupNonAdminCap();
 
@@ -115,6 +116,16 @@ export default async function AdminMessagesPage() {
 
         <section className="message-section" aria-labelledby="message-labels-heading">
           <h2 id="message-labels-heading">Label catalog</h2>
+          {labelCatalogState.warnings.length > 0 ? (
+            <div className="message-notice" role="status">
+              <p>Label catalog warnings:</p>
+              <ul>
+                {labelCatalogState.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <LabelCatalogForm catalogJson={labelCatalogJson} nonAdminCap={nonAdminCap} />
         </section>
 

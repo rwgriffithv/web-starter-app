@@ -12,11 +12,13 @@ import {
   type GroupList,
 } from "@/lib/message-client";
 import { resolveGroupLabelView } from "@/lib/message-groups";
-import { getMessageLabelCatalog, getMessageGroupNonAdminCap } from "@/lib/message-labels";
-import { messageActionErrorMessage, INVALID_PAGE_LINK_MESSAGE } from "@/app/messages/error-message";
+import { getMessageGroupNonAdminCap, getMessageLabelCatalog } from "@/lib/message-labels";
+import {
+  messageActionErrorMessage,
+  INVALID_PAGE_LINK_MESSAGE,
+} from "@/app/messages/error-message";
 import { parseOpaqueCursor, queryHref } from "@/app/messages/pagination";
 import { toFanoutJobView, toGroupView } from "@/app/messages/format";
-import { FailedFanoutRetryButton } from "./retry-fanout-button";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +42,10 @@ export default async function AdminMessageGroupsPage({
   if (!(await isAdmin())) {
     return (
       <>
-        <Header title="Message Groups" description="Durable groups and fan-out recovery." />
+        <Header
+          title="Message Groups"
+          description="Read-only all-group view and failed fan-out discovery."
+        />
         <p>Unauthorized.</p>
       </>
     );
@@ -63,16 +68,12 @@ export default async function AdminMessageGroupsPage({
         scope: "all",
         limit: 50,
         includeDeleted: true,
-        ...(cursorParsed.valid && cursorParsed.cursor !== undefined
-          ? { cursor: cursorParsed.cursor }
-          : {}),
+        ...(groupsCursor === undefined ? {} : { cursor: groupsCursor }),
       }),
       listFanoutJobs({
         limit: 20,
         state: "failed",
-        ...(fanoutCursorParsed.valid && fanoutCursorParsed.cursor !== undefined
-          ? { cursor: fanoutCursorParsed.cursor }
-          : {}),
+        ...(fanoutCursor === undefined ? {} : { cursor: fanoutCursor }),
       }),
     ]);
     if (groupsSettled.status === "fulfilled") {
@@ -123,7 +124,7 @@ export default async function AdminMessageGroupsPage({
     <>
       <Header
         title="Message Groups"
-        description="All durable groups, label configuration, and failed fan-out recovery."
+        description="Read-only all-group view including direct and deleted groups, and failed fan-out discovery."
       />
       <div className="message-admin">
         <p className="message-back">
@@ -133,12 +134,18 @@ export default async function AdminMessageGroupsPage({
           Label catalog entries: {catalog.groups.length} group labels, {catalog.threads.length} thread
           labels · non-admin member cap {nonAdminCap}
         </p>
+        <p className="message-notice">
+          Admin reads are read-only. Group management is owner-only; failed fan-out retries are
+          sender-only from the sender&apos;s own outbox.
+        </p>
 
         {!configured ? (
-          <p className="message-error">{messageActionErrorMessage(
-            new MessageServiceError({ source: "config", status: 0, code: "not_configured" }),
-            "admin",
-          )}</p>
+          <p className="message-error">
+            {messageActionErrorMessage(
+              new MessageServiceError({ source: "config", status: 0, code: "not_configured" }),
+              "admin",
+            )}
+          </p>
         ) : !token ? (
           <p className="message-error">Sign in as an admin to view message groups.</p>
         ) : invalidCursor ? (
@@ -159,12 +166,13 @@ export default async function AdminMessageGroupsPage({
                   {groupRows.map((group) => (
                     <li key={group.id} className="message-card">
                       <Link
-                        href={`/messages/groups/${encodeURIComponent(group.id)}`}
+                        href={`/messages/conversations/${encodeURIComponent(group.id)}`}
                         className="message-card-link"
                       >
                         <span className="message-meta">
                           <span className="message-sender">{group.displayName}</span>
                           <span className="badge badge-guest">{group.kindLabel}</span>
+                          <span className="badge badge-guest">{group.protectionLabel}</span>
                           {group.deleted ? (
                             <span className="badge badge-guest">Deleted</span>
                           ) : null}
@@ -174,6 +182,7 @@ export default async function AdminMessageGroupsPage({
                           {group.memberVisibilityLabel}
                           {group.memberCount === undefined ? "" : ` · ${group.memberCount} members`}
                           {` · limit ${group.memberLimit}`}
+                          {group.deletedAtLabel ? ` · deleted ${group.deletedAtLabel}` : ""}
                         </span>
                       </Link>
                     </li>
@@ -188,7 +197,11 @@ export default async function AdminMessageGroupsPage({
             </section>
 
             <section className="message-section" aria-labelledby="failed-fanout-heading">
-              <h2 id="failed-fanout-heading">Failed fan-out jobs</h2>
+              <h2 id="failed-fanout-heading">Failed fan-out jobs (read-only)</h2>
+              <p className="message-help">
+                Failed fan-out metadata only. Only the original sender can retry their own failed
+                fan-out from their outbox; admin discovery has no retry control.
+              </p>
               {fanoutError ? (
                 <p className="message-error">{fanoutError}</p>
               ) : fanoutRows.length === 0 ? (
@@ -199,18 +212,16 @@ export default async function AdminMessageGroupsPage({
                     <li key={job.messageId} className="message-detail-card">
                       <dl className="message-meta-list">
                         <dt>Message</dt>
-                        <dd>
-                          <Link href={`/messages/outbox/${encodeURIComponent(job.messageId)}`}>
-                            View message
-                          </Link>
-                        </dd>
+                        <dd>Message metadata retained; sender outbox owns retry.</dd>
                         <dt>Audience</dt>
                         <dd>{job.audienceKindLabel}</dd>
                         {job.groupId ? (
                           <>
                             <dt>Group</dt>
                             <dd>
-                              <Link href={`/messages/groups/${encodeURIComponent(job.groupId)}`}>
+                              <Link
+                                href={`/messages/conversations/${encodeURIComponent(job.groupId)}`}
+                              >
                                 View group
                               </Link>
                             </dd>
@@ -247,9 +258,6 @@ export default async function AdminMessageGroupsPage({
                         <dt>Updated</dt>
                         <dd>{job.updatedAtLabel}</dd>
                       </dl>
-                      {job.canRetry ? (
-                        <FailedFanoutRetryButton messageId={job.messageId} />
-                      ) : null}
                     </li>
                   ))}
                 </ul>

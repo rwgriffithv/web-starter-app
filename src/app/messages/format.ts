@@ -2,7 +2,6 @@ import type {
   AudienceKind,
   Delivery,
   DeliveryState,
-  EmailJob,
   FanoutAdminJob,
   FanoutState,
   GroupMember,
@@ -16,6 +15,10 @@ import type {
   Thread,
   ThreadParticipant,
 } from "@/lib/message-client";
+import type {
+  MessageContentProtection,
+  MessageStructuredPayload,
+} from "@/lib/message-crypto-protocol";
 
 export const MESSAGE_USER_FALLBACK = "App user";
 export const MESSAGE_FORMER_USER = "Former user";
@@ -98,10 +101,76 @@ export function recipientDisplayLabel(sub: string, labels: DisplayLabelMap): Dis
   return { label: found.label, admin: found.admin };
 }
 
-/** Truncate a reply subject to the service's 200 code point limit. */
+/** Truncate a reply subject to the service's 200-code-point limit. */
 export function replySubjectFor(subject: string): string {
   const prefixed = `Re: ${subject}`;
   return Array.from(prefixed).slice(0, 200).join("");
+}
+
+const PROTECTION_LABELS: Record<MessageContentProtection, string> = {
+  e2ee: "End-to-end encrypted",
+  managed: "Managed encryption",
+  plaintext: "Plaintext",
+};
+
+export function protectionLabel(protection: MessageContentProtection): string {
+  return PROTECTION_LABELS[protection];
+}
+
+export const E2EE_LIST_PLACEHOLDER = "Encrypted message — open to view";
+export const METADATA_LIST_PLACEHOLDER = "Message — open to view";
+
+export type MessageContentState = "decoded" | "e2ee" | "metadata" | "invalid";
+
+/** Server/client-safe view of a message envelope; never includes E2EE keys. */
+export interface MessageContentView {
+  protection: MessageContentProtection;
+  state: MessageContentState;
+  subject?: string;
+  body?: string;
+  kind?: string;
+  data?: unknown;
+  actionUrl?: string;
+  contentEnvelope?: string;
+}
+
+export function decodedContentView(
+  protection: MessageContentProtection,
+  payload: MessageStructuredPayload,
+): MessageContentView {
+  return {
+    protection,
+    state: "decoded",
+    subject: payload.subject,
+    body: payload.body,
+    kind: payload.kind,
+    ...(payload.data === undefined ? {} : { data: payload.data }),
+    ...(payload.actionUrl === undefined ? {} : { actionUrl: payload.actionUrl }),
+  };
+}
+
+export function opaqueContentView(
+  protection: MessageContentProtection,
+  state: "e2ee" | "metadata" | "invalid",
+  envelope?: string,
+): MessageContentView {
+  return {
+    protection,
+    state,
+    ...(state === "e2ee" && envelope !== undefined ? { contentEnvelope: envelope } : {}),
+  };
+}
+
+export function contentPreviewSubject(content: MessageContentView): string {
+  if (content.state === "decoded" && content.subject !== undefined) return content.subject;
+  if (content.protection === "e2ee") return E2EE_LIST_PLACEHOLDER;
+  if (content.state === "invalid") return "Message unavailable";
+  return METADATA_LIST_PLACEHOLDER;
+}
+
+export function contentPreviewKind(content: MessageContentView): string {
+  if (content.state === "decoded" && content.kind !== undefined) return content.kind;
+  return protectionLabel(content.protection);
 }
 
 export interface InboxListRowView {
@@ -110,6 +179,8 @@ export interface InboxListRowView {
   senderAdmin: boolean;
   subject: string;
   kind: string;
+  protection: MessageContentProtection;
+  protectionLabel: string;
   state: DeliveryState;
   stateLabel: string;
   createdAtLabel: string;
@@ -119,14 +190,17 @@ export interface InboxListRowView {
 export function toInboxListRowView(
   item: InboxItemResponse,
   labels: DisplayLabelMap,
+  content: MessageContentView = opaqueContentView(item.message.contentProtection, "metadata"),
 ): InboxListRowView {
   const sender = senderDisplayLabel(item.message, labels);
   return {
     id: item.delivery.id,
     senderLabel: sender.label,
     senderAdmin: sender.admin,
-    subject: item.message.subject,
-    kind: item.message.kind,
+    subject: contentPreviewSubject(content),
+    kind: contentPreviewKind(content),
+    protection: content.protection,
+    protectionLabel: protectionLabel(content.protection),
     state: item.delivery.state,
     stateLabel: deliveryStateLabel(item.delivery.state),
     createdAtLabel: formatUtcTimestamp(item.delivery.createdAt),
@@ -138,19 +212,27 @@ export interface OutboxListRowView {
   id: string;
   subject: string;
   kind: string;
+  protection: MessageContentProtection;
+  protectionLabel: string;
   createdAtLabel: string;
 }
 
-export function toOutboxListRowView(message: Message): OutboxListRowView {
+export function toOutboxListRowView(
+  message: Message,
+  content: MessageContentView = opaqueContentView(message.contentProtection, "metadata"),
+): OutboxListRowView {
   return {
     id: message.id,
-    subject: message.subject,
-    kind: message.kind,
+    subject: contentPreviewSubject(content),
+    kind: contentPreviewKind(content),
+    protection: content.protection,
+    protectionLabel: protectionLabel(content.protection),
     createdAtLabel: formatUtcTimestamp(message.createdAt),
   };
 }
 
 export interface InboxDetailView {
+  messageId: string;
   deliveryId: string;
   senderLabel: string;
   senderAdmin: boolean;
@@ -158,12 +240,13 @@ export interface InboxDetailView {
   subject: string;
   kind: string;
   body: string;
+  content: MessageContentView;
+  protectionLabel: string;
   state: DeliveryState;
   stateLabel: string;
   createdAtLabel: string;
   actionUrl?: string;
   dataJson?: string;
-  reply?: { username: string; subject: string };
   groupId?: string;
   threadId?: string;
   replyToMessageId?: string;
@@ -172,33 +255,28 @@ export interface InboxDetailView {
 export function toInboxDetailView(
   detail: InboxDetail,
   labels: DisplayLabelMap,
+  content: MessageContentView = opaqueContentView(detail.message.contentProtection, "metadata"),
 ): InboxDetailView {
   const sender = senderDisplayLabel(detail.message, labels);
-  const actionUrl = safeHttpUrl(detail.message.actionUrl);
-  const dataJson = prettyJsonData(detail.message.data);
-  const senderSub = detail.message.senderAuthSub;
-  const senderLabel = senderSub ? labels.get(senderSub) : undefined;
-  const reply =
-    detail.message.groupId === undefined &&
-    detail.message.senderKind === "user" &&
-    senderLabel?.canReply === true &&
-    typeof senderLabel.username === "string"
-      ? { username: senderLabel.username, subject: replySubjectFor(detail.message.subject) }
-      : undefined;
+  const actionUrl =
+    content.actionUrl === undefined ? null : safeHttpUrl(content.actionUrl);
+  const dataJson = prettyJsonData(content.data);
   return {
+    messageId: detail.message.id,
     deliveryId: detail.delivery.id,
     senderLabel: sender.label,
     senderAdmin: sender.admin,
     recipientLabel: MESSAGE_VIEWER_LABEL,
-    subject: detail.message.subject,
-    kind: detail.message.kind,
-    body: detail.message.body,
+    subject: content.subject ?? contentPreviewSubject(content),
+    kind: content.kind ?? contentPreviewKind(content),
+    body: content.body ?? "",
+    content,
+    protectionLabel: protectionLabel(content.protection),
     state: detail.delivery.state,
     stateLabel: deliveryStateLabel(detail.delivery.state),
     createdAtLabel: formatUtcTimestamp(detail.message.createdAt),
     ...(actionUrl === null ? {} : { actionUrl }),
     ...(dataJson === null ? {} : { dataJson }),
-    ...(reply === undefined ? {} : { reply }),
     ...(detail.message.groupId === undefined ? {} : { groupId: detail.message.groupId }),
     ...(detail.message.threadId === undefined ? {} : { threadId: detail.message.threadId }),
     ...(detail.message.replyToMessageId === undefined
@@ -238,41 +316,14 @@ function toOutboxDeliveryView(delivery: Delivery, labels: DisplayLabelMap): Outb
   };
 }
 
-/** Exactly the rendered email-job fields; never authSub/deliveryId/leasedUntil. */
-export interface EmailJobView {
-  purpose: string;
-  state: string;
-  attempts: number;
-  skipReason?: string;
-  lastError?: string;
-  nextAttemptAt?: string;
-  sentAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export function toEmailJobView(job: EmailJob): EmailJobView {
-  return {
-    purpose: job.purpose,
-    state: job.state,
-    attempts: job.attempts,
-    ...(job.skipReason === undefined ? {} : { skipReason: job.skipReason }),
-    ...(job.lastError === undefined ? {} : { lastError: job.lastError }),
-    ...(job.nextAttemptAt === undefined
-      ? {}
-      : { nextAttemptAt: formatUtcTimestamp(job.nextAttemptAt) }),
-    ...(job.sentAt === undefined ? {} : { sentAt: formatUtcTimestamp(job.sentAt) }),
-    createdAt: formatUtcTimestamp(job.createdAt),
-    updatedAt: formatUtcTimestamp(job.updatedAt),
-  };
-}
-
 export interface OutboxGroupView {
   id: string;
   label: string;
   displayName: string;
   kind: string;
   kindLabel: string;
+  contentProtection: MessageContentProtection;
+  protectionLabel: string;
   postPolicy: string;
   postPolicyLabel: string;
   memberVisibility: string;
@@ -305,11 +356,6 @@ export interface OutboxSummaryView {
   read?: number;
   archived?: number;
   deleted?: number;
-  pending?: number;
-  sending?: number;
-  sent?: number;
-  failed?: number;
-  skipped?: number;
   total: number;
 }
 
@@ -318,6 +364,8 @@ export interface OutboxDetailView {
   subject: string;
   kind: string;
   body: string;
+  content: MessageContentView;
+  protectionLabel: string;
   createdAtLabel: string;
   actionUrl?: string;
   dataJson?: string;
@@ -326,22 +374,22 @@ export interface OutboxDetailView {
   fanout?: OutboxFanoutView;
   recipientLimit: number;
   deliverySummary?: OutboxSummaryView;
-  emailJobSummary?: OutboxSummaryView;
   nextDeliveriesCursor?: string;
-  nextEmailJobsCursor?: string;
   deliveriesHasMore: boolean;
-  emailJobsHasMore: boolean;
   deliveries: OutboxDeliveryView[];
-  emailJobs: EmailJobView[];
+  senderCanRetry: boolean;
 }
 
 export function toOutboxDetailView(
   detail: OutboxDetail,
   labels: DisplayLabelMap,
   labelNames?: { group?: string; thread?: string },
+  content: MessageContentView = opaqueContentView(detail.message.contentProtection, "metadata"),
+  options: { senderCanRetry?: boolean } = {},
 ): OutboxDetailView {
-  const actionUrl = safeHttpUrl(detail.message.actionUrl);
-  const dataJson = prettyJsonData(detail.message.data);
+  const actionUrl =
+    content.actionUrl === undefined ? null : safeHttpUrl(content.actionUrl);
+  const dataJson = prettyJsonData(content.data);
   const group = detail.group
     ? {
         id: detail.group.id,
@@ -349,6 +397,8 @@ export function toOutboxDetailView(
         displayName: labelNames?.group ?? detail.group.label,
         kind: detail.group.kind,
         kindLabel: groupKindLabel(detail.group.kind),
+        contentProtection: detail.group.contentProtection,
+        protectionLabel: protectionLabel(detail.group.contentProtection),
         postPolicy: detail.group.postPolicy,
         postPolicyLabel: postPolicyLabel(detail.group.postPolicy),
         memberVisibility: detail.group.memberVisibility,
@@ -395,21 +445,13 @@ export function toOutboxDetailView(
         total: detail.deliverySummary.total,
       }
     : undefined;
-  const emailJobSummary = detail.emailJobSummary
-    ? {
-        pending: detail.emailJobSummary.pending,
-        sending: detail.emailJobSummary.sending,
-        sent: detail.emailJobSummary.sent,
-        failed: detail.emailJobSummary.failed,
-        skipped: detail.emailJobSummary.skipped,
-        total: detail.emailJobSummary.total,
-      }
-    : undefined;
   return {
     messageId: detail.message.id,
-    subject: detail.message.subject,
-    kind: detail.message.kind,
-    body: detail.message.body,
+    subject: content.subject ?? contentPreviewSubject(content),
+    kind: content.kind ?? contentPreviewKind(content),
+    body: content.body ?? "",
+    content,
+    protectionLabel: protectionLabel(content.protection),
     createdAtLabel: formatUtcTimestamp(detail.message.createdAt),
     ...(actionUrl === null ? {} : { actionUrl }),
     ...(dataJson === null ? {} : { dataJson }),
@@ -418,23 +460,22 @@ export function toOutboxDetailView(
     ...(fanout === undefined ? {} : { fanout }),
     recipientLimit: detail.recipientLimit,
     ...(deliverySummary === undefined ? {} : { deliverySummary }),
-    ...(emailJobSummary === undefined ? {} : { emailJobSummary }),
     ...(detail.nextDeliveriesCursor === undefined
       ? {}
       : { nextDeliveriesCursor: detail.nextDeliveriesCursor }),
-    ...(detail.nextEmailJobsCursor === undefined
-      ? {}
-      : { nextEmailJobsCursor: detail.nextEmailJobsCursor }),
     deliveriesHasMore: detail.deliveriesHasMore,
-    emailJobsHasMore: detail.emailJobsHasMore,
     deliveries: detail.deliveries.map((delivery) => toOutboxDeliveryView(delivery, labels)),
-    emailJobs: detail.emailJobs.map(toEmailJobView),
+    senderCanRetry:
+      options.senderCanRetry === true &&
+      detail.message.senderKind === "user" &&
+      detail.fanout?.state === "failed",
   };
 }
 
 const GROUP_KIND_LABELS: Record<string, string> = {
   list: "List",
   room: "Room",
+  direct: "Direct",
 };
 
 const POST_POLICY_LABELS: Record<string, string> = {
@@ -474,6 +515,8 @@ export interface GroupView {
   displayName: string;
   kind: string;
   kindLabel: string;
+  contentProtection: MessageContentProtection;
+  protectionLabel: string;
   postPolicy: string;
   postPolicyLabel: string;
   memberVisibility: string;
@@ -497,6 +540,8 @@ export function toGroupView(group: MessageGroup, displayName: string): GroupView
     displayName,
     kind: group.kind,
     kindLabel: groupKindLabel(group.kind),
+    contentProtection: group.contentProtection,
+    protectionLabel: protectionLabel(group.contentProtection),
     postPolicy: group.postPolicy,
     postPolicyLabel: postPolicyLabel(group.postPolicy),
     memberVisibility: group.memberVisibility,
@@ -566,15 +611,23 @@ export interface ConversationMessageRowView {
   subject: string;
   body: string;
   kind: string;
+  protection: MessageContentProtection;
+  protectionLabel: string;
   createdAtLabel: string;
   state?: DeliveryState;
   stateLabel?: string;
   unread: boolean;
   threadId?: string;
+  threadRootMessageId?: string;
+  threadReplyCount?: number;
   threadDisplayName?: string;
   replyToMessageId?: string;
   parentReference?: string;
   parentHidden?: boolean;
+  contentEnvelope?: string;
+  contentState: MessageContentState;
+  dataJson?: string;
+  actionUrl?: string;
 }
 
 /**
@@ -587,28 +640,42 @@ export function toConversationMessageRowView(
   options: {
     threadDisplayName?: string;
     visibleParents?: ReadonlyMap<string, string>;
+    content?: MessageContentView;
   } = {},
 ): ConversationMessageRowView {
   const sender = senderDisplayLabel(item.message, labels);
   const delivery = item.delivery;
+  const content =
+    options.content ??
+    opaqueContentView(
+      item.message.contentProtection,
+      item.message.contentEnvelope === undefined
+        ? "metadata"
+        : item.message.contentProtection === "e2ee"
+          ? "e2ee"
+          : "invalid",
+      item.message.contentEnvelope,
+    );
   const replyTo = item.message.replyToMessageId;
   let parentReference: string | undefined;
   let parentHidden = false;
-  if (replyTo !== undefined) {
-    if (options.visibleParents !== undefined) {
-      const parentSubject = options.visibleParents.get(replyTo);
-      if (parentSubject === undefined) parentHidden = true;
-      else parentReference = parentSubject;
-    }
+  if (replyTo !== undefined && options.visibleParents !== undefined) {
+    const parentSubject = options.visibleParents.get(replyTo);
+    if (parentSubject === undefined) parentHidden = true;
+    else parentReference = parentSubject;
   }
   const threadId = item.thread?.id ?? item.message.threadId;
+  const dataJson = prettyJsonData(content.data);
+  const actionUrl = content.actionUrl === undefined ? null : safeHttpUrl(content.actionUrl);
   return {
     id: item.message.id,
     senderLabel: sender.label,
     senderAdmin: sender.admin,
-    subject: item.message.subject,
-    body: item.message.body,
-    kind: item.message.kind,
+    subject: content.subject ?? contentPreviewSubject(content),
+    body: content.body ?? "",
+    kind: content.kind ?? contentPreviewKind(content),
+    protection: content.protection,
+    protectionLabel: protectionLabel(content.protection),
     createdAtLabel: formatUtcTimestamp(item.message.createdAt),
     ...(delivery === undefined
       ? {}
@@ -618,12 +685,24 @@ export function toConversationMessageRowView(
         }),
     unread: delivery?.state === "unread",
     ...(threadId === undefined ? {} : { threadId }),
+    ...(item.thread?.rootMessageId === undefined
+      ? {}
+      : { threadRootMessageId: item.thread.rootMessageId }),
+    ...(item.thread?.replyCount === undefined
+      ? {}
+      : { threadReplyCount: item.thread.replyCount }),
     ...(options.threadDisplayName === undefined
       ? {}
       : { threadDisplayName: options.threadDisplayName }),
     ...(replyTo === undefined ? {} : { replyToMessageId: replyTo }),
     ...(parentReference === undefined ? {} : { parentReference }),
     ...(parentHidden ? { parentHidden: true } : {}),
+    ...(content.state === "e2ee" && content.contentEnvelope !== undefined
+      ? { contentEnvelope: content.contentEnvelope }
+      : {}),
+    contentState: content.state,
+    ...(dataJson === null ? {} : { dataJson }),
+    ...(actionUrl === null ? {} : { actionUrl }),
   };
 }
 
@@ -632,7 +711,9 @@ export interface ThreadView {
   groupId?: string;
   label?: string;
   displayName: string;
-  rootMessageId?: string;
+  rootMessageId: string;
+  contentProtection?: MessageContentProtection;
+  protectionLabel?: string;
   createdAtLabel: string;
   updatedAtLabel: string;
 }
@@ -644,7 +725,13 @@ export function toThreadView(thread: Thread, labelDisplayName?: string | null): 
     ...(thread.groupId === undefined ? {} : { groupId: thread.groupId }),
     ...(thread.label === undefined ? {} : { label: thread.label }),
     displayName,
-    ...(thread.rootMessageId === undefined ? {} : { rootMessageId: thread.rootMessageId }),
+    rootMessageId: thread.rootMessageId,
+    ...(thread.contentProtection === undefined
+      ? {}
+      : {
+          contentProtection: thread.contentProtection,
+          protectionLabel: protectionLabel(thread.contentProtection),
+        }),
     createdAtLabel: formatUtcTimestamp(thread.createdAt),
     updatedAtLabel: formatUtcTimestamp(thread.updatedAt),
   };
@@ -708,7 +795,7 @@ export function toFanoutJobView(job: FanoutAdminJob): FanoutJobView {
       : { failedAtLabel: formatUtcTimestamp(job.failedAt) }),
     createdAtLabel: formatUtcTimestamp(job.createdAt),
     updatedAtLabel: formatUtcTimestamp(job.updatedAt),
-    canRetry: job.state === "failed",
+    canRetry: false,
   };
 }
 

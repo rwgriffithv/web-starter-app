@@ -56,9 +56,12 @@ describe("OutboxPage", () => {
     expect(mockListOutbox).not.toHaveBeenCalled();
   });
 
-  it("lists sent messages with links and cursor pagination", async () => {
+  it("lists metadata-only sent messages with links and cursor pagination", async () => {
     mockListOutbox.mockResolvedValue({
-      items: [makeMessage({ id: "msg-1", subject: "Sent subject" }), makeMessage({ id: "msg-2", subject: "Second" })],
+      items: [
+        makeMessage({ id: "msg-1", contentProtection: "managed" }),
+        makeMessage({ id: "msg-2", contentProtection: "e2ee" }),
+      ],
       nextCursor: "next-2",
     });
     render(await renderPage({ cursor: "cursor-1" }));
@@ -67,14 +70,12 @@ describe("OutboxPage", () => {
       cursor: "cursor-1",
     });
     expect(screen.getByRole("link", { name: "Outbox" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: /Sent subject/ })).toHaveAttribute(
-      "href",
-      "/messages/outbox/msg-1",
-    );
-    expect(screen.getByRole("link", { name: /Second/ })).toHaveAttribute(
-      "href",
-      "/messages/outbox/msg-2",
-    );
+    const first = screen.getByRole("link", { name: /Message — open to view/ });
+    const second = screen.getByRole("link", { name: /Encrypted message — open to view/ });
+    expect(first).toHaveAttribute("href", "/messages/outbox/msg-1");
+    expect(second).toHaveAttribute("href", "/messages/outbox/msg-2");
+    expect(within(first.closest("li")!).getByText(/Managed encryption/)).toBeInTheDocument();
+    expect(within(second.closest("li")!).getByText(/End-to-end encrypted/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute(
       "href",
       "/messages/outbox",

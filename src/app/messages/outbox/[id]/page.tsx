@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getCurrentUser, getSessionToken, isAdmin } from "@/lib/auth";
+import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   getOutboxItem,
   isMessageConfigured,
@@ -9,11 +9,23 @@ import {
 } from "@/lib/message-client";
 import { resolveGroupLabelView, resolveThreadLabelView } from "@/lib/message-groups";
 import { getMessageLabelCatalog } from "@/lib/message-labels";
+import { getOwnCryptoGroupWrap } from "@/lib/message-crypto-store";
+import { decodeMessageForServerView, toClientWrap } from "@/lib/message-server";
 import { resolveUserLabels } from "../../labels";
 import { INVALID_PAGE_LINK_MESSAGE } from "../../error-message";
 import { parseOpaqueCursor, queryHref } from "../../pagination";
-import { toOutboxDetailView, toOutboxFanoutProgressView } from "../../format";
+import {
+  decodedContentView,
+  opaqueContentView,
+  protectionLabel,
+  toOutboxDetailView,
+  toOutboxFanoutProgressView,
+  type MessageContentView,
+} from "../../format";
 import { MessageNav } from "../../message-nav";
+import { E2eeMessageContent } from "../../crypto/e2ee-message-content";
+import { SecureMessageForm } from "../../crypto/secure-message-form";
+import { createThreadAction } from "../../threads/actions";
 import { FanoutRetryButton } from "./retry-button";
 
 export const dynamic = "force-dynamic";
@@ -27,11 +39,35 @@ interface OutboxDetailPageProps {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
+async function resolveContent(
+  message: Awaited<ReturnType<typeof getOutboxItem>>["message"],
+  rootMessageId?: string,
+): Promise<MessageContentView> {
+  if (message.contentEnvelope === undefined) {
+    return opaqueContentView(message.contentProtection, "metadata");
+  }
+  if (message.contentProtection === "e2ee") {
+    return opaqueContentView("e2ee", "e2ee", message.contentEnvelope);
+  }
+  try {
+    const decoded = await decodeMessageForServerView(message, {
+      ...(rootMessageId === undefined ? {} : { rootMessageId }),
+    });
+    if (decoded.kind === "decoded") return decodedContentView(decoded.protection, decoded.payload);
+    return opaqueContentView(
+      message.contentProtection,
+      decoded.kind === "e2ee" ? "e2ee" : "metadata",
+      message.contentEnvelope,
+    );
+  } catch {
+    return opaqueContentView(message.contentProtection, "invalid");
+  }
+}
+
 export default async function OutboxDetailPage({ params, searchParams }: OutboxDetailPageProps) {
   const { id } = await params;
   const query = (await searchParams) ?? {};
   const deliveriesCursor = parseOpaqueCursor(query.deliveriesCursor);
-  const emailJobsCursor = parseOpaqueCursor(query.emailJobsCursor);
   const basePath = `/messages/outbox/${encodeURIComponent(id)}`;
 
   const user = await getCurrentUser();
@@ -75,7 +111,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
     );
   }
 
-  if (!deliveriesCursor.valid || !emailJobsCursor.valid) {
+  if (!deliveriesCursor.valid) {
     return (
       <main className="page">
         <div className="container message-container">
@@ -94,9 +130,6 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
       ...(deliveriesCursor.cursor === undefined
         ? {}
         : { deliveriesCursor: deliveriesCursor.cursor }),
-      ...(emailJobsCursor.cursor === undefined
-        ? {}
-        : { emailJobsCursor: emailJobsCursor.cursor }),
     });
   } catch (error) {
     if (
@@ -137,6 +170,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
     );
   }
 
+  const content = await resolveContent(detail.message);
   const recipients = detail.deliveries.map((delivery) => delivery.recipientAuthSub);
   const labels = await resolveUserLabels(recipients, {
     sub: user.sub,
@@ -149,31 +183,47 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
   const threadDisplayName = detail.thread
     ? (resolveThreadLabelView(detail.thread.label, catalog)?.displayName ?? "Thread")
     : undefined;
-  const view = toOutboxDetailView(detail, labels, {
-    ...(groupDisplayName === undefined ? {} : { group: groupDisplayName }),
-    ...(threadDisplayName === undefined ? {} : { thread: threadDisplayName }),
-  });
+  const isSender =
+    detail.message.senderKind === "user" && detail.message.senderAuthSub === user.sub;
+  const view = toOutboxDetailView(
+    detail,
+    labels,
+    {
+      ...(groupDisplayName === undefined ? {} : { group: groupDisplayName }),
+      ...(threadDisplayName === undefined ? {} : { thread: threadDisplayName }),
+    },
+    content,
+    { senderCanRetry: isSender },
+  );
   const fanout = detail.fanout ? toOutboxFanoutProgressView(detail.fanout) : undefined;
   const fanoutActive = fanout !== undefined && !fanout.complete && !fanout.failed;
-  const admin = fanout?.failed ? await isAdmin() : false;
 
-  const refreshHref = queryHref(basePath, [
-    ["deliveriesCursor", deliveriesCursor.cursor],
-    ["emailJobsCursor", emailJobsCursor.cursor],
-  ]);
+  let ownWrap = null;
+  if (
+    detail.message.contentProtection === "e2ee" &&
+    detail.message.groupId !== undefined
+  ) {
+    try {
+      ownWrap = toClientWrap(
+        getOwnCryptoGroupWrap({
+          authSub: user.sub,
+          groupId: detail.message.groupId,
+          activeMember: true,
+        }),
+      );
+    } catch (error) {
+      logMessageFailure("outbox own wrap", error);
+    }
+  }
+  const canReplyInThread =
+    isSender &&
+    detail.message.threadId === undefined &&
+    detail.fanout?.audienceKind !== "explicit" &&
+    !fanoutActive;
+
   const deliveriesNextHref =
     view.deliveriesHasMore && view.nextDeliveriesCursor !== undefined
-      ? queryHref(basePath, [
-          ["deliveriesCursor", view.nextDeliveriesCursor],
-          ["emailJobsCursor", emailJobsCursor.cursor],
-        ])
-      : null;
-  const emailJobsNextHref =
-    view.emailJobsHasMore && view.nextEmailJobsCursor !== undefined
-      ? queryHref(basePath, [
-          ["deliveriesCursor", deliveriesCursor.cursor],
-          ["emailJobsCursor", view.nextEmailJobsCursor],
-        ])
+      ? queryHref(basePath, [["deliveriesCursor", view.nextDeliveriesCursor]])
       : null;
 
   return (
@@ -185,6 +235,9 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
         </p>
         <article className="message-detail">
           <h1>{view.subject}</h1>
+          <p className="message-meta-line">
+            <span className="badge badge-guest">{protectionLabel(content.protection)}</span>
+          </p>
           <dl className="message-meta-list">
             <dt>Kind</dt>
             <dd>{view.kind}</dd>
@@ -196,12 +249,13 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
               <>
                 <dt>Group</dt>
                 <dd>
-                  <Link href={`/messages/groups/${encodeURIComponent(view.group.id)}`}>
+                  <Link href={`/messages/conversations/${encodeURIComponent(view.group.id)}`}>
                     {view.group.displayName}
                   </Link>{" "}
                   <span className="badge badge-guest">{view.group.kindLabel}</span>
                   <div className="message-meta-line">
-                    {view.group.postPolicyLabel} · {view.group.memberVisibilityLabel}
+                    {view.group.protectionLabel} · {view.group.postPolicyLabel} ·{" "}
+                    {view.group.memberVisibilityLabel}
                   </div>
                 </dd>
               </>
@@ -217,15 +271,33 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
               </>
             ) : null}
           </dl>
-          <div className="message-body">{view.body}</div>
-          {view.actionUrl ? (
-            <p>
-              <a href={view.actionUrl} rel="noopener noreferrer" target="_blank">
-                Open link
-              </a>
-            </p>
-          ) : null}
-          {view.dataJson ? <pre className="message-data">{view.dataJson}</pre> : null}
+          {content.state === "e2ee" && content.contentEnvelope && detail.message.groupId ? (
+            ownWrap ? (
+              <E2eeMessageContent
+                envelope={content.contentEnvelope}
+                sourceApp={detail.message.sourceApp}
+                groupId={detail.message.groupId}
+                viewerAuthSub={user.sub}
+                ownWrap={ownWrap}
+              />
+            ) : (
+              <p className="message-notice">
+                Encrypted message — open with an encryption key setup to decrypt.
+              </p>
+            )
+          ) : (
+            <>
+              <div className="message-body">{view.body}</div>
+              {view.actionUrl ? (
+                <p>
+                  <a href={view.actionUrl} rel="noopener noreferrer" target="_blank">
+                    Open link
+                  </a>
+                </p>
+              ) : null}
+              {view.dataJson ? <pre className="message-data">{view.dataJson}</pre> : null}
+            </>
+          )}
         </article>
 
         {fanout ? (
@@ -268,17 +340,41 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
               ) : null}
             </dl>
             <p className="message-pagination">
-              <Link href={refreshHref}>Refresh progress</Link>
+              <Link href={basePath}>Refresh progress</Link>
             </p>
-            {fanout.failed ? (
-              admin ? (
-                <FanoutRetryButton messageId={view.messageId} />
-              ) : (
-                <p className="message-notice">
-                  An admin can retry this failed fan-out within its retention window.
-                </p>
-              )
+            {view.senderCanRetry ? (
+              <FanoutRetryButton messageId={view.messageId} label="Retry failed fan-out" />
+            ) : fanout.failed ? (
+              <p className="message-notice">
+                Only the original sender can retry this failed fan-out.
+              </p>
             ) : null}
+          </section>
+        ) : null}
+
+        {canReplyInThread ? (
+          <section className="message-section" aria-labelledby="reply-thread-heading">
+            <h2 id="reply-thread-heading">Reply in thread</h2>
+            <SecureMessageForm
+              action={createThreadAction}
+              hiddenFields={{
+                rootMessageId: detail.message.id,
+                surface: "outbox",
+                reference: detail.message.id,
+              }}
+              effectiveProtection={detail.message.contentProtection}
+              sourceApp={detail.message.sourceApp}
+              viewerAuthSub={user.sub}
+              groupId={detail.message.groupId}
+              rootMessageId={detail.message.id}
+              ownWrap={ownWrap}
+              submitLabel="Post first thread reply"
+              showThreadLabel
+              threadLabels={catalog.threads.map((thread) => ({
+                label: thread.label,
+                displayName: thread.displayName,
+              }))}
+            />
           </section>
         ) : null}
 
@@ -345,75 +441,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
           ) : null}
         </section>
 
-        <section className="message-section" aria-labelledby="email-jobs-heading">
-          <h2 id="email-jobs-heading">Email jobs</h2>
-          {view.emailJobSummary ? (
-            <p className="message-meta-line">
-              Total {view.emailJobSummary.total} · Pending {view.emailJobSummary.pending ?? 0} ·
-              Sending {view.emailJobSummary.sending ?? 0} · Sent {view.emailJobSummary.sent ?? 0} ·
-              Failed {view.emailJobSummary.failed ?? 0} · Skipped {view.emailJobSummary.skipped ?? 0}
-            </p>
-          ) : null}
-          {view.emailJobs.length === 0 ? (
-            fanoutActive ? (
-              <p className="message-notice">
-                Email jobs will appear as fan-out creates deliveries.
-              </p>
-            ) : (
-              <p>No email jobs.</p>
-            )
-          ) : (
-            <ul className="message-detail-list">
-              {view.emailJobs.map((job, index) => (
-                <li key={index} className="message-detail-card">
-                  <dl className="message-meta-list">
-                    <dt>Purpose</dt>
-                    <dd>{job.purpose}</dd>
-                    <dt>State</dt>
-                    <dd>{job.state}</dd>
-                    <dt>Attempts</dt>
-                    <dd>{job.attempts}</dd>
-                    {job.skipReason !== undefined ? (
-                      <>
-                        <dt>Skip reason</dt>
-                        <dd>{job.skipReason}</dd>
-                      </>
-                    ) : null}
-                    {job.lastError !== undefined ? (
-                      <>
-                        <dt>Last error</dt>
-                        <dd>{job.lastError}</dd>
-                      </>
-                    ) : null}
-                    {job.nextAttemptAt !== undefined ? (
-                      <>
-                        <dt>Next attempt</dt>
-                        <dd>{job.nextAttemptAt}</dd>
-                      </>
-                    ) : null}
-                    {job.sentAt !== undefined ? (
-                      <>
-                        <dt>Sent</dt>
-                        <dd>{job.sentAt}</dd>
-                      </>
-                    ) : null}
-                    <dt>Created</dt>
-                    <dd>{job.createdAt}</dd>
-                    <dt>Updated</dt>
-                    <dd>{job.updatedAt}</dd>
-                  </dl>
-                </li>
-              ))}
-            </ul>
-          )}
-          {emailJobsNextHref ? (
-            <nav className="message-pagination" aria-label="Email job pagination">
-              <Link href={emailJobsNextHref}>More email jobs</Link>
-            </nav>
-          ) : null}
-        </section>
-
-        {deliveriesCursor.cursor || emailJobsCursor.cursor ? (
+        {deliveriesCursor.cursor ? (
           <p className="message-pagination">
             <Link href={basePath}>Start over</Link>
           </p>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const config = new Map<string, string>();
@@ -16,83 +16,148 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
   return {
     ...actual,
-    isMessageConfigured: vi.fn(),
+    getInboxItem: vi.fn(),
+    getOutboxItem: vi.fn(),
     getThread: vi.fn(),
-    getGroup: vi.fn(),
+    listGroupMessages: vi.fn(),
     listThreadMessages: vi.fn(),
     listThreadParticipants: vi.fn(),
-    listGroupMembers: vi.fn(),
-    getAddress: vi.fn(),
+  };
+});
+vi.mock("@/lib/message-crypto-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-crypto-store")>();
+  return {
+    ...actual,
+    getCryptoGroupWrapCoverage: vi.fn(),
+    getOwnCryptoGroupWrap: vi.fn(),
+  };
+});
+vi.mock("@/lib/message-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-server")>();
+  return {
+    ...actual,
+    getConversationForViewer: vi.fn(),
+    listAllGroupMembers: vi.fn(),
   };
 });
 vi.mock("../../labels", () => ({ resolveUserLabels: vi.fn() }));
-vi.mock("./reply-form", () => ({
-  ThreadReplyForm: (props: Record<string, unknown>) => (
-    <div data-testid="reply-form" data-props={JSON.stringify(props)} />
+vi.mock("../../crypto/secure-message-form", () => ({
+  SecureMessageForm: (props: Record<string, unknown>) => (
+    <div data-testid="secure-message-form" data-props={JSON.stringify(props)} />
+  ),
+}));
+vi.mock("../../crypto/e2ee-message-content", () => ({
+  E2eeMessageContent: (props: Record<string, unknown>) => (
+    <div data-testid="e2ee-message-content" data-props={JSON.stringify(props)} />
   ),
 }));
 
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   MessageServiceError,
-  getAddress,
-  getGroup,
+  getInboxItem,
+  getOutboxItem,
   getThread,
-  isMessageConfigured,
-  listGroupMembers,
+  listGroupMessages,
   listThreadMessages,
   listThreadParticipants,
+  type Message,
+  type MessageListItem,
 } from "@/lib/message-client";
+import {
+  getCryptoGroupWrapCoverage,
+  getOwnCryptoGroupWrap,
+} from "@/lib/message-crypto-store";
+import type { MessageGroup, Thread } from "@/lib/message-client";
+import {
+  getConversationForViewer,
+  listAllGroupMembers,
+} from "@/lib/message-server";
+import {
+  MESSAGE_E2EE_SUITE,
+  buildEncryptedEnvelopeBody,
+  buildPlaintextEnvelope,
+  encodeContentEnvelope,
+} from "@/lib/message-crypto-protocol";
 import { MESSAGE_LABELS_CONFIG_KEY } from "@/lib/message-labels";
-import { makeAppUser } from "@/test/message-fixtures";
+import { makeAppUser, makeDelivery, makeMessage, makeOutboxDetail } from "@/test/message-fixtures";
 import { resolveUserLabels } from "../../labels";
 import ThreadPage from "./page";
 
 const mockUser = vi.mocked(getCurrentUser);
 const mockToken = vi.mocked(getSessionToken);
-const mockConfigured = vi.mocked(isMessageConfigured);
 const mockThread = vi.mocked(getThread);
-const mockGroup = vi.mocked(getGroup);
 const mockMessages = vi.mocked(listThreadMessages);
 const mockParticipants = vi.mocked(listThreadParticipants);
-const mockMembers = vi.mocked(listGroupMembers);
-const mockAddress = vi.mocked(getAddress);
+const mockGroupMessages = vi.mocked(listGroupMessages);
+const mockOutbox = vi.mocked(getOutboxItem);
+const mockInbox = vi.mocked(getInboxItem);
 const mockLabels = vi.mocked(resolveUserLabels);
+const mockAccess = vi.mocked(getConversationForViewer);
+const mockListMembers = vi.mocked(listAllGroupMembers);
+const mockCoverage = vi.mocked(getCryptoGroupWrapCoverage);
+const mockOwnWrap = vi.mocked(getOwnCryptoGroupWrap);
 
 const THREAD_ID = "55555555-5555-4555-8555-555555555555";
+const GROUP_ID = "33333333-3333-4333-8333-333333333333";
+const ROOT_ID = "root-message-0001";
+const E2EE_ENVELOPE = encodeContentEnvelope(
+  buildEncryptedEnvelopeBody({
+    protection: "e2ee",
+    suite: MESSAGE_E2EE_SUITE,
+    nonce: new Uint8Array(12),
+    ciphertext: new Uint8Array([9, 8, 7]),
+  }),
+);
 
-function thread(overrides: Record<string, unknown> = {}) {
+function envelopeFor(subject: string, body: string) {
+  return buildPlaintextEnvelope({ kind: "demo_note", subject, body });
+}
+
+function makeListItem(
+  id: string,
+  subject: string,
+  overrides: Partial<Message> = {},
+): MessageListItem {
+  return {
+    message: makeMessage({
+      id,
+      senderAuthSub: "sub-sender",
+      contentProtection: "plaintext",
+      contentEnvelope: envelopeFor(subject, `Body ${id}`),
+      ...overrides,
+    }),
+    delivery: { ...makeDelivery({ id: `d-${id}` }), state: "unread" },
+  };
+}
+
+function makeThread(overrides: Partial<Thread> = {}): Thread {
   return {
     id: THREAD_ID,
     label: "topic",
+    rootMessageId: ROOT_ID,
     createdAt: 1_700_000_000,
     updatedAt: 1_700_000_000,
     ...overrides,
   };
 }
 
-function listItem(id: string, subject: string, overrides: Record<string, unknown> = {}) {
+function makeGroup(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
-    message: {
-      id,
-      sourceApp: "app",
-      senderPrincipal: "user:sub-sender",
-      senderAuthSub: "sub-sender",
-      senderKind: "user" as const,
-      kind: "demo_note",
-      subject,
-      body: `Body ${id}`,
-      idempotencyKey: "secret-key",
-      createdAt: 1_700_000_000,
-      threadId: THREAD_ID,
-      ...overrides,
-    },
-    delivery: {
-      id: `d-${id}`,
-      state: "unread" as const,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_000,
-    },
+    id: GROUP_ID,
+    label: "team",
+    kind: "room",
+    displayName: "Team Room",
+    contentProtection: "managed",
+    postPolicy: "members",
+    memberVisibility: "members",
+    memberLimit: 20,
+    memberCount: 3,
+    membershipVersion: 1,
+    role: "member",
+    createdAt: 1_700_000_000,
+    updatedAt: 1_700_000_000,
+    ...overrides,
   };
 }
 
@@ -101,6 +166,12 @@ function renderPage(query: Record<string, string | string[] | undefined> = {}) {
     params: Promise.resolve({ id: THREAD_ID }),
     searchParams: Promise.resolve(query),
   });
+}
+
+function formProps(): Record<string, unknown> {
+  return JSON.parse(
+    screen.getByTestId("secure-message-form").getAttribute("data-props") ?? "{}",
+  );
 }
 
 beforeEach(() => {
@@ -125,27 +196,18 @@ beforeEach(() => {
   );
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
-  mockConfigured.mockReturnValue(true);
-  mockThread.mockResolvedValue({ thread: thread(), callerIsParticipant: true });
-  mockGroup.mockResolvedValue({
-    group: {
-      id: "g1",
-      label: "team",
-      kind: "room",
-      postPolicy: "members",
-      memberVisibility: "members",
-      memberLimit: 20,
-      memberCount: 3,
-      membershipVersion: 1,
-      role: "member",
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_000,
-    },
-  });
+  mockLabels.mockResolvedValue(
+    new Map([
+      ["sub-viewer", { label: "You", admin: false, canReply: true, username: "viewer" }],
+      ["sub-peer", { label: "Peer User", admin: false, canReply: true, username: "peer" }],
+      ["sub-sender", { label: "Sender User", admin: true, canReply: true, username: "sender" }],
+    ]),
+  );
+  mockThread.mockResolvedValue({ thread: makeThread(), callerIsParticipant: true });
   mockMessages.mockResolvedValue({
     messages: [
-      listItem("m0", "Root subject"),
-      listItem("m1", "Reply subject", { replyToMessageId: "m0" }),
+      makeListItem("reply-1", "Reply one", { replyToMessageId: "reply-0" }),
+      makeListItem("reply-0", "Reply zero", { replyToMessageId: ROOT_ID }),
     ],
     nextCursor: "mnext",
   });
@@ -154,39 +216,63 @@ beforeEach(() => {
       { authSub: "sub-viewer", addedAt: 1_700_000_001 },
       { authSub: "sub-peer", addedAt: 1_700_000_002 },
     ],
-    nextCursor: "pnext",
   });
-  mockMembers.mockResolvedValue({
-    members: [
-      { authSub: "sub-peer", role: "member", addedAt: 1_700_000_002 },
-      { authSub: "sub-viewer", role: "owner", addedAt: 1_700_000_001 },
+  mockOutbox.mockResolvedValue(
+    makeOutboxDetail({
+      message: makeMessage({
+        id: ROOT_ID,
+        senderAuthSub: "sub-sender",
+        contentProtection: "plaintext",
+        contentEnvelope: envelopeFor("Root subject", "Root body"),
+      }),
+    }),
+  );
+  mockGroupMessages.mockResolvedValue({
+    messages: [
+      {
+        message: makeMessage({
+          id: ROOT_ID,
+          groupId: GROUP_ID,
+          senderAuthSub: "sub-sender",
+          contentProtection: "plaintext",
+          contentEnvelope: envelopeFor("Root subject", "Root body"),
+        }),
+      },
     ],
   });
-  mockAddress.mockResolvedValue({
-    address: "viewer@example.test",
-    verified: true,
-    forwardToEmail: true,
+  mockAccess.mockResolvedValue({
+    group: makeGroup(),
+    mode: "member",
+    membershipRole: "member",
+    readScope: "member",
   });
-  mockLabels.mockResolvedValue(
-    new Map([
-      ["sub-viewer", { label: "You", admin: false, canReply: true, username: "viewer" }],
-      ["sub-peer", { label: "Peer User", admin: false, canReply: true, username: "peer" }],
-      ["sub-sender", { label: "Sender User", admin: true, canReply: true, username: "sender" }],
-    ]),
-  );
+  mockListMembers.mockResolvedValue(["sub-viewer", "sub-peer", "sub-sender"]);
+  mockCoverage.mockReturnValue({
+    complete: true,
+    present: 3,
+    required: 3,
+    missingCount: 0,
+    staleCount: 0,
+  });
+  mockOwnWrap.mockReturnValue({
+    groupId: GROUP_ID,
+    recipientAuthSub: "sub-viewer",
+    suite: MESSAGE_E2EE_SUITE,
+    recipientFingerprint: "a".repeat(64),
+    ephemeralPublicKey: "b".repeat(43),
+    nonce: "c".repeat(16),
+    wrappedKey: "d".repeat(64),
+    createdByAuthSub: "sub-viewer",
+    createdAt: 1,
+  });
 });
 
 describe("ThreadPage", () => {
-  it("handles signed-out, unconfigured, missing thread, and invalid cursor states", async () => {
+  it("handles signed-out, missing thread, invalid service cursor, and failures", async () => {
     mockUser.mockResolvedValueOnce(null);
     const signedOut = render(await renderPage());
-    expect(screen.getByText("Sign in to view threads.")).toBeInTheDocument();
+    expect(screen.getByText("Sign in to view this thread.")).toBeInTheDocument();
     signedOut.unmount();
-
-    mockConfigured.mockReturnValueOnce(false);
-    const off = render(await renderPage());
-    expect(screen.getByText("Messages are not configured for this deployment.")).toBeInTheDocument();
-    off.unmount();
 
     mockThread.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 404, code: "not_found" }),
@@ -195,153 +281,380 @@ describe("ThreadPage", () => {
     expect(screen.getByText("This thread is not available.")).toBeInTheDocument();
     missing.unmount();
 
-    mockThread.mockClear();
-    render(await renderPage({ cursor: ["a", "b"] }));
+    mockMessages.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 400, code: "invalid_cursor" }),
+    );
+    const invalid = render(await renderPage({ cursor: "bad-cursor" }));
     expect(screen.getByText("This page link is invalid.")).toBeInTheDocument();
-    expect(mockThread).not.toHaveBeenCalled();
+    invalid.unmount();
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockThread.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
+    );
+    render(await renderPage());
+    expect(screen.getByText(/message service is unavailable/i)).toBeInTheDocument();
+    warn.mockRestore();
   });
 
-  it("renders a standalone thread with participants, hidden parents, reply-to selection, and candidates", async () => {
+  it("renders a standalone thread with root, flat replies, reply-to context, pagination, and reply form", async () => {
     const { container } = render(
       await renderPage({
-        replyTo: "m0",
+        replyTo: "reply-0",
         cursor: "mc",
-        participantsCursor: "pc",
       }),
     );
     expect(mockParticipants).toHaveBeenCalledWith("session-token", "member", THREAD_ID, {
       limit: 200,
-      cursor: "pc",
     });
-    expect(mockMembers).not.toHaveBeenCalled();
+    expect(mockMessages).toHaveBeenCalledWith("session-token", "member", THREAD_ID, {
+      limit: 50,
+      includeContent: true,
+      cursor: "mc",
+    });
     expect(screen.getByRole("heading", { name: "Topic Thread" })).toBeInTheDocument();
-    expect(screen.getByText("Standalone thread")).toBeInTheDocument();
-    expect(screen.getByText("Peer User")).toBeInTheDocument();
-    expect(screen.getByText("@peer")).toBeInTheDocument();
-    expect(screen.getByText("In reply to: Root subject")).toBeInTheDocument();
-    const replyLinks = screen.getAllByRole("link", { name: "Reply to this message" });
-    expect(replyLinks[0]).toHaveAttribute(
-      "href",
-      `/messages/threads/${THREAD_ID}?replyTo=m0&cursor=mc&participantsCursor=pc`,
-    );
-    expect(replyLinks.length).toBe(2);
-    expect(replyLinks[1]).toHaveAttribute(
-      "href",
-      `/messages/threads/${THREAD_ID}?replyTo=m1&cursor=mc&participantsCursor=pc`,
-    );
-    expect(screen.getByRole("link", { name: "More participants" })).toHaveAttribute(
-      "href",
-      `/messages/threads/${THREAD_ID}?cursor=mc&participantsCursor=pnext`,
-    );
+    expect(screen.getByText(/Standalone thread on a group-less root/)).toBeInTheDocument();
+    expect(screen.getAllByText("Sender User").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "Root subject" })).toBeInTheDocument();
+    expect(screen.getAllByText("Reply zero").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Reply one").length).toBeGreaterThan(0);
+    expect(screen.getByText("Replying to root")).toBeInTheDocument();
+    expect(screen.getByText("Replying to an earlier reply")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
       "href",
-      `/messages/threads/${THREAD_ID}?cursor=mnext&participantsCursor=pc`,
+      `/messages/threads/${THREAD_ID}?cursor=mc&cursor=mnext`,
+    );
+    expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute(
+      "href",
+      `/messages/threads/${THREAD_ID}`,
+    );
+    expect(screen.getByRole("link", { name: "← Back to inbox" })).toHaveAttribute(
+      "href",
+      "/messages",
+    );
+    expect(screen.getByRole("link", { name: ROOT_ID.slice(0, 8) })).toHaveAttribute(
+      "href",
+      `/messages/${encodeURIComponent(ROOT_ID)}`,
     );
 
-    const replyProps = JSON.parse(
-      screen.getByTestId("reply-form").getAttribute("data-props") ?? "{}",
+    const formProps = JSON.parse(
+      screen.getByTestId("secure-message-form").getAttribute("data-props") ?? "{}",
     );
-    expect(replyProps).toMatchObject({
-      threadId: THREAD_ID,
-      canForward: true,
-      defaultForwardToEmail: true,
-      replyToMessageId: "m0",
-      replyToSubject: "Root subject",
-      candidates: [{ username: "peer", label: "Peer User (@peer)" }],
+    expect(formProps).toMatchObject({
+      effectiveProtection: "plaintext",
+      sourceApp: "app",
+      viewerAuthSub: "sub-viewer",
+      rootMessageId: ROOT_ID,
+      submitLabel: "Send reply",
+      ownWrap: null,
     });
+    expect(formProps.groupId).toBeUndefined();
+    expect(formProps.disabledMessage).toBeUndefined();
+    expect(formProps.hiddenFields).toEqual({ threadId: THREAD_ID });
+    expect(formProps.replyToOptions).toEqual(
+      expect.arrayContaining([
+        { value: ROOT_ID, label: "Root: Root subject" },
+        expect.objectContaining({ value: "reply-0", label: expect.stringContaining("Reply zero") }),
+      ]),
+    );
     expect(container.innerHTML).not.toContain("sub-peer");
     expect(container.innerHTML).not.toContain("sub-sender");
-    expect(container.innerHTML).not.toContain("secret-key");
+    expect(container.innerHTML).not.toContain("secret-idempotency-key");
   });
 
-  it("shows the reply form for a participant even when the displayed directory page omits them", async () => {
+  it("renders the reply form only for participants and handles failed root lookup", async () => {
     mockParticipants.mockResolvedValueOnce({
       participants: [{ authSub: "sub-other", addedAt: 1_700_000_003 }],
     });
-    render(await renderPage());
-    expect(mockParticipants).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("reply-form")).toBeInTheDocument();
-  });
+    const denied = render(await renderPage());
+    expect(formProps().disabledMessage).toBe("You cannot reply in this thread.");
+    denied.unmount();
 
-  it("uses the service participation flag instead of scanning participant pages", async () => {
-    mockThread.mockResolvedValueOnce({ thread: thread(), callerIsParticipant: false });
-    render(await renderPage({ participantsCursor: "pc" }));
-    expect(mockParticipants).toHaveBeenCalledTimes(1);
-    expect(mockParticipants).toHaveBeenCalledWith("session-token", "member", THREAD_ID, {
-      limit: 200,
-      cursor: "pc",
+    mockParticipants.mockResolvedValueOnce({
+      participants: [{ authSub: "sub-viewer", addedAt: 1_700_000_001 }],
     });
-    expect(screen.queryByTestId("reply-form")).not.toBeInTheDocument();
-    expect(screen.getByText(/Only thread participants can reply/)).toBeInTheDocument();
-  });
-
-  it("ignores replyTo values outside the visible page and handles error metadata reads", async () => {
+    mockOutbox.mockRejectedValueOnce(new Error("outbox down"));
+    mockMessages.mockResolvedValueOnce({ messages: [] });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockThread.mockResolvedValueOnce({ thread: thread(), callerIsParticipant: false });
-    mockMessages.mockResolvedValueOnce({
-      messages: [listItem("m1", "Reply subject", { replyToMessageId: "not-visible" })],
-    });
-    mockParticipants.mockResolvedValueOnce({ participants: [] });
-    mockAddress.mockRejectedValueOnce(new Error("address down"));
-    render(await renderPage({ replyTo: "not-visible" }));
-    expect(screen.getByText("In reply to an earlier message")).toBeInTheDocument();
-    expect(screen.getByText(/Only thread participants can reply/)).toBeInTheDocument();
-    expect(screen.queryByTestId("reply-form")).not.toBeInTheDocument();
+    render(await renderPage());
+    expect(screen.getByText(/Root message unavailable/)).toBeInTheDocument();
+    expect(screen.getByTestId("secure-message-form")).toBeInTheDocument();
     warn.mockRestore();
   });
 
-  it("renders group threads using directory visibility and posting policy", async () => {
-    mockThread.mockResolvedValueOnce({ thread: thread({ groupId: "g1" }) });
-    const { container } = render(await renderPage({ replyTo: "m1" }));
-    expect(mockGroup).toHaveBeenCalledWith("session-token", "member", "g1");
-    expect(mockMembers).toHaveBeenCalledWith("session-token", "member", "g1", { limit: 200 });
-    expect(screen.getByText("Group thread")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Team Room" })).toHaveAttribute(
-      "href",
-      "/messages/groups/g1",
-    );
-    const replyProps = JSON.parse(
-      screen.getByTestId("reply-form").getAttribute("data-props") ?? "{}",
-    );
-    expect(replyProps).toMatchObject({
-      replyToMessageId: "m1",
-      replyToSubject: "Reply subject",
-      candidates: [{ username: "peer", label: "Peer User (@peer)" }],
+  it("uses the inbox delivery fallback for standalone roots and rejects mismatched ids", async () => {
+    mockOutbox.mockRejectedValueOnce(new Error("outbox down"));
+    mockMessages.mockResolvedValueOnce({ messages: [] });
+    mockInbox.mockResolvedValueOnce({
+      delivery: makeDelivery(),
+      message: makeMessage({
+        id: ROOT_ID,
+        contentProtection: "plaintext",
+        contentEnvelope: envelopeFor("Inbox root", "Inbox body"),
+      }),
     });
-    expect(container.innerHTML).not.toContain("sub-peer");
+    const { container } = render(await renderPage({ rootDelivery: "delivery-1" }));
+    expect(mockInbox).toHaveBeenCalledWith("session-token", "delivery-1");
+    expect(screen.getByRole("heading", { name: "Inbox root" })).toBeInTheDocument();
+    cleanup();
+
+    mockOutbox.mockRejectedValueOnce(new Error("outbox down"));
+    mockMessages.mockResolvedValueOnce({ messages: [] });
+    mockInbox.mockResolvedValueOnce({
+      delivery: makeDelivery(),
+      message: makeMessage({
+        id: "different-root",
+        contentProtection: "plaintext",
+        contentEnvelope: envelopeFor("Wrong root", "Wrong body"),
+      }),
+    });
+    render(await renderPage({ rootDelivery: "delivery-1" }));
+    expect(container.innerHTML).not.toBeUndefined();
+    expect(screen.queryByRole("heading", { name: "Wrong root" })).not.toBeInTheDocument();
   });
 
-  it("denies group reply for owner-only posting or hidden metadata and surfaces load failures", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockThread.mockResolvedValueOnce({ thread: thread({ groupId: "g1" }) });
-    mockGroup.mockResolvedValueOnce({
-      group: {
-        id: "g1",
-        label: "team",
-        kind: "list",
-        postPolicy: "owners",
-        memberVisibility: "owners",
-        memberLimit: 20,
-        memberCount: 3,
-        membershipVersion: 1,
-        role: "member",
-        createdAt: 1_700_000_000,
-        updatedAt: 1_700_000_000,
-      },
+  it("renders group threads using conversation access and posting policy", async () => {
+    mockThread.mockResolvedValue({
+      thread: makeThread({ groupId: GROUP_ID, contentProtection: "managed" }),
+      callerIsParticipant: true,
     });
-    const denied = render(await renderPage());
-    expect(mockMembers).not.toHaveBeenCalled();
-    expect(screen.getByText("You cannot reply in this thread.")).toBeInTheDocument();
-    denied.unmount();
+    mockAccess.mockResolvedValue({
+      group: makeGroup(),
+      mode: "member",
+      membershipRole: "member",
+      readScope: "member",
+    });
+    mockGroupMessages.mockResolvedValue({
+      messages: [
+        {
+          message: makeMessage({
+            id: ROOT_ID,
+            groupId: GROUP_ID,
+            contentProtection: "managed",
+          }),
+        },
+      ],
+    });
+    mockMessages.mockResolvedValue({ messages: [] });
+    render(await renderPage());
+    expect(mockAccess).toHaveBeenCalledWith("session-token", expect.objectContaining({ sub: "sub-viewer" }), GROUP_ID);
+    expect(mockGroupMessages).toHaveBeenCalledWith("session-token", "member", GROUP_ID, {
+      limit: 50,
+      includeContent: true,
+    });
+    expect(screen.getByText(/Group-bound thread/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "← Back to conversation" })).toHaveAttribute(
+      "href",
+      `/messages/conversations/${GROUP_ID}`,
+    );
+    const parsedFormProps = formProps();
+    expect(parsedFormProps).toMatchObject({
+      effectiveProtection: "managed",
+      groupId: GROUP_ID,
+      rootMessageId: ROOT_ID,
+    });
+    expect(formProps().disabledMessage).toBeUndefined();
+  });
 
-    mockThread.mockResolvedValueOnce({ thread: thread({ groupId: "g1" }) });
-    mockGroup.mockRejectedValueOnce(new Error("group down"));
-    mockMessages.mockRejectedValueOnce(
+  it("denies group access when conversation is hidden, deleted, or read-only", async () => {
+    mockThread.mockResolvedValue({
+      thread: makeThread({ groupId: GROUP_ID, contentProtection: "managed" }),
+      callerIsParticipant: true,
+    });
+    mockAccess.mockResolvedValueOnce(null);
+    const hidden = render(await renderPage());
+    expect(screen.getByText("This thread is not available.")).toBeInTheDocument();
+    hidden.unmount();
+
+    mockAccess.mockResolvedValue({
+      group: makeGroup({ deletedAt: 1_700_000_001 }),
+      mode: "member",
+      membershipRole: "member",
+      readScope: "member",
+    });
+    mockMessages.mockResolvedValue({ messages: [] });
+    const deleted = render(await renderPage());
+    expect(formProps().disabledMessage).toBe("You cannot reply in this thread.");
+    deleted.unmount();
+
+    mockAccess.mockResolvedValue({
+      group: makeGroup({ postPolicy: "owners" }),
+      mode: "member",
+      membershipRole: "member",
+      readScope: "member",
+    });
+    render(await renderPage());
+    expect(formProps().disabledMessage).toBe("You cannot reply in this thread.");
+  });
+
+  it("keeps admin non-members read-only and shows unavailable root metadata", async () => {
+    mockUser.mockResolvedValue(makeAppUser({ role: "admin" }));
+    mockThread.mockResolvedValue({
+      thread: makeThread({ groupId: GROUP_ID, contentProtection: "managed" }),
+      callerIsParticipant: false,
+    });
+    mockAccess.mockResolvedValue({
+      group: makeGroup({ label: "team" }),
+      mode: "admin_read_only",
+      membershipRole: null,
+      readScope: "all",
+    });
+    mockGroupMessages.mockResolvedValue({ messages: [] });
+    mockMessages.mockResolvedValue({ messages: [] });
+    render(await renderPage());
+    expect(mockThread).toHaveBeenCalledWith("session-token", "all", THREAD_ID);
+    expect(mockGroupMessages).toHaveBeenCalledWith("session-token", "all", GROUP_ID, {
+      limit: 50,
+      includeContent: true,
+    });
+    expect(screen.getByText(/Root message unavailable/)).toBeInTheDocument();
+    expect(formProps().disabledMessage).toBe("You cannot reply in this thread.");
+  });
+
+  it("handles E2EE group threads with own wrap, coverage, opaque content, and decrypt components", async () => {
+    mockThread.mockResolvedValue({
+      thread: makeThread({ groupId: GROUP_ID, contentProtection: "e2ee" }),
+      callerIsParticipant: true,
+    });
+    mockAccess.mockResolvedValue({
+      group: makeGroup({ contentProtection: "e2ee" }),
+      mode: "member",
+      membershipRole: "member",
+      readScope: "member",
+    });
+    mockGroupMessages.mockResolvedValue({
+      messages: [
+        {
+          message: makeMessage({
+            id: ROOT_ID,
+            groupId: GROUP_ID,
+            contentProtection: "e2ee",
+            contentEnvelope: E2EE_ENVELOPE,
+          }),
+        },
+      ],
+    });
+    mockMessages.mockResolvedValue({
+      messages: [
+        {
+          message: makeMessage({
+            id: "reply-1",
+            groupId: GROUP_ID,
+            contentProtection: "e2ee",
+            contentEnvelope: E2EE_ENVELOPE,
+            replyToMessageId: ROOT_ID,
+          }),
+        },
+      ],
+    });
+    render(await renderPage());
+    expect(mockCoverage).toHaveBeenCalledWith(GROUP_ID, [
+      "sub-viewer",
+      "sub-peer",
+      "sub-sender",
+    ]);
+    expect(screen.getAllByTestId("e2ee-message-content")).toHaveLength(2);
+    const decryptProps = JSON.parse(
+      screen.getAllByTestId("e2ee-message-content")[0]!.getAttribute("data-props") ?? "{}",
+    );
+    expect(decryptProps).toMatchObject({
+      envelope: E2EE_ENVELOPE,
+      sourceApp: "app",
+      groupId: GROUP_ID,
+      viewerAuthSub: "sub-viewer",
+    });
+    expect(decryptProps.ownWrap).not.toHaveProperty("createdAt");
+
+    const parsedFormProps = formProps();
+    expect(parsedFormProps.effectiveProtection).toBe("e2ee");
+    expect(parsedFormProps.ownWrap).toBeTruthy();
+    expect(parsedFormProps.disabledMessage).toBeUndefined();
+  });
+
+  it("disables E2EE replies without own wrap or complete coverage and hides envelopes on metadata lists", async () => {
+    mockThread.mockResolvedValue({
+      thread: makeThread({ groupId: GROUP_ID, contentProtection: "e2ee" }),
+      callerIsParticipant: true,
+    });
+    mockAccess.mockResolvedValue({
+      group: makeGroup({ contentProtection: "e2ee" }),
+      mode: "member",
+      membershipRole: "member",
+      readScope: "member",
+    });
+    mockOwnWrap.mockReturnValue(null);
+    mockCoverage.mockReturnValue({
+      complete: false,
+      present: 1,
+      required: 3,
+      missingCount: 2,
+      staleCount: 0,
+    });
+    mockGroupMessages.mockResolvedValue({
+      messages: [
+        {
+          message: (() => {
+            const message = makeMessage({
+              id: ROOT_ID,
+              groupId: GROUP_ID,
+              contentProtection: "e2ee",
+            });
+            delete message.contentEnvelope;
+            return message;
+          })(),
+        },
+      ],
+    });
+    mockMessages.mockResolvedValue({
+      messages: [
+        {
+          message: (() => {
+            const message = makeMessage({
+              id: "reply-1",
+              groupId: GROUP_ID,
+              contentProtection: "e2ee",
+            });
+            delete message.contentEnvelope;
+            return message;
+          })(),
+        },
+      ],
+    });
+    const { container } = render(await renderPage());
+    expect(screen.queryByTestId("e2ee-message-content")).not.toBeInTheDocument();
+    expect(formProps().disabledMessage).toBe("You cannot reply in this thread.");
+    expect(container.innerHTML).not.toContain(E2EE_ENVELOPE);
+  });
+
+  it("falls back from all scope to member for group threads and reports read failures", async () => {
+    mockUser.mockResolvedValue(makeAppUser({ role: "admin" }));
+    mockThread.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 403, code: "capability_scope" }),
+    );
+    mockThread.mockResolvedValueOnce({
+      thread: makeThread({ groupId: GROUP_ID, contentProtection: "managed" }),
+      callerIsParticipant: true,
+    });
+    mockAccess.mockResolvedValue({
+      group: makeGroup(),
+      mode: "admin_read_only",
+      membershipRole: null,
+      readScope: "all",
+    });
+    mockGroupMessages.mockResolvedValue({ messages: [] });
+    mockMessages.mockResolvedValue({ messages: [] });
+    render(await renderPage());
+    expect(mockThread).toHaveBeenNthCalledWith(1, "session-token", "all", THREAD_ID);
+    expect(mockThread).toHaveBeenNthCalledWith(2, "session-token", "member", THREAD_ID);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockUser.mockResolvedValue(makeAppUser());
+    mockThread.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
     );
+    cleanup();
     render(await renderPage());
-    expect(screen.getByText("You cannot reply in this thread.")).toBeInTheDocument();
-    expect(screen.getByText("Thread messages are unavailable right now.")).toBeInTheDocument();
+    expect(screen.getByText(/unavailable/i)).toBeInTheDocument();
     warn.mockRestore();
   });
 });

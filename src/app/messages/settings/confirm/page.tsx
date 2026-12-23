@@ -48,7 +48,7 @@ export default async function ConfirmAddressPage({ searchParams }: ConfirmPagePr
           </>
         ) : (
           <>
-            <p>Confirm this email address to enable message forwarding.</p>
+            <p>Confirm this email address to receive message notifications.</p>
             <ConfirmAddressForm token={token} />
           </>
         )}

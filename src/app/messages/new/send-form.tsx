@@ -1,132 +1,163 @@
 "use client";
 
-import { useActionState, useRef, useState, useTransition } from "react";
-import { sendMessageAction, type SendMessageState } from "./actions";
+import { useState } from "react";
+import type { MessageFormActionState } from "@/app/messages/action-state";
+import { sendDirectMessageAction } from "./actions";
 
-interface SendFormProps {
-  initialRecipient: string;
-  initialSubject: string;
-  canForward: boolean;
-  initialIdempotencyKey: string;
-}
-
-function payloadKey(
-  recipient: string,
-  subject: string,
-  body: string,
-  forwardToEmail: boolean,
-): string {
-  return JSON.stringify([recipient, subject, body, forwardToEmail]);
-}
-
-export function SendForm({
-  initialRecipient,
-  initialSubject,
-  canForward,
-  initialIdempotencyKey,
-}: SendFormProps) {
-  const [recipient, setRecipient] = useState(initialRecipient);
-  const [subject, setSubject] = useState(initialSubject);
-  const [body, setBody] = useState("");
-  const [forwardToEmail, setForwardToEmail] = useState(false);
-  const [hiddenKey, setHiddenKey] = useState(initialIdempotencyKey);
-  const keyRef = useRef({
-    key: initialIdempotencyKey,
-    payload: payloadKey(initialRecipient, initialSubject, "", false),
-  });
-  const [state, formAction, actionPending] = useActionState<SendMessageState | null, FormData>(
-    async (previousState, formData) => {
-      const result = await sendMessageAction(previousState, formData);
-      if (result.regenerateKey) {
-        const key = globalThis.crypto.randomUUID();
-        keyRef.current = {
-          key,
-          payload: payloadKey(recipient, subject, body, forwardToEmail),
-        };
-        setHiddenKey(key);
-      }
-      return result;
-    },
-    null,
+function isRedirectError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "digest" in error &&
+    typeof (error as { digest?: unknown }).digest === "string" &&
+    (error as { digest: string }).digest.startsWith("NEXT_REDIRECT")
   );
-  const [transitionPending, startTransition] = useTransition();
-  const pending = actionPending || transitionPending;
+}
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+export function SendMessageForm({ viewerReady }: { viewerReady: boolean }) {
+  const [state, setState] = useState<MessageFormActionState | null>(null);
+  const [pending, setPending] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+  const [clientKey, setClientKey] = useState("");
+  const [recipients, setRecipients] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [contentProtection, setContentProtection] = useState("plaintext");
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+
+  function rotateKeys() {
+    setIdempotencyKey(crypto.randomUUID());
+    setClientKey(crypto.randomUUID());
+  }
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload = payloadKey(recipient, subject, body, forwardToEmail);
-    if (payload !== keyRef.current.payload) {
-      const key = globalThis.crypto.randomUUID();
-      keyRef.current = { key, payload };
-      setHiddenKey(key);
+    if (pending) return;
+    setPending(true);
+    setState(null);
+    try {
+      const formData = new FormData(event.currentTarget);
+      if (!idempotencyKey) {
+        const generated = crypto.randomUUID();
+        setIdempotencyKey(generated);
+        formData.set("idempotencyKey", generated);
+      }
+      if (!clientKey) {
+        const generated = crypto.randomUUID();
+        setClientKey(generated);
+        formData.set("clientKey", generated);
+      }
+      const result = await sendDirectMessageAction(null, formData);
+      setState(result);
+      if (result.regenerateKey) rotateKeys();
+    } catch (error) {
+      if (isRedirectError(error)) throw error;
+      setState({
+        success: false,
+        error: "The conversation could not be started. Try again.",
+      });
+    } finally {
+      setPending(false);
     }
-    const formData = new FormData(event.currentTarget);
-    formData.set("idempotencyKey", keyRef.current.key);
-    startTransition(() => {
-      formAction(formData);
-    });
   }
 
   return (
     <form className="message-form" onSubmit={handleSubmit}>
+      <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
+      <input type="hidden" name="clientKey" value={clientKey} />
       <div className="form-group">
-        <label htmlFor="recipient">To (username)</label>
-        <input
-          id="recipient"
-          name="recipient"
-          type="text"
-          value={recipient}
-          onChange={(event) => setRecipient(event.target.value)}
-          autoComplete="off"
+        <label htmlFor="new-recipients">Recipients (usernames)</label>
+        <textarea
+          id="new-recipients"
+          name="recipients"
+          rows={2}
+          placeholder="alice, bob"
+          value={recipients}
+          onChange={(event) => {
+            setRecipients(event.target.value);
+            rotateKeys();
+          }}
+          required
         />
       </div>
       <div className="form-group">
-        <label htmlFor="subject">Subject</label>
+        <label htmlFor="new-display-name">Conversation title (optional)</label>
         <input
-          id="subject"
+          id="new-display-name"
+          name="displayName"
+          type="text"
+          placeholder="Default direct conversation title"
+          value={displayName}
+          onChange={(event) => {
+            setDisplayName(event.target.value);
+            rotateKeys();
+          }}
+        />
+      </div>
+      <div className="form-group">
+        <label htmlFor="new-protection">Content protection</label>
+        <select
+          id="new-protection"
+          name="contentProtection"
+          value={contentProtection}
+          onChange={(event) => {
+            setContentProtection(event.target.value);
+            rotateKeys();
+          }}
+          required
+        >
+          <option value="plaintext">Plaintext (server-readable)</option>
+          <option value="managed">Managed encryption (app-held key)</option>
+          <option value="e2ee">End-to-end encrypted (private; requires setup)</option>
+        </select>
+        <p className="message-help">
+          Choose deliberately: content protection is fixed for the conversation. End-to-end
+          encryption is the most private option; every participant must finish encryption setup
+          before the conversation can receive messages, and membership is fixed.
+        </p>
+        {!viewerReady ? (
+          <p className="message-notice">
+            Your encryption identity and backup are not ready yet. Finish E2EE setup in Message
+            settings before choosing end-to-end encryption.
+          </p>
+        ) : null}
+      </div>
+      <div className="form-group">
+        <label htmlFor="new-subject">Subject</label>
+        <input
+          id="new-subject"
           name="subject"
           type="text"
           value={subject}
-          onChange={(event) => setSubject(event.target.value)}
-          aria-describedby="subject-help"
+          onChange={(event) => {
+            setSubject(event.target.value);
+            rotateKeys();
+          }}
+          required
         />
-        <p id="subject-help" className="message-help">
-          1–200 characters.
-        </p>
       </div>
       <div className="form-group">
-        <label htmlFor="body">Message</label>
+        <label htmlFor="new-body">Message</label>
         <textarea
-          id="body"
+          id="new-body"
           name="body"
-          rows={10}
+          rows={5}
           value={body}
-          onChange={(event) => setBody(event.target.value)}
-          aria-describedby="body-help"
+          onChange={(event) => {
+            setBody(event.target.value);
+            rotateKeys();
+          }}
+          required
         />
-        <p id="body-help" className="message-help">
-          1–65,536 characters.
-        </p>
       </div>
-      {canForward ? (
-        <div className="form-group message-checkbox">
-          <input
-            id="forwardToEmail"
-            name="forwardToEmail"
-            type="checkbox"
-            checked={forwardToEmail}
-            onChange={(event) => setForwardToEmail(event.target.checked)}
-          />
-          <label htmlFor="forwardToEmail">Forward a copy to my email</label>
-        </div>
-      ) : null}
-      <input type="hidden" name="idempotencyKey" value={hiddenKey} readOnly />
       <button type="submit" className="btn btn-primary" disabled={pending}>
-        {pending ? "Sending..." : "Send message"}
+        {pending ? "Starting conversation..." : "Start conversation"}
       </button>
-      <p className="message-status" aria-live="polite">
-        {pending ? "Sending..." : (state?.error ?? "")}
-      </p>
+      {state?.error ? (
+        <p className="message-error" role="alert">
+          {state.error}
+        </p>
+      ) : null}
     </form>
   );
 }

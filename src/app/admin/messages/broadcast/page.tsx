@@ -16,6 +16,7 @@ import { formatUtcTimestamp } from "@/app/messages/format";
 import {
   AbandonBroadcastForm,
   AdvanceBroadcastForm,
+  BroadcastAutoRunner,
   StartBroadcastForm,
 } from "./broadcast-controls";
 
@@ -67,7 +68,14 @@ export default async function AdminMessageBroadcastPage({
     );
   }
 
-  const records = readBroadcastRecords();
+  let records: ReturnType<typeof readBroadcastRecords> = [];
+  let storageError: string | null = null;
+  try {
+    records = readBroadcastRecords();
+  } catch {
+    storageError =
+      "Broadcast storage is unavailable or invalid. Check stored broadcast records before continuing.";
+  }
   const current =
     validBroadcastId === undefined
       ? null
@@ -76,6 +84,7 @@ export default async function AdminMessageBroadcastPage({
   const recordViews = records.map((record) => ({
     broadcastId: record.broadcastId,
     displayName: `Broadcast ${broadcastShortId(record.broadcastId)}`,
+    subject: record.subject,
     status: record.status,
     statusLabel: STATUS_LABELS[record.status],
     startedByLabel: isBroadcastRecordOwner(record, currentUser.sub)
@@ -108,8 +117,12 @@ export default async function AdminMessageBroadcastPage({
             Messages are not configured for this deployment.
           </p>
         ) : null}
-
-        {rawBroadcastId !== undefined && current === null ? (
+        {storageError ? (
+          <p className="message-error" role="alert">
+            {storageError}
+          </p>
+        ) : null}
+        {rawBroadcastId !== undefined && current === null && storageError === null ? (
           <p className="message-notice">
             This broadcast record is not available. It may have expired or been cleared; start a
             new broadcast to send.
@@ -122,6 +135,10 @@ export default async function AdminMessageBroadcastPage({
             <dl className="message-meta-list">
               <dt>Status</dt>
               <dd>{STATUS_LABELS[current.status]}</dd>
+              <dt>Subject</dt>
+              <dd>{current.subject}</dd>
+              <dt>Message</dt>
+              <dd>{current.body}</dd>
               <dt>Broadcast ID</dt>
               <dd>
                 <code>{current.broadcastId}</code>
@@ -129,17 +146,17 @@ export default async function AdminMessageBroadcastPage({
               {current.audienceId ? (
                 <>
                   <dt>Explicit audience</dt>
-                  <dd>
-                    <code>{current.audienceId}</code>
-                  </dd>
+                  <dd>Staged audience pending seal/send/cleanup</dd>
                 </>
               ) : null}
               <dt>Audience entries</dt>
               <dd>{current.entryCount}</dd>
               <dt>Eligible users scanned</dt>
               <dd>{current.eligibleCount}</dd>
-              <dt>Auth offset scanned</dt>
-              <dd>{current.authOffset}</dd>
+              <dt>Auth scan state</dt>
+              <dd>{current.authCursor === undefined ? "Complete for current scan" : "In progress"}</dd>
+              <dt>Revision</dt>
+              <dd>{current.revision}</dd>
               <dt>Created</dt>
               <dd>{formatUtcTimestamp(current.createdAt)}</dd>
               <dt>Updated</dt>
@@ -174,6 +191,11 @@ export default async function AdminMessageBroadcastPage({
             ) : null}
             {!currentTerminal && ownsCurrent ? (
               <div className="message-actions">
+                <BroadcastAutoRunner
+                  broadcastId={current.broadcastId}
+                  status={current.status}
+                  ownsCurrent={ownsCurrent}
+                />
                 <AdvanceBroadcastForm broadcastId={current.broadcastId} />
                 <AbandonBroadcastForm broadcastId={current.broadcastId} />
               </div>
@@ -184,10 +206,10 @@ export default async function AdminMessageBroadcastPage({
         <section className="message-section" aria-labelledby="start-broadcast-heading">
           <h2 id="start-broadcast-heading">Start a new broadcast</h2>
           <p className="message-help">
-            Each broadcast gets a new id and one-shot explicit audience. Starting retries pending
-            cleanup first; scanning adds eligible users in bounded idempotent batches, sealing
-            freezes the target count, and one message is sent only when recipients exist. Terminal
-            broadcasts never resend.
+            Each broadcast gets a new payload-keyed id and one-shot explicit audience. Starting
+            retries pending cleanup first; scanning adds eligible users in bounded idempotent
+            batches; sealing freezes the target count; one plaintext message is sent only when
+            recipients exist. Terminal broadcasts never resend.
           </p>
           <StartBroadcastForm />
         </section>
@@ -209,8 +231,9 @@ export default async function AdminMessageBroadcastPage({
                       <span className="badge badge-guest">{record.statusLabel}</span>
                     </span>
                     <span className="message-meta-line">
-                      {record.startedByLabel} · Audience entries {record.entryCount} · eligible{" "}
-                      {record.eligibleCount} · updated {record.updatedAtLabel}
+                      {record.subject} · {record.startedByLabel} · Audience entries{" "}
+                      {record.entryCount} · eligible {record.eligibleCount} · updated{" "}
+                      {record.updatedAtLabel}
                     </span>
                   </Link>
                 </li>

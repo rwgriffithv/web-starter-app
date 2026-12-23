@@ -1,33 +1,42 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./actions", () => ({
   saveDisplayNameAction: vi.fn(),
   saveAddressAction: vi.fn(),
   removeAddressAction: vi.fn(),
-  setForwardingAction: vi.fn(),
+  savePreferencesAction: vi.fn(),
+  addMuteAction: vi.fn(),
+  removeMuteAction: vi.fn(),
 }));
 
 import {
+  addMuteAction,
   removeAddressAction,
+  removeMuteAction,
   saveAddressAction,
   saveDisplayNameAction,
-  setForwardingAction,
+  savePreferencesAction,
 } from "./actions";
 import { AddressForms } from "./address-forms";
 import { DisplayNameForm } from "./display-name-form";
+import { PreferencesForms } from "./preferences-forms";
 
 const mockSaveName = vi.mocked(saveDisplayNameAction);
 const mockSaveAddress = vi.mocked(saveAddressAction);
 const mockRemoveAddress = vi.mocked(removeAddressAction);
-const mockSetForwarding = vi.mocked(setForwardingAction);
+const mockSavePreferences = vi.mocked(savePreferencesAction);
+const mockAddMute = vi.mocked(addMuteAction);
+const mockRemoveMute = vi.mocked(removeMuteAction);
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockSaveName.mockResolvedValue({ success: false, error: "name failed" });
   mockSaveAddress.mockResolvedValue({ success: false, error: "save failed" });
   mockRemoveAddress.mockResolvedValue({ success: false, error: "remove failed" });
-  mockSetForwarding.mockResolvedValue({ success: false, error: "forward failed" });
+  mockSavePreferences.mockResolvedValue({ success: false, error: "prefs failed" });
+  mockAddMute.mockResolvedValue({ success: false, error: "mute failed" });
+  mockRemoveMute.mockResolvedValue({ success: false, error: "unmute failed" });
 });
 
 describe("DisplayNameForm", () => {
@@ -62,25 +71,22 @@ describe("DisplayNameForm", () => {
 });
 
 describe("AddressForms", () => {
-  it("shows the address form with no saved address and keeps the preference toggle available", async () => {
-    const { container } = render(
-      <AddressForms address={null} verified={false} forwardToEmail={false} />,
-    );
-    expect(screen.getByText("No forwarding address saved.")).toBeInTheDocument();
-    const addressInput = screen.getByLabelText("Forwarding email address");
+  it("shows the notification email form and saves the entered address", async () => {
+    mockSaveAddress.mockResolvedValue({ success: true });
+    render(<AddressForms address={null} verified={false} />);
+    expect(screen.getByText("No notification email address saved.")).toBeInTheDocument();
+    const addressInput = screen.getByRole("textbox", { name: "Notification email address" });
     expect(addressInput).toHaveAttribute("type", "email");
-    expect(screen.getByText("Forwarding is disabled.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove address" })).not.toBeInTheDocument();
-    expect(
-      container.querySelector('input[name="forwardToEmail"]'),
-    ).toHaveAttribute("value", "true");
+    expect(screen.queryByRole("button", { name: "Remove notification address" })).not.toBeInTheDocument();
+    expect(screen.getByText(/metadata-only/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Enable forwarding" }));
-    await waitFor(() => expect(mockSetForwarding).toHaveBeenCalledTimes(1));
-    const formData = mockSetForwarding.mock.calls[0]?.[1] as FormData;
-    expect(formData.get("forwardToEmail")).toBe("true");
-    await waitFor(() => expect(screen.getByText("forward failed")).toBeInTheDocument());
-    expect(screen.getByText("forward failed").closest("[aria-live]")).toHaveAttribute(
+    fireEvent.change(addressInput, { target: { value: "peer@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save notification address" }));
+    await waitFor(() => expect(mockSaveAddress).toHaveBeenCalledTimes(1));
+    const formData = mockSaveAddress.mock.calls[0]?.[1] as FormData;
+    expect(formData.get("address")).toBe("peer@example.test");
+    await waitFor(() => expect(screen.getByText("Verification email sent.")).toBeInTheDocument());
+    expect(screen.getByText("Verification email sent.").closest("[aria-live]")).toHaveAttribute(
       "aria-live",
       "polite",
     );
@@ -88,61 +94,103 @@ describe("AddressForms", () => {
 
   it("shows unverified controls with resend and remove confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(
-      <AddressForms
-        address="peer@example.test"
-        verified={false}
-        forwardToEmail
-      />,
-    );
+    mockSaveAddress.mockResolvedValue({ success: true });
+    mockRemoveAddress.mockResolvedValue({ success: true });
+    render(<AddressForms address="peer@example.test" verified={false} />);
     expect(screen.getByText("peer@example.test")).toBeInTheDocument();
     expect(screen.getByText("Not verified")).toBeInTheDocument();
-    expect(screen.getByText("Forwarding is enabled.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Disable forwarding" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove notification address" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Resend verification email" }));
     await waitFor(() => expect(mockSaveAddress).toHaveBeenCalledTimes(1));
     const resend = mockSaveAddress.mock.calls[0]?.[1] as FormData;
     expect(resend.get("address")).toBe("peer@example.test");
-    await waitFor(() => expect(screen.getByText("save failed")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Verification email sent.")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove address" }));
-    expect(confirm).toHaveBeenCalledWith("Remove your forwarding address?");
+    fireEvent.click(screen.getByRole("button", { name: "Remove notification address" }));
+    expect(confirm).toHaveBeenCalledWith("Remove your notification email address?");
     expect(mockRemoveAddress).not.toHaveBeenCalled();
 
     confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Remove address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove notification address" }));
     await waitFor(() => expect(mockRemoveAddress).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByText("remove failed")).toBeInTheDocument());
-    expect(screen.queryByText("save failed")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Notification address removed.")).toBeInTheDocument());
+    expect(screen.queryByText("Verification email sent.")).not.toBeInTheDocument();
     confirm.mockRestore();
   });
 
-  it("shows only the latest address action status after a prior stale error", async () => {
+  it("shows only the latest address action status and verified remove controls", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     mockSaveAddress.mockResolvedValue({ success: false, error: "save failed" });
     mockRemoveAddress.mockResolvedValue({ success: true });
-    render(
-      <AddressForms address="peer@example.test" verified={false} forwardToEmail={false} />,
-    );
-
+    render(<AddressForms address="peer@example.test" verified={false} />);
     fireEvent.click(screen.getByRole("button", { name: "Resend verification email" }));
     await waitFor(() => expect(screen.getByText("save failed")).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove address" }));
-    await waitFor(() => expect(screen.getByText("Address removed.")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Remove notification address" }));
+    await waitFor(() => expect(screen.getByText("Notification address removed.")).toBeInTheDocument());
     expect(screen.queryByText("save failed")).not.toBeInTheDocument();
     confirm.mockRestore();
-  });
 
-  it("shows only verified status and remove for a verified address", () => {
-    render(
-      <AddressForms address="peer@example.test" verified forwardToEmail={false} />,
-    );
-    expect(screen.getByText("Verified")).toBeInTheDocument();
+    cleanup();
+    render(<AddressForms address="peer@example.test" verified />);
+    expect(screen.getAllByText("Verified").length).toBeGreaterThan(0);
     expect(
       screen.queryByRole("button", { name: "Resend verification email" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove address" })).toBeInTheDocument();
+  });
+});
+
+describe("PreferencesForms", () => {
+  const candidates = {
+    direct: [{ index: 0, label: "Direct Sender", username: "direct" }],
+    group: [],
+    thread: [],
+  };
+  const muted = {
+    direct: [{ index: 0, label: "Muted Direct", username: "muted" }],
+    group: [{ index: 0, label: "Muted Group" }],
+    thread: [],
+  };
+
+  it("renders metadata-only copy, toggles, muted lists, candidates, and submits indices", async () => {
+    mockSavePreferences.mockResolvedValue({ success: true, message: "Notification preferences saved." });
+    mockAddMute.mockResolvedValue({ success: true, message: "Sender muted for this category." });
+    mockRemoveMute.mockResolvedValue({ success: true, message: "Sender unmuted for this category." });
+    const { container } = render(
+      <PreferencesForms
+        preferences={{ direct: true, group: false, thread: true }}
+        muted={muted}
+        candidates={candidates}
+      />,
+    );
+    expect(screen.getByText(/metadata-only/)).toBeInTheDocument();
+    expect(screen.getByText("Muted Direct")).toBeInTheDocument();
+    expect(screen.getByText("@muted")).toBeInTheDocument();
+    expect(screen.getByText("Muted Group")).toBeInTheDocument();
+    expect(screen.getAllByText("No muted senders in this category.").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("No visible senders are available to mute in this category yet.").length).toBeGreaterThan(0);
+    expect(container.innerHTML).not.toContain("authSub");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save notification preferences" }));
+    await waitFor(() => expect(mockSavePreferences).toHaveBeenCalledTimes(1));
+    const prefForm = mockSavePreferences.mock.calls[0]?.[1] as FormData;
+    expect(prefForm.get("preferencesPresent")).toBe("1");
+    expect(prefForm.get("direct")).toBe("true");
+    expect(prefForm.get("group")).toBeNull();
+    expect(prefForm.get("thread")).toBe("true");
+    await waitFor(() => expect(screen.getByText("Notification preferences saved.")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Mute sender" }));
+    await waitFor(() => expect(mockAddMute).toHaveBeenCalledTimes(1));
+    const addForm = mockAddMute.mock.calls[0]?.[1] as FormData;
+    expect(addForm.get("category")).toBe("direct");
+    expect(addForm.get("candidateIndex")).toBe("0");
+
+    const unmuteButtons = screen.getAllByRole("button", { name: "Unmute" });
+    fireEvent.click(unmuteButtons[0]!);
+    await waitFor(() => expect(mockRemoveMute).toHaveBeenCalledTimes(1));
+    const removeForm = mockRemoveMute.mock.calls[0]?.[1] as FormData;
+    expect(removeForm.get("category")).toBe("direct");
+    expect(removeForm.get("muteIndex")).toBe("0");
   });
 });

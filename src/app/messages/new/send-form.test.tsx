@@ -1,138 +1,105 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./actions", () => ({ sendMessageAction: vi.fn() }));
+vi.mock("./actions", () => ({ sendDirectMessageAction: vi.fn() }));
 
-import { sendMessageAction } from "./actions";
-import { SendForm } from "./send-form";
+import { sendDirectMessageAction } from "./actions";
+import { SendMessageForm } from "./send-form";
 
-const mockSend = vi.mocked(sendMessageAction);
+const mockSend = vi.mocked(sendDirectMessageAction);
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function renderForm(
-  overrides: Partial<{
-    initialRecipient: string;
-    initialSubject: string;
-    canForward: boolean;
-    initialIdempotencyKey: string;
-  }> = {},
-) {
-  return render(
-    <SendForm
-      initialRecipient={overrides.initialRecipient ?? "peer.user"}
-      initialSubject={overrides.initialSubject ?? "Subject"}
-      canForward={overrides.canForward ?? false}
-      initialIdempotencyKey={overrides.initialIdempotencyKey ?? "key-initial-0001"}
-    />,
-  );
+function submit() {
+  fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
 }
 
-function submitForm() {
-  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-}
-
-function submittedForm(callIndex: number): FormData {
-  return mockSend.mock.calls[callIndex]?.[1] as FormData;
+function hidden(container: HTMLElement, name: string): string {
+  return (container.querySelector(`input[name="${name}"]`) as HTMLInputElement).value;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockSend.mockImplementation(async () => ({ success: false, error: "failed" }));
+  mockSend.mockResolvedValue({ success: false, error: "failed" });
 });
 
-describe("SendForm idempotency keys", () => {
-  it("reuses the initial key for the same payload and after edit-then-revert", async () => {
-    renderForm();
-    const body = screen.getByLabelText("Message");
-    fireEvent.change(body, { target: { value: "draft" } });
-    fireEvent.change(body, { target: { value: "" } });
-    submitForm();
-    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(submittedForm(0).get("idempotencyKey")).toBe("key-initial-0001");
+describe("SendMessageForm", () => {
+  it("submits explicit protection, recipients, title, and rotates keys on change and conflict", async () => {
+    const { container, unmount } = render(<SendMessageForm viewerReady={false} />);
+    expect(screen.getByText(/Finish E2EE setup in Message settings/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Forward a copy to my email")).not.toBeInTheDocument();
+    expect(hidden(container, "idempotencyKey")).toBe("");
+    expect(hidden(container, "clientKey")).toBe("");
 
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Send message" })).not.toBeDisabled(),
-    );
-    submitForm();
-    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
-    expect(submittedForm(1).get("idempotencyKey")).toBe("key-initial-0001");
-    expect(await screen.findByText("failed")).toBeInTheDocument();
-  });
-
-  it("rotates the key on changed payload and keeps it for an unchanged retry", async () => {
-    renderForm();
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "body" } });
-    submitForm();
-    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    const rotated = submittedForm(0).get("idempotencyKey");
-    expect(rotated).not.toBe("key-initial-0001");
-    expect(rotated).toMatch(UUID_PATTERN);
-    expect(submittedForm(0).get("recipient")).toBe("peer.user");
-    expect(submittedForm(0).get("subject")).toBe("Subject");
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Send message" })).not.toBeDisabled(),
-    );
-    submitForm();
-    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
-    expect(submittedForm(1).get("idempotencyKey")).toBe(rotated);
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Send message" })).not.toBeDisabled(),
-    );
-    fireEvent.change(screen.getByLabelText("To (username)"), {
-      target: { value: "other.user" },
+    fireEvent.change(screen.getByLabelText("Recipients (usernames)"), {
+      target: { value: "peer.user, other.user" },
     });
-    submitForm();
-    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(3));
-    const third = submittedForm(2).get("idempotencyKey");
-    expect(third).not.toBe(rotated);
-    expect(third).toMatch(UUID_PATTERN);
-  });
+    const initialKey = hidden(container, "idempotencyKey");
+    const initialClientKey = hidden(container, "clientKey");
+    expect(initialKey).toMatch(UUID_PATTERN);
+    expect(initialClientKey).toMatch(UUID_PATTERN);
+    fireEvent.change(screen.getByLabelText("Conversation title (optional)"), {
+      target: { value: "Planning" },
+    });
+    fireEvent.change(screen.getByLabelText("Content protection"), {
+      target: { value: "managed" },
+    });
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Subject" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Body" } });
 
-  it("includes the forwarding choice in the bound payload when available", async () => {
-    expect(screen.queryByLabelText("Forward a copy to my email")).not.toBeInTheDocument();
-    const { unmount } = renderForm();
-    expect(screen.queryByLabelText("Forward a copy to my email")).not.toBeInTheDocument();
-    unmount();
+    const rotatedKey = hidden(container, "idempotencyKey");
+    const rotatedClientKey = hidden(container, "clientKey");
+    expect(rotatedKey).not.toBe(initialKey);
+    expect(rotatedClientKey).not.toBe(initialClientKey);
+    expect(rotatedKey).toMatch(UUID_PATTERN);
 
-    renderForm({ canForward: true });
-    const checkbox = screen.getByLabelText("Forward a copy to my email");
-    fireEvent.click(checkbox);
-    submitForm();
+    submit();
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(submittedForm(0).get("forwardToEmail")).toBe("on");
-    expect(submittedForm(0).get("idempotencyKey")).not.toBe("key-initial-0001");
-  });
+    const data = mockSend.mock.calls[0]?.[1] as FormData;
+    expect(data.get("recipients")).toBe("peer.user, other.user");
+    expect(data.get("displayName")).toBe("Planning");
+    expect(data.get("contentProtection")).toBe("managed");
+    expect(data.get("subject")).toBe("Subject");
+    expect(data.get("body")).toBe("Body");
+    expect(data.get("idempotencyKey")).toBe(rotatedKey);
+    expect(data.get("clientKey")).toBe(rotatedClientKey);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("failed"));
 
-  it("rotates the key to the current payload after a conflict/expired response", async () => {
-    mockSend
-      .mockResolvedValueOnce({
-        success: false,
-        error: "This message request changed.",
-        regenerateKey: true,
-      })
-      .mockResolvedValueOnce({ success: false, error: "failed" });
-    const { container } = renderForm();
-    const hidden = container.querySelector(
-      'input[name="idempotencyKey"]',
-    ) as HTMLInputElement;
-
-    submitForm();
-    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    const firstKey = submittedForm(0).get("idempotencyKey");
-    expect(firstKey).toBe("key-initial-0001");
-    await waitFor(() => expect(hidden.value).not.toBe(firstKey));
-    expect(hidden.value).toMatch(UUID_PATTERN);
-    const rotated = hidden.value;
-    expect(screen.getByText("This message request changed.")).toBeInTheDocument();
-    expect(
-      screen.getByText("This message request changed.").closest("[aria-live]"),
-    ).toHaveAttribute("aria-live", "polite");
-
-    submitForm();
+    mockSend.mockResolvedValueOnce({ success: false, error: "changed", regenerateKey: true });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Start conversation" })).not.toBeDisabled(),
+    );
+    submit();
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
-    expect(submittedForm(1).get("idempotencyKey")).toBe(rotated);
+    await waitFor(() => expect(hidden(container, "idempotencyKey")).not.toBe(rotatedKey));
+    expect(hidden(container, "clientKey")).not.toBe(rotatedClientKey);
+    expect(screen.getByRole("alert")).toHaveTextContent("changed");
+    unmount();
+  });
+
+  it("shows viewer readiness notice only when not ready", () => {
+    render(<SendMessageForm viewerReady />);
+    expect(screen.queryByText(/Finish E2EE setup in Message settings/)).not.toBeInTheDocument();
+  });
+
+  it("reuses keys for unchanged resubmits", async () => {
+    const { container } = render(<SendMessageForm viewerReady />);
+    fireEvent.change(screen.getByLabelText("Recipients (usernames)"), {
+      target: { value: "peer.user" },
+    });
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Subject" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Body" } });
+    const initial = hidden(container, "idempotencyKey");
+    submit();
+    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
+    expect((mockSend.mock.calls[0]?.[1] as FormData).get("idempotencyKey")).toBe(initial);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Start conversation" })).not.toBeDisabled(),
+    );
+    expect(hidden(container, "idempotencyKey")).toBe(initial);
+    expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Subject");
+    submit();
+    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
+    expect((mockSend.mock.calls[1]?.[1] as FormData).get("idempotencyKey")).toBe(initial);
   });
 });

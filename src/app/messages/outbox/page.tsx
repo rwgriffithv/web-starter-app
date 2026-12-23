@@ -122,7 +122,7 @@ export default async function OutboxPage({ searchParams }: OutboxPageProps) {
     );
   }
 
-  const rows = data.items.map(toOutboxListRowView);
+  const rows = data.items.map((item) => toOutboxListRowView(item));
   const nextHref = nextHrefFor("/messages/outbox", "active", parsed.stack, data.nextCursor);
   const previousHref = previousHrefFor("/messages/outbox", "active", parsed.stack);
   const startOverHref = startOverHrefFor("/messages/outbox", "active");

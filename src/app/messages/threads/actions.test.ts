@@ -11,23 +11,32 @@ vi.mock("@/lib/auth", () => ({
   getCurrentUser: vi.fn(),
   getSessionToken: vi.fn(),
 }));
-vi.mock("@/lib/auth-client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/auth-client")>();
-  return { ...actual, findUserByUsername: vi.fn() };
-});
 vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
   return {
     ...actual,
-    getMessageSettings: vi.fn(),
-    createStandaloneThread: vi.fn(),
-    createGroupThreadSnapshot: vi.fn(),
-    createGroupThreadSelectedSubset: vi.fn(),
+    createThread: vi.fn(),
+    getGroup: vi.fn(),
     getInboxItem: vi.fn(),
+    getMessageSettings: vi.fn(),
     getOutboxItem: vi.fn(),
-    sendStandaloneThreadReply: vi.fn(),
-    sendGroupThreadSelectedSubset: vi.fn(),
-    sendGroupThreadSnapshotReply: vi.fn(),
+    getThread: vi.fn(),
+    listGroupMessages: vi.fn(),
+    sendThreadReply: vi.fn(),
+  };
+});
+vi.mock("@/lib/message-crypto-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-crypto-store")>();
+  return { ...actual, getCryptoGroupWrapCoverage: vi.fn() };
+});
+vi.mock("@/lib/message-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-server")>();
+  return {
+    ...actual,
+    composeServerEnvelope: vi.fn(),
+    listAllGroupMembers: vi.fn(),
+    reservePreparedMessage: vi.fn(),
+    senderNameForUser: vi.fn(),
   };
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -36,81 +45,110 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
-import { findUserByUsername } from "@/lib/auth-client";
 import {
   MessageServiceError,
-  createGroupThreadSelectedSubset,
-  createGroupThreadSnapshot,
-  createStandaloneThread,
+  createThread,
+  getGroup,
   getInboxItem,
   getMessageSettings,
   getOutboxItem,
-  sendGroupThreadSelectedSubset,
-  sendGroupThreadSnapshotReply,
-  sendStandaloneThreadReply,
+  getThread,
+  listGroupMessages,
+  sendThreadReply,
+  type MessageGroup,
 } from "@/lib/message-client";
+import { getCryptoGroupWrapCoverage } from "@/lib/message-crypto-store";
+import {
+  composeServerEnvelope,
+  listAllGroupMembers,
+  reservePreparedMessage,
+  senderNameForUser,
+} from "@/lib/message-server";
+import {
+  MESSAGE_E2EE_SUITE,
+  buildEncryptedEnvelopeBody,
+  buildPlaintextEnvelope,
+  encodeContentEnvelope,
+} from "@/lib/message-crypto-protocol";
 import { MESSAGE_LABELS_CONFIG_KEY } from "@/lib/message-labels";
 import {
   makeAppUser,
-  makeIdentity,
   makeInboxDetail,
   makeMessage,
   makeMessageSettings,
   makeOutboxDetail,
 } from "@/test/message-fixtures";
 import {
-  MESSAGE_UNAVAILABLE_MESSAGE,
-  NOT_FOUND_MESSAGE,
+  CONTENT_PROTECTION_MISMATCH_MESSAGE,
   REQUEST_REJECTED_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
-  SUBJECT_BODY_ERROR,
   THREAD_EXISTS_MESSAGE,
 } from "../error-message";
-import { sendThreadReplyAction, startThreadAction } from "./actions";
+import { CONVERSATION_SUBJECT_BODY_ERROR } from "../conversation-form";
+import { createThreadAction, sendThreadReplyAction } from "./actions";
 
 const mockUser = vi.mocked(getCurrentUser);
 const mockToken = vi.mocked(getSessionToken);
-const mockLookup = vi.mocked(findUserByUsername);
-const mockSettings = vi.mocked(getMessageSettings);
-const mockCreateStandalone = vi.mocked(createStandaloneThread);
-const mockCreateGroupSnapshot = vi.mocked(createGroupThreadSnapshot);
-const mockCreateGroupSubset = vi.mocked(createGroupThreadSelectedSubset);
+const mockCreateThread = vi.mocked(createThread);
+const mockGetGroup = vi.mocked(getGroup);
 const mockGetInbox = vi.mocked(getInboxItem);
 const mockGetOutbox = vi.mocked(getOutboxItem);
-const mockSendStandalone = vi.mocked(sendStandaloneThreadReply);
-const mockSendGroupSubset = vi.mocked(sendGroupThreadSelectedSubset);
-const mockSendGroupSnapshot = vi.mocked(sendGroupThreadSnapshotReply);
-
-function expectNoCreateCalls() {
-  expect(mockCreateStandalone).not.toHaveBeenCalled();
-  expect(mockCreateGroupSnapshot).not.toHaveBeenCalled();
-  expect(mockCreateGroupSubset).not.toHaveBeenCalled();
-}
-
-function expectNoSendCalls() {
-  expect(mockSendStandalone).not.toHaveBeenCalled();
-  expect(mockSendGroupSubset).not.toHaveBeenCalled();
-  expect(mockSendGroupSnapshot).not.toHaveBeenCalled();
-}
+const mockGetThread = vi.mocked(getThread);
+const mockListGroupMessages = vi.mocked(listGroupMessages);
+const mockSendThreadReply = vi.mocked(sendThreadReply);
+const mockGetSettings = vi.mocked(getMessageSettings);
+const mockCoverage = vi.mocked(getCryptoGroupWrapCoverage);
+const mockCompose = vi.mocked(composeServerEnvelope);
+const mockListMembers = vi.mocked(listAllGroupMembers);
+const mockReserve = vi.mocked(reservePreparedMessage);
+const mockSenderName = vi.mocked(senderNameForUser);
 const mockRevalidate = vi.mocked(revalidatePath);
 const mockRedirect = vi.mocked(redirect);
 
 const ROOT_ID = "11111111-1111-4111-8111-111111111111";
 const THREAD_ID = "55555555-5555-4555-8555-555555555555";
-
-const catalog = {
-  groups: [],
-  threads: [{ label: "topic", displayName: "Topic Thread", defaultForwardToEmail: false }],
-};
+const GROUP_ID = "33333333-3333-4333-8333-333333333333";
+const ENVELOPE = buildPlaintextEnvelope({
+  kind: "demo_note",
+  subject: "Root",
+  body: "Body",
+});
+const E2EE_ENVELOPE = encodeContentEnvelope(
+  buildEncryptedEnvelopeBody({
+    protection: "e2ee",
+    suite: MESSAGE_E2EE_SUITE,
+    nonce: new Uint8Array(12),
+    ciphertext: new Uint8Array([1, 2, 3]),
+  }),
+);
 
 const thread = {
   id: THREAD_ID,
-  groupId: "g1",
+  groupId: GROUP_ID,
   label: "topic",
   rootMessageId: ROOT_ID,
+  contentProtection: "managed" as const,
   createdAt: 1,
   updatedAt: 1,
 };
+
+function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
+  return {
+    id: GROUP_ID,
+    label: "team",
+    kind: "room",
+    displayName: "Team Room",
+    contentProtection: "managed",
+    postPolicy: "members",
+    memberVisibility: "members",
+    memberLimit: 20,
+    membershipVersion: 1,
+    role: "member",
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
 
 function formData(entries: Array<[string, string | string[]]> = []): FormData {
   const data = new FormData();
@@ -121,14 +159,15 @@ function formData(entries: Array<[string, string | string[]]> = []): FormData {
   return data;
 }
 
-function startForm(overrides: Array<[string, string | string[]]> = []): FormData {
+function createForm(overrides: Array<[string, string | string[]]> = []): FormData {
   const entries = new Map<string, string | string[]>([
     ["rootMessageId", ROOT_ID],
-    ["threadScope", "standalone"],
+    ["surface", "conversation"],
+    ["reference", GROUP_ID],
     ["subject", "Root"],
     ["body", "Body"],
+    ["contentProtection", "managed"],
     ["idempotencyKey", "key-12345678"],
-    ["threadLabel", ""],
   ]);
   for (const [key, value] of overrides) entries.set(key, value);
   return formData([...entries.entries()]);
@@ -137,10 +176,9 @@ function startForm(overrides: Array<[string, string | string[]]> = []): FormData
 function replyForm(overrides: Array<[string, string | string[]]> = []): FormData {
   const entries = new Map<string, string | string[]>([
     ["threadId", THREAD_ID],
-    ["threadScope", "standalone"],
-    ["scope", "all"],
     ["subject", "Reply"],
     ["body", "Reply body"],
+    ["contentProtection", "managed"],
     ["idempotencyKey", "key-12345678"],
   ]);
   for (const [key, value] of overrides) entries.set(key, value);
@@ -150,380 +188,650 @@ function replyForm(overrides: Array<[string, string | string[]]> = []): FormData
 beforeEach(() => {
   vi.clearAllMocks();
   config.clear();
-  config.set(MESSAGE_LABELS_CONFIG_KEY, JSON.stringify(catalog));
+  config.set(
+    MESSAGE_LABELS_CONFIG_KEY,
+    JSON.stringify({
+      groups: [],
+      threads: [{ label: "topic", displayName: "Topic Thread", defaultForwardToEmail: false }],
+    }),
+  );
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
-  mockSettings.mockResolvedValue(makeMessageSettings());
-  const created = {
+  mockGetSettings.mockResolvedValue(makeMessageSettings());
+  mockSenderName.mockReturnValue("Viewer");
+  mockCompose.mockResolvedValue(ENVELOPE);
+  mockReserve.mockImplementation(async (input) => ({
+    ok: true,
+    requestHash: "hash",
+    envelopeInput: {
+      idempotencyKey: input.idempotencyKey,
+      contentProtection: input.contentProtection,
+      contentEnvelope: input.contentEnvelope,
+      ...(input.notificationPath === undefined
+        ? {}
+        : { notificationPath: input.notificationPath }),
+    },
+  }));
+  mockCoverage.mockReturnValue({
+    complete: true,
+    present: 1,
+    required: 1,
+    missingCount: 0,
+    staleCount: 0,
+  });
+  mockListMembers.mockResolvedValue(["sub-viewer", "sub-peer"]);
+  mockRedirect.mockImplementation(() => {
+    const error = new Error("NEXT_REDIRECT") as Error & { digest?: string };
+    error.digest = "NEXT_REDIRECT;replace;/messages/threads/thread";
+    throw error;
+  });
+  mockCreateThread.mockResolvedValue({
     message: makeMessage({ id: "msg-new", threadId: THREAD_ID }),
     thread,
     idempotentReplay: false,
-  };
-  mockCreateStandalone.mockResolvedValue(created);
-  mockCreateGroupSnapshot.mockResolvedValue(created);
-  mockCreateGroupSubset.mockResolvedValue(created);
-  mockGetInbox.mockResolvedValue(
-    makeInboxDetail({ message: makeMessage({ id: ROOT_ID, threadId: "thread-inbox" }) }),
-  );
-  mockGetOutbox.mockResolvedValue(
-    makeOutboxDetail({ message: makeMessage({ id: ROOT_ID, threadId: "thread-outbox" }) }),
-  );
-  const replied = {
+  });
+  mockSendThreadReply.mockResolvedValue({
     message: makeMessage({ id: "reply-1", threadId: THREAD_ID }),
     thread,
     idempotentReplay: false,
-  };
-  mockSendStandalone.mockResolvedValue(replied);
-  mockSendGroupSubset.mockResolvedValue(replied);
-  mockSendGroupSnapshot.mockResolvedValue(replied);
-  mockLookup.mockImplementation(async (username: string) =>
-    username === "peer.user"
-      ? makeIdentity({ sub: "sub-peer", username: "peer.user" })
-      : username === "self.user"
-        ? makeIdentity({ sub: "sub-viewer", username: "self.user" })
-        : username === "gone.user"
-          ? makeIdentity({
-              sub: "sub-gone",
-              username: "gone.user",
-              deletedAt: "2026-01-01T00:00:00Z",
-            })
-          : null,
+  });
+  mockGetGroup.mockResolvedValue({ group: group() });
+  mockGetThread.mockResolvedValue({ thread, callerIsParticipant: true });
+  mockListGroupMessages.mockResolvedValue({
+    messages: [
+      {
+        message: makeMessage({ id: ROOT_ID, groupId: GROUP_ID, contentProtection: "managed" }),
+      },
+    ],
+  });
+  mockGetInbox.mockResolvedValue(
+    makeInboxDetail({
+      message: makeMessage({ id: ROOT_ID, contentProtection: "managed" }),
+    }),
+  );
+  mockGetOutbox.mockResolvedValue(
+    makeOutboxDetail({
+      message: makeMessage({ id: ROOT_ID, contentProtection: "managed" }),
+    }),
   );
 });
 
-describe("startThreadAction", () => {
-  it("requires a session and validates root id and content", async () => {
+describe("createThreadAction", () => {
+  it("requires a session and rejects legacy or malformed input", async () => {
     mockUser.mockResolvedValueOnce(null);
-    expect(await startThreadAction(null, startForm())).toEqual({
+    expect(await createThreadAction(null, createForm())).toEqual({
       success: false,
       error: SESSION_EXPIRED_MESSAGE,
     });
-
-    for (const overrides of [
-      ["rootMessageId", ""],
-      ["rootMessageId", "has space"],
-      ["rootMessageId", "x".repeat(129)],
-      ["rootMessageId", ["a", "b"]],
-    ] as Array<[string, string | string[]]>) {
-      expect(await startThreadAction(null, startForm([overrides]))).toEqual({
-        success: false,
-        error: NOT_FOUND_MESSAGE,
-      });
-    }
-    for (const overrides of [
-      ["threadScope", ""],
-      ["threadScope", "other"],
-    ] as Array<[string, string]>) {
-      expect(await startThreadAction(null, startForm([overrides]))).toEqual({
+    for (const field of ["forwardToEmail", "notifyByEmail", "threadLabel", "threadScope"]) {
+      expect(await createThreadAction(null, createForm([[field, "on"]]))).toEqual({
         success: false,
         error: REQUEST_REJECTED_MESSAGE,
       });
     }
-    for (const overrides of [
-      ["subject", ""],
-      ["body", ""],
-      ["idempotencyKey", "short"],
-    ] as Array<[string, string]>) {
-      const result = await startThreadAction(null, startForm([overrides]));
-      expect(result.success).toBe(false);
+    for (const [key, value] of [
+      ["rootMessageId", ""],
+      ["rootMessageId", ["a", "b"]],
+      ["surface", "other"],
+      ["reference", ""],
+    ] as Array<[string, string | string[]]>) {
+      expect(await createThreadAction(null, createForm([[key, value]]))).toEqual({
+        success: false,
+        error: REQUEST_REJECTED_MESSAGE,
+      });
     }
+    expect(await createThreadAction(null, createForm([["label", "missing"]]))).toEqual({
+      success: false,
+      error: "Choose a configured thread label.",
+    });
     expect(
-      await startThreadAction(null, startForm([["subject", ""]])),
-    ).toEqual({ success: false, error: SUBJECT_BODY_ERROR });
-    expectNoCreateCalls();
+      await createThreadAction(null, createForm([["subject", ""]])),
+    ).toEqual({ success: false, error: CONVERSATION_SUBJECT_BODY_ERROR });
+    expect(mockCreateThread).not.toHaveBeenCalled();
   });
 
-  it("validates the thread label choice including duplicate fields", async () => {
-    expect(
-      await startThreadAction(null, startForm([["threadLabel", "missing"]])),
-    ).toEqual({ success: false, error: "Choose a configured thread label." });
-    expect(
-      await startThreadAction(null, startForm([["threadLabel", ["topic", "topic"]]])),
-    ).toEqual({ success: false, error: "Thread choice was invalid." });
-    expectNoCreateCalls();
-  });
-
-  it("starts standalone threads through the immediate standalone helper", async () => {
-    const result = await startThreadAction(
-      null,
-      startForm([["threadLabel", "topic"]]),
-    );
-    expect(result).toBeUndefined();
-    expect(mockCreateStandalone).toHaveBeenCalledWith("session-token", 100_000, {
-      kind: "demo_note",
-      subject: "Root",
-      body: "Body",
+  it("creates a group-bound thread from a conversation root", async () => {
+    await expect(
+      createThreadAction(
+        null,
+        createForm([
+          ["label", "topic"],
+          ["replyToMessageId", "m0"],
+        ]),
+      ),
+    ).rejects.toThrow();
+    expect(mockGetGroup).toHaveBeenCalledWith("session-token", "member", GROUP_ID);
+    expect(mockListGroupMessages).toHaveBeenCalledWith("session-token", "member", GROUP_ID, {
+      limit: 50,
+      includeContent: true,
+    });
+    expect(mockCompose).toHaveBeenCalledWith({
+      protection: "managed",
+      payload: { kind: "demo_note", subject: "Root", body: "Body" },
+      groupId: GROUP_ID,
+      rootMessageId: ROOT_ID,
+    });
+    expect(mockReserve).toHaveBeenCalledWith({
+      authSub: "sub-viewer",
+      route: "message.thread.create",
       idempotencyKey: "key-12345678",
-      forwardToEmail: false,
+      contentProtection: "managed",
+      contentEnvelope: ENVELOPE,
+      notificationPath: `/messages/conversations/${GROUP_ID}`,
+      hash: {
+        groupId: GROUP_ID,
+        rootMessageId: ROOT_ID,
+        replyToMessageId: "m0",
+      },
+    });
+    expect(mockCreateThread).toHaveBeenCalledWith("session-token", 100000, {
+      idempotencyKey: "key-12345678",
+      contentProtection: "managed",
+      contentEnvelope: ENVELOPE,
+      notificationPath: `/messages/conversations/${GROUP_ID}`,
+      senderDisplayName: "Viewer",
       rootMessageId: ROOT_ID,
       label: "topic",
+      replyToMessageId: "m0",
     });
-    expect(mockCreateGroupSnapshot).not.toHaveBeenCalled();
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${ROOT_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox/msg-new");
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox");
     expect(mockRedirect).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
   });
 
-  it("starts group threads through the group snapshot helper", async () => {
-    const result = await startThreadAction(
-      null,
-      startForm([["threadScope", "group"]]),
-    );
-    expect(result).toBeUndefined();
-    expect(mockCreateGroupSnapshot).toHaveBeenCalledWith("session-token", 100_000, {
-      kind: "demo_note",
-      subject: "Root",
-      body: "Body",
-      idempotencyKey: "key-12345678",
-      forwardToEmail: false,
+  it("creates standalone threads from inbox and outbox roots and rejects broadcasts", async () => {
+    await expect(
+      createThreadAction(
+        null,
+        createForm([
+          ["surface", "inbox"],
+          ["reference", "delivery-inbox"],
+        ]),
+      ),
+    ).rejects.toThrow();
+    expect(mockGetInbox).toHaveBeenCalledWith("session-token", "delivery-inbox");
+    expect(mockCompose).toHaveBeenCalledWith({
+      protection: "managed",
+      payload: { kind: "demo_note", subject: "Root", body: "Body" },
       rootMessageId: ROOT_ID,
     });
-    expect(mockCreateStandalone).not.toHaveBeenCalled();
-    expect(mockRedirect).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
-  });
-
-  it("returns a safe error when the service omits the created thread", async () => {
-    mockCreateStandalone.mockResolvedValueOnce({
-      message: makeMessage(),
-      idempotentReplay: false,
+    expect(mockCreateThread).toHaveBeenLastCalledWith("session-token", 100000, {
+      idempotencyKey: "key-12345678",
+      contentProtection: "managed",
+      contentEnvelope: ENVELOPE,
+      senderDisplayName: "Viewer",
+      rootMessageId: ROOT_ID,
     });
-    expect(await startThreadAction(null, startForm())).toEqual({
+
+    mockGetOutbox.mockResolvedValueOnce(
+      makeOutboxDetail({
+        message: makeMessage({ id: ROOT_ID, contentProtection: "plaintext" }),
+      }),
+    );
+    await expect(
+      createThreadAction(
+        null,
+        createForm([
+          ["surface", "outbox"],
+          ["reference", "message-outbox"],
+          ["contentProtection", "plaintext"],
+        ]),
+      ),
+    ).rejects.toThrow();
+    expect(mockGetOutbox).toHaveBeenCalledWith("session-token", "message-outbox");
+
+    mockGetOutbox.mockResolvedValueOnce(
+      makeOutboxDetail({
+        message: makeMessage({ id: ROOT_ID }),
+        fanout: {
+          state: "complete",
+          audienceKind: "explicit",
+          recipientLimit: 10,
+          targetCount: 1,
+          deliveredCount: 1,
+          attempts: 1,
+        },
+      }),
+    );
+    expect(
+      await createThreadAction(
+        null,
+        createForm([
+          ["surface", "outbox"],
+          ["reference", "message-outbox"],
+        ]),
+      ),
+    ).toEqual({
       success: false,
-      error: REQUEST_REJECTED_MESSAGE,
+      error: "Thread replies are not available for this broadcast message.",
     });
-    expect(mockRedirect).not.toHaveBeenCalled();
+    expect(mockCreateThread).toHaveBeenCalledTimes(2);
   });
 
-  it("resolves thread_exists from inbox or outbox and redirects to the existing thread", async () => {
-    mockCreateStandalone.mockRejectedValueOnce(
-      new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
-    );
-    await startThreadAction(null, startForm());
-    expect(mockGetInbox).toHaveBeenCalledWith("session-token", ROOT_ID);
-    expect(mockRedirect).toHaveBeenCalledWith("/messages/threads/thread-inbox");
+  it("validates root visibility, post policy, protection, and existing threads", async () => {
+    expect(
+      await createThreadAction(null, createForm([["contentProtection", "plaintext"]])),
+    ).toEqual({ success: false, error: CONTENT_PROTECTION_MISMATCH_MESSAGE });
 
-    mockRedirect.mockClear();
-    mockGetInbox.mockRejectedValueOnce(
-      new MessageServiceError({ source: "message", status: 404, code: "not_found" }),
-    );
-    mockCreateStandalone.mockRejectedValueOnce(
-      new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
-    );
-    await startThreadAction(null, startForm());
-    expect(mockGetOutbox).toHaveBeenCalledWith("session-token", ROOT_ID);
-    expect(mockRedirect).toHaveBeenCalledWith("/messages/threads/thread-outbox");
+    mockGetGroup.mockResolvedValueOnce({ group: group({ deletedAt: 5 }) });
+    expect(await createThreadAction(null, createForm())).toEqual({
+      success: false,
+      error: "This thread or its root message is no longer available.",
+    });
 
-    mockRedirect.mockClear();
-    mockCreateStandalone.mockRejectedValueOnce(
+    mockGetGroup.mockResolvedValueOnce({
+      group: group({ role: "member", postPolicy: "owners" }),
+    });
+    expect(await createThreadAction(null, createForm())).toEqual({
+      success: false,
+      error: "You cannot post in this conversation.",
+    });
+
+    mockGetGroup.mockResolvedValueOnce({ group: group({ role: null }) });
+    expect(await createThreadAction(null, createForm())).toEqual({
+      success: false,
+      error: "You cannot post in this conversation.",
+    });
+
+    mockListGroupMessages.mockResolvedValueOnce({ messages: [] });
+    expect(await createThreadAction(null, createForm())).toEqual({
+      success: false,
+      error: "This thread or its root message is no longer available.",
+    });
+
+    mockListGroupMessages.mockResolvedValueOnce({
+      messages: [{ message: makeMessage({ id: ROOT_ID, threadId: "existing" }) }],
+    });
+    expect(await createThreadAction(null, createForm())).toEqual({
+      success: false,
+      error: "This thread or its root message is no longer available.",
+    });
+
+    mockListGroupMessages.mockResolvedValueOnce({
+      messages: [
+        {
+          message: makeMessage({ id: ROOT_ID }),
+          thread: { id: THREAD_ID },
+        },
+      ],
+    });
+    expect(await createThreadAction(null, createForm())).toEqual({
+      success: false,
+      error: THREAD_EXISTS_MESSAGE,
+      threadId: THREAD_ID,
+    });
+
+    mockGetInbox.mockResolvedValueOnce(
+      makeInboxDetail({
+        message: makeMessage({ id: "different-id" }),
+      }),
+    );
+    expect(
+      await createThreadAction(
+        null,
+        createForm([
+          ["surface", "inbox"],
+          ["reference", "delivery-inbox"],
+        ]),
+      ),
+    ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
+    expect(mockCreateThread).not.toHaveBeenCalled();
+  });
+
+  it("requires a valid E2EE envelope and complete wrap coverage for encrypted groups", async () => {
+    mockGetGroup.mockResolvedValue({
+      group: group({ contentProtection: "e2ee" }),
+    });
+    mockListGroupMessages.mockResolvedValue({
+      messages: [
+        { message: makeMessage({ id: ROOT_ID, groupId: GROUP_ID, contentProtection: "e2ee" }) },
+      ],
+    });
+    const e2eeForm = createForm([
+      ["contentProtection", "e2ee"],
+      ["contentEnvelope", E2EE_ENVELOPE],
+    ]);
+    mockCoverage.mockReturnValue({
+      complete: false,
+      present: 1,
+      required: 2,
+      missingCount: 1,
+      staleCount: 0,
+    });
+    expect(await createThreadAction(null, e2eeForm)).toEqual({
+      success: false,
+      error:
+        "Encrypted conversation key setup is incomplete. Reload and finish encryption setup before sending.",
+    });
+    mockCoverage.mockReturnValue({
+      complete: true,
+      present: 2,
+      required: 2,
+      missingCount: 0,
+      staleCount: 0,
+    });
+    await expect(createThreadAction(null, e2eeForm)).rejects.toThrow();
+    expect(mockCompose).not.toHaveBeenCalled();
+    expect(mockReserve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contentProtection: "e2ee",
+        contentEnvelope: E2EE_ENVELOPE,
+      }),
+    );
+    expect(mockCreateThread).toHaveBeenCalledWith(
+      "session-token",
+      100000,
+      expect.objectContaining({ contentProtection: "e2ee", contentEnvelope: E2EE_ENVELOPE }),
+    );
+
+    expect(
+      await createThreadAction(null, createForm([["contentProtection", "e2ee"]])),
+    ).toEqual({ success: false, error: "Encrypted thread reply needs an encrypted envelope." });
+    expect(
+      await createThreadAction(
+        null,
+        createForm([
+          ["contentProtection", "e2ee"],
+          ["contentEnvelope", "not-an-envelope"],
+        ]),
+      ),
+    ).toEqual({ success: false, error: "The encrypted message envelope is invalid." });
+    mockGetGroup.mockResolvedValueOnce({ group: group() });
+    mockListGroupMessages.mockResolvedValueOnce({
+      messages: [
+        {
+          message: makeMessage({ id: ROOT_ID, groupId: GROUP_ID, contentProtection: "managed" }),
+        },
+      ],
+    });
+    expect(
+      await createThreadAction(null, createForm([["contentEnvelope", E2EE_ENVELOPE]])),
+    ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
+  });
+
+  it("maps thread_exists, prepared conflicts, and runtime failures", async () => {
+    mockGetGroup.mockResolvedValue({ group: group() });
+    mockCreateThread.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
     );
-    mockGetInbox.mockResolvedValueOnce(makeInboxDetail({ message: makeMessage() }));
-    mockGetOutbox.mockResolvedValueOnce(makeOutboxDetail({ message: makeMessage() }));
-    expect(await startThreadAction(null, startForm())).toEqual({
+    expect(await createThreadAction(null, createForm())).toEqual({
       success: false,
       error: THREAD_EXISTS_MESSAGE,
     });
-    expect(mockRedirect).not.toHaveBeenCalled();
-  });
 
-  it("maps send failures and rotates idempotency keys on conflicts", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockCreateStandalone.mockRejectedValueOnce(
-      new MessageServiceError({ source: "message", status: 409, code: "idempotency_conflict" }),
+    mockCreateThread.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 409, code: "thread_exists" }),
     );
-    expect(await startThreadAction(null, startForm())).toMatchObject({
+    expect(
+      await createThreadAction(
+        null,
+        createForm([
+          ["surface", "inbox"],
+          ["reference", "delivery-inbox"],
+        ]),
+      ),
+    ).toEqual({ success: false, error: THREAD_EXISTS_MESSAGE });
+
+    mockReserve.mockResolvedValueOnce({
+      ok: false,
+      code: "idempotency_conflict",
+      message: "changed",
+    });
+    expect(await createThreadAction(null, createForm())).toEqual({
       success: false,
+      error: "changed",
       regenerateKey: true,
     });
 
-    mockCreateStandalone.mockRejectedValueOnce(
-      new MessageServiceError({ source: "message", status: 403, code: "recipient_not_member" }),
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockCreateThread.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
     );
-    expect(await startThreadAction(null, startForm())).toEqual({
+    expect(await createThreadAction(null, createForm())).toEqual({
       success: false,
-      error: "All selected recipients must be current group members.",
+      error: "The message service is unavailable. Try again shortly.",
     });
-
-    mockSettings.mockResolvedValueOnce(
-      makeMessageSettings({ settings: { ...makeMessageSettings().settings, max_group_recipients: 0 } }),
+    mockGetSettings.mockResolvedValueOnce(
+      makeMessageSettings({
+        settings: { ...makeMessageSettings().settings, max_group_recipients: 0 },
+      }),
     );
-    expect(await startThreadAction(null, startForm())).toEqual({
+    expect(await createThreadAction(null, createForm())).toEqual({
       success: false,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
+      error: "The message service is unavailable. Try again shortly.",
     });
     warn.mockRestore();
   });
 });
 
 describe("sendThreadReplyAction", () => {
-  it("requires a session and validates thread id, content, scope, and reply-to refs", async () => {
+  it("requires a session and validates form input", async () => {
     mockUser.mockResolvedValueOnce(null);
     expect(await sendThreadReplyAction(null, replyForm())).toEqual({
       success: false,
       error: SESSION_EXPIRED_MESSAGE,
     });
-
-    for (const [key, value] of [
-      ["threadId", ""],
-      ["threadId", "bad id"],
-      ["threadId", ["a", "b"]],
-    ] as Array<[string, string | string[]]>) {
-      expect(await sendThreadReplyAction(null, replyForm([[key, value]]))).toEqual({
-        success: false,
-        error: NOT_FOUND_MESSAGE,
-      });
-    }
-    expect(await sendThreadReplyAction(null, replyForm([["subject", ""]]))).toEqual({
+    expect(await sendThreadReplyAction(null, replyForm([["forwardToEmail", "on"]]))).toEqual({
       success: false,
-      error: SUBJECT_BODY_ERROR,
+      error: REQUEST_REJECTED_MESSAGE,
     });
-    for (const scope of ["", "everyone", ["all", "all"]]) {
-      expect(await sendThreadReplyAction(null, replyForm([["scope", scope]]))).toEqual({
-        success: false,
-        error: "Choose who should receive this reply.",
-      });
-    }
-    for (const threadScope of ["", "everyone", ["group", "group"]]) {
-      expect(
-        await sendThreadReplyAction(null, replyForm([["threadScope", threadScope]])),
-      ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
-    }
+    expect(await sendThreadReplyAction(null, replyForm([["threadId", ""]]))).toEqual({
+      success: false,
+      error: "Thread is required.",
+    });
     expect(
-      await sendThreadReplyAction(null, replyForm([["replyToMessageId", "bad id"]])),
+      await sendThreadReplyAction(null, replyForm([["replyToMessageId", ["a", "b"]]])),
     ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
+    expect(
+      await sendThreadReplyAction(null, replyForm([["subject", ""]])),
+    ).toEqual({ success: false, error: CONVERSATION_SUBJECT_BODY_ERROR });
+    expect(mockSendThreadReply).not.toHaveBeenCalled();
+  });
+
+  it("sends managed replies with notification path and optional reply context", async () => {
     expect(
       await sendThreadReplyAction(
         null,
-        replyForm([["replyToMessageId", ["a", "b"]]]),
+        replyForm([["replyToMessageId", "m0"]]),
       ),
-    ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
-    expectNoSendCalls();
-  });
-
-  it("sends to everyone without recipients and reports success with a new key", async () => {
-    await sendThreadReplyAction(
-      null,
-      replyForm([
-        ["replyToMessageId", "m0"],
-        ["forwardToEmail", "on"],
-      ]),
-    );
-    expect(mockSendStandalone).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
-      kind: "demo_note",
-      subject: "Reply",
-      body: "Reply body",
+    ).toEqual({ success: true, message: "Reply sent." });
+    expect(mockGetThread).toHaveBeenCalledWith("session-token", "member", THREAD_ID);
+    expect(mockGetGroup).toHaveBeenCalledWith("session-token", "member", GROUP_ID);
+    expect(mockCompose).toHaveBeenCalledWith({
+      protection: "managed",
+      payload: { kind: "demo_note", subject: "Reply", body: "Reply body" },
+      groupId: GROUP_ID,
+      rootMessageId: ROOT_ID,
+    });
+    expect(mockReserve).toHaveBeenCalledWith({
+      authSub: "sub-viewer",
+      route: "message.thread.reply",
       idempotencyKey: "key-12345678",
-      forwardToEmail: true,
+      contentProtection: "managed",
+      contentEnvelope: ENVELOPE,
+      notificationPath: `/messages/threads/${THREAD_ID}`,
+      hash: {
+        groupId: GROUP_ID,
+        rootMessageId: ROOT_ID,
+        threadId: THREAD_ID,
+        replyToMessageId: "m0",
+      },
+    });
+    expect(mockSendThreadReply).toHaveBeenCalledWith("session-token", 100000, THREAD_ID, {
+      idempotencyKey: "key-12345678",
+      contentProtection: "managed",
+      contentEnvelope: ENVELOPE,
+      notificationPath: `/messages/threads/${THREAD_ID}`,
+      senderDisplayName: "Viewer",
       replyToMessageId: "m0",
     });
-    expect(mockSendGroupSnapshot).not.toHaveBeenCalled();
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox/reply-1");
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/groups/g1");
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox");
   });
 
-  it("routes group thread replies to the snapshot or selected-subset helpers", async () => {
-    await sendThreadReplyAction(
-      null,
-      replyForm([["threadScope", "group"], ["scope", "all"]]),
-    );
-    expect(mockSendGroupSnapshot).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
-      kind: "demo_note",
-      subject: "Reply",
-      body: "Reply body",
-      idempotencyKey: "key-12345678",
-      forwardToEmail: false,
+  it("enforces group access, deleted groups, protection match, and E2EE wraps", async () => {
+    mockGetGroup.mockResolvedValueOnce({ group: group({ deletedAt: 9 }) });
+    expect(await sendThreadReplyAction(null, replyForm())).toEqual({
+      success: false,
+      error: "This conversation has been deleted.",
     });
-    expect(mockSendGroupSubset).not.toHaveBeenCalled();
-    expect(mockSendStandalone).not.toHaveBeenCalled();
-
-    await sendThreadReplyAction(
-      null,
-      replyForm([
-        ["threadScope", "group"],
-        ["scope", "specific"],
-        ["recipients", "peer.user"],
-      ]),
-    );
-    expect(mockSendGroupSubset).toHaveBeenCalledWith("session-token", 100_000, THREAD_ID, {
-      kind: "demo_note",
-      subject: "Reply",
-      body: "Reply body",
-      idempotencyKey: "key-12345678",
-      forwardToEmail: false,
-      recipients: ["sub-peer"],
+    mockGetGroup.mockResolvedValueOnce({
+      group: group({ role: "member", postPolicy: "owners" }),
     });
-  });
-
-  it("resolves specific recipients, rejects self/missing/ineligible, and omits ineligible-free fields", async () => {
-    expect(
-      await sendThreadReplyAction(null, replyForm([["scope", "specific"]])),
-    ).toEqual({ success: false, error: "Select at least one member." });
-
-    expect(
-      await sendThreadReplyAction(
-        null,
-        replyForm([["scope", "specific"], ["recipients", "self.user"]]),
-      ),
-    ).toEqual({ success: false, error: "You cannot select yourself as a recipient." });
+    expect(await sendThreadReplyAction(null, replyForm())).toEqual({
+      success: false,
+      error: "You cannot post in this conversation.",
+    });
+    mockGetGroup.mockResolvedValueOnce({ group: group({ role: null }) });
+    expect(await sendThreadReplyAction(null, replyForm())).toEqual({
+      success: false,
+      error: "You cannot post in this conversation.",
+    });
 
     expect(
-      await sendThreadReplyAction(
-        null,
-        replyForm([["scope", "specific"], ["recipients", "gone.user"]]),
-      ),
-    ).toEqual({ success: false, error: "Some selected members are not available." });
+      await sendThreadReplyAction(null, replyForm([["contentProtection", "plaintext"]])),
+    ).toEqual({ success: false, error: CONTENT_PROTECTION_MISMATCH_MESSAGE });
 
-    expect(
-      await sendThreadReplyAction(
-        null,
-        replyForm([["scope", "all"], ["recipients", "peer.user"]]),
-      ),
-    ).toEqual({ success: false, error: "Recipient scope choice was invalid." });
-
-    mockSettings.mockResolvedValueOnce(
-      makeMessageSettings({
-        settings: { ...makeMessageSettings().settings, max_group_batch_recipients: 1 },
-      }),
+    mockGetThread.mockResolvedValue({
+      thread: { ...thread, contentProtection: "e2ee" },
+      callerIsParticipant: true,
+    });
+    mockGetGroup.mockResolvedValue({ group: group({ contentProtection: "e2ee" }) });
+    const e2eeForm = replyForm([
+      ["contentProtection", "e2ee"],
+      ["contentEnvelope", E2EE_ENVELOPE],
+    ]);
+    mockCoverage.mockReturnValue({
+      complete: false,
+      present: 1,
+      required: 2,
+      missingCount: 1,
+      staleCount: 0,
+    });
+    expect(await sendThreadReplyAction(null, e2eeForm)).toEqual({
+      success: false,
+      error:
+        "Encrypted conversation key setup is incomplete. Reload and finish encryption setup before sending.",
+    });
+    mockCoverage.mockReturnValue({
+      complete: true,
+      present: 2,
+      required: 2,
+      missingCount: 0,
+      staleCount: 0,
+    });
+    expect(await sendThreadReplyAction(null, e2eeForm)).toEqual({
+      success: true,
+      message: "Reply sent.",
+    });
+    expect(mockCompose).not.toHaveBeenCalled();
+    expect(mockSendThreadReply).toHaveBeenCalledWith(
+      "session-token",
+      100000,
+      THREAD_ID,
+      expect.objectContaining({ contentProtection: "e2ee", contentEnvelope: E2EE_ENVELOPE }),
     );
+
+    expect(
+      await sendThreadReplyAction(null, replyForm([["contentProtection", "e2ee"]])),
+    ).toEqual({ success: false, error: "Encrypted thread reply needs an encrypted envelope." });
     expect(
       await sendThreadReplyAction(
         null,
         replyForm([
-          ["scope", "specific"],
-          ["recipients", ["peer.user", "peer.user"]],
+          ["contentProtection", "e2ee"],
+          ["contentEnvelope", "bad"],
         ]),
       ),
-    ).toEqual({ success: false, error: "Too many selected members for one reply." });
-
-    await sendThreadReplyAction(
-      null,
-      replyForm([["scope", "specific"], ["recipients", "peer.user"]]),
-    );
-    expect(mockSendStandalone).toHaveBeenLastCalledWith("session-token", 100_000, THREAD_ID, {
-      kind: "demo_note",
-      subject: "Reply",
-      body: "Reply body",
-      idempotencyKey: "key-12345678",
-      forwardToEmail: false,
-      recipients: ["sub-peer"],
-    });
+    ).toEqual({ success: false, error: "The encrypted message envelope is invalid." });
+    mockGetThread.mockResolvedValueOnce({ thread, callerIsParticipant: true });
+    mockGetGroup.mockResolvedValueOnce({ group: group() });
+    expect(
+      await sendThreadReplyAction(null, replyForm([["contentEnvelope", E2EE_ENVELOPE]])),
+    ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
   });
 
-  it("maps reply failures and rotates keys on idempotency expiry", async () => {
+  it("supports standalone plaintext threads and maps failures", async () => {
+    mockGetThread.mockResolvedValue({
+      thread: {
+        id: "t-standalone",
+        rootMessageId: ROOT_ID,
+        contentProtection: "plaintext",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      callerIsParticipant: true,
+    });
+    expect(
+      await sendThreadReplyAction(
+        null,
+        replyForm([
+          ["threadId", "t-standalone"],
+          ["contentProtection", "plaintext"],
+        ]),
+      ),
+    ).toEqual({ success: true, message: "Reply sent." });
+    expect(mockGetGroup).not.toHaveBeenCalled();
+    expect(mockSendThreadReply).toHaveBeenLastCalledWith(
+      "session-token",
+      100000,
+      "t-standalone",
+      expect.objectContaining({
+        contentProtection: "plaintext",
+        notificationPath: "/messages/threads/t-standalone",
+      }),
+    );
+
+    mockReserve.mockResolvedValueOnce({
+      ok: false,
+      code: "idempotency_conflict",
+      message: "changed",
+    });
+    expect(
+      await sendThreadReplyAction(
+        null,
+        replyForm([["contentProtection", "plaintext"]]),
+      ),
+    ).toEqual({
+      success: false,
+      error: "changed",
+      regenerateKey: true,
+    });
+
+    mockGetThread.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 404, code: "not_found" }),
+    );
+    expect(await sendThreadReplyAction(null, replyForm())).toEqual({
+      success: false,
+      error: "This thread or its root message is no longer available.",
+    });
+
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockSendStandalone.mockRejectedValueOnce(
+    mockSendThreadReply.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 409, code: "idempotency_expired" }),
     );
-    expect(await sendThreadReplyAction(null, replyForm())).toMatchObject({
+    expect(
+      await sendThreadReplyAction(
+        null,
+        replyForm([["contentProtection", "plaintext"]]),
+      ),
+    ).toMatchObject({
       success: false,
       regenerateKey: true,
     });
-    mockSendStandalone.mockRejectedValueOnce(
+    mockSendThreadReply.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
     );
-    expect(await sendThreadReplyAction(null, replyForm())).toEqual({
+    expect(
+      await sendThreadReplyAction(
+        null,
+        replyForm([["contentProtection", "plaintext"]]),
+      ),
+    ).toEqual({
       success: false,
       error: "The message service is unavailable. Try again shortly.",
     });

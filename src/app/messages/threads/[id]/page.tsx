@@ -1,487 +1,508 @@
 import type { Metadata } from "next";
-import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
-  getAddress,
-  getGroup,
+  getInboxItem,
+  getOutboxItem,
   getThread,
-  isMessageConfigured,
-  listGroupMembers,
+  listGroupMessages,
   listThreadMessages,
   listThreadParticipants,
   logMessageFailure,
   MessageServiceError,
-  type GroupResult,
-  type GroupMembersList,
-  type ThreadMessagesList,
-  type ThreadParticipantsList,
-  type ThreadResult,
+  type Message,
+  type MessageListItem,
 } from "@/lib/message-client";
 import {
-  canViewGroupMembers,
-  groupReadScope,
-  resolveGroupLabelView,
+  canPostInGroup,
   resolveThreadLabelView,
 } from "@/lib/message-groups";
 import { getMessageLabelCatalog } from "@/lib/message-labels";
-import { resolveUserLabels } from "../../labels";
-import { INVALID_PAGE_LINK_MESSAGE } from "../../error-message";
-import { MESSAGE_PAGE_LIMIT, parseOpaqueCursor, queryHref } from "../../pagination";
-import { MessageNav } from "../../message-nav";
 import {
+  getCryptoGroupWrapCoverage,
+  getOwnCryptoGroupWrap,
+} from "@/lib/message-crypto-store";
+import {
+  decodeMessageForServerView,
+  getConversationForViewer,
+  listAllGroupMembers,
+  toClientWrap,
+} from "@/lib/message-server";
+import { resolveUserLabels } from "../../labels";
+import {
+  decodedContentView,
+  opaqueContentView,
+  protectionLabel,
+  formatUtcTimestamp,
   toConversationMessageRowView,
-  toThreadParticipantRowView,
   toThreadView,
+  type MessageContentView,
 } from "../../format";
-import { ThreadReplyForm, type ReplyCandidate } from "./reply-form";
+import { MessageNav } from "../../message-nav";
+import { INVALID_PAGE_LINK_MESSAGE, messageActionErrorMessage } from "../../error-message";
+import {
+  nextCursorHref,
+  parseCursorStack,
+  previousCursorHref,
+  topCursor,
+} from "../../pagination";
+import { SecureMessageForm } from "../../crypto/secure-message-form";
+import { E2eeMessageContent } from "../../crypto/e2ee-message-content";
+import { sendThreadReplyAction } from "../actions";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = {
-  robots: { index: false, follow: false },
-};
-
-const PARTICIPANT_PAGE_LIMIT = 200;
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 interface ThreadPageProps {
   params: Promise<{ id: string }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
-function singleQuery(raw: string | string[] | undefined): string | undefined {
-  return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+async function resolveContent(
+  message: Message,
+  rootMessageId: string | undefined,
+): Promise<MessageContentView> {
+  if (message.contentEnvelope === undefined) {
+    return opaqueContentView(message.contentProtection, "metadata");
+  }
+  if (message.contentProtection === "e2ee") {
+    return opaqueContentView("e2ee", "e2ee", message.contentEnvelope);
+  }
+  try {
+    const decoded = await decodeMessageForServerView(message, {
+      ...(rootMessageId === undefined ? {} : { rootMessageId }),
+    });
+    if (decoded.kind === "decoded") return decodedContentView(decoded.protection, decoded.payload);
+    return opaqueContentView(
+      message.contentProtection,
+      decoded.kind === "e2ee" ? "e2ee" : "metadata",
+      message.contentEnvelope,
+    );
+  } catch {
+    return opaqueContentView(message.contentProtection, "invalid");
+  }
 }
 
-function isVisibleRef(value: string): boolean {
-  if (value.length < 1 || value.length > 128) return false;
-  return Array.from(value).every((ch) => !/\s/u.test(ch) && !/[\p{Cc}\p{Cf}]/u.test(ch));
+async function findGroupRoot(
+  token: string,
+  scope: "member" | "all",
+  groupId: string,
+  rootId: string,
+): Promise<MessageListItem | null> {
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await listGroupMessages(token, scope, groupId, {
+      limit: 50,
+      includeContent: true,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    const match = result.messages.find((item) => item.message.id === rootId);
+    if (match) return match;
+    if (result.nextCursor === undefined) return null;
+    cursor = result.nextCursor;
+  }
+  return null;
+}
+
+function plainPreview(content: MessageContentView): string {
+  if (content.state === "decoded") return content.subject ?? "(no subject)";
+  if (content.state === "e2ee") return "Encrypted message";
+  return "Message";
 }
 
 export default async function ThreadPage({ params, searchParams }: ThreadPageProps) {
   const { id } = await params;
-  const query = await searchParams;
-  const basePath = `/messages/threads/${encodeURIComponent(id)}`;
-  const cursorParsed = parseOpaqueCursor(query.cursor);
-  const participantsCursorParsed = parseOpaqueCursor(query.participantsCursor);
-  const rawReplyTo = singleQuery(query.replyTo);
-
-  const frame = (children: React.ReactNode, active: "inbox" | "groups" = "inbox") => (
-    <main className="page">
-      <div className="container message-container">
-        <h1>Thread</h1>
-        <MessageNav active={active} />
-        {children}
-      </div>
-    </main>
-  );
-
+  const query = (await searchParams) ?? {};
   const user = await getCurrentUser();
-  if (!user) {
-    return frame(
-      <>
-        <p>Sign in to view threads.</p>
-        <Link href="/login" className="btn btn-primary">
-          Sign in
-        </Link>
-      </>,
-    );
-  }
-
-  if (!isMessageConfigured()) {
-    return frame(<p>Messages are not configured for this deployment.</p>);
-  }
-
   const token = await getSessionToken();
-  if (!token) {
-    return frame(
-      <>
-        <p>Sign in to view threads.</p>
-        <Link href="/login" className="btn btn-primary">
-          Sign in
-        </Link>
-      </>,
+  if (!user || !token) {
+    return (
+      <main className="page">
+        <div className="container message-container">
+          <h1>Thread</h1>
+          <p>Sign in to view this thread.</p>
+          <Link href="/login" className="btn btn-primary">
+            Sign in
+          </Link>
+        </div>
+      </main>
     );
   }
 
-  if (!cursorParsed.valid || !participantsCursorParsed.valid) {
-    return frame(
-      <>
-        <p>{INVALID_PAGE_LINK_MESSAGE}</p>
-        <Link href={basePath}>Start over</Link>
-      </>,
-    );
-  }
-
-  const scope = groupReadScope(user.role);
-  let threadResult: ThreadResult;
+  let scope: "member" | "all" = user.role === "admin" ? "all" : "member";
+  let threadResult;
   try {
-    threadResult = await getThread(token, scope, id);
+    try {
+      threadResult = await getThread(token, scope, id);
+    } catch (error) {
+      if (scope !== "all") throw error;
+      threadResult = await getThread(token, "member", id);
+      scope = "member";
+    }
   } catch (error) {
-    if (
-      error instanceof MessageServiceError &&
-      (error.status === 404 || error.code === "not_found")
-    ) {
-      return frame(
-        <>
-          <p>This thread is not available.</p>
-          <Link href="/messages">Back to inbox</Link>
-        </>,
+    if (error instanceof MessageServiceError && (error.status === 404 || error.code === "not_found")) {
+      return (
+        <main className="page">
+          <div className="container message-container">
+            <h1>Thread not found</h1>
+            <p>This thread is not available.</p>
+            <Link href="/messages/conversations">Back to conversations</Link>
+          </div>
+        </main>
       );
     }
-    logMessageFailure("thread detail", error);
-    return frame(
-      <>
-        <p>Threads are unavailable right now.</p>
-        <Link href={basePath}>Reload</Link>
-      </>,
+    logMessageFailure("thread read", error);
+    return (
+      <main className="page">
+        <div className="container message-container">
+          <h1>Thread</h1>
+          <p>{messageActionErrorMessage(error)}</p>
+        </div>
+      </main>
     );
   }
-
   const thread = threadResult.thread;
   const catalog = getMessageLabelCatalog();
-  const labelResolution = resolveThreadLabelView(thread.label, catalog);
-  const threadView = toThreadView(thread, labelResolution?.displayName ?? null);
-  const threadLabelConfig = thread.label
-    ? catalog.threads.find((item) => item.label === thread.label)
-    : undefined;
+  const labelView = resolveThreadLabelView(thread.label, catalog);
+  const threadView = toThreadView(thread, labelView?.displayName ?? "Thread");
 
-  let group: GroupResult["group"] | null = null;
+  let access = null;
   if (thread.groupId) {
     try {
-      group = (await getGroup(token, scope, thread.groupId)).group;
+      access = await getConversationForViewer(token, user, thread.groupId);
     } catch (error) {
-      logMessageFailure("thread group metadata", error);
-      group = null;
+      logMessageFailure("thread conversation access", error);
+    }
+    if (access === null) {
+      return (
+        <main className="page">
+          <div className="container message-container">
+            <h1>Thread not found</h1>
+            <p>This thread is not available.</p>
+          </div>
+        </main>
+      );
+    }
+    scope = access.readScope;
+  }
+
+  const participants: string[] = [];
+  if (!thread.groupId) {
+    try {
+      let participantCursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const result = await listThreadParticipants(token, scope, thread.id, {
+          limit: 200,
+          ...(participantCursor === undefined ? {} : { cursor: participantCursor }),
+        });
+        participants.push(...result.participants.map((item) => item.authSub));
+        if (result.nextCursor === undefined) break;
+        participantCursor = result.nextCursor;
+      }
+    } catch (error) {
+      logMessageFailure("thread participants", error);
     }
   }
-  const groupDisplayName = group
-    ? resolveGroupLabelView(group.label, catalog).displayName
-    : undefined;
 
-  let messagesData: ThreadMessagesList | null = null;
-  let messagesError: string | null = null;
+  const parsedStack = parseCursorStack(query.cursor);
+  if (!parsedStack.valid) {
+    return (
+      <main className="page">
+        <div className="container message-container">
+          <h1>Thread</h1>
+          <p>{INVALID_PAGE_LINK_MESSAGE}</p>
+          <Link href={`/messages/threads/${encodeURIComponent(thread.id)}`}>Start over</Link>
+        </div>
+      </main>
+    );
+  }
+  const cursor = topCursor(parsedStack.stack);
+  let messagesResult;
   try {
-    messagesData = await listThreadMessages(token, scope, id, {
-      limit: MESSAGE_PAGE_LIMIT,
-      ...(cursorParsed.cursor === undefined ? {} : { cursor: cursorParsed.cursor }),
+    messagesResult = await listThreadMessages(token, scope, thread.id, {
+      limit: 50,
+      includeContent: true,
+      ...(cursor === undefined ? {} : { cursor }),
     });
   } catch (error) {
     if (error instanceof MessageServiceError && error.code === "invalid_cursor") {
-      return frame(
-        <>
-          <p>{INVALID_PAGE_LINK_MESSAGE}</p>
-          <Link href={basePath}>Start over</Link>
-        </>,
+      return (
+        <main className="page">
+          <div className="container message-container">
+            <h1>Thread</h1>
+            <p>{INVALID_PAGE_LINK_MESSAGE}</p>
+            <Link href={`/messages/threads/${encodeURIComponent(thread.id)}`}>Start over</Link>
+          </div>
+        </main>
       );
     }
     logMessageFailure("thread messages", error);
-    messagesError = "Thread messages are unavailable right now.";
+    return (
+      <main className="page">
+        <div className="container message-container">
+          <h1>Thread</h1>
+          <p>{messageActionErrorMessage(error)}</p>
+        </div>
+      </main>
+    );
   }
 
-  let participantsData: ThreadParticipantsList | null = null;
-  let participantsError: string | null = null;
-  let membersData: GroupMembersList | null = null;
-  let membersError: string | null = null;
-  const standalone = thread.groupId === undefined;
-
-  if (standalone) {
+  let rootItem: MessageListItem | null = null;
+  if (thread.groupId) {
     try {
-      participantsData = await listThreadParticipants(token, scope, id, {
-        limit: PARTICIPANT_PAGE_LIMIT,
-        ...(participantsCursorParsed.cursor === undefined
-          ? {}
-          : { cursor: participantsCursorParsed.cursor }),
-      });
+      rootItem = await findGroupRoot(token, scope, thread.groupId, thread.rootMessageId);
     } catch (error) {
-      if (error instanceof MessageServiceError && error.code === "invalid_cursor") {
-        return frame(
-          <>
-            <p>{INVALID_PAGE_LINK_MESSAGE}</p>
-            <Link href={basePath}>Start over</Link>
-          </>,
-        );
+      logMessageFailure("thread root lookup", error);
+    }
+  } else {
+    try {
+      const outbox = await getOutboxItem(token, thread.rootMessageId);
+      rootItem = { message: outbox.message };
+    } catch {
+      const rootDelivery = query.rootDelivery;
+      if (typeof rootDelivery === "string" && rootDelivery.length > 0) {
+        try {
+          const inbox = await getInboxItem(token, rootDelivery);
+          if (inbox.message.id === thread.rootMessageId) {
+            rootItem = { message: inbox.message, delivery: inbox.delivery };
+          }
+        } catch {
+          rootItem = null;
+        }
       }
-      logMessageFailure("thread participants", error);
-      participantsError = "Participants are unavailable right now.";
     }
-  } else if (
-    group &&
-    canViewGroupMembers({
-      role: user.role,
-      membershipRole: group.role,
-      memberVisibility: group.memberVisibility,
-    })
-  ) {
+  }
+
+  const e2ee = (thread.contentProtection ?? rootItem?.message.contentProtection) === "e2ee";
+  let ownWrap = null;
+  if (e2ee && thread.groupId && access?.membershipRole) {
     try {
-      membersData = await listGroupMembers(token, scope, group.id, { limit: 200 });
+      ownWrap = toClientWrap(
+        getOwnCryptoGroupWrap({
+          authSub: user.sub,
+          groupId: thread.groupId,
+          activeMember: access.membershipRole !== null,
+        }),
+      );
     } catch (error) {
-      logMessageFailure("thread group members", error);
-      membersError = "Group members are unavailable right now.";
+      logMessageFailure("thread own wrap", error);
     }
   }
-
-  // The service reports standalone participation on the thread read, so reply
-  // eligibility never depends on which participant directory page is loaded.
-  const standaloneCanReply = standalone && threadResult.callerIsParticipant === true;
-
-  const authSubs: string[] = [];
-  for (const item of messagesData?.messages ?? []) {
-    if (item.message.senderKind === "user" && item.message.senderAuthSub) {
-      authSubs.push(item.message.senderAuthSub);
-    }
-  }
-  for (const participant of participantsData?.participants ?? []) {
-    authSubs.push(participant.authSub);
-  }
-  for (const member of membersData?.members ?? []) {
-    authSubs.push(member.authSub);
-  }
-  const labels =
-    authSubs.length === 0
-      ? new Map()
-      : await resolveUserLabels(authSubs, {
-          sub: user.sub,
-          username: user.username,
-        });
-
-  const visibleParents = new Map<string, string>();
-  for (const item of messagesData?.messages ?? []) {
-    visibleParents.set(item.message.id, item.message.subject);
-  }
-  const acceptedReplyTo =
-    rawReplyTo && isVisibleRef(rawReplyTo) && visibleParents.has(rawReplyTo)
-      ? rawReplyTo
-      : undefined;
-  const replyToSubject =
-    acceptedReplyTo === undefined ? undefined : visibleParents.get(acceptedReplyTo);
-
-  const messageRows = (messagesData?.messages ?? []).map((item) => {
-    const threadLabel = item.thread?.label;
-    const itemLabel = resolveThreadLabelView(threadLabel, catalog);
-    return toConversationMessageRowView(item, labels, {
-      threadDisplayName: itemLabel?.displayName ?? threadView.displayName,
-      visibleParents,
-    });
-  });
-
-  const canReply = standalone
-    ? standaloneCanReply
-    : group !== null &&
-      group.deletedAt === undefined &&
-      group.role !== null &&
-      (group.postPolicy === "members" || group.role === "owner");
-
-  const participantRows = (participantsData?.participants ?? []).map((participant) =>
-    toThreadParticipantRowView(participant, labels),
-  );
-
-  const candidateMap = new Map<string, ReplyCandidate>();
-  const addCandidate = (authSub: string) => {
-    if (authSub === user.sub) return;
-    const entry = labels.get(authSub);
-    if (!entry?.username) return;
-    if (candidateMap.has(entry.username)) return;
-    candidateMap.set(entry.username, {
-      username: entry.username,
-      label: `${entry.label} (@${entry.username})`,
-    });
-  };
-  for (const member of membersData?.members ?? []) addCandidate(member.authSub);
-  for (const participant of participantsData?.participants ?? []) {
-    addCandidate(participant.authSub);
-  }
-  const candidates = [...candidateMap.values()].sort((left, right) =>
-    left.label.localeCompare(right.label),
-  );
-
-  let canForward = false;
-  if (canReply) {
+  let coverageComplete = !e2ee;
+  if (e2ee && thread.groupId) {
     try {
-      const addressState = await getAddress(token);
-      canForward =
-        addressState.address !== null &&
-        addressState.address !== "" &&
-        addressState.verified &&
-        addressState.forwardToEmail;
-    } catch (error) {
-      logMessageFailure("thread forwarding eligibility", error);
+      const roster = await listAllGroupMembers(token, scope, thread.groupId);
+      coverageComplete = getCryptoGroupWrapCoverage(thread.groupId, roster).complete;
+    } catch {
+      coverageComplete = false;
     }
   }
-  const defaultForward =
-    canForward && (threadLabelConfig?.defaultForwardToEmail ?? false);
 
-  const nextMessagesHref =
-    messagesData?.nextCursor === undefined
-      ? null
-      : queryHref(basePath, [
-          ["cursor", messagesData.nextCursor],
-          ["participantsCursor", participantsCursorParsed.cursor],
-        ]);
-  const nextParticipantsHref =
-    participantsData?.nextCursor === undefined
-      ? null
-      : queryHref(basePath, [
-          ["cursor", cursorParsed.cursor],
-          ["participantsCursor", participantsData.nextCursor],
-        ]);
-  const backHref =
-    thread.groupId === undefined
-      ? "/messages"
-      : `/messages/groups/${encodeURIComponent(thread.groupId)}`;
+  const allMessages = [...messagesResult.messages].reverse();
+  const subs: string[] = [];
+  for (const item of allMessages) {
+    if (item.message.senderAuthSub) subs.push(item.message.senderAuthSub);
+  }
+  if (rootItem?.message.senderAuthSub) subs.push(rootItem.message.senderAuthSub);
+  const labels = await resolveUserLabels(subs, { sub: user.sub, username: user.username });
+
+  const rootContent = rootItem ? await resolveContent(rootItem.message, undefined) : null;
+  const replyRows = [];
+  for (const item of allMessages) {
+    const content = await resolveContent(item.message, thread.rootMessageId);
+    replyRows.push({
+      item,
+      content,
+      view: toConversationMessageRowView(item, labels, { content }),
+    });
+  }
+
+  const rootProtection = rootContent?.protection ?? thread.contentProtection;
+  const effectiveProtection = thread.contentProtection ?? rootProtection ?? "plaintext";
+  let canPost = false;
+  if (thread.groupId && access) {
+    canPost =
+      access.mode !== "admin_read_only" &&
+      access.group.deletedAt === undefined &&
+      access.membershipRole !== null &&
+      canPostInGroup({
+        role: user.role,
+        membershipRole: access.membershipRole,
+        postPolicy: access.group.postPolicy,
+        isActiveMember: access.membershipRole !== null,
+      });
+  } else if (!thread.groupId) {
+    const isParticipant = participants.includes(user.sub);
+    canPost = isParticipant && effectiveProtection !== "e2ee";
+  }
+  if (e2ee && !coverageComplete) canPost = false;
+  if (e2ee && ownWrap === null) canPost = false;
+  const rootIsGroupLessE2ee = !thread.groupId && rootProtection === "e2ee";
+
+  const replyToOptions = [
+    ...(rootItem
+      ? [{ value: rootItem.message.id, label: `Root: ${plainPreview(rootContent ?? opaqueContentView(effectiveProtection, "metadata"))}` }]
+      : []),
+    ...replyRows.slice(0, 20).map(({ item, content }) => ({
+      value: item.message.id,
+      label: `${plainPreview(content)} (${formatUtcTimestamp(item.message.createdAt)})`,
+    })),
+  ];
+  const stack = parsedStack.stack;
+  const nextHref = nextCursorHref(`/messages/threads/${encodeURIComponent(thread.id)}`, stack, messagesResult.nextCursor);
+  const previousHref = previousCursorHref(`/messages/threads/${encodeURIComponent(thread.id)}`, stack);
+  const sourceApp = rootItem?.message.sourceApp ?? allMessages[0]?.message.sourceApp ?? "app";
 
   return (
     <main className="page">
       <div className="container message-container">
-        <MessageNav active={thread.groupId === undefined ? "inbox" : "groups"} />
+        <MessageNav active={thread.groupId ? "conversations" : "inbox"} />
         <p className="message-back">
-          <Link href={backHref}>
-            ← Back to {thread.groupId === undefined ? "inbox" : "group"}
-          </Link>
+          {thread.groupId ? (
+            <Link href={`/messages/conversations/${encodeURIComponent(thread.groupId)}`}>
+              ← Back to conversation
+            </Link>
+          ) : (
+            <Link href="/messages">← Back to inbox</Link>
+          )}
         </p>
-        <article className="message-detail">
+        <header className="message-section">
           <h1>{threadView.displayName}</h1>
-          <dl className="message-meta-list">
-            <dt>Type</dt>
-            <dd>{thread.groupId === undefined ? "Standalone thread" : "Group thread"}</dd>
-            {thread.label ? (
-              <>
-                <dt>Label</dt>
-                <dd>
-                  <span>{thread.label}</span> · {threadView.displayName}
-                </dd>
-              </>
-            ) : null}
-            {thread.groupId ? (
-              <>
-                <dt>Group</dt>
-                <dd>
-                  {group ? (
-                    <Link href={backHref}>{groupDisplayName}</Link>
-                  ) : (
-                    <Link href={backHref}>View group</Link>
-                  )}
-                </dd>
-              </>
-            ) : null}
-            <dt>Created</dt>
-            <dd>{threadView.createdAtLabel}</dd>
-            <dt>Updated</dt>
-            <dd>{threadView.updatedAtLabel}</dd>
-          </dl>
-        </article>
+          <p className="message-meta-line">
+            <span className="badge badge-guest">
+              {protectionLabel(effectiveProtection)}
+            </span>{" "}
+            created {threadView.createdAtLabel} · root{" "}
+            <Link href={`/messages/${encodeURIComponent(thread.rootMessageId)}`}>
+              {thread.rootMessageId.slice(0, 8)}
+            </Link>
+          </p>
+          {thread.groupId ? (
+            <p className="message-help">
+              Group-bound thread: replies inherit the conversation&apos;s protection and live
+              membership. Flat replies only; no nested threads.
+            </p>
+          ) : (
+            <p className="message-help">
+              Standalone thread on a group-less root: explicit managed or plaintext protection
+              matching the root; flat replies only.
+            </p>
+          )}
+          {rootIsGroupLessE2ee ? (
+            <p className="message-error">End-to-end encryption is not supported for standalone threads.</p>
+          ) : null}
+        </header>
 
-        <section className="message-section" aria-labelledby="thread-messages-heading">
-          <h2 id="thread-messages-heading">Messages</h2>
-          {messagesError ? (
-            <p className="message-error">{messagesError}</p>
-          ) : messageRows.length === 0 ? (
-            <p className="message-empty">No visible messages in this thread.</p>
+        <section className="message-section" aria-labelledby="root-heading">
+          <h2 id="root-heading">Root message</h2>
+          {rootItem && rootContent ? (
+            <article className="message-detail-card">
+              <p className="message-meta">
+                <span className="message-sender">
+                  {toConversationMessageRowView(rootItem, labels, { content: rootContent }).senderLabel}
+                </span>
+                <span className="badge badge-guest">{protectionLabel(rootContent.protection)}</span>
+                <span className="message-meta-line">
+                  {formatUtcTimestamp(rootItem.message.createdAt)}
+                </span>
+              </p>
+              {rootContent.state === "e2ee" && rootContent.contentEnvelope && thread.groupId ? (
+                <E2eeMessageContent
+                  envelope={rootContent.contentEnvelope}
+                  sourceApp={rootItem.message.sourceApp}
+                  groupId={thread.groupId}
+                  viewerAuthSub={user.sub}
+                  ownWrap={ownWrap}
+                />
+              ) : rootContent.state === "decoded" ? (
+                <>
+                  <h3>{rootContent.subject}</h3>
+                  <div className="message-body">{rootContent.body}</div>
+                </>
+              ) : (
+                <p className="message-notice">
+                  Root message content is unavailable; replies remain readable if present.
+                </p>
+              )}
+            </article>
+          ) : (
+            <p className="message-notice">
+              Root message unavailable (it may have been purged). The thread retains its opaque root
+              identifier and any surviving replies remain readable using thread protection derivation.
+            </p>
+          )}
+        </section>
+
+        <section className="message-section" aria-labelledby="replies-heading">
+          <h2 id="replies-heading">Replies</h2>
+          {replyRows.length === 0 ? (
+            <p className="message-empty">No replies yet.</p>
           ) : (
             <ul className="message-list">
-              {messageRows.map((row) => (
-                <li key={row.id} className="message-card">
-                  <div className="message-meta">
-                    <span className="message-sender">{row.senderLabel}</span>
-                    {row.senderAdmin ? <span className="badge badge-admin">Admin</span> : null}
-                    {row.stateLabel ? (
-                      <span className="badge badge-guest">{row.stateLabel}</span>
-                    ) : null}
-                    <span className="message-meta-line">{row.kind}</span>
-                  </div>
-                  {row.unread ? (
-                    <strong className="message-subject">{row.subject}</strong>
-                  ) : (
-                    <span className="message-subject">{row.subject}</span>
-                  )}
-                  <div className="message-body">{row.body}</div>
-                  <div className="message-meta-line">{row.createdAtLabel}</div>
-                  {row.parentReference ? (
-                    <p className="message-meta-line">In reply to: {row.parentReference}</p>
-                  ) : row.parentHidden ? (
-                    <p className="message-meta-line">In reply to an earlier message</p>
-                  ) : null}
-                  {canReply ? (
-                    <p className="message-meta-line">
-                      <Link
-                        href={queryHref(basePath, [
-                          ["replyTo", row.id],
-                          ["cursor", cursorParsed.cursor],
-                          ["participantsCursor", participantsCursorParsed.cursor],
-                        ])}
-                      >
-                        Reply to this message
-                      </Link>
+              {replyRows.map(({ item, content, view: row }) => (
+                <li key={item.message.id} className="message-card">
+                  <article className="message-detail-card">
+                    <p className="message-meta">
+                      <span className="message-sender">{row.senderLabel}</span>
+                      <span className="badge badge-guest">{row.protectionLabel}</span>
+                      <span className="message-meta-line">{row.createdAtLabel}</span>
                     </p>
-                  ) : null}
+                    {content.state === "e2ee" &&
+                    content.contentEnvelope &&
+                    item.message.contentProtection === "e2ee" ? (
+                      <E2eeMessageContent
+                        envelope={content.contentEnvelope}
+                        sourceApp={item.message.sourceApp}
+                        groupId={item.message.groupId}
+                        rootMessageId={thread.rootMessageId}
+                        viewerAuthSub={user.sub}
+                        ownWrap={ownWrap}
+                      />
+                    ) : (
+                      <>
+                        <h3>{row.subject}</h3>
+                        <div className="message-body">{row.body}</div>
+                      </>
+                    )}
+                    {row.replyToMessageId ? (
+                      <p className="message-meta-line">
+                        Replying to {row.replyToMessageId === thread.rootMessageId ? "root" : "an earlier reply"}
+                      </p>
+                    ) : null}
+                  </article>
                 </li>
               ))}
             </ul>
           )}
-          {(nextMessagesHref || cursorParsed.cursor) && (
-            <nav className="message-pagination" aria-label="Message pagination">
-              {nextMessagesHref ? <Link href={nextMessagesHref}>Next</Link> : null}
-              {cursorParsed.cursor ? <Link href={basePath}>Start over</Link> : null}
+          {(nextHref || previousHref) && (
+            <nav className="message-pagination" aria-label="Pagination">
+              {previousHref ? <Link href={previousHref}>Previous</Link> : null}
+              {nextHref ? <Link href={nextHref}>Next</Link> : null}
             </nav>
           )}
         </section>
 
-        {standalone ? (
-          <section className="message-section" aria-labelledby="thread-participants-heading">
-            <h2 id="thread-participants-heading">Participants</h2>
-            {participantsError ? (
-              <p className="message-error">{participantsError}</p>
-            ) : participantRows.length === 0 ? (
-              <p className="message-empty">No participants listed.</p>
-            ) : (
-              <ul className="message-detail-list">
-                {participantRows.map((participant, index) => (
-                  <li key={index} className="message-detail-card">
-                    <span className="message-sender">{participant.displayLabel}</span>{" "}
-                    {participant.admin ? <span className="badge badge-admin">Admin</span> : null}{" "}
-                    {participant.username ? (
-                      <span className="message-meta-line">@{participant.username}</span>
-                    ) : null}
-                    <div className="message-meta-line">added {participant.addedAtLabel}</div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {nextParticipantsHref ? (
-              <nav className="message-pagination" aria-label="Participant pagination">
-                <Link href={nextParticipantsHref}>More participants</Link>
-              </nav>
-            ) : null}
-          </section>
-        ) : membersError ? (
-          <section className="message-section" aria-labelledby="thread-members-heading">
-            <h2 id="thread-members-heading">Group members</h2>
-            <p className="message-error">{membersError}</p>
-          </section>
-        ) : null}
-
-        <section className="message-section" aria-labelledby="thread-reply-heading">
-          <h2 id="thread-reply-heading">Reply</h2>
-          {canReply ? (
-            <ThreadReplyForm
-              key={acceptedReplyTo ?? "root"}
-              threadId={thread.id}
-              threadScope={standalone ? "standalone" : "group"}
-              initialIdempotencyKey={randomUUID()}
-              candidates={candidates}
-              canForward={canForward}
-              defaultForwardToEmail={defaultForward}
-              {...(acceptedReplyTo === undefined
-                ? {}
-                : { replyToMessageId: acceptedReplyTo })}
-              {...(replyToSubject === undefined ? {} : { replyToSubject })}
-            />
-          ) : (
-            <p className="message-notice">
-              {standalone
-                ? "Only thread participants can reply in this thread."
-                : "You cannot reply in this thread."}
-            </p>
-          )}
+        <section className="message-section" aria-labelledby="reply-heading">
+          <h2 id="reply-heading">Reply</h2>
+          <SecureMessageForm
+            action={sendThreadReplyAction}
+            hiddenFields={{ threadId: thread.id }}
+            effectiveProtection={effectiveProtection}
+            sourceApp={rootItem?.message.sourceApp ?? sourceApp}
+            viewerAuthSub={user.sub}
+            groupId={thread.groupId}
+            rootMessageId={thread.rootMessageId}
+            ownWrap={ownWrap}
+            submitLabel="Send reply"
+            replyToOptions={replyToOptions}
+            disabledMessage={
+              canPost
+                ? undefined
+                : rootIsGroupLessE2ee
+                  ? "End-to-end encryption is not supported for standalone threads."
+                  : "You cannot reply in this thread."
+            }
+          />
         </section>
       </div>
     </main>

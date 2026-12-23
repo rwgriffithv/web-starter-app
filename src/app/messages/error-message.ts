@@ -22,16 +22,32 @@ export const IDEMPOTENCY_CONFLICT_MESSAGE =
   "This message request changed. Submit again to send it as a new message.";
 export const IDEMPOTENCY_EXPIRED_MESSAGE =
   "This message was already sent and its duplicate window expired. Submit again to create a new message.";
-export const EMAIL_DISABLED_MESSAGE = "Email forwarding is not configured for this deployment.";
+export const EMAIL_DISABLED_MESSAGE =
+  "Email notifications are not configured for this deployment.";
 export const DISPLAY_NAME_ERROR =
   "Display name must be 1–128 UTF-8 bytes (shorter for non-Latin text).";
 export const ADDRESS_ERROR = "Enter a valid email address.";
 export const RECIPIENT_GRAMMAR_ERROR = "Enter a valid username.";
 export const RECIPIENT_UNAVAILABLE_ERROR = "That username is not available.";
 export const SUBJECT_BODY_ERROR =
-  "Add a subject (1–200 characters) and a message (1–65,536 characters).";
+  "Add a subject (1–200 UTF-8 bytes) and a message (1–16,384 UTF-8 bytes).";
 export const FORWARDING_INELIGIBLE_ERROR =
-  "Forwarding requires a verified email address with forwarding enabled in message settings.";
+  "Email notifications use recipient preferences and a verified recipient address.";
+export const CONTENT_PROTECTION_MISMATCH_MESSAGE =
+  "The content protection mode does not match this conversation or thread.";
+export const CONTENT_PROTECTION_UNSUPPORTED_MESSAGE =
+  "That content protection mode is not supported for this message.";
+export const INVALID_CONTENT_ENVELOPE_MESSAGE =
+  "The message content could not be validated. Reload and try again.";
+export const INVALID_NOTIFICATION_PATH_MESSAGE =
+  "The notification link is invalid. Remove query or fragment text and try again.";
+export const GROUP_MEMBERS_IMMUTABLE_MESSAGE =
+  "Encrypted groups have a fixed membership and cannot add or remove members.";
+export const GROUP_NAME_ERROR =
+  "Enter a conversation name (1–80 characters, at most 320 UTF-8 bytes).";
+export const GROUP_LABEL_TAKEN_MESSAGE = "That group label is already in use.";
+export const GROUP_LABEL_REMOVED_MESSAGE =
+  "That group label is reserved or no longer available.";
 export const VERIFICATION_LINK_ERROR = "Could not build the verification link.";
 export const NOT_FOUND_MESSAGE = "The message is no longer available.";
 export const INVALID_PAGE_LINK_MESSAGE = "This page link is invalid.";
@@ -42,7 +58,6 @@ export const MUTATION_TIMEOUT_MESSAGE =
 export const SEND_TIMEOUT_MESSAGE =
   `${MUTATION_TIMEOUT_MESSAGE} Retrying the same message is safe because it is deduplicated.`;
 export const UNRECOGNIZED_MESSAGE = "The message action could not be completed.";
-export const GROUP_LABEL_TAKEN_MESSAGE = "That group label is already in use.";
 export const GROUP_DIRECTORY_FORBIDDEN_MESSAGE = "This group's member directory is hidden.";
 export const GROUP_OWNER_REQUIRED_MESSAGE = "A group must keep at least one owner.";
 export const GROUP_MEMBER_LIMIT_MESSAGE = "The group member limit would be exceeded.";
@@ -112,6 +127,12 @@ export function messageActionErrorMessage(
   ) {
     return ADMIN_CREDENTIALS_MESSAGE;
   }
+  if (error.code === "content_protection_mismatch") return CONTENT_PROTECTION_MISMATCH_MESSAGE;
+  if (error.code === "content_protection_unsupported") return CONTENT_PROTECTION_UNSUPPORTED_MESSAGE;
+  if (error.code === "group_members_immutable") return GROUP_MEMBERS_IMMUTABLE_MESSAGE;
+  if (error.code === "invalid_content_envelope") return INVALID_CONTENT_ENVELOPE_MESSAGE;
+  if (error.code === "invalid_envelope") return INVALID_CONTENT_ENVELOPE_MESSAGE;
+  if (error.code === "invalid_notification_path") return INVALID_NOTIFICATION_PATH_MESSAGE;
   if (error.code === "group_label_taken") return GROUP_LABEL_TAKEN_MESSAGE;
   if (error.code === "group_directory_forbidden") return GROUP_DIRECTORY_FORBIDDEN_MESSAGE;
   if (error.code === "group_owner_required") return GROUP_OWNER_REQUIRED_MESSAGE;

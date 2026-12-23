@@ -395,14 +395,13 @@ describe("label catalog action", () => {
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
-          defaultForwardToEmail: false,
           memberLimit: 25,
         },
       ],
-      threads: [{ label: "topic", displayName: "Topic", defaultForwardToEmail: true }],
+      threads: [{ label: "topic", displayName: "Topic" }],
     });
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages");
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/groups");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages/conversations");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/new");
   });
 });

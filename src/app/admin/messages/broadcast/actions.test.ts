@@ -6,6 +6,11 @@ vi.mock("@/lib/site-config", () => ({
   setSiteConfig: vi.fn((key: string, value: string) => {
     config.set(key, value);
   }),
+  transactSiteConfig: vi.fn((key: string, fn: (raw: string | undefined) => unknown) => {
+    const outcome = fn(config.get(key)) as { result: unknown; next?: string };
+    if (outcome.next !== undefined) config.set(key, outcome.next);
+    return outcome.result;
+  }),
 }));
 vi.mock("@/lib/auth", () => ({
   getCurrentUser: vi.fn(),
@@ -14,7 +19,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/auth-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth-client")>();
-  return { ...actual, listUsers: vi.fn() };
+  return { ...actual, listUsersPage: vi.fn() };
 });
 vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
@@ -36,7 +41,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentUser, getSessionToken, isAdmin } from "@/lib/auth";
 import {
-  listUsers,
+  AuthServiceError,
+  listUsersPage,
   type IdentityList,
   type IdentityUser,
 } from "@/lib/auth-client";
@@ -52,14 +58,16 @@ import {
   type AudienceMetadata,
   type ConversationResult,
 } from "@/lib/message-client";
-import { broadcastIdempotencyKey } from "@/lib/message-broadcasts";
 import {
+  MESSAGE_BROADCASTS_CONFIG_KEY,
+  broadcastIdempotencyKey,
   findBroadcastRecord,
   newBroadcastRecord,
   readBroadcastRecords,
   saveBroadcastRecord,
   type MessageBroadcastRecord,
 } from "@/lib/message-broadcasts";
+import { buildPlaintextEnvelope } from "@/lib/message-crypto-protocol";
 import {
   makeAppUser,
   makeIdentity,
@@ -67,9 +75,9 @@ import {
   makeMessageSettings,
 } from "@/test/message-fixtures";
 import {
-  AUDIENCE_LIMIT_MESSAGE,
   IDEMPOTENCY_EXPIRED_MESSAGE,
   MESSAGE_UNAVAILABLE_MESSAGE,
+  SESSION_EXPIRED_MESSAGE,
 } from "@/app/messages/error-message";
 import {
   abandonBroadcastAction,
@@ -80,7 +88,7 @@ import {
 const mockUser = vi.mocked(getCurrentUser);
 const mockToken = vi.mocked(getSessionToken);
 const mockIsAdmin = vi.mocked(isAdmin);
-const mockListUsers = vi.mocked(listUsers);
+const mockListUsersPage = vi.mocked(listUsersPage);
 const mockSettings = vi.mocked(getMessageSettings);
 const mockCreateAudience = vi.mocked(createAudience);
 const mockGetAudience = vi.mocked(getAudience);
@@ -94,10 +102,15 @@ const mockRedirect = vi.mocked(redirect);
 const NOW_MS = 1_800_000_000_000;
 const NOW = 1_800_000_000;
 const ADMIN_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_ID = "44444444-4444-4444-8444-444444444444";
+const START_ID = "66666666-6666-4666-8666-666666666666";
+const OLD_ID = "99999999-9999-4999-8999-999999999999";
 const AUDIENCE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const MESSAGE_ID = "77777777-7777-4777-8777-777777777777";
-const ADMIN_SUB = "sub-viewer";
+const ADMIN_SUB = "sub-admin";
 const BUDGET = 100_000;
+const DEFAULT_SUBJECT = "Admin broadcast";
+const DEFAULT_BODY = "An administrative broadcast was sent to all eligible users.";
 
 function adminUser() {
   return makeAppUser({ sub: ADMIN_SUB, role: "admin" });
@@ -122,7 +135,10 @@ function explicitAudience(overrides: Partial<AudienceMetadata> = {}): AudienceMe
   };
 }
 
-function sealedAudience(targetCount: number, overrides: Partial<AudienceMetadata> = {}): AudienceMetadata {
+function sealedAudience(
+  targetCount: number,
+  overrides: Partial<AudienceMetadata> = {},
+): AudienceMetadata {
   return explicitAudience({
     state: "sealed",
     entryCount: targetCount,
@@ -163,11 +179,38 @@ function sentConversation(targetCount = 1): ConversationResult {
   };
 }
 
+function expectedEnvelope(
+  broadcastId: string,
+  subject = DEFAULT_SUBJECT,
+  body = DEFAULT_BODY,
+): {
+  idempotencyKey: string;
+  contentProtection: "plaintext";
+  contentEnvelope: string;
+  senderDisplayName: string;
+} {
+  return {
+    idempotencyKey: broadcastIdempotencyKey(broadcastId),
+    contentProtection: "plaintext",
+    contentEnvelope: buildPlaintextEnvelope({ kind: "demo_note", subject, body }),
+    senderDisplayName: "Viewer User",
+  };
+}
+
 function seedRecord(
   broadcastId = ADMIN_ID,
   overrides: Partial<MessageBroadcastRecord> = {},
 ): MessageBroadcastRecord {
-  const record = { ...newBroadcastRecord(broadcastId, ADMIN_SUB, NOW), ...overrides };
+  const record: MessageBroadcastRecord = {
+    ...newBroadcastRecord({
+      broadcastId,
+      excludeAuthSub: ADMIN_SUB,
+      subject: DEFAULT_SUBJECT,
+      body: DEFAULT_BODY,
+      nowSeconds: NOW,
+    }),
+    ...overrides,
+  };
   saveBroadcastRecord(record, NOW);
   return record;
 }
@@ -182,13 +225,25 @@ function formData(entries: Record<string, string> = {}): FormData {
   return data;
 }
 
-function identityPage(
-  items: IdentityUser[],
-  limit = 200,
-  offset = 0,
-  total = items.length,
-): IdentityList {
-  return { items, total, limit, offset };
+function startForm(
+  overrides: Record<string, string> = {},
+): FormData {
+  return formData({
+    broadcastId: ADMIN_ID,
+    subject: "Maintenance",
+    body: "Tonight at 10",
+    ...overrides,
+  });
+}
+
+function identityPage(items: IdentityUser[], nextCursor?: string): IdentityList {
+  return {
+    items,
+    total: items.length,
+    limit: 200,
+    offset: 0,
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+  };
 }
 
 function users(count: number, start = 0) {
@@ -209,18 +264,22 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
   vi.setSystemTime(NOW_MS);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   config.clear();
   mockIsAdmin.mockResolvedValue(true);
   mockUser.mockResolvedValue(adminUser());
   mockToken.mockResolvedValue("session-token");
   mockSettings.mockResolvedValue(settingsWith());
-  mockListUsers.mockResolvedValue(identityPage([]));
+  mockListUsersPage.mockResolvedValue(identityPage([]));
   mockCreateAudience.mockResolvedValue({ audience: explicitAudience(), created: true });
   mockGetAudience.mockResolvedValue(explicitAudience());
   mockAddEntries.mockResolvedValue({ added: 1, unchanged: 0, entryCount: 1 });
   mockSeal.mockResolvedValue(sealedAudience(1));
   mockDeleteAudience.mockResolvedValue({ success: true });
   mockSendAudience.mockResolvedValue(sentConversation(1));
+  mockRedirect.mockImplementation((url: string) => {
+    throw new Error(`REDIRECT:${url}`);
+  });
 });
 
 afterEach(() => {
@@ -229,141 +288,91 @@ afterEach(() => {
 });
 
 describe("startBroadcastAction", () => {
-  it("requires an admin and session", async () => {
+  it("requires an admin, user, and session", async () => {
     mockIsAdmin.mockResolvedValueOnce(false);
-    expect(await startBroadcastAction(null, formData())).toEqual({
+    expect(await startBroadcastAction(null, startForm())).toEqual({
       success: false,
       error: "Unauthorized.",
     });
     mockUser.mockResolvedValueOnce(null);
-    expect(await startBroadcastAction(null, formData())).toEqual({
+    expect(await startBroadcastAction(null, startForm())).toEqual({
       success: false,
-      error: "Your session expired. Sign in again.",
+      error: SESSION_EXPIRED_MESSAGE,
+    });
+    mockToken.mockResolvedValueOnce(null);
+    expect(await startBroadcastAction(null, startForm())).toEqual({
+      success: false,
+      error: SESSION_EXPIRED_MESSAGE,
     });
     expect(mockCreateAudience).not.toHaveBeenCalled();
     expect(readBroadcastRecords(NOW)).toEqual([]);
   });
 
-  it("sweeps terminal non-sent audiences before creating a new explicit audience, then redirects", async () => {
-    seedRecord(ADMIN_ID, {
-      status: "stopped",
-      audienceId: "old-audience-1",
-      lastError: "previous",
+  it("validates broadcast id and Preset A content boundaries", async () => {
+    expect(await startBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      error: "Enter a subject and message to start a broadcast.",
     });
-    await startBroadcastAction(null, formData());
+    expect(
+      await startBroadcastAction(null, startForm({ broadcastId: "not-a-uuid" })),
+    ).toEqual({
+      success: false,
+      error: "Enter a subject and message to start a broadcast.",
+    });
+    expect(await startBroadcastAction(null, startForm({ subject: "" }))).toEqual({
+      success: false,
+      error: "Subject must be 1–200 UTF-8 bytes.",
+    });
+    expect(await startBroadcastAction(null, startForm({ body: "" }))).toEqual({
+      success: false,
+      error: "Message must be 1–16,384 UTF-8 bytes.",
+    });
+    expect(
+      await startBroadcastAction(null, startForm({ subject: "x".repeat(201) })),
+    ).toEqual({
+      success: false,
+      error: "Subject must be 1–200 UTF-8 bytes.",
+    });
+    expect(
+      await startBroadcastAction(null, startForm({ body: "x".repeat(16_385) })),
+    ).toEqual({
+      success: false,
+      error: "Message must be 1–16,384 UTF-8 bytes.",
+    });
+    expect(mockCreateAudience).not.toHaveBeenCalled();
+    expect(readBroadcastRecords(NOW)).toEqual([]);
+  });
 
-    expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, "old-audience-1");
-    expect(storedRecord(ADMIN_ID)?.audienceId).toBeUndefined();
-
-    expect(mockCreateAudience).toHaveBeenCalledTimes(1);
-    const [token, maxRecipients, input] = mockCreateAudience.mock.calls[0]!;
-    expect(token).toBe("session-token");
-    expect(maxRecipients).toBe(BUDGET);
-    const clientKey = (input as { clientKey?: string }).clientKey;
-    expect(clientKey).toMatch(/^broadcast:[0-9a-f-]{36}$/i);
-
-    const records = readBroadcastRecords(NOW);
-    expect(records).toHaveLength(2);
-    const created = records.find((record) => record.broadcastId !== ADMIN_ID)!;
-    expect(created).toMatchObject({
+  it("creates a fresh scanning record and explicit audience, then redirects to the broadcast", async () => {
+    await expect(startBroadcastAction(null, startForm())).rejects.toThrow(
+      `REDIRECT:/admin/messages/broadcast?broadcast=${encodeURIComponent(ADMIN_ID)}`,
+    );
+    expect(mockRedirect).toHaveBeenCalledWith(
+      `/admin/messages/broadcast?broadcast=${encodeURIComponent(ADMIN_ID)}`,
+    );
+    expect(mockCreateAudience).toHaveBeenCalledWith("session-token", BUDGET, {
+      clientKey: broadcastIdempotencyKey(ADMIN_ID),
+    });
+    expect(storedRecord()).toMatchObject({
+      broadcastId: ADMIN_ID,
       status: "scanning",
-      audienceId: AUDIENCE_ID,
+      subject: "Maintenance",
+      body: "Tonight at 10",
       excludeAuthSub: ADMIN_SUB,
-      authOffset: 0,
+      audienceId: AUDIENCE_ID,
       eligibleCount: 0,
       entryCount: 0,
     });
-    expect(clientKey).toBe(broadcastIdempotencyKey(created.broadcastId));
-    expect(mockRedirect).toHaveBeenCalledWith(
-      `/admin/messages/broadcast?broadcast=${encodeURIComponent(created.broadcastId)}`,
-    );
+    expect(storedRecord()).not.toHaveProperty("authCursor");
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages/broadcast");
+    expect(mockRevalidate).toHaveBeenCalledWith(
+      `/admin/messages/broadcast?broadcast=${encodeURIComponent(ADMIN_ID)}`,
+    );
   });
 
-  it("sweeps only the current admin's records and leaves another admin's record untouched", async () => {
-    const otherId = "22222222-2222-4222-8222-222222222222";
-    seedRecord(otherId, {
-      status: "stopped",
-      audienceId: "other-audience-1",
-      excludeAuthSub: "sub-other-admin",
-    });
-    seedRecord(ADMIN_ID, {
-      status: "stopped",
-      audienceId: "own-audience-1",
-      excludeAuthSub: ADMIN_SUB,
-    });
-
-    await startBroadcastAction(null, formData());
-
-    expect(mockDeleteAudience).toHaveBeenCalledTimes(1);
-    expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, "own-audience-1");
-    expect(storedRecord(otherId)?.audienceId).toBe("other-audience-1");
-    expect(storedRecord(otherId)?.status).toBe("stopped");
-    expect(storedRecord(ADMIN_ID)?.audienceId).toBeUndefined();
-    expect(mockCreateAudience).toHaveBeenCalledTimes(1);
-    expect(mockRedirect).toHaveBeenCalled();
-  });
-
-  it("refuses to create a new audience when the cleanup sweep fails", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    seedRecord(ADMIN_ID, { status: "no_recipients", audienceId: "old-audience-1" });
-    mockDeleteAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
-
-    const result = await startBroadcastAction(null, formData());
-    expect(result).toEqual({
-      success: false,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
-    });
-    expect(mockCreateAudience).not.toHaveBeenCalled();
-    expect(readBroadcastRecords(NOW)).toHaveLength(1);
-    expect(storedRecord()?.audienceId).toBe("old-audience-1");
-    expect(mockRedirect).not.toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  it("stops the new record with audience_limit preserved on structured cap errors", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockCreateAudience.mockRejectedValueOnce(serviceError("audience_limit", 429));
-    const result = await startBroadcastAction(null, formData());
-    expect(result.success).toBe(false);
-    expect(result.broadcastId).toEqual(expect.any(String));
-    expect(result.error).toBe(`${AUDIENCE_LIMIT_MESSAGE} Start a new broadcast to send again.`);
-    const record = storedRecord(result.broadcastId!)!;
-    expect(record.status).toBe("stopped");
-    expect(record.audienceId).toBeUndefined();
-    expect(mockRedirect).not.toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  it("keeps the scanning record resumable on transient create failure with no orphan link", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockCreateAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
-    const result = await startBroadcastAction(null, formData());
-    expect(result).toEqual({
-      success: false,
-      broadcastId: expect.any(String),
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
-    });
-    const record = storedRecord(result.broadcastId!)!;
-    expect(record.status).toBe("scanning");
-    expect(record.audienceId).toBeUndefined();
-    expect(mockRedirect).not.toHaveBeenCalled();
-
-    mockCreateAudience.mockResolvedValueOnce({
-      audience: explicitAudience(),
-      created: false,
-    });
-    mockListUsers.mockResolvedValueOnce(identityPage([makeIdentity({ sub: ADMIN_SUB })]));
-    await advanceBroadcastAction(null, formData({ broadcastId: record.broadcastId }));
-    expect(mockCreateAudience).toHaveBeenLastCalledWith("session-token", BUDGET, {
-      clientKey: broadcastIdempotencyKey(record.broadcastId),
-    });
-    warn.mockRestore();
-  });
-
-  it("returns a limit error before any sweep or record when settings are unavailable", async () => {
+  it("returns limit errors before sweeping or creating records", async () => {
     mockSettings.mockResolvedValueOnce(settingsWith({ max_group_members: 0 }));
-    expect(await startBroadcastAction(null, formData())).toEqual({
+    expect(await startBroadcastAction(null, startForm())).toEqual({
       success: false,
       error: "The message service limits are unavailable right now. Try again shortly.",
     });
@@ -371,10 +380,182 @@ describe("startBroadcastAction", () => {
     expect(mockCreateAudience).not.toHaveBeenCalled();
     expect(mockDeleteAudience).not.toHaveBeenCalled();
   });
+
+  it("sweeps only the owner's terminal audiences before creating a new audience", async () => {
+    seedRecord(OTHER_ID, {
+      status: "stopped",
+      audienceId: "other-audience",
+      excludeAuthSub: "sub-other-admin",
+      createdAt: NOW + 2,
+      updatedAt: NOW + 2,
+    });
+    seedRecord(OLD_ID, {
+      status: "no_recipients",
+      audienceId: "own-audience",
+      createdAt: NOW + 1,
+      updatedAt: NOW + 1,
+    });
+    await expect(
+      startBroadcastAction(null, startForm({ broadcastId: START_ID })),
+    ).rejects.toThrow(
+      `REDIRECT:/admin/messages/broadcast?broadcast=${encodeURIComponent(START_ID)}`,
+    );
+    expect(mockDeleteAudience).toHaveBeenCalledTimes(1);
+    expect(mockDeleteAudience).toHaveBeenCalledWith(
+      "session-token",
+      BUDGET,
+      "own-audience",
+    );
+    expect(storedRecord(OLD_ID)?.audienceId).toBeUndefined();
+    expect(storedRecord(OTHER_ID)?.audienceId).toBe("other-audience");
+    expect(storedRecord(OTHER_ID)?.status).toBe("stopped");
+    expect(storedRecord(START_ID)?.audienceId).toBe(AUDIENCE_ID);
+    expect(mockCreateAudience).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to create when the cleanup sweep fails", async () => {
+    seedRecord(ADMIN_ID, { status: "stopped", audienceId: "old-audience" });
+    mockDeleteAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
+    expect(await startBroadcastAction(null, startForm({ broadcastId: START_ID }))).toEqual({
+      success: false,
+      broadcastId: START_ID,
+      error: `${MESSAGE_UNAVAILABLE_MESSAGE} Try again shortly.`,
+    });
+    expect(mockCreateAudience).not.toHaveBeenCalled();
+    expect(mockRedirect).not.toHaveBeenCalled();
+    expect(readBroadcastRecords(NOW)).toHaveLength(1);
+    expect(storedRecord()?.audienceId).toBe("old-audience");
+  });
+
+  it("fails closed with a storage error when stored records are corrupt", async () => {
+    config.set(MESSAGE_BROADCASTS_CONFIG_KEY, "not-json");
+    expect(await startBroadcastAction(null, startForm())).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      error:
+        "Broadcast storage is unavailable or invalid; check stored broadcast records before retrying.",
+    });
+    expect(mockCreateAudience).not.toHaveBeenCalled();
+    expect(mockRedirect).not.toHaveBeenCalled();
+  });
+
+  it("resumes an identical payload and rejects mismatched, foreign, or terminal ids", async () => {
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
+    await expect(
+      startBroadcastAction(
+        null,
+        startForm({ subject: DEFAULT_SUBJECT, body: DEFAULT_BODY }),
+      ),
+    ).rejects.toThrow(
+      `REDIRECT:/admin/messages/broadcast?broadcast=${encodeURIComponent(ADMIN_ID)}`,
+    );
+    expect(mockCreateAudience).not.toHaveBeenCalled();
+    expect(storedRecord()?.revision).toBe(1);
+
+    mockRedirect.mockClear();
+    config.clear();
+    seedRecord(ADMIN_ID);
+    expect(
+      await startBroadcastAction(
+        null,
+        startForm({ subject: DEFAULT_SUBJECT, body: "Changed body" }),
+      ),
+    ).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error:
+        "This broadcast id was already used with different content. Change the content or start a new broadcast.",
+    });
+    expect(storedRecord()?.body).toBe(DEFAULT_BODY);
+    expect(mockCreateAudience).not.toHaveBeenCalled();
+    expect(mockRedirect).not.toHaveBeenCalled();
+
+    config.clear();
+    seedRecord(ADMIN_ID, { excludeAuthSub: "sub-other-admin" });
+    expect(
+      await startBroadcastAction(
+        null,
+        startForm({ subject: DEFAULT_SUBJECT, body: DEFAULT_BODY }),
+      ),
+    ).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error: "This broadcast id belongs to another admin. Start a new broadcast.",
+    });
+    expect(storedRecord()?.excludeAuthSub).toBe("sub-other-admin");
+
+    config.clear();
+    seedRecord(ADMIN_ID, { status: "sent", messageId: MESSAGE_ID });
+    expect(
+      await startBroadcastAction(
+        null,
+        startForm({ subject: DEFAULT_SUBJECT, body: DEFAULT_BODY }),
+      ),
+    ).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "sent",
+      continue: false,
+      error: "This broadcast was already sent and cannot send again.",
+    });
+    expect(mockCreateAudience).not.toHaveBeenCalled();
+  });
+
+  it("keeps a transient create failure resumable without an orphan audience link", async () => {
+    mockCreateAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
+    expect(await startBroadcastAction(null, startForm())).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast audience could not be staged right now. Try again shortly.",
+    });
+    expect(storedRecord()?.status).toBe("scanning");
+    expect(storedRecord()?.audienceId).toBeUndefined();
+    expect(mockRedirect).not.toHaveBeenCalled();
+
+    mockCreateAudience.mockResolvedValueOnce({
+      audience: explicitAudience(),
+      created: false,
+    });
+    mockSeal.mockResolvedValueOnce(sealedAudience(0, { entryCount: 0 }));
+    const resumed = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(resumed).toMatchObject({ success: true, status: "no_recipients" });
+    expect(mockCreateAudience).toHaveBeenLastCalledWith("session-token", BUDGET, {
+      clientKey: broadcastIdempotencyKey(ADMIN_ID),
+    });
+  });
+
+  it("stops a new record when audience creation fails structurally", async () => {
+    mockCreateAudience.mockRejectedValueOnce(serviceError("audience_limit", 429));
+    expect(await startBroadcastAction(null, startForm())).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error: "The broadcast audience could not be created. Start a new broadcast to send again.",
+    });
+    expect(storedRecord()).toMatchObject({
+      status: "stopped",
+      lastError: "The broadcast audience could not be created.",
+    });
+    expect(storedRecord()?.audienceId).toBeUndefined();
+    expect(mockDeleteAudience).not.toHaveBeenCalled();
+    expect(mockRedirect).not.toHaveBeenCalled();
+  });
 });
 
-describe("advanceBroadcastAction validation, terminals, and audience setup", () => {
-  it("rejects invalid/missing ids and missing records", async () => {
+describe("advanceBroadcastAction validation, owners, and terminal states", () => {
+  it("requires admin/session and rejects missing or invalid ids", async () => {
+    mockIsAdmin.mockResolvedValueOnce(false);
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      error: "Unauthorized.",
+    });
     expect(await advanceBroadcastAction(null, formData())).toEqual({
       success: false,
       error: "Start a new broadcast to continue.",
@@ -387,113 +568,57 @@ describe("advanceBroadcastAction validation, terminals, and audience setup", () 
     expect(await advanceBroadcastAction(null, formData({ broadcastId: missing }))).toEqual({
       success: false,
       broadcastId: missing,
+      continue: false,
       error: "This broadcast record is not available. Start a new broadcast.",
     });
+    expect(mockGetAudience).not.toHaveBeenCalled();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
   });
 
   it("never resumes terminal states", async () => {
     for (const status of ["sent", "no_recipients", "stopped", "abandoned"] as const) {
-      const id = "33333333-3333-4333-8333-333333333333";
       config.clear();
-      seedRecord(id, {
+      seedRecord(ADMIN_ID, {
         status,
         ...(status === "stopped" ? { lastError: "boom" } : {}),
       });
-      const result = await advanceBroadcastAction(null, formData({ broadcastId: id }));
+      const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
       expect(result.success).toBe(false);
-      expect(result.broadcastId).toBe(id);
+      expect(result.status).toBe(status);
+      expect(result.broadcastId).toBe(ADMIN_ID);
       if (status === "sent") expect(result.error).toContain("already sent");
       if (status === "stopped") expect(result.error).toContain("boom");
       expect(mockGetAudience).not.toHaveBeenCalled();
-      expect(mockListUsers).not.toHaveBeenCalled();
+      expect(mockListUsersPage).not.toHaveBeenCalled();
       expect(mockSendAudience).not.toHaveBeenCalled();
     }
   });
 
-  it("creates a missing audience with clientKey, scans eligible users, seals, and sends once", async () => {
-    seedRecord(ADMIN_ID, { excludeAuthSub: ADMIN_SUB });
-    mockListUsers.mockResolvedValueOnce(
-      identityPage(
-        [
-          makeIdentity({ sub: ADMIN_SUB, username: "viewer" }),
-          makeIdentity({ sub: "sub-peer", username: "peer" }),
-          makeIdentity({ sub: "sub-banned", username: "banned", bannedUntil: NOW + 100 }),
-          makeIdentity({
-            sub: "sub-deleted",
-            username: "deleted",
-            deletedAt: "2026-01-01T00:00:00Z",
-          }),
-          makeIdentity({ sub: "sub-inactive", username: "inactive", isActive: false }),
-        ],
-        200,
-        0,
-        5,
-      ),
-    );
-
-    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(result).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
-      message: "Broadcast sent to 1 recipient(s).",
-    });
-    expect(mockCreateAudience).toHaveBeenCalledWith("session-token", BUDGET, {
-      clientKey: broadcastIdempotencyKey(ADMIN_ID),
-    });
-    expect(mockGetAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
-    expect(mockListUsers).toHaveBeenCalledWith(200, 0);
-    expect(mockAddEntries).toHaveBeenCalledWith(
-      "session-token",
-      BUDGET,
-      AUDIENCE_ID,
-      ["sub-peer"],
-    );
-    expect(mockSeal).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
-    expect(mockSendAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID, {
-      kind: "demo_note",
-      subject: "Admin broadcast",
-      body: "An administrative broadcast was sent to all eligible users.",
-      idempotencyKey: broadcastIdempotencyKey(ADMIN_ID),
-      forwardToEmail: false,
-    });
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/outbox/${MESSAGE_ID}`);
-    expect(storedRecord()).toMatchObject({
-      status: "sent",
-      messageId: MESSAGE_ID,
-      authOffset: 200,
-      eligibleCount: 1,
-      entryCount: 1,
-      authTotal: 5,
-    });
-    expect(storedRecord()?.audienceId).toBeUndefined();
-  });
-
-  it("rejects non-owner advance before terminal handling or any service call and leaves the record unchanged", async () => {
+  it("rejects non-owner advance before terminal handling or any service call", async () => {
     seedRecord(ADMIN_ID, {
       audienceId: AUDIENCE_ID,
       excludeAuthSub: "sub-other-admin",
     });
-
     expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: "Only the admin who started this broadcast can continue or clean it up.",
+      status: "scanning",
+      continue: false,
+      error:
+        "Only the admin who started this broadcast can continue it. This view is read-only.",
     });
     expect(mockGetAudience).not.toHaveBeenCalled();
-    expect(mockListUsers).not.toHaveBeenCalled();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
     expect(mockAddEntries).not.toHaveBeenCalled();
     expect(mockSeal).not.toHaveBeenCalled();
     expect(mockSendAudience).not.toHaveBeenCalled();
     expect(mockDeleteAudience).not.toHaveBeenCalled();
-    expect(mockRevalidate).not.toHaveBeenCalled();
     expect(storedRecord()).toMatchObject({
       status: "scanning",
       audienceId: AUDIENCE_ID,
       excludeAuthSub: "sub-other-admin",
     });
 
-    // Ownership is checked before terminal handling: a non-owner sees the
-    // owner error, not terminal state details.
     config.clear();
     seedRecord(ADMIN_ID, {
       status: "sent",
@@ -503,7 +628,10 @@ describe("advanceBroadcastAction validation, terminals, and audience setup", () 
     expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: "Only the admin who started this broadcast can continue or clean it up.",
+      status: "sent",
+      continue: false,
+      error:
+        "Only the admin who started this broadcast can continue it. This view is read-only.",
     });
     expect(storedRecord()).toMatchObject({
       status: "sent",
@@ -512,59 +640,132 @@ describe("advanceBroadcastAction validation, terminals, and audience setup", () 
     });
   });
 
-  it("resumes the owner's broadcast and excludes only the initiator while including another admin", async () => {
-    seedRecord(ADMIN_ID, {
-      audienceId: AUDIENCE_ID,
-      excludeAuthSub: ADMIN_SUB,
+  it("returns limit errors before fetching the audience or scanning", async () => {
+    mockSettings.mockResolvedValueOnce(settingsWith({ max_group_batch_recipients: 0 }));
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      error: "The message service limits are unavailable right now. Try again shortly.",
     });
-    mockGetAudience.mockResolvedValueOnce(explicitAudience({ entryCount: 0 }));
-    mockListUsers.mockResolvedValueOnce(
-      identityPage(
-        [
-          makeIdentity({ sub: ADMIN_SUB }),
-          makeIdentity({ sub: "sub-other-admin" }),
-          makeIdentity({ sub: "sub-peer" }),
-        ],
-        200,
-        0,
-        3,
-      ),
+    expect(mockGetAudience).not.toHaveBeenCalled();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
+    expect(storedRecord()?.status).toBe("scanning");
+  });
+});
+
+describe("advanceBroadcastAction audience setup and fetch failure handling", () => {
+  it("creates a missing audience with clientKey, scans eligible users, seals, and sends once", async () => {
+    seedRecord(ADMIN_ID);
+    mockListUsersPage.mockResolvedValueOnce(
+      identityPage([
+        makeIdentity({ sub: ADMIN_SUB, username: "owner" }),
+        makeIdentity({ sub: "sub-other-admin", username: "other.admin" }),
+        makeIdentity({ sub: "sub-peer", username: "peer" }),
+        makeIdentity({ sub: "sub-banned", username: "banned", bannedUntil: NOW + 100 }),
+        makeIdentity({
+          sub: "sub-deleted",
+          username: "deleted",
+          deletedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeIdentity({ sub: "sub-inactive", username: "inactive", isActive: false }),
+      ]),
     );
     mockAddEntries.mockResolvedValueOnce({ added: 2, unchanged: 0, entryCount: 2 });
     mockSeal.mockResolvedValueOnce(sealedAudience(2));
     mockSendAudience.mockResolvedValueOnce(sentConversation(2));
 
     const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(result.message).toBe("Broadcast sent to 2 recipient(s).");
+    expect(result).toEqual({
+      success: true,
+      broadcastId: ADMIN_ID,
+      status: "sent",
+      continue: false,
+      progress: { advanced: true, entryCount: 2, eligibleCount: 2 },
+      message: "Broadcast sent to 2 recipient(s).",
+    });
+    expect(mockCreateAudience).toHaveBeenCalledWith("session-token", BUDGET, {
+      clientKey: broadcastIdempotencyKey(ADMIN_ID),
+    });
+    expect(mockGetAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
+    expect(mockListUsersPage).toHaveBeenCalledWith({ limit: 200 });
     expect(mockAddEntries).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID, [
       "sub-other-admin",
       "sub-peer",
     ]);
-    expect(storedRecord()?.excludeAuthSub).toBe(ADMIN_SUB);
-    expect(storedRecord()?.status).toBe("sent");
+    expect(mockSeal).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
+    expect(mockSendAudience).toHaveBeenCalledWith(
+      "session-token",
+      BUDGET,
+      AUDIENCE_ID,
+      expectedEnvelope(ADMIN_ID),
+    );
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/outbox/${MESSAGE_ID}`);
+    expect(storedRecord()).toMatchObject({
+      status: "sent",
+      messageId: MESSAGE_ID,
+      eligibleCount: 2,
+      entryCount: 2,
+      excludeAuthSub: ADMIN_SUB,
+    });
+    expect(storedRecord()?.audienceId).toBeUndefined();
+    expect(storedRecord()).not.toHaveProperty("authCursor");
   });
 
-  it("stops and clears the record when the explicit audience is no longer available", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("keeps transient audience create failures resumable and stops structured failures", async () => {
+    seedRecord(ADMIN_ID);
+    mockCreateAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast audience could not be staged right now. Try again shortly.",
+    });
+    expect(storedRecord()?.status).toBe("scanning");
+    expect(storedRecord()?.audienceId).toBeUndefined();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
+
+    config.clear();
+    seedRecord(ADMIN_ID);
+    mockCreateAudience.mockRejectedValueOnce(serviceError("audience_limit", 429));
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error: "The broadcast audience could not be created. Start a new broadcast to send again.",
+    });
+    expect(storedRecord()?.status).toBe("stopped");
+    expect(storedRecord()?.audienceId).toBeUndefined();
+    expect(mockDeleteAudience).not.toHaveBeenCalled();
+  });
+
+  it("stops and clears the record when the explicit audience is gone", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
     mockGetAudience.mockRejectedValueOnce(serviceError("not_found", 404));
     const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("no longer available");
+    expect(result).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error: "The broadcast audience is no longer available. Start a new broadcast to send again.",
+    });
     expect(storedRecord()?.status).toBe("stopped");
     expect(storedRecord()?.audienceId).toBeUndefined();
-    expect(mockListUsers).not.toHaveBeenCalled();
-    warn.mockRestore();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
+    expect(mockDeleteAudience).not.toHaveBeenCalled();
   });
 
   it("keeps transient audience lookup failures resumable and stops structured ones with cleanup", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
     mockGetAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
     expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast audience lookup failed transiently. It remains resumable.",
     });
     expect(storedRecord()?.status).toBe("scanning");
     expect(storedRecord()?.audienceId).toBe(AUDIENCE_ID);
@@ -573,41 +774,20 @@ describe("advanceBroadcastAction validation, terminals, and audience setup", () 
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
     mockGetAudience.mockRejectedValueOnce(serviceError("capability_scope", 403));
     const structured = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(structured.success).toBe(false);
-    expect(structured.error).toContain("service is unavailable");
+    expect(structured).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error:
+        "The broadcast audience metadata could not be read. Start a new broadcast to send again.",
+    });
     expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
     expect(storedRecord()?.status).toBe("stopped");
     expect(storedRecord()?.audienceId).toBeUndefined();
-    warn.mockRestore();
   });
 
-  it("reconciles a sent audience with or without a message link instead of resending", async () => {
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(sentAudience(3));
-    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
-      message: "Broadcast sent to 3 recipient(s).",
-    });
-    expect(mockSendAudience).not.toHaveBeenCalled();
-    expect(storedRecord()).toMatchObject({ status: "sent", messageId: MESSAGE_ID });
-    expect(storedRecord()?.audienceId).toBeUndefined();
-
-    config.clear();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(sentAudience(3, null));
-    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
-      message: "This broadcast was already sent; its message is no longer available.",
-    });
-    expect(mockSendAudience).not.toHaveBeenCalled();
-    expect(storedRecord()?.status).toBe("sent");
-    expect(storedRecord()?.messageId).toBeUndefined();
-  });
-
-  it("stops on invalid audience metadata and cleans up", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("stops on non-explicit audience metadata and cleans up", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
     mockGetAudience.mockResolvedValueOnce({
       id: AUDIENCE_ID,
@@ -621,37 +801,33 @@ describe("advanceBroadcastAction validation, terminals, and audience setup", () 
       sentAt: NOW,
     });
     const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("metadata was invalid");
+    expect(result).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error:
+        "The broadcast audience metadata was invalid. Start a new broadcast to send again.",
+    });
     expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
     expect(storedRecord()?.status).toBe("stopped");
+    expect(storedRecord()?.audienceId).toBeUndefined();
     expect(mockSendAudience).not.toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  it("returns a limit error before scanning when settings are unavailable", async () => {
-    mockSettings.mockResolvedValueOnce(settingsWith({ max_group_batch_recipients: 0 }));
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: false,
-      error: "The message service limits are unavailable right now. Try again shortly.",
-    });
-    expect(mockListUsers).not.toHaveBeenCalled();
-    expect(storedRecord()?.status).toBe("scanning");
   });
 });
 
-describe("advanceBroadcastAction scanning, batches, seal, and send recovery", () => {
-  it("scans a full 10-page window, reports service counts, and resumes from sealed data", async () => {
+describe("advanceBroadcastAction keyset scanning, batches, seal, and send recovery", () => {
+  it("scans a bounded 10-page keyset window, stores authCursor, and resumes from it", async () => {
+    mockSettings.mockResolvedValue(settingsWith({ max_group_batch_recipients: 5 }));
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockSettings.mockResolvedValueOnce(
-      settingsWith({ max_group_members: 10, max_group_batch_recipients: 200 }),
-    );
-    const pages = new Map<number, IdentityUser[]>();
-    for (let page = 0; page < 10; page += 1) pages.set(page * 200, users(200, page * 200));
-    mockListUsers.mockImplementation(async (limit = 200, offset = 0) =>
-      identityPage(pages.get(offset) ?? [], limit, offset, 2001),
-    );
+    for (let page = 0; page < 10; page += 1) {
+      mockListUsersPage.mockResolvedValueOnce(
+        identityPage(
+          [makeIdentity({ sub: `sub-${String(page).padStart(4, "0")}` })],
+          `cur-${page + 1}`,
+        ),
+      );
+    }
     let totalEntries = 0;
     mockAddEntries.mockImplementation(async (_token, _max, _id, add) => {
       totalEntries += add.length;
@@ -662,151 +838,224 @@ describe("advanceBroadcastAction scanning, batches, seal, and send recovery", ()
     expect(result).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
-      message: "Scanned 10 auth page(s); added 2000 eligible member(s). Continue scanning.",
+      status: "scanning",
+      continue: true,
+      progress: { advanced: true, entryCount: 10, eligibleCount: 10 },
+      message: "Scanned 10 auth page(s); staged 10 recipient(s).",
     });
-    expect(mockListUsers).toHaveBeenCalledTimes(10);
-    expect(mockAddEntries).toHaveBeenCalledTimes(10);
+    expect(mockListUsersPage).toHaveBeenCalledTimes(10);
+    expect(mockListUsersPage).toHaveBeenNthCalledWith(1, { limit: 5 });
+    expect(mockListUsersPage).toHaveBeenNthCalledWith(10, { limit: 5, cursor: "cur-9" });
+    expect(mockAddEntries).toHaveBeenCalledTimes(2);
+    expect((mockAddEntries.mock.calls[0]?.[3] as string[])).toHaveLength(5);
+    expect((mockAddEntries.mock.calls[1]?.[3] as string[])).toHaveLength(5);
     expect(mockSeal).not.toHaveBeenCalled();
     expect(mockSendAudience).not.toHaveBeenCalled();
     expect(storedRecord()).toMatchObject({
       status: "scanning",
-      authOffset: 2000,
-      eligibleCount: 2000,
-      entryCount: 2000,
-      authTotal: 2001,
+      authCursor: "cur-10",
+      eligibleCount: 10,
+      entryCount: 10,
     });
 
-    mockListUsers.mockReset();
-    mockListUsers.mockResolvedValueOnce(identityPage([], 200, 2000, 2001));
-    mockGetAudience.mockResolvedValueOnce(explicitAudience({ entryCount: 2000 }));
-    mockSeal.mockResolvedValueOnce(sealedAudience(2000));
-    mockSendAudience.mockResolvedValueOnce(sentConversation(2000));
+    mockListUsersPage.mockResolvedValueOnce(
+      identityPage([makeIdentity({ sub: "sub-last" })]),
+    );
+    mockGetAudience.mockResolvedValueOnce(explicitAudience({ entryCount: 10 }));
+    mockSeal.mockResolvedValueOnce(sealedAudience(11));
+    mockSendAudience.mockResolvedValueOnce(sentConversation(11));
 
     const continued = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(mockListUsers).toHaveBeenCalledWith(200, 2000);
     expect(continued).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
-      message: "Broadcast sent to 2000 recipient(s).",
+      status: "sent",
+      continue: false,
+      progress: { advanced: true, entryCount: 11, eligibleCount: 11 },
+      message: "Broadcast sent to 11 recipient(s).",
     });
+    expect(mockListUsersPage).toHaveBeenLastCalledWith({ limit: 5, cursor: "cur-10" });
     expect(storedRecord()).toMatchObject({
       status: "sent",
       messageId: MESSAGE_ID,
-      authOffset: 2200,
-      eligibleCount: 2000,
-      entryCount: 2000,
+      eligibleCount: 11,
+      entryCount: 11,
     });
+    expect(storedRecord()).not.toHaveProperty("authCursor");
   });
 
-  it("stops safely when the auth user count changes between or within scan windows", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, authTotal: 10 });
-    mockListUsers.mockResolvedValueOnce(identityPage(users(2), 200, 0, 11));
-    const between = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(between.success).toBe(false);
-    expect(between.error).toContain("user list changed");
-    expect(storedRecord()?.status).toBe("stopped");
-    expect(storedRecord()?.audienceId).toBeUndefined();
-    expect(mockAddEntries).not.toHaveBeenCalled();
-    expect(mockSendAudience).not.toHaveBeenCalled();
+  it("resets cursor and eligibleCount once on invalid_cursor, then continues from the top", async () => {
+    seedRecord(ADMIN_ID, {
+      audienceId: AUDIENCE_ID,
+      authCursor: "stale-cursor",
+      eligibleCount: 7,
+    });
+    mockListUsersPage
+      .mockRejectedValueOnce(new AuthServiceError(400, "invalid_cursor"))
+      .mockResolvedValueOnce(identityPage([makeIdentity({ sub: "sub-peer" })]));
+    mockSeal.mockResolvedValueOnce(sealedAudience(1));
+    mockSendAudience.mockResolvedValueOnce(sentConversation(1));
 
-    config.clear();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockListUsers
-      .mockResolvedValueOnce(identityPage(users(200, 0), 200, 0, 200))
-      .mockResolvedValueOnce(identityPage(users(200, 200), 200, 200, 201));
-    const within = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(within.success).toBe(false);
-    expect(within.error).toContain("user list changed");
-    expect(storedRecord()?.status).toBe("stopped");
-    expect(mockAddEntries).not.toHaveBeenCalled();
-    warn.mockRestore();
+    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(result).toMatchObject({ success: true, status: "sent" });
+    expect(mockListUsersPage).toHaveBeenNthCalledWith(1, {
+      limit: 200,
+      cursor: "stale-cursor",
+    });
+    expect(mockListUsersPage).toHaveBeenNthCalledWith(2, { limit: 200 });
+    expect(storedRecord()).toMatchObject({
+      status: "sent",
+      eligibleCount: 1,
+      entryCount: 1,
+    });
+    expect(storedRecord()).not.toHaveProperty("authCursor");
   });
 
-  it("keeps scanning failures resumable and stops structured batch failures with cleanup", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("keeps the reset cursor state and stops scanning when invalid_cursor persists", async () => {
+    seedRecord(ADMIN_ID, {
+      audienceId: AUDIENCE_ID,
+      authCursor: "stale-cursor",
+      eligibleCount: 7,
+    });
+    mockListUsersPage
+      .mockRejectedValueOnce(new AuthServiceError(400, "invalid_cursor"))
+      .mockRejectedValueOnce(
+        new AuthServiceError(400, "invalid_cursor", { code: "invalid_cursor" }),
+      );
+    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(result).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast could not scan users right now. Try again shortly.",
+    });
+    expect(mockListUsersPage).toHaveBeenCalledTimes(2);
+    expect(storedRecord()).toMatchObject({
+      status: "scanning",
+      audienceId: AUDIENCE_ID,
+      eligibleCount: 0,
+    });
+    expect(storedRecord()).not.toHaveProperty("authCursor");
+    expect(mockAddEntries).not.toHaveBeenCalled();
+    expect(mockSeal).not.toHaveBeenCalled();
+  });
+
+  it("keeps transient auth scan failures resumable", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockListUsers.mockRejectedValueOnce(new Error("auth down"));
+    mockListUsersPage.mockRejectedValueOnce(new Error("auth down"));
     expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
       error: "The broadcast could not scan users right now. Try again shortly.",
     });
     expect(storedRecord()?.status).toBe("scanning");
+    expect(mockAddEntries).not.toHaveBeenCalled();
+  });
 
-    mockListUsers.mockResolvedValueOnce(identityPage(users(1)));
+  it("keeps transient batch failures resumable and stops structured ones with cleanup", async () => {
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
+    mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
     mockAddEntries.mockRejectedValueOnce(serviceError("unavailable", 503));
     expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast could not stage recipients right now. Try again shortly.",
     });
     expect(storedRecord()?.status).toBe("scanning");
     expect(storedRecord()?.eligibleCount).toBe(0);
-    expect(storedRecord()?.authOffset).toBe(0);
+    expect(storedRecord()).not.toHaveProperty("authCursor");
     expect(mockDeleteAudience).not.toHaveBeenCalled();
 
-    mockListUsers.mockResolvedValueOnce(identityPage(users(1)));
+    config.clear();
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
+    mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
     mockAddEntries.mockRejectedValueOnce(serviceError("audience_limit", 429));
     const structured = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(structured.success).toBe(false);
-    expect(structured.error).toBe(
-      `${AUDIENCE_LIMIT_MESSAGE} Start a new broadcast to send again.`,
-    );
+    expect(structured).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error: "The broadcast could not stage recipients. Start a new broadcast to send again.",
+    });
     expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
     expect(storedRecord()?.status).toBe("stopped");
     expect(storedRecord()?.audienceId).toBeUndefined();
 
     config.clear();
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockListUsers.mockResolvedValueOnce(identityPage(users(1)));
+    mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
     mockAddEntries.mockRejectedValueOnce(serviceError("capability_scope", 403));
     mockDeleteAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
     const retained = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(retained.success).toBe(false);
-    expect(retained.error).toContain("Pending audience cleanup will retry");
+    expect(retained).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error:
+        "The broadcast could not stage recipients. Start a new broadcast to send again. Pending audience cleanup will retry before the next broadcast.",
+    });
     expect(storedRecord()?.status).toBe("stopped");
     expect(storedRecord()?.audienceId).toBe(AUDIENCE_ID);
-    warn.mockRestore();
   });
 
   it("keeps transient seal failures resumable and stops structured seal failures with cleanup", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockListUsers.mockResolvedValueOnce(identityPage(users(1)));
+    mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
     mockAddEntries.mockResolvedValueOnce({ added: 1, unchanged: 0, entryCount: 1 });
     mockSeal.mockRejectedValueOnce(serviceError("unavailable", 503));
-    const transient = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(transient).toEqual({
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast audience could not be sealed right now. Try again shortly.",
     });
-    expect(storedRecord()?.status).toBe("scanning");
-    expect(storedRecord()).toMatchObject({ authOffset: 200, eligibleCount: 1, entryCount: 1 });
+    expect(storedRecord()).toMatchObject({
+      status: "scanning",
+      eligibleCount: 1,
+      entryCount: 1,
+    });
+    expect(storedRecord()).not.toHaveProperty("authCursor");
     expect(mockSendAudience).not.toHaveBeenCalled();
 
-    mockListUsers.mockResolvedValueOnce(identityPage(users(1)));
-    mockAddEntries.mockResolvedValueOnce({ added: 0, unchanged: 1, entryCount: 1 });
+    config.clear();
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
+    mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
+    mockAddEntries.mockResolvedValueOnce({ added: 1, unchanged: 0, entryCount: 1 });
     mockSeal.mockRejectedValueOnce(serviceError("capability_scope", 403));
     const structured = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(structured.success).toBe(false);
+    expect(structured).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error:
+        "The broadcast audience could not be sealed. Start a new broadcast to send again.",
+    });
     expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
     expect(storedRecord()?.status).toBe("stopped");
     expect(storedRecord()?.audienceId).toBeUndefined();
-    warn.mockRestore();
   });
 
-  it("marks zero eligible recipients as no_recipients, cleans up the audience, and sweeps retained ids", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("finishes no_recipients, cleans up, and retains failed cleanup for the next sweep", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, excludeAuthSub: ADMIN_SUB });
-    mockListUsers.mockResolvedValueOnce(identityPage([makeIdentity({ sub: ADMIN_SUB })], 200, 0, 1));
-    mockGetAudience.mockResolvedValueOnce(explicitAudience());
+    mockListUsersPage.mockResolvedValueOnce(
+      identityPage([makeIdentity({ sub: ADMIN_SUB })]),
+    );
     mockSeal.mockResolvedValueOnce(sealedAudience(0, { entryCount: 0 }));
-
     expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
+      status: "no_recipients",
+      continue: false,
+      progress: { advanced: true, entryCount: 0, eligibleCount: 0 },
       message: "No eligible recipients were found; no message was sent.",
     });
     expect(mockAddEntries).not.toHaveBeenCalled();
@@ -817,136 +1066,223 @@ describe("advanceBroadcastAction scanning, batches, seal, and send recovery", ()
 
     config.clear();
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, excludeAuthSub: ADMIN_SUB });
-    mockListUsers.mockResolvedValueOnce(identityPage([], 200, 0, 0));
+    mockListUsersPage.mockResolvedValueOnce(identityPage([]));
     mockSeal.mockResolvedValueOnce(sealedAudience(0, { entryCount: 0 }));
     mockDeleteAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
     const retained = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
     expect(retained).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
+      status: "no_recipients",
+      continue: false,
       error:
-        "No eligible recipients were found, but audience cleanup could not be completed. Try starting a new broadcast to retry cleanup.",
+        "No eligible recipients were found, but audience cleanup could not be completed. Start a new broadcast later to retry cleanup.",
     });
     expect(storedRecord()?.status).toBe("no_recipients");
     expect(storedRecord()?.audienceId).toBe(AUDIENCE_ID);
 
     // The next broadcast sweeps the retained terminal audience before creating a new one.
-    mockListUsers.mockReset();
-    mockListUsers.mockResolvedValueOnce(identityPage([], 200, 0, 0));
-    mockDeleteAudience.mockResolvedValueOnce({ success: true });
-    await startBroadcastAction(null, formData());
-    expect(mockDeleteAudience).toHaveBeenLastCalledWith("session-token", BUDGET, AUDIENCE_ID);
-    expect(storedRecord(ADMIN_ID)?.audienceId).toBeUndefined();
+    mockListUsersPage.mockReset();
+    mockListUsersPage.mockResolvedValue(identityPage([]));
+    await expect(
+      startBroadcastAction(null, startForm({ broadcastId: START_ID })),
+    ).rejects.toThrow(
+      `REDIRECT:/admin/messages/broadcast?broadcast=${encodeURIComponent(START_ID)}`,
+    );
+    expect(mockDeleteAudience).toHaveBeenLastCalledWith(
+      "session-token",
+      BUDGET,
+      AUDIENCE_ID,
+    );
+    expect(storedRecord()?.audienceId).toBeUndefined();
     expect(readBroadcastRecords(NOW)).toHaveLength(2);
-    warn.mockRestore();
   });
 
   it("skips scanning for a sealed audience and sends with transient retry", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 2 });
-    mockGetAudience.mockResolvedValueOnce(sealedAudience(2));
-    mockSendAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
+    seedRecord(ADMIN_ID, {
+      audienceId: AUDIENCE_ID,
+      entryCount: 2,
+      eligibleCount: 2,
+    });
+    mockGetAudience.mockResolvedValue(sealedAudience(2));
+    mockSendAudience
+      .mockRejectedValueOnce(serviceError("unavailable", 503))
+      .mockResolvedValueOnce(sentConversation(2));
+
     const transient = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
     expect(transient).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
+      status: "scanning",
+      continue: false,
+      error: "The broadcast message send failed transiently. It remains resumable.",
     });
-    expect(mockListUsers).not.toHaveBeenCalled();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
     expect(mockSeal).not.toHaveBeenCalled();
     expect(storedRecord()?.status).toBe("scanning");
     expect(storedRecord()?.audienceId).toBe(AUDIENCE_ID);
 
-    mockGetAudience.mockResolvedValueOnce(sealedAudience(2));
-    mockSendAudience.mockResolvedValueOnce(sentConversation(2));
     const retried = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
     expect(retried).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
+      status: "sent",
+      continue: false,
+      progress: { advanced: true, entryCount: 2, eligibleCount: 2 },
       message: "Broadcast sent to 2 recipient(s).",
     });
-    expect(mockListUsers).not.toHaveBeenCalled();
-    expect(storedRecord()?.status).toBe("sent");
-    expect(storedRecord()?.messageId).toBe(MESSAGE_ID);
-    warn.mockRestore();
+    expect(mockListUsersPage).not.toHaveBeenCalled();
+    expect(mockSeal).not.toHaveBeenCalled();
+    expect(storedRecord()).toMatchObject({
+      status: "sent",
+      messageId: MESSAGE_ID,
+    });
+    expect(storedRecord()?.audienceId).toBeUndefined();
   });
 
-  it("reconciles structured send failures through GET before stopping or cleaning up", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const resetSendMocks = () => {
-      mockGetAudience.mockReset();
-      mockSendAudience.mockReset();
-      mockDeleteAudience.mockReset();
-      mockDeleteAudience.mockResolvedValue({ success: true });
-    };
-
-    // Idempotency conflict but the message was committed -> reconcile sent.
-    resetSendMocks();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1 });
+  it("reconciles a sent audience after idempotency conflict instead of resending", async () => {
+    seedRecord(ADMIN_ID, {
+      audienceId: AUDIENCE_ID,
+      entryCount: 1,
+      eligibleCount: 1,
+    });
     mockGetAudience
       .mockResolvedValueOnce(sealedAudience(1))
       .mockResolvedValueOnce(sentAudience(1));
     mockSendAudience.mockRejectedValueOnce(serviceError("idempotency_conflict", 409));
-    const reconciled = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(reconciled).toEqual({
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
-      message: "Broadcast sent to 1 recipient(s).",
+      status: "sent",
+      continue: false,
+      progress: { advanced: true, entryCount: 1, eligibleCount: 1 },
+      message: "Broadcast already sent to 1 recipient(s).",
     });
+    expect(mockSendAudience).toHaveBeenCalledTimes(1);
+    expect(mockDeleteAudience).not.toHaveBeenCalled();
     expect(storedRecord()).toMatchObject({ status: "sent", messageId: MESSAGE_ID });
+    expect(storedRecord()?.audienceId).toBeUndefined();
 
-    // Expired idempotency and audience still sealed -> stop and clean up.
     config.clear();
-    resetSendMocks();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1 });
+    seedRecord(ADMIN_ID, {
+      audienceId: AUDIENCE_ID,
+      entryCount: 1,
+      eligibleCount: 1,
+    });
+    mockGetAudience
+      .mockReset()
+      .mockResolvedValueOnce(sealedAudience(1))
+      .mockResolvedValueOnce(sentAudience(1, null));
+    mockSendAudience.mockRejectedValueOnce(serviceError("idempotency_conflict", 409));
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: true,
+      broadcastId: ADMIN_ID,
+      status: "sent",
+      continue: false,
+      message: "This broadcast was already sent; its message is no longer available.",
+    });
+    expect(storedRecord()?.status).toBe("sent");
+    expect(storedRecord()?.messageId).toBeUndefined();
+  });
+
+  it("stops with cleanup for structured send failures and reconciles zero-recipient or missing audiences", async () => {
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1, eligibleCount: 1 });
     mockGetAudience
       .mockResolvedValueOnce(sealedAudience(1))
       .mockResolvedValueOnce(sealedAudience(1));
     mockSendAudience.mockRejectedValueOnce(serviceError("idempotency_expired", 410));
-    const stopped = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(stopped.success).toBe(false);
-    expect(stopped.error).toBe(
-      `${IDEMPOTENCY_EXPIRED_MESSAGE} Start a new broadcast to send again.`,
-    );
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error: `${IDEMPOTENCY_EXPIRED_MESSAGE} Start a new broadcast to send again.`,
+    });
     expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
     expect(storedRecord()?.status).toBe("stopped");
+    expect(storedRecord()?.audienceId).toBeUndefined();
 
-    // Reconcile finds a zero-target sealed audience -> finish as no_recipients.
     config.clear();
-    resetSendMocks();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1 });
-    mockGetAudience
-      .mockResolvedValueOnce(sealedAudience(1))
-      .mockResolvedValueOnce(sealedAudience(0, { entryCount: 0 }));
-    mockSendAudience.mockRejectedValueOnce(serviceError("no_recipients", 400));
-    const noRecipients = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(noRecipients.success).toBe(true);
-    expect(noRecipients.message).toBe("No eligible recipients were found; no message was sent.");
-    expect(storedRecord()?.status).toBe("no_recipients");
-
-    // Missing audience after failed send -> stop with reason and clear the id.
-    config.clear();
-    resetSendMocks();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1 });
+    mockGetAudience.mockReset();
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1, eligibleCount: 1 });
     mockGetAudience
       .mockResolvedValueOnce(sealedAudience(1))
       .mockRejectedValueOnce(serviceError("not_found", 404));
     mockSendAudience.mockRejectedValueOnce(serviceError("invalid_state", 409));
     const missing = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(missing.success).toBe(false);
-    expect(missing.error).toContain("no longer available");
+    expect(missing).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "stopped",
+      continue: false,
+      error:
+        "The broadcast audience is no longer available. Start a new broadcast to send again.",
+    });
     expect(storedRecord()?.status).toBe("stopped");
     expect(storedRecord()?.audienceId).toBeUndefined();
-    warn.mockRestore();
+
+    config.clear();
+    mockGetAudience.mockReset();
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID, entryCount: 1, eligibleCount: 1 });
+    mockGetAudience
+      .mockResolvedValueOnce(sealedAudience(1))
+      .mockResolvedValueOnce(sealedAudience(0, { entryCount: 0 }));
+    mockSendAudience.mockRejectedValueOnce(serviceError("no_recipients", 400));
+    expect(await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: true,
+      broadcastId: ADMIN_ID,
+      status: "no_recipients",
+      continue: false,
+      progress: { advanced: true, entryCount: 1, eligibleCount: 1 },
+      message: "No eligible recipients were found; no message was sent.",
+    });
+    expect(storedRecord()?.status).toBe("no_recipients");
+    expect(storedRecord()?.audienceId).toBeUndefined();
+  });
+
+  it("aborts stale updates when the stored record changes concurrently", async () => {
+    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
+    mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
+    mockAddEntries.mockImplementationOnce(async (_token, _max, _id, add) => {
+      const current = storedRecord()!;
+      saveBroadcastRecord(
+        { ...current, revision: current.revision + 5, entryCount: 99 },
+        NOW,
+      );
+      return { added: add.length, unchanged: 0, entryCount: add.length };
+    });
+
+    const result = await advanceBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+    expect(result).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error: "This broadcast changed in another session. Reload and try again.",
+    });
+    expect(storedRecord()).toMatchObject({ entryCount: 99, status: "scanning" });
+    expect(storedRecord()?.eligibleCount).toBe(0);
+    expect(mockSeal).not.toHaveBeenCalled();
+    expect(mockSendAudience).not.toHaveBeenCalled();
   });
 });
 
 describe("abandonBroadcastAction", () => {
-  it("requires admin and a valid record, and refuses terminal records", async () => {
+  it("requires admin and session, and rejects invalid or missing ids", async () => {
     mockIsAdmin.mockResolvedValueOnce(false);
-    expect(await abandonBroadcastAction(null, formData())).toEqual({
+    expect(await abandonBroadcastAction(null, startForm())).toEqual({
       success: false,
       error: "Unauthorized.",
+    });
+    mockUser.mockResolvedValueOnce(null);
+    expect(await abandonBroadcastAction(null, startForm())).toEqual({
+      success: false,
+      error: SESSION_EXPIRED_MESSAGE,
+    });
+    mockToken.mockResolvedValueOnce(null);
+    expect(await abandonBroadcastAction(null, startForm())).toEqual({
+      success: false,
+      error: SESSION_EXPIRED_MESSAGE,
     });
     expect(await abandonBroadcastAction(null, formData({ broadcastId: "bad" }))).toEqual({
       success: false,
@@ -956,17 +1292,24 @@ describe("abandonBroadcastAction", () => {
     expect(await abandonBroadcastAction(null, formData({ broadcastId: missing }))).toEqual({
       success: false,
       broadcastId: missing,
+      continue: false,
       error: "This broadcast record is not available. Start a new broadcast.",
     });
-    seedRecord(ADMIN_ID, { status: "sent" });
-    const terminal = await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(terminal.success).toBe(false);
-    expect(terminal.error).toContain("already sent");
-    expect(mockGetAudience).not.toHaveBeenCalled();
     expect(mockDeleteAudience).not.toHaveBeenCalled();
   });
 
-  it("rejects non-owner abandon before terminal handling and leaves the record unchanged", async () => {
+  it("refuses terminal records and non-owner records without touching storage or services", async () => {
+    for (const status of ["sent", "no_recipients", "stopped", "abandoned"] as const) {
+      config.clear();
+      seedRecord(ADMIN_ID, { status });
+      const terminal = await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
+      expect(terminal.success).toBe(false);
+      expect(terminal.status).toBe(status);
+      expect(terminal.error).toEqual(expect.any(String));
+      expect(mockDeleteAudience).not.toHaveBeenCalled();
+    }
+
+    config.clear();
     seedRecord(ADMIN_ID, {
       audienceId: AUDIENCE_ID,
       excludeAuthSub: "sub-other-admin",
@@ -974,41 +1317,25 @@ describe("abandonBroadcastAction", () => {
     expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: false,
       broadcastId: ADMIN_ID,
-      error: "Only the admin who started this broadcast can continue or clean it up.",
+      status: "scanning",
+      continue: false,
+      error: "Only the admin who started this broadcast can abandon it.",
     });
-    expect(mockGetAudience).not.toHaveBeenCalled();
     expect(mockDeleteAudience).not.toHaveBeenCalled();
-    expect(mockRevalidate).not.toHaveBeenCalled();
     expect(storedRecord()).toMatchObject({
       status: "scanning",
       audienceId: AUDIENCE_ID,
       excludeAuthSub: "sub-other-admin",
     });
-
-    config.clear();
-    seedRecord(ADMIN_ID, {
-      status: "stopped",
-      audienceId: AUDIENCE_ID,
-      excludeAuthSub: "sub-other-admin",
-    });
-    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: false,
-      broadcastId: ADMIN_ID,
-      error: "Only the admin who started this broadcast can continue or clean it up.",
-    });
-    expect(storedRecord()).toMatchObject({
-      status: "stopped",
-      audienceId: AUDIENCE_ID,
-      excludeAuthSub: "sub-other-admin",
-    });
-    expect(mockDeleteAudience).not.toHaveBeenCalled();
   });
 
-  it("marks records without an audience id abandoned without remote calls", async () => {
+  it("abandons records without an audience id without remote calls", async () => {
     seedRecord(ADMIN_ID);
     expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
+      status: "abandoned",
+      continue: false,
       message: "Broadcast abandoned. Start a new broadcast to send again.",
     });
     expect(storedRecord()?.status).toBe("abandoned");
@@ -1016,114 +1343,93 @@ describe("abandonBroadcastAction", () => {
     expect(mockDeleteAudience).not.toHaveBeenCalled();
   });
 
-  it("reconciles a sent audience via GET before marking abandoned", async () => {
+  it("deletes an open audience and clears the reference on success or not_found", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(sentAudience(2));
     expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
-      message: "Broadcast sent to 2 recipient(s).",
-    });
-    expect(mockDeleteAudience).not.toHaveBeenCalled();
-    expect(storedRecord()).toMatchObject({ status: "sent", messageId: MESSAGE_ID });
-    expect(storedRecord()?.audienceId).toBeUndefined();
-
-    config.clear();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(sentAudience(2, null));
-    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
-      message: "This broadcast was already sent; its message is no longer available.",
-    });
-    expect(storedRecord()?.status).toBe("sent");
-    expect(storedRecord()?.messageId).toBeUndefined();
-  });
-
-  it("abandons when the audience is already gone or keeps resumable on GET failure", async () => {
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockRejectedValueOnce(serviceError("not_found", 404));
-    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
-      message: "Broadcast abandoned. Start a new broadcast to send again.",
-    });
-    expect(storedRecord()?.status).toBe("abandoned");
-    expect(storedRecord()?.audienceId).toBeUndefined();
-
-    config.clear();
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
-    const failure = await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }));
-    expect(failure).toEqual({
-      success: false,
-      broadcastId: ADMIN_ID,
-      error: MESSAGE_UNAVAILABLE_MESSAGE,
-    });
-    expect(storedRecord()?.status).toBe("scanning");
-    expect(storedRecord()?.audienceId).toBe(AUDIENCE_ID);
-  });
-
-  it("deletes an open audience, reconciles invalid_state to sent, and retains transient cleanup failures", async () => {
-    seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(explicitAudience());
-    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
+      status: "abandoned",
+      continue: false,
       message: "Broadcast abandoned. Start a new broadcast to send again.",
     });
     expect(mockDeleteAudience).toHaveBeenCalledWith("session-token", BUDGET, AUDIENCE_ID);
     expect(storedRecord()?.status).toBe("abandoned");
     expect(storedRecord()?.audienceId).toBeUndefined();
 
-    // DELETE invalid_state means a concurrent send won: GET and reconcile sent.
     config.clear();
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience
-      .mockResolvedValueOnce(explicitAudience())
-      .mockResolvedValueOnce(sentAudience(1));
-    mockDeleteAudience.mockRejectedValueOnce(serviceError("invalid_state", 409));
+    mockDeleteAudience.mockRejectedValueOnce(serviceError("not_found", 404));
     expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
-      message: "Broadcast sent to 1 recipient(s).",
+      status: "abandoned",
+      continue: false,
+      message: "Broadcast abandoned. Start a new broadcast to send again.",
+    });
+    expect(storedRecord()?.status).toBe("abandoned");
+    expect(storedRecord()?.audienceId).toBeUndefined();
+  });
+
+  it("reconciles a concurrent send discovered through invalid_state", async () => {
+    seedRecord(ADMIN_ID, {
+      audienceId: AUDIENCE_ID,
+      entryCount: 2,
+      eligibleCount: 2,
+    });
+    mockDeleteAudience.mockRejectedValueOnce(serviceError("invalid_state", 409));
+    mockGetAudience.mockResolvedValueOnce(sentAudience(2));
+    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "sent",
+      continue: false,
+      error: "This broadcast was sent concurrently before it could be abandoned.",
     });
     expect(storedRecord()).toMatchObject({ status: "sent", messageId: MESSAGE_ID });
     expect(storedRecord()?.audienceId).toBeUndefined();
+  });
 
-    // Transient DELETE failure retains audienceId for the cleanup sweep.
-    config.clear();
+  it("retains transient cleanup failures and sweeps them before the next broadcast", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(explicitAudience());
     mockDeleteAudience.mockRejectedValueOnce(serviceError("unavailable", 503));
     expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
       success: true,
       broadcastId: ADMIN_ID,
+      status: "abandoned",
+      continue: false,
       message:
         "Broadcast abandoned. Pending audience cleanup will retry before the next broadcast.",
     });
     expect(storedRecord()?.status).toBe("abandoned");
     expect(storedRecord()?.audienceId).toBe(AUDIENCE_ID);
 
-    // The next start sweeps the retained audience before creating a new one.
-    mockDeleteAudience.mockResolvedValueOnce({ success: true });
-    mockListUsers.mockReset();
-    mockListUsers.mockResolvedValue(identityPage([]));
-    await startBroadcastAction(null, formData());
-    expect(mockDeleteAudience).toHaveBeenLastCalledWith("session-token", BUDGET, AUDIENCE_ID);
-    expect(storedRecord(ADMIN_ID)?.audienceId).toBeUndefined();
+    await expect(
+      startBroadcastAction(null, startForm({ broadcastId: START_ID })),
+    ).rejects.toThrow(
+      `REDIRECT:/admin/messages/broadcast?broadcast=${encodeURIComponent(START_ID)}`,
+    );
+    expect(mockDeleteAudience).toHaveBeenLastCalledWith(
+      "session-token",
+      BUDGET,
+      AUDIENCE_ID,
+    );
+    expect(storedRecord()?.audienceId).toBeUndefined();
   });
 
-  it("abandons when DELETE reports the audience already gone", async () => {
+  it("returns a changed-in-another-session result when the record mutates during cleanup setup", async () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
-    mockGetAudience.mockResolvedValueOnce(sealedAudience(2));
-    mockDeleteAudience.mockRejectedValueOnce(serviceError("not_found", 404));
-    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
-      success: true,
-      broadcastId: ADMIN_ID,
-      message: "Broadcast abandoned. Start a new broadcast to send again.",
+    mockSettings.mockImplementationOnce(async () => {
+      const current = storedRecord()!;
+      saveBroadcastRecord({ ...current, revision: current.revision + 1 }, NOW);
+      return settingsWith();
     });
-    expect(storedRecord()?.status).toBe("abandoned");
-    expect(storedRecord()?.audienceId).toBeUndefined();
+    expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({
+      success: false,
+      broadcastId: ADMIN_ID,
+      status: "scanning",
+      continue: false,
+      error: "This broadcast changed in another session. Reload and try again.",
+    });
+    expect(mockDeleteAudience).not.toHaveBeenCalled();
   });
 });

@@ -1,20 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
+vi.mock("@/lib/auth", () => ({
+  getCurrentUser: vi.fn(),
+  getSessionToken: vi.fn(),
+}));
 vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
-  return { ...actual, retryFanoutJob: vi.fn() };
+  return { ...actual, retryOutboxFanout: vi.fn() };
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { revalidatePath } from "next/cache";
-import { isAdmin } from "@/lib/auth";
-import { MessageServiceError, retryFanoutJob } from "@/lib/message-client";
-import { FANOUT_NOT_RETRYABLE_MESSAGE } from "../../error-message";
+import { getCurrentUser, getSessionToken } from "@/lib/auth";
+import { MessageServiceError, retryOutboxFanout } from "@/lib/message-client";
+import { makeAppUser } from "@/test/message-fixtures";
+import {
+  FANOUT_NOT_RETRYABLE_MESSAGE,
+  SESSION_EXPIRED_MESSAGE,
+} from "../../error-message";
 import { retryFanoutAction } from "./actions";
 
-const mockAdmin = vi.mocked(isAdmin);
-const mockRetry = vi.mocked(retryFanoutJob);
+const mockUser = vi.mocked(getCurrentUser);
+const mockToken = vi.mocked(getSessionToken);
+const mockRetry = vi.mocked(retryOutboxFanout);
 const mockRevalidate = vi.mocked(revalidatePath);
 
 const MESSAGE_ID = "11111111-1111-4111-8111-111111111111";
@@ -46,16 +54,22 @@ function retryResult(state: "pending" | "failed" = "pending") {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockAdmin.mockResolvedValue(true);
+  mockUser.mockResolvedValue(makeAppUser());
+  mockToken.mockResolvedValue("session-token");
   mockRetry.mockResolvedValue(retryResult());
 });
 
 describe("outbox fanout retry action", () => {
-  it("requires an admin and a valid visible message id", async () => {
-    mockAdmin.mockResolvedValueOnce(false);
+  it("requires a session and a valid visible message id", async () => {
+    mockUser.mockResolvedValueOnce(null);
     expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
       success: false,
-      error: "Unauthorized.",
+      error: SESSION_EXPIRED_MESSAGE,
+    });
+    mockToken.mockResolvedValueOnce(null);
+    expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
+      success: false,
+      error: SESSION_EXPIRED_MESSAGE,
     });
     for (const id of [
       undefined,
@@ -73,14 +87,13 @@ describe("outbox fanout retry action", () => {
     expect(mockRetry).not.toHaveBeenCalled();
   });
 
-  it("retries and revalidates detail plus admin groups", async () => {
+  it("retries sender-owned fanout and revalidates the outbox detail", async () => {
     expect(await retryFanoutAction(null, formData(MESSAGE_ID))).toEqual({
       success: true,
       message: "Retry queued; job state is pending.",
     });
-    expect(mockRetry).toHaveBeenCalledWith(MESSAGE_ID);
+    expect(mockRetry).toHaveBeenCalledWith("session-token", MESSAGE_ID);
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/outbox/${MESSAGE_ID}`);
-    expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages/groups");
   });
 
   it("maps non-retryable and unavailable failures safely", async () => {

@@ -1,27 +1,28 @@
 import { describe, expect, it } from "vitest";
-import type {
-  EmailJob,
-  InboxDetail,
-  InboxItemResponse,
-  Message,
-  OutboxDetail,
-} from "@/lib/message-client";
 import {
-  audienceKindLabel,
+  E2EE_LIST_PLACEHOLDER,
+  MESSAGE_FORMER_USER,
+  MESSAGE_USER_FALLBACK,
+  METADATA_LIST_PLACEHOLDER,
+  contentPreviewKind,
+  contentPreviewSubject,
+  decodedContentView,
   deliveryStateLabel,
   fanoutStateLabel,
+  audienceKindLabel,
   formatUtcTimestamp,
   groupKindLabel,
   groupRoleLabel,
   memberVisibilityLabel,
+  opaqueContentView,
   postPolicyLabel,
   prettyJsonData,
+  protectionLabel,
   recipientDisplayLabel,
   replySubjectFor,
   safeHttpUrl,
   senderDisplayLabel,
   toConversationMessageRowView,
-  toEmailJobView,
   toFanoutJobView,
   toGroupMemberRowView,
   toGroupView,
@@ -33,678 +34,495 @@ import {
   toThreadParticipantRowView,
   toThreadView,
 } from "./format";
+import type {
+  Delivery,
+  FanoutAdminJob,
+  Message,
+  MessageGroup,
+  MessageListItem,
+  OutboxDetail,
+  Thread,
+} from "@/lib/message-client";
+import type { MessageStructuredPayload } from "@/lib/message-crypto-protocol";
 
-const message = {
+const NOW = 1_700_000_000;
+const payload: MessageStructuredPayload = {
+  kind: "demo_note",
+  subject: "Hello",
+  body: "Body text",
+  data: { ticket: 7, nested: { ok: true } },
+  actionUrl: "https://app.example.test/action?x=1",
+};
+
+const message: Message = {
   id: "m1",
   sourceApp: "app",
   senderPrincipal: "user:sub-sender",
   senderAuthSub: "sub-sender",
-  senderKind: "user" as const,
-  kind: "demo_note",
-  subject: "Hello there",
-  body: "Line one\nLine two",
-  data: { ticket: 42, nested: { ok: true } },
-  actionUrl: "https://app.example.test/open?x=1",
-  idempotencyKey: "secret-idempotency-key",
-  createdAt: 1_700_000_000,
+  senderKind: "user",
+  contentProtection: "plaintext",
+  idempotencyKey: "secret-key",
+  createdAt: NOW,
 };
 
-const delivery = {
+const delivery: Delivery = {
   id: "d1",
   messageId: "m1",
   recipientAuthSub: "sub-recipient",
-  state: "unread" as const,
-  readAt: 1_700_000_010,
-  archivedAt: 1_700_000_020,
-  createdAt: 1_700_000_000,
-  updatedAt: 1_700_000_020,
+  state: "unread",
+  createdAt: NOW,
+  updatedAt: NOW,
 };
 
 const labels = new Map([
-  ["sub-sender", { label: "Admin User", admin: true, canReply: true, username: "admin" }],
-  ["sub-recipient", { label: "Peer User", admin: false, canReply: true, username: "peer" }],
-  ["sub-former", { label: "Former user", admin: false, canReply: false }],
+  ["sub-sender", { label: "Sender User", admin: false, username: "sender" }],
+  ["sub-recipient", { label: "Recipient Admin", admin: true, username: "recipient" }],
 ]);
 
 describe("format helpers", () => {
-  it("formats Unix seconds as deterministic UTC strings", () => {
-    expect(formatUtcTimestamp(0)).toBe("1970-01-01 00:00 UTC");
-    expect(formatUtcTimestamp(1_700_000_000)).toBe("2023-11-14 22:13 UTC");
+  it("formats timestamps, states, protection, and enum labels", () => {
+    expect(formatUtcTimestamp(NOW)).toBe("2023-11-14 22:13 UTC");
     expect(formatUtcTimestamp(Number.NaN)).toBe("Unknown time");
-  });
-
-  it("labels delivery states", () => {
     expect(deliveryStateLabel("unread")).toBe("Unread");
     expect(deliveryStateLabel("read")).toBe("Read");
     expect(deliveryStateLabel("archived")).toBe("Archived");
+    expect(protectionLabel("e2ee")).toBe("End-to-end encrypted");
+    expect(protectionLabel("managed")).toBe("Managed encryption");
+    expect(protectionLabel("plaintext")).toBe("Plaintext");
+    expect(groupKindLabel("direct")).toBe("Direct");
+    expect(groupKindLabel("custom")).toBe("custom");
+    expect(postPolicyLabel("owners")).toContain("Owners");
+    expect(memberVisibilityLabel("members")).toContain("Members");
+    expect(groupRoleLabel("owner")).toBe("Owner");
+    expect(fanoutStateLabel("failed")).toBe("Failed");
+    expect(fanoutStateLabel("other")).toBe("other");
+    expect(audienceKindLabel("group")).toBe("Group snapshot");
   });
 
-  it("re-validates absolute http(s) action URLs without credentials or whitespace", () => {
-    expect(safeHttpUrl("https://example.com/path?a=1")).toBe("https://example.com/path?a=1");
-    expect(safeHttpUrl("http://127.0.0.1:3000/x")).toBe("http://127.0.0.1:3000/x");
-    expect(safeHttpUrl("javascript:alert(1)")).toBeNull();
-    expect(safeHttpUrl("data:text/html,x")).toBeNull();
-    expect(safeHttpUrl("/relative")).toBeNull();
-    expect(safeHttpUrl("https://user:pass@example.com")).toBeNull();
-    expect(safeHttpUrl("https://example.com/a b")).toBeNull();
-    expect(safeHttpUrl("https://example.com/\n")).toBeNull();
-    expect(safeHttpUrl(undefined)).toBeNull();
-  });
-
-  it("formats data as pretty JSON only when present", () => {
+  it("validates action URLs and serializes optional data safely", () => {
+    expect(safeHttpUrl("https://app.example.test/x?a=1")).toBe(
+      "https://app.example.test/x?a=1",
+    );
+    expect(safeHttpUrl("http://example.test")).toBe("http://example.test");
+    for (const bad of [
+      "javascript:alert(1)",
+      "ftp://example.test",
+      "https://user:pass@example.test",
+      "https://example.test/a b",
+      "not a url",
+      "",
+      undefined,
+    ]) {
+      expect(safeHttpUrl(bad)).toBeNull();
+    }
+    expect(prettyJsonData(payload.data)).toBe('{\n  "ticket": 7,\n  "nested": {\n    "ok": true\n  }\n}');
     expect(prettyJsonData(undefined)).toBeNull();
-    expect(prettyJsonData({ a: 1 })).toBe('{\n  "a": 1\n}');
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(prettyJsonData(cyclic)).toBeNull();
   });
 
-  it("derives service and user display labels", () => {
+  it("derives sender/recipient labels and reply subjects without raw subs", () => {
+    expect(senderDisplayLabel(message, labels)).toEqual({
+      label: "Sender User",
+      admin: false,
+    });
+    expect(
+      senderDisplayLabel({ ...message, senderAuthSub: "sub-missing" }, labels),
+    ).toEqual({ label: MESSAGE_USER_FALLBACK, admin: false });
     expect(
       senderDisplayLabel(
-        { senderKind: "service", sourceApp: "app" },
+        {
+          senderKind: "service",
+          sourceApp: "app",
+        },
         labels,
       ),
     ).toEqual({ label: "System (app)", admin: false });
-    expect(senderDisplayLabel(message, labels)).toEqual({ label: "Admin User", admin: true });
     expect(recipientDisplayLabel("sub-recipient", labels)).toEqual({
-      label: "Peer User",
-      admin: false,
+      label: "Recipient Admin",
+      admin: true,
     });
-    expect(recipientDisplayLabel("sub-missing", labels)).toEqual({
-      label: "App user",
-      admin: false,
-    });
-  });
-
-  it("builds reply subjects truncated to 200 code points", () => {
-    expect(replySubjectFor("Topic")).toBe("Re: Topic");
-    const long = "😀".repeat(300);
-    expect(Array.from(replySubjectFor(long))).toHaveLength(200);
+    expect(recipientDisplayLabel("sub-missing", labels).label).toBe(MESSAGE_USER_FALLBACK);
+    expect(MESSAGE_FORMER_USER).toBe("Former user");
+    expect(replySubjectFor("x".repeat(250))).toHaveLength(200);
+    expect(replySubjectFor("Hi")).toBe("Re: Hi");
   });
 });
 
-describe("view-model mappers", () => {
-  it("strips internal fields from inbox list rows", () => {
-    const item: InboxItemResponse = { delivery, message };
-    const row = toInboxListRowView(item, labels);
-    expect(row).toEqual({
+describe("content views and previews", () => {
+  it("builds decoded, E2EE, and metadata opaque previews", () => {
+    const decoded = decodedContentView("managed", payload);
+    expect(decoded).toEqual({ protection: "managed", state: "decoded", ...payload });
+    expect(contentPreviewSubject(decoded)).toBe("Hello");
+    expect(contentPreviewKind(decoded)).toBe("demo_note");
+    expect(contentPreviewSubject(opaqueContentView("e2ee", "e2ee"))).toBe(E2EE_LIST_PLACEHOLDER);
+    expect(contentPreviewSubject(opaqueContentView("plaintext", "metadata"))).toBe(
+      METADATA_LIST_PLACEHOLDER,
+    );
+    expect(contentPreviewSubject(opaqueContentView("managed", "invalid"))).toBe(
+      "Message unavailable",
+    );
+    expect(contentPreviewKind(opaqueContentView("managed", "metadata"))).toBe(
+      "Managed encryption",
+    );
+    const envelope = opaqueContentView("e2ee", "e2ee", "envelope-value");
+    expect(envelope.contentEnvelope).toBe("envelope-value");
+    expect(opaqueContentView("e2ee", "metadata", "ignored")).not.toHaveProperty(
+      "contentEnvelope",
+    );
+  });
+});
+
+describe("inbox and outbox mappers", () => {
+  it("maps inbox list/detail rows with previews, safety, group, and thread context", () => {
+    const listRow = toInboxListRowView(
+      { delivery, message },
+      labels,
+      decodedContentView("managed", payload),
+    );
+    expect(listRow).toMatchObject({
       id: "d1",
-      senderLabel: "Admin User",
-      senderAdmin: true,
-      subject: "Hello there",
+      senderLabel: "Sender User",
+      subject: "Hello",
       kind: "demo_note",
-      state: "unread",
+      protection: "managed",
+      protectionLabel: "Managed encryption",
       stateLabel: "Unread",
-      createdAtLabel: "2023-11-14 22:13 UTC",
       unread: true,
     });
-    const serialized = JSON.stringify(row);
-    expect(serialized).not.toContain("sub-sender");
-    expect(serialized).not.toContain("sub-recipient");
-    expect(serialized).not.toContain("secret-idempotency-key");
-    expect(serialized).not.toContain("senderPrincipal");
-  });
+    expect(JSON.stringify(listRow)).not.toContain("sub-sender");
+    expect(
+      toInboxListRowView({ delivery, message }, labels).subject,
+    ).toBe(METADATA_LIST_PLACEHOLDER);
 
-  it("maps inbox detail with sender badge, You recipient, safe action URL, data, and reply eligibility", () => {
-    const detail: InboxDetail = { delivery, message };
-    const view = toInboxDetailView(detail, labels);
-    expect(view).toMatchObject({
+    const detail = toInboxDetailView(
+      { delivery, message: { ...message, groupId: "g1", threadId: "t1", replyToMessageId: "m0" } },
+      labels,
+      decodedContentView("plaintext", payload),
+    );
+    expect(detail).toMatchObject({
+      messageId: "m1",
       deliveryId: "d1",
-      senderLabel: "Admin User",
-      senderAdmin: true,
       recipientLabel: "You",
-      subject: "Hello there",
-      kind: "demo_note",
-      body: "Line one\nLine two",
-      state: "unread",
-      stateLabel: "Unread",
-      actionUrl: "https://app.example.test/open?x=1",
-      reply: { username: "admin", subject: "Re: Hello there" },
+      actionUrl: payload.actionUrl,
+      groupId: "g1",
+      threadId: "t1",
+      replyToMessageId: "m0",
     });
-    expect(view.dataJson).toContain('"ticket": 42');
-    const serialized = JSON.stringify(view);
-    expect(serialized).not.toContain("sub-sender");
-    expect(serialized).not.toContain("sub-recipient");
-    expect(serialized).not.toContain("secret-idempotency-key");
-    expect(serialized).not.toContain("recipientAuthSub");
-  });
-
-  it("omits reply for ineligible senders and service senders, and unsafe action URLs", () => {
-    const ineligible = new Map([
-      ["sub-sender", { label: "Former user", admin: false, canReply: false }],
-    ]);
-    const view = toInboxDetailView(
-      { delivery, message: { ...message, actionUrl: "javascript:alert(1)" } },
-      ineligible,
+    expect(detail.dataJson).toContain('"ticket": 7');
+    expect(JSON.stringify(detail)).not.toContain("sub-recipient");
+    const unsafe = toInboxDetailView(
+      { delivery, message },
+      labels,
+      decodedContentView("plaintext", { ...payload, actionUrl: "javascript:alert(1)" }),
     );
-    expect(view.reply).toBeUndefined();
-    expect(view.actionUrl).toBeUndefined();
-
-    const serviceMessage: Message = { ...message, senderKind: "service", sourceApp: "app" };
-    delete serviceMessage.senderAuthSub;
-    const service = toInboxDetailView({ delivery, message: serviceMessage }, labels);
-    expect(service.senderLabel).toBe("System (app)");
-    expect(service.senderAdmin).toBe(false);
-    expect(service.reply).toBeUndefined();
+    expect(unsafe).not.toHaveProperty("actionUrl");
+    expect(unsafe).not.toHaveProperty("dataJson", undefined);
   });
 
-  it("maps outbox detail recipients, deliveries, and pinned email-job fields only", () => {
-    const job: EmailJob = {
-      id: "job-secret-id",
-      purpose: "forward",
-      authSub: "sub-secret-auth",
-      deliveryId: "d1",
-      state: "sent",
-      skipReason: "email_disabled",
-      attempts: 2,
-      nextAttemptAt: 1_700_000_030,
-      leasedUntil: 1_700_000_025,
-      sentAt: 1_700_000_040,
-      lastError: "smtp_550",
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_040,
-    };
+  it("maps outbox list/detail including group, thread, fanout and sender-only retry rule", () => {
+    expect(toOutboxListRowView(message).subject).toBe(METADATA_LIST_PLACEHOLDER);
     const detail: OutboxDetail = {
-      message,
+      message: { ...message, groupId: "g1", threadId: "t1" },
       deliveries: [delivery],
-      emailJobs: [job],
-      recipientLimit: 1,
-      deliveriesHasMore: false,
-      emailJobsHasMore: false,
+      group: {
+        id: "g1",
+        label: "team",
+        kind: "room",
+        displayName: "Team",
+        contentProtection: "managed",
+        postPolicy: "members",
+        memberVisibility: "members",
+      },
+      thread: {
+        id: "t1",
+        label: "general",
+        rootMessageId: "m0",
+        contentProtection: "managed",
+        replyCount: 3,
+      },
+      fanout: {
+        state: "failed",
+        audienceKind: "explicit",
+        recipientLimit: 10,
+        targetCount: 2,
+        deliveredCount: 1,
+        attempts: 1,
+        lastError: "failed",
+        failedAt: NOW,
+      },
+      recipientLimit: 10,
+      deliverySummary: { unread: 1, read: 0, archived: 0, deleted: 0, total: 1 },
+      nextDeliveriesCursor: "next",
+      deliveriesHasMore: true,
     };
-    const view = toOutboxDetailView(detail, labels);
-    expect(view.deliveries[0]).toMatchObject({
-      recipientLabel: "Peer User",
-      recipientAdmin: false,
-      state: "unread",
-      stateLabel: "Unread",
-      readAtLabel: "2023-11-14 22:13 UTC",
-      archivedAtLabel: "2023-11-14 22:13 UTC",
-      createdAtLabel: "2023-11-14 22:13 UTC",
-    });
-    expect(Object.keys(view.emailJobs[0] ?? {}).sort()).toEqual(
-      [
-        "attempts",
-        "createdAt",
-        "lastError",
-        "nextAttemptAt",
-        "purpose",
-        "sentAt",
-        "skipReason",
-        "state",
-        "updatedAt",
-      ].sort(),
+    const view = toOutboxDetailView(
+      detail,
+      labels,
+      { group: "Team Room", thread: "General" },
+      decodedContentView("managed", payload),
+      { senderCanRetry: true },
     );
-    expect(view.emailJobs[0]).toMatchObject({
-      purpose: "forward",
-      state: "sent",
-      attempts: 2,
-      skipReason: "email_disabled",
-      lastError: "smtp_550",
+    expect(view).toMatchObject({
+      messageId: "m1",
+      subject: "Hello",
+      protectionLabel: "Managed encryption",
+      senderCanRetry: true,
+      deliveriesHasMore: true,
+      nextDeliveriesCursor: "next",
     });
-    const serialized = JSON.stringify(view);
-    for (const forbidden of [
-      "sub-sender",
-      "sub-recipient",
-      "sub-secret-auth",
-      "secret-idempotency-key",
-      "senderPrincipal",
-      "senderAuthSub",
-      "recipientAuthSub",
-      "job-secret-id",
-      "deliveryId",
-      "leasedUntil",
-      "toAddress",
-      "verificationUrl",
-      "claimToken",
-      "requestHash",
-    ]) {
-      expect(serialized).not.toContain(forbidden);
-    }
-  });
+    expect(view.group).toMatchObject({
+      displayName: "Team Room",
+      protectionLabel: "Managed encryption",
+      kindLabel: "Room",
+    });
+    expect(view.thread).toMatchObject({
+      displayName: "General",
+      rootMessageId: "m0",
+    });
+    expect(view.fanout).toMatchObject({
+      state: "failed",
+      lastError: "failed",
+    });
+    expect(view.fanout).not.toHaveProperty("stateLabel");
+    expect(view.deliveries[0]).toMatchObject({
+      recipientLabel: "Recipient Admin",
+      recipientAdmin: true,
+    });
+    expect(JSON.stringify(view)).not.toContain("sub-recipient");
+    expect(JSON.stringify(view)).not.toContain("secret-key");
+    expect(view).not.toHaveProperty("emailJobs");
 
-  it("maps outbox list rows and email job views without internal fields", () => {
-    expect(toOutboxListRowView(message)).toEqual({
-      id: "m1",
-      subject: "Hello there",
-      kind: "demo_note",
-      createdAtLabel: "2023-11-14 22:13 UTC",
-    });
-    const job: EmailJob = {
-      id: "job-secret-id",
-      purpose: "verification",
-      authSub: "sub-secret-auth",
-      state: "pending",
-      attempts: 0,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_000,
+    const { senderAuthSub: _omitted, ...serviceMessage } = {
+      ...message,
+      senderKind: "service" as const,
     };
-    expect(toEmailJobView(job)).toEqual({
-      purpose: "verification",
-      state: "pending",
-      attempts: 0,
-      createdAt: "2023-11-14 22:13 UTC",
-      updatedAt: "2023-11-14 22:13 UTC",
-    });
+    const service = toOutboxDetailView(
+      { ...detail, message: serviceMessage },
+      labels,
+      undefined,
+      undefined,
+      { senderCanRetry: true },
+    );
+    expect(service.senderCanRetry).toBe(false);
+    const complete = toOutboxDetailView(
+      { ...detail, fanout: { ...detail.fanout!, state: "complete" } },
+      labels,
+      undefined,
+      undefined,
+      { senderCanRetry: true },
+    );
+    expect(complete.senderCanRetry).toBe(false);
   });
 });
 
-
-describe("group, thread, and fanout view mappers", () => {
-  const group = {
+describe("group, thread, directory, and fanout views", () => {
+  const group: MessageGroup = {
     id: "g1",
     label: "team",
-    kind: "room" as const,
-    postPolicy: "members" as const,
-    memberVisibility: "owners" as const,
-    memberLimit: 50,
+    kind: "room",
+    displayName: "Team",
+    contentProtection: "e2ee",
+    postPolicy: "members",
+    memberVisibility: "owners",
+    memberLimit: 20,
     memberCount: 3,
-    membershipVersion: 4,
-    role: "owner" as const,
-    createdAt: 1_700_000_000,
-    updatedAt: 1_700_000_000,
-    deletedAt: 1_800_000_000,
+    membershipVersion: 2,
+    role: "owner",
+    createdAt: NOW,
+    updatedAt: NOW,
+    deletedAt: NOW + 1,
   };
-
-  const thread = {
+  const thread: Thread = {
     id: "t1",
     groupId: "g1",
-    label: "topic",
+    label: "general",
     rootMessageId: "m1",
-    createdAt: 1_700_000_000,
-    updatedAt: 1_700_000_000,
+    contentProtection: "e2ee",
+    createdAt: NOW,
+    updatedAt: NOW,
   };
 
-  const listItem = {
-    message: {
-      ...message,
-      groupId: "g1",
-      threadId: "t1",
-      replyToMessageId: "m0",
-    },
-    delivery: {
-      id: "d1",
-      state: "unread" as const,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_000,
-    },
-    thread: { id: "t1", label: "topic" },
-  };
-
-  it("formats enum labels with safe fallbacks", () => {
-    expect(groupKindLabel("room")).toBe("Room");
-    expect(groupKindLabel("list")).toBe("List");
-    expect(groupKindLabel("forum")).toBe("forum");
-    expect(postPolicyLabel("members")).toBe("Any member can post");
-    expect(postPolicyLabel("owners")).toBe("Owners only");
-    expect(postPolicyLabel("nope")).toBe("nope");
-    expect(memberVisibilityLabel("members")).toBe("Members can view the directory");
-    expect(memberVisibilityLabel("owners")).toBe("Owners only");
-    expect(memberVisibilityLabel("nope")).toBe("nope");
-    expect(groupRoleLabel("owner")).toBe("Owner");
-    expect(groupRoleLabel("member")).toBe("Member");
-    expect(fanoutStateLabel("pending")).toBe("Pending");
-    expect(fanoutStateLabel("sending")).toBe("Sending");
-    expect(fanoutStateLabel("complete")).toBe("Complete");
-    expect(fanoutStateLabel("failed")).toBe("Failed");
-    expect(fanoutStateLabel("other")).toBe("other");
-  });
-
-  it("projects groups and directory/member rows without auth subs", () => {
+  it("maps groups, members, participants, and threads without auth subs", () => {
     const view = toGroupView(group, "Team Room");
     expect(view).toMatchObject({
-      id: "g1",
-      label: "team",
       displayName: "Team Room",
-      kind: "room",
       kindLabel: "Room",
-      postPolicy: "members",
-      postPolicyLabel: "Any member can post",
-      memberVisibility: "owners",
-      memberVisibilityLabel: "Owners only",
-      memberLimit: 50,
-      memberCount: 3,
-      membershipVersion: 4,
-      role: "owner",
+      protectionLabel: "End-to-end encrypted",
       roleLabel: "Owner",
       deleted: true,
-      deletedAtLabel: "2027-01-15 08:00 UTC",
     });
-    expect(JSON.stringify(view)).not.toContain("sub-");
-
-    const active = toGroupView(
-      {
-        id: group.id,
-        label: group.label,
-        kind: group.kind,
-        postPolicy: group.postPolicy,
-        memberVisibility: group.memberVisibility,
-        memberLimit: group.memberLimit,
-        membershipVersion: group.membershipVersion,
-        role: null,
-        createdAt: group.createdAt,
-        updatedAt: group.updatedAt,
-      },
-      "Team",
-    );
-    expect(active.roleLabel).toBeUndefined();
-    expect(active.memberCount).toBeUndefined();
-    expect(active.deleted).toBe(false);
-    expect(active.deletedAtLabel).toBeUndefined();
+    expect(view).toHaveProperty("deletedAtLabel");
+    const { deletedAt: _deletedAt, ...groupWithoutDeletedAt } = group;
+    const noRole = toGroupView({ ...groupWithoutDeletedAt, role: null }, "Team");
+    expect(noRole).not.toHaveProperty("roleLabel");
+    expect(noRole.deleted).toBe(false);
 
     const member = toGroupMemberRowView(
-      { authSub: "sub-member", role: "member", addedAt: 1_700_000_000 },
+      { authSub: "sub-sender", role: "owner", addedAt: NOW },
       labels,
     );
-    expect(member).toEqual({
-      displayLabel: "App user",
+    expect(member).toMatchObject({
+      displayLabel: "Sender User",
       admin: false,
-      role: "member",
-      roleLabel: "Member",
-      addedAtLabel: "2023-11-14 22:13 UTC",
+      username: "sender",
+      roleLabel: "Owner",
     });
-    expect(JSON.stringify(member)).not.toContain("sub-member");
-
+    expect(JSON.stringify(member)).not.toContain("sub-sender");
     const participant = toThreadParticipantRowView(
-      { authSub: "sub-recipient", addedAt: 1_700_000_000 },
+      { authSub: "sub-recipient", addedAt: NOW },
       labels,
     );
-    expect(participant).toEqual({
-      displayLabel: "Peer User",
-      admin: false,
-      username: "peer",
-      addedAtLabel: "2023-11-14 22:13 UTC",
+    expect(participant).toMatchObject({
+      displayLabel: "Recipient Admin",
+      admin: true,
+      username: "recipient",
     });
-    expect(JSON.stringify(participant)).not.toContain("sub-recipient");
+    const missing = toThreadParticipantRowView({ authSub: "sub-missing", addedAt: NOW }, labels);
+    expect(missing.displayLabel).toBe(MESSAGE_USER_FALLBACK);
+
+    const threadView = toThreadView(thread, "General");
+    expect(threadView).toMatchObject({
+      displayName: "General",
+      rootMessageId: "m1",
+      contentProtection: "e2ee",
+      protectionLabel: "End-to-end encrypted",
+    });
+    const { label: _label, ...unlabeledThread } = thread;
+    expect(toThreadView(unlabeledThread, undefined).displayName).toBe("Thread");
   });
 
-  it("projects threads and conversation rows with visible-only parent lookups", () => {
-    expect(toThreadView(thread, "Topic Thread")).toEqual({
-      id: "t1",
-      groupId: "g1",
-      label: "topic",
-      displayName: "Topic Thread",
-      rootMessageId: "m1",
-      createdAtLabel: "2023-11-14 22:13 UTC",
-      updatedAtLabel: "2023-11-14 22:13 UTC",
-    });
-    expect(
-      toThreadView({
-        id: thread.id,
-        createdAt: thread.createdAt,
-        updatedAt: thread.updatedAt,
-      }),
-    ).toEqual({
-      id: "t1",
-      displayName: "Thread",
-      createdAtLabel: "2023-11-14 22:13 UTC",
-      updatedAtLabel: "2023-11-14 22:13 UTC",
-    });
-
-    const row = toConversationMessageRowView(listItem, labels, {
-      threadDisplayName: "Topic Thread",
-    });
-    expect(row).toMatchObject({
-      id: "m1",
-      senderLabel: "Admin User",
-      senderAdmin: true,
-      subject: "Hello there",
-      body: "Line one\nLine two",
-      kind: "demo_note",
-      state: "unread",
-      stateLabel: "Unread",
-      unread: true,
-      threadId: "t1",
-      threadDisplayName: "Topic Thread",
-      replyToMessageId: "m0",
-    });
-    expect(row.parentReference).toBeUndefined();
-    expect(row.parentHidden).toBeUndefined();
-    expect(JSON.stringify(row)).not.toContain("sub-sender");
-    expect(JSON.stringify(row)).not.toContain("secret-idempotency-key");
-
-    const visible = toConversationMessageRowView(
-      { message: { ...message, replyToMessageId: "m0" }, thread: { id: "t1" } },
+  it("maps conversation rows with metadata/E2EE previews and visible-only parents", () => {
+    const item: MessageListItem = {
+      message: { ...message, replyToMessageId: "m0" },
+      delivery: { id: "d1", state: "unread", createdAt: NOW, updatedAt: NOW },
+      thread: {
+        id: "t1",
+        rootMessageId: "m0",
+        contentProtection: "e2ee",
+        replyCount: 2,
+      },
+    };
+    const parentRow = toConversationMessageRowView(
+      item,
       labels,
-      { visibleParents: new Map([["m0", "Parent subject"]]) },
+      {
+        threadDisplayName: "General",
+        visibleParents: new Map([["m0", "Root subject"]]),
+        content: decodedContentView("plaintext", payload),
+      },
     );
-    expect(visible.parentReference).toBe("Parent subject");
-    expect(visible.parentHidden).toBeUndefined();
-    expect(visible.state).toBeUndefined();
-    expect(visible.threadDisplayName).toBeUndefined();
+    expect(parentRow).toMatchObject({
+      id: "m1",
+      subject: "Hello",
+      body: "Body text",
+      threadId: "t1",
+      threadRootMessageId: "m0",
+      threadReplyCount: 2,
+      threadDisplayName: "General",
+      replyToMessageId: "m0",
+      parentReference: "Root subject",
+      contentState: "decoded",
+    });
+    expect(parentRow.dataJson).toContain('"ticket": 7');
+    expect(parentRow.actionUrl).toBe(payload.actionUrl);
+    expect(JSON.stringify(parentRow)).not.toContain("sub-sender");
 
-    const hidden = toConversationMessageRowView(
-      { message: { ...message, replyToMessageId: "m0" } },
+    const hiddenRow = toConversationMessageRowView(
+      item,
       labels,
       { visibleParents: new Map() },
     );
-    expect(hidden.parentHidden).toBe(true);
-    expect(hidden.parentReference).toBeUndefined();
-  });
+    expect(hiddenRow.parentHidden).toBe(true);
+    expect(hiddenRow).not.toHaveProperty("parentReference");
+    expect(hiddenRow.contentState).toBe("metadata");
 
-  it("projects outbox group/thread/fanout metadata and pagination cursors", () => {
-    const view = toOutboxDetailView(
+    const e2eeRow = toConversationMessageRowView(
       {
-        message,
-        deliveries: [delivery],
-        emailJobs: [],
-        recipientLimit: 100,
-        deliveriesHasMore: true,
-        emailJobsHasMore: true,
-        nextDeliveriesCursor: "dn",
-        nextEmailJobsCursor: "en",
-        deliverySummary: { unread: 1, read: 0, archived: 0, deleted: 0, total: 1 },
-        emailJobSummary: { pending: 0, sending: 0, sent: 0, failed: 1, skipped: 0, total: 1 },
-        group: {
-          id: "g1",
-          label: "team",
-          kind: "list",
-          postPolicy: "owners",
-          memberVisibility: "owners",
-        },
-        thread: { id: "t1", label: "topic", rootMessageId: "m1" },
-        fanout: {
-          state: "failed",
-          audienceKind: "group",
-          groupId: "g1",
-          membershipVersion: 4,
-          recipientLimit: 100,
-          targetCount: 10,
-          deliveredCount: 9,
-          attempts: 5,
-          lastError: "db_busy",
-          failedAt: 1_700_000_020,
+        ...item,
+        message: {
+          ...message,
+          contentProtection: "e2ee",
+          contentEnvelope: "e2ee-envelope",
         },
       },
       labels,
-      { group: "Team Room", thread: "Topic Thread" },
     );
-    expect(view.group).toEqual({
-      id: "g1",
-      label: "team",
-      displayName: "Team Room",
-      kind: "list",
-      kindLabel: "List",
-      postPolicy: "owners",
-      postPolicyLabel: "Owners only",
-      memberVisibility: "owners",
-      memberVisibilityLabel: "Owners only",
+    expect(e2eeRow).toMatchObject({
+      protection: "e2ee",
+      contentState: "e2ee",
+      contentEnvelope: "e2ee-envelope",
+      subject: E2EE_LIST_PLACEHOLDER,
     });
-    expect(view.thread).toEqual({
-      id: "t1",
-      label: "topic",
-      displayName: "Topic Thread",
-      rootMessageId: "m1",
+    expect(e2eeRow).not.toHaveProperty("dataJson");
+  });
+
+  it("maps fanout jobs and progress without a retry flag", () => {
+    const job: FanoutAdminJob = {
+      messageId: "m1",
+      audienceKind: "group",
+      groupId: "g1",
+      state: "failed",
+      membershipVersion: 2,
+      targetCount: 3,
+      deliveredCount: 1,
+      attempts: 2,
+      lastError: "failed",
+      failedAt: NOW,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const view = toFanoutJobView(job);
+    expect(view).toMatchObject({
+      messageId: "m1",
+      audienceKindLabel: "Group snapshot",
+      stateLabel: "Failed",
+      canRetry: false,
+      membershipVersion: 2,
     });
-    expect(view.fanout).toEqual({
+    expect(view.failedAtLabel).toBe(formatUtcTimestamp(NOW));
+    const {
+      groupId: _groupId,
+      membershipVersion: _membershipVersion,
+      lastError: _lastError,
+      failedAt: _failedAt,
+      ...minimalJob
+    } = job;
+    const minimal = toFanoutJobView(minimalJob);
+    expect(minimal).not.toHaveProperty("groupId");
+    expect(minimal).not.toHaveProperty("membershipVersion");
+    expect(minimal).not.toHaveProperty("lastError");
+    expect(minimal).not.toHaveProperty("failedAtLabel");
+
+    const progress = toOutboxFanoutProgressView({
+      state: "complete",
+      audienceKind: "explicit",
+      recipientLimit: 10,
+      targetCount: 1,
+      deliveredCount: 1,
+      attempts: 1,
+    });
+    expect(progress).toMatchObject({
+      stateLabel: "Complete",
+      audienceKindLabel: "Explicit audience",
+      complete: true,
+      failed: false,
+    });
+    expect(progress).not.toHaveProperty("lastError");
+    const failed = toOutboxFanoutProgressView({
       state: "failed",
       audienceKind: "group",
-      audienceKindLabel: "Group snapshot",
       groupId: "g1",
-      membershipVersion: 4,
-      recipientLimit: 100,
-      targetCount: 10,
-      deliveredCount: 9,
-      attempts: 5,
-      lastError: "db_busy",
-      failedAtLabel: "2023-11-14 22:13 UTC",
-    });
-    expect(view.deliverySummary).toEqual({
-      unread: 1,
-      read: 0,
-      archived: 0,
-      deleted: 0,
-      total: 1,
-    });
-    expect(view.emailJobSummary).toEqual({
-      pending: 0,
-      sending: 0,
-      sent: 0,
-      failed: 1,
-      skipped: 0,
-      total: 1,
-    });
-    expect(view.nextDeliveriesCursor).toBe("dn");
-    expect(view.nextEmailJobsCursor).toBe("en");
-    const serialized = JSON.stringify(view);
-    expect(serialized).not.toContain("receiver");
-    expect(serialized).not.toContain("sub-recipient");
-  });
-
-  it("projects fanout jobs and progress with retry and terminal flags", () => {
-    const job = {
-      messageId: "m1",
-      audienceKind: "group" as const,
-      groupId: "g1",
-      state: "failed" as const,
-      membershipVersion: 4,
-      recipientLimit: 100,
-      targetCount: 10,
-      deliveredCount: 9,
-      attempts: 5,
-      lastError: "db_busy",
-      failedAt: 1_700_000_020,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_020,
-    };
-    expect(toFanoutJobView(job)).toMatchObject({
-      stateLabel: "Failed",
-      canRetry: true,
-      lastError: "db_busy",
-      failedAtLabel: "2023-11-14 22:13 UTC",
-    });
-    expect(
-      toFanoutJobView({
-        messageId: job.messageId,
-        audienceKind: "group",
-        groupId: job.groupId,
-        state: "pending",
-        membershipVersion: job.membershipVersion,
-        targetCount: job.targetCount,
-        deliveredCount: job.deliveredCount,
-        attempts: job.attempts,
-        createdAt: job.createdAt,
-        updatedAt: job.updatedAt,
-      }),
-    ).toMatchObject({ stateLabel: "Pending", canRetry: false });
-
-    expect(toOutboxFanoutProgressView(job)).toMatchObject({
-      state: "failed",
-      stateLabel: "Failed",
-      complete: false,
-      failed: true,
-      lastError: "db_busy",
-    });
-    expect(
-      toOutboxFanoutProgressView({
-        state: "complete",
-        audienceKind: "explicit",
-        recipientLimit: 100,
-        targetCount: 10,
-        deliveredCount: 10,
-        attempts: 1,
-      }),
-    ).toMatchObject({ complete: true, failed: false });
-  });
-
-  it("renders per-kind audience metadata and omits group fields for explicit audiences", () => {
-    const explicitJob = {
-      messageId: "m1",
-      audienceKind: "explicit" as const,
-      state: "failed" as const,
-      recipientLimit: 100,
-      targetCount: 10,
-      deliveredCount: 9,
-      attempts: 5,
-      lastError: "db_busy",
-      failedAt: 1_700_000_020,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_020,
-    };
-    const jobView = toFanoutJobView(explicitJob);
-    expect(jobView).toMatchObject({
-      audienceKind: "explicit",
-      audienceKindLabel: "Explicit audience",
-      stateLabel: "Failed",
-    });
-    expect(jobView).not.toHaveProperty("groupId");
-    expect(jobView).not.toHaveProperty("membershipVersion");
-
-    const progress = toOutboxFanoutProgressView(explicitJob);
-    expect(progress).toMatchObject({
-      audienceKind: "explicit",
-      audienceKindLabel: "Explicit audience",
-    });
-    expect(progress).not.toHaveProperty("groupId");
-    expect(progress).not.toHaveProperty("membershipVersion");
-
-    const outboxView = toOutboxDetailView(
-      {
-        message,
-        deliveries: [delivery],
-        emailJobs: [],
-        recipientLimit: 100,
-        deliveriesHasMore: false,
-        emailJobsHasMore: false,
-        fanout: {
-          state: "pending",
-          audienceKind: "explicit",
-          recipientLimit: 100,
-          targetCount: 2,
-          deliveredCount: 0,
-          attempts: 0,
-        },
-      },
-      labels,
-    );
-    expect(outboxView.fanout).toEqual({
-      state: "pending",
-      audienceKind: "explicit",
-      audienceKindLabel: "Explicit audience",
-      recipientLimit: 100,
-      targetCount: 2,
+      membershipVersion: 2,
+      recipientLimit: 10,
+      targetCount: 1,
       deliveredCount: 0,
-      attempts: 0,
+      attempts: 1,
+      lastError: "boom",
+      failedAt: NOW,
     });
-    expect(audienceKindLabel("group")).toBe("Group snapshot");
-    expect(audienceKindLabel("explicit")).toBe("Explicit audience");
-    expect(audienceKindLabel("unknown")).toBe("unknown");
-  });
-
-  it("adds group/thread/reply context to inbox view and suppresses direct reply on group messages", () => {
-    const detail: InboxDetail = {
-      delivery,
-      message: {
-        ...message,
-        groupId: "g1",
-        threadId: "t1",
-        replyToMessageId: "m0",
-      },
-    };
-    const view = toInboxDetailView(detail, labels);
-    expect(view).toMatchObject({
-      groupId: "g1",
-      threadId: "t1",
-      replyToMessageId: "m0",
-    });
-    expect(view.reply).toBeUndefined();
+    expect(failed).toMatchObject({ failed: true, complete: false, lastError: "boom" });
+    expect(failed).toHaveProperty("failedAtLabel");
   });
 });

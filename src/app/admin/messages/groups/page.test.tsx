@@ -21,11 +21,6 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
     listFanoutJobs: vi.fn(),
   };
 });
-vi.mock("./retry-fanout-button", () => ({
-  FailedFanoutRetryButton: (props: { messageId: string }) => (
-    <div data-testid="retry-fanout" data-props={JSON.stringify(props)} />
-  ),
-}));
 
 import { getSessionToken, isAdmin } from "@/lib/auth";
 import {
@@ -33,6 +28,8 @@ import {
   isMessageConfigured,
   listFanoutJobs,
   listGroups,
+  type FanoutAdminJob,
+  type MessageGroup,
 } from "@/lib/message-client";
 import { MESSAGE_NOT_CONFIGURED_MESSAGE } from "@/app/messages/error-message";
 import { MESSAGE_GROUP_NON_ADMIN_CAP_KEY, MESSAGE_LABELS_CONFIG_KEY } from "@/lib/message-labels";
@@ -46,13 +43,15 @@ const mockListFanout = vi.mocked(listFanoutJobs);
 
 const GROUP_ID = "44444444-4444-4444-8444-444444444444";
 
-function group(overrides: Record<string, unknown> = {}) {
+function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: GROUP_ID,
     label: "team",
-    kind: "list" as const,
-    postPolicy: "owners" as const,
-    memberVisibility: "owners" as const,
+    kind: "list",
+    displayName: "Team",
+    contentProtection: "managed",
+    postPolicy: "owners",
+    memberVisibility: "owners",
     memberLimit: 50,
     memberCount: 4,
     membershipVersion: 2,
@@ -63,12 +62,12 @@ function group(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function fanoutJob(overrides: Record<string, unknown> = {}) {
+function fanoutJob(overrides: Partial<FanoutAdminJob> = {}): FanoutAdminJob {
   return {
     messageId: "77777777-7777-4777-8777-777777777777",
-    audienceKind: "group" as const,
+    audienceKind: "group",
     groupId: GROUP_ID,
-    state: "failed" as const,
+    state: "failed",
     membershipVersion: 2,
     targetCount: 100,
     deliveredCount: 40,
@@ -133,21 +132,41 @@ describe("AdminMessageGroupsPage", () => {
     expect(mockListGroups).not.toHaveBeenCalled();
   });
 
-  it("renders catalog metadata, groups, failed fanout jobs, and retry controls", async () => {
+  it("renders catalog metadata, read-only group rows, and failed fanout discovery without retry controls", async () => {
     mockListGroups.mockResolvedValueOnce({
       groups: [
         group(),
-        group({
-          id: "other-id",
-          label: "unknown",
-          deletedAt: 1_700_000_050,
-          memberCount: undefined,
-        }),
+        (() => {
+          const missing = group({
+            id: "other-id",
+            label: "unknown-label",
+            kind: "direct",
+            contentProtection: "e2ee",
+            memberVisibility: "members",
+            postPolicy: "members",
+            deletedAt: 1_700_000_050,
+          });
+          delete missing.memberCount;
+          return missing;
+        })(),
       ],
       nextCursor: "gnext",
     });
     mockListFanout.mockResolvedValueOnce({
-      jobs: [fanoutJob()],
+      jobs: [
+        fanoutJob(),
+        (() => {
+          const explicit = fanoutJob({
+            messageId: "88888888-8888-4888-8888-888888888888",
+            audienceKind: "explicit",
+          });
+          delete explicit.groupId;
+          delete explicit.membershipVersion;
+          delete explicit.lastError;
+          delete explicit.failedAt;
+          return explicit;
+        })(),
+      ],
       nextCursor: "fnext",
     });
     const { container } = render(await renderPage());
@@ -159,28 +178,48 @@ describe("AdminMessageGroupsPage", () => {
     expect(mockListFanout).toHaveBeenCalledWith({ limit: 20, state: "failed" });
     expect(screen.getByText(/1 group labels, 0 thread labels/)).toBeInTheDocument();
     expect(screen.getByText(/non-admin member cap 25/)).toBeInTheDocument();
+    expect(screen.getByText(/Admin reads are read-only/)).toBeInTheDocument();
 
     const groupCard = screen.getByRole("link", { name: /Team Room/ });
-    expect(groupCard).toHaveAttribute("href", `/messages/groups/${GROUP_ID}`);
+    expect(groupCard).toHaveAttribute("href", `/messages/conversations/${GROUP_ID}`);
+    expect(groupCard).toHaveTextContent("List");
+    expect(groupCard).toHaveTextContent("Managed encryption");
     expect(groupCard).toHaveTextContent("team");
     expect(groupCard).toHaveTextContent("Owners only");
     expect(groupCard).toHaveTextContent("4 members");
     expect(groupCard).toHaveTextContent("limit 50");
-    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    const otherCard = screen.getByRole("link", { name: /unknown-label/ });
+    expect(otherCard).toHaveTextContent("Direct");
+    expect(otherCard).toHaveTextContent("End-to-end encrypted");
+    expect(otherCard).toHaveTextContent("Deleted");
+    expect(otherCard).toHaveTextContent("limit 50");
     expect(screen.getByRole("link", { name: /More groups/ })).toHaveAttribute(
       "href",
       "/admin/messages/groups?cursor=gnext",
     );
 
     const failed = screen
-      .getByRole("heading", { name: "Failed fan-out jobs" })
+      .getByRole("heading", { name: "Failed fan-out jobs (read-only)" })
       .closest("section") as HTMLElement;
     expect(within(failed).getByText("db_busy")).toBeInTheDocument();
-    expect(within(failed).getByText("Target count").nextElementSibling).toHaveTextContent("100");
-    expect(within(failed).getByText("Delivered count").nextElementSibling).toHaveTextContent("40");
-    expect(
-      JSON.parse(screen.getByTestId("retry-fanout").getAttribute("data-props") ?? "{}"),
-    ).toEqual({ messageId: "77777777-7777-4777-8777-777777777777" });
+    expect(within(failed).getByText("Failed at")).toBeInTheDocument();
+    expect(within(failed).getAllByText("Target count")[0]!.nextElementSibling).toHaveTextContent("100");
+    expect(within(failed).getAllByText("Delivered count")[0]!.nextElementSibling).toHaveTextContent("40");
+    expect(within(failed).getByText("Membership version")).toBeInTheDocument();
+    expect(within(failed).getByText("Explicit audience")).toBeInTheDocument();
+    expect(within(failed).queryByText("Last error")).toBeInTheDocument();
+    const explicitCard = within(failed)
+      .getByText("Explicit audience")
+      .closest("dl")!
+      .closest("li")!;
+    expect(within(explicitCard).queryByText("Group")).not.toBeInTheDocument();
+    expect(within(failed).getAllByText("Message metadata retained; sender outbox owns retry.").length).toBe(2);
+    expect(within(failed).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(failed).queryByTestId("retry-button")).not.toBeInTheDocument();
+    expect(within(failed).getByRole("link", { name: "View group" })).toHaveAttribute(
+      "href",
+      `/messages/conversations/${GROUP_ID}`,
+    );
     expect(screen.getByRole("link", { name: /More failed jobs/ })).toHaveAttribute(
       "href",
       "/admin/messages/groups?fanoutCursor=fnext",
@@ -221,6 +260,10 @@ describe("AdminMessageGroupsPage", () => {
   it("rejects malformed cursors before calling the service", async () => {
     render(await renderPage({ cursor: ["a", "b"], fanoutCursor: "" }));
     expect(screen.getByText("This page link is invalid.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
+      "href",
+      "/admin/messages/groups",
+    );
     expect(mockListGroups).not.toHaveBeenCalled();
     expect(mockListFanout).not.toHaveBeenCalled();
   });

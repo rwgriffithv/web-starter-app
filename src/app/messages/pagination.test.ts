@@ -98,7 +98,7 @@ describe("list hrefs", () => {
       inbox: "/messages",
       archived: "/messages?state=archived",
       outbox: "/messages/outbox",
-      groups: "/messages/groups",
+      conversations: "/messages/conversations",
       send: "/messages/new",
       settings: "/messages/settings",
     });

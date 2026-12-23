@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
@@ -10,12 +9,31 @@ import {
   logMessageFailure,
   MessageServiceError,
 } from "@/lib/message-client";
-import { groupReadScope, resolveGroupLabelView, resolveThreadLabelView } from "@/lib/message-groups";
+import {
+  canPostInGroup,
+  groupReadScope,
+  resolveGroupLabelView,
+  resolveThreadLabelView,
+} from "@/lib/message-groups";
 import { getMessageLabelCatalog } from "@/lib/message-labels";
+import {
+  getCryptoGroupWrapCoverage,
+  getOwnCryptoGroupWrap,
+} from "@/lib/message-crypto-store";
+import { listAllGroupMembers, toClientWrap } from "@/lib/message-server";
+import { decodeMessageForServerView } from "@/lib/message-server";
 import { resolveUserLabels } from "../labels";
-import { replySubjectFor, toInboxDetailView } from "../format";
+import {
+  decodedContentView,
+  opaqueContentView,
+  protectionLabel,
+  toInboxDetailView,
+  type MessageContentView,
+} from "../format";
 import { MessageNav } from "../message-nav";
-import { StartThreadForm } from "../threads/start-thread-form";
+import { SecureMessageForm } from "../crypto/secure-message-form";
+import { E2eeMessageContent } from "../crypto/e2ee-message-content";
+import { createThreadAction } from "../threads/actions";
 import { InboxActions } from "./inbox-actions";
 
 export const dynamic = "force-dynamic";
@@ -105,35 +123,116 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
     );
   }
 
-  const subs = detail.message.senderAuthSub ? [detail.message.senderAuthSub] : [];
-  const labels = await resolveUserLabels(subs, {
-    sub: user.sub,
-    username: user.username,
-  });
-  const view = toInboxDetailView(detail, labels);
-  const active = view.state === "archived" ? "archived" : "inbox";
+  const message = detail.message;
   const scope = groupReadScope(user.role);
   const catalog = getMessageLabelCatalog();
 
-  let groupDisplayName: string | undefined;
-  if (view.groupId) {
-    try {
-      const group = (await getGroup(token, scope, view.groupId)).group;
-      groupDisplayName = resolveGroupLabelView(group.label, catalog).displayName;
-    } catch (error) {
-      logMessageFailure("inbox detail group metadata", error);
-    }
-  }
+  let rootMessageId: string | undefined;
   let threadDisplayName: string | undefined;
-  if (view.threadId) {
+  if (message.threadId) {
     try {
-      const thread = (await getThread(token, scope, view.threadId)).thread;
+      const thread = (await getThread(token, scope, message.threadId)).thread;
+      rootMessageId = thread.rootMessageId;
       threadDisplayName =
         resolveThreadLabelView(thread.label, catalog)?.displayName ?? "Thread";
     } catch (error) {
       logMessageFailure("inbox detail thread metadata", error);
     }
   }
+
+  let content: MessageContentView;
+  if (message.contentEnvelope === undefined) {
+    content = opaqueContentView(message.contentProtection, "metadata");
+  } else if (message.contentProtection === "e2ee") {
+    content = opaqueContentView("e2ee", "e2ee", message.contentEnvelope);
+  } else {
+    try {
+      const decoded = await decodeMessageForServerView(message, {
+        ...(rootMessageId === undefined ? {} : { rootMessageId }),
+      });
+      content =
+        decoded.kind === "decoded"
+          ? decodedContentView(decoded.protection, decoded.payload)
+          : opaqueContentView(
+              message.contentProtection,
+              decoded.kind === "e2ee" ? "e2ee" : "metadata",
+              message.contentEnvelope,
+            );
+    } catch {
+      content = opaqueContentView(message.contentProtection, "invalid");
+    }
+  }
+
+  const subs = message.senderAuthSub ? [message.senderAuthSub] : [];
+  const labels = await resolveUserLabels(subs, {
+    sub: user.sub,
+    username: user.username,
+  });
+  const view = toInboxDetailView(detail, labels, content);
+  const active = view.state === "archived" ? "archived" : "inbox";
+
+  let groupDisplayName: string | undefined;
+  let effectiveProtection = content.protection;
+  let groupDeleted = false;
+  let canPost = false;
+  let oneMemberDirect = false;
+  let groupMembershipRole: "owner" | "member" | null = null;
+  let ownWrap = null;
+  let coverageComplete = content.protection !== "e2ee";
+
+  if (message.groupId) {
+    try {
+      const group = (await getGroup(token, scope, message.groupId)).group;
+      groupDisplayName = resolveGroupLabelView(group.label, catalog).displayName;
+      effectiveProtection = group.contentProtection;
+      groupDeleted = group.deletedAt !== undefined;
+      groupMembershipRole = group.role;
+      oneMemberDirect =
+        group.kind === "direct" && (group.memberCount ?? 0) <= 1;
+      canPost =
+        !groupDeleted &&
+        group.role !== null &&
+        canPostInGroup({
+          role: user.role,
+          membershipRole: group.role,
+          postPolicy: group.postPolicy,
+          isActiveMember: group.role !== null,
+        });
+      if (group.contentProtection === "e2ee") {
+        if (group.role !== null) {
+          try {
+            ownWrap = toClientWrap(
+              getOwnCryptoGroupWrap({
+                authSub: user.sub,
+                groupId: group.id,
+                activeMember: true,
+              }),
+            );
+          } catch (error) {
+            logMessageFailure("inbox own wrap", error);
+          }
+        }
+        try {
+          const roster = await listAllGroupMembers(token, scope, group.id);
+          coverageComplete = getCryptoGroupWrapCoverage(group.id, roster).complete;
+        } catch {
+          coverageComplete = false;
+        }
+      }
+    } catch (error) {
+      logMessageFailure("inbox detail group metadata", error);
+    }
+  } else {
+    canPost = effectiveProtection !== "e2ee";
+  }
+
+  const canStartThread =
+    message.threadId === undefined &&
+    canPost &&
+    !groupDeleted &&
+    !oneMemberDirect &&
+    (effectiveProtection !== "e2ee" ||
+      (message.groupId !== undefined && coverageComplete && ownWrap !== null && groupMembershipRole !== null));
 
   return (
     <main className="page">
@@ -149,6 +248,9 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
         ) : null}
         <article className="message-detail">
           <h1>{view.subject}</h1>
+          <p className="message-meta-line">
+            <span className="badge badge-guest">{protectionLabel(content.protection)}</span>
+          </p>
           <dl className="message-meta-list">
             <dt>From</dt>
             <dd>
@@ -168,7 +270,7 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
                 <dt>Group</dt>
                 <dd>
                   {groupDisplayName ? (
-                    <Link href={`/messages/groups/${encodeURIComponent(view.groupId)}`}>
+                    <Link href={`/messages/conversations/${encodeURIComponent(view.groupId)}`}>
                       {groupDisplayName}
                     </Link>
                   ) : (
@@ -194,34 +296,54 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
               </>
             ) : null}
           </dl>
-          <div className="message-body">{view.body}</div>
-          {view.actionUrl ? (
-            <p>
-              <a href={view.actionUrl} rel="noopener noreferrer" target="_blank">
-                Open link
-              </a>
-            </p>
-          ) : null}
-          {view.dataJson ? <pre className="message-data">{view.dataJson}</pre> : null}
-          {view.reply ? (
-            <p>
-              <Link
-                href={`/messages/new?to=${encodeURIComponent(view.reply.username)}&subject=${encodeURIComponent(view.reply.subject)}`}
-              >
-                Reply
-              </Link>
-            </p>
-          ) : null}
+          {content.state === "e2ee" && content.contentEnvelope ? (
+            message.groupId ? (
+              <E2eeMessageContent
+                envelope={content.contentEnvelope}
+                sourceApp={message.sourceApp}
+                groupId={message.groupId}
+                {...(rootMessageId === undefined ? {} : { rootMessageId })}
+                viewerAuthSub={user.sub}
+                ownWrap={ownWrap}
+              />
+            ) : (
+              <p className="message-notice">
+                Encrypted message — standalone end-to-end encrypted messages are not supported.
+              </p>
+            )
+          ) : (
+            <>
+              <div className="message-body">{view.body}</div>
+              {view.actionUrl ? (
+                <p>
+                  <a href={view.actionUrl} rel="noopener noreferrer" target="_blank">
+                    Open link
+                  </a>
+                </p>
+              ) : null}
+              {view.dataJson ? <pre className="message-data">{view.dataJson}</pre> : null}
+            </>
+          )}
           <InboxActions id={view.deliveryId} state={view.state} />
         </article>
-        {view.threadId === undefined ? (
+        {canStartThread ? (
           <section className="message-section" aria-labelledby="start-thread-heading">
-            <h2 id="start-thread-heading">Start a thread</h2>
-            <StartThreadForm
-              rootMessageId={detail.message.id}
-              threadScope={view.groupId !== undefined ? "group" : "standalone"}
-              initialIdempotencyKey={randomUUID()}
-              initialSubject={replySubjectFor(detail.message.subject)}
+            <h2 id="start-thread-heading">Reply in thread</h2>
+            <SecureMessageForm
+              action={createThreadAction}
+              hiddenFields={{
+                rootMessageId: message.id,
+                surface: "inbox",
+                reference: detail.delivery.id,
+              }}
+              effectiveProtection={effectiveProtection}
+              sourceApp={message.sourceApp}
+              viewerAuthSub={user.sub}
+              groupId={message.groupId}
+              rootMessageId={message.id}
+              ownWrap={ownWrap}
+              submitLabel="Post first thread reply"
+              showThreadLabel
               threadLabels={catalog.threads.map((thread) => ({
                 label: thread.label,
                 displayName: thread.displayName,

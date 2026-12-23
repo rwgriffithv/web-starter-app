@@ -3,7 +3,13 @@
 import { useActionState } from "react";
 import { retryFanoutAction, type FanoutRetryState } from "./actions";
 
-export function FanoutRetryButton({ messageId }: { messageId: string }) {
+export function FanoutRetryButton({
+  messageId,
+  label = "Retry fan-out",
+}: {
+  messageId: string;
+  label?: string;
+}) {
   const [state, action, pending] = useActionState<FanoutRetryState | null, FormData>(
     retryFanoutAction,
     null,
@@ -12,7 +18,7 @@ export function FanoutRetryButton({ messageId }: { messageId: string }) {
     <form action={action} className="message-inline-form">
       <input type="hidden" name="messageId" value={messageId} />
       <button type="submit" className="btn btn-outline" disabled={pending}>
-        {pending ? "Retrying..." : "Retry fan-out"}
+        {pending ? "Retrying..." : label}
       </button>
       <p className="message-status" aria-live="polite">
         {pending ? "Queueing retry..." : (state?.error ?? state?.message ?? "")}

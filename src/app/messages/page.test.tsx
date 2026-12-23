@@ -86,14 +86,14 @@ describe("MessagesInboxPage", () => {
           message: makeMessage({
             senderKind: "user",
             senderAuthSub: "sub-admin",
-            subject: "Unread subject",
+            contentProtection: "managed",
           }),
         },
         {
           delivery: makeDelivery({ id: "d-2", state: "read" }),
           message: makeServiceMessage({
             sourceApp: "app",
-            subject: "Read subject",
+            contentProtection: "plaintext",
           }),
         },
       ],
@@ -117,12 +117,13 @@ describe("MessagesInboxPage", () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]!).getByText("Admin User")).toBeInTheDocument();
     expect(within(cards[0]!).getByText("Admin")).toBeInTheDocument();
-    expect(within(cards[0]!).getByText("Unread subject").tagName).toBe("STRONG");
+    expect(within(cards[0]!).getByText("Message — open to view").tagName).toBe("STRONG");
     expect(within(cards[0]!).getByRole("link")).toHaveAttribute("href", "/messages/d-1");
+    expect(within(cards[0]!).getByText(/Managed encryption/)).toBeInTheDocument();
     expect(within(cards[1]!).getByText("System (app)")).toBeInTheDocument();
     expect(within(cards[1]!).queryByText("Admin")).not.toBeInTheDocument();
-    expect(within(cards[1]!).getByText("Read subject").tagName).not.toBe("STRONG");
-    expect(within(cards[1]!).getByText(/demo_note/)).toBeInTheDocument();
+    expect(within(cards[1]!).getByText("Message — open to view").tagName).not.toBe("STRONG");
+    expect(within(cards[1]!).getByText(/Plaintext/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
       "href",
       "/messages?cursor=cursor-2",

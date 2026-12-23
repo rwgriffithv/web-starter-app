@@ -56,7 +56,6 @@ beforeEach(() => {
   mockGetAddress.mockResolvedValue({
     address: "peer@example.test",
     verified: true,
-    forwardToEmail: true,
   });
 });
 
@@ -111,7 +110,6 @@ describe("confirmAddressAction", () => {
       mockGetAddress.mockResolvedValueOnce({
         address: "peer@example.test",
         verified: true,
-        forwardToEmail: true,
       });
       await confirmAddressAction(null, formData("secret-token"));
       expect(mockGetAddress).toHaveBeenCalledWith("session-token");
@@ -131,7 +129,6 @@ describe("confirmAddressAction", () => {
     mockGetAddress.mockResolvedValueOnce({
       address: "peer@example.test",
       verified: false,
-      forwardToEmail: false,
     });
     expect(await confirmAddressAction(null, formData("secret-token-1"))).toEqual({
       success: false,

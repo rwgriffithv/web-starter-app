@@ -3,13 +3,28 @@ import Link from "next/link";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   getAddress,
+  getPreferences,
   isMessageConfigured,
   logMessageFailure,
   type AddressState,
+  type NotificationPreferences,
 } from "@/lib/message-client";
+import { getCryptoReadiness } from "@/lib/message-crypto-store";
 import { MessageNav } from "../message-nav";
+import { resolveUserLabels } from "../labels";
 import { DisplayNameForm } from "./display-name-form";
 import { AddressForms } from "./address-forms";
+import { PreferencesForms, type MutedSenderView } from "./preferences-forms";
+import {
+  CryptoSettings,
+  type CryptoIdentityView,
+} from "./crypto-settings";
+import {
+  loadMuteCandidates,
+  publicMuteCandidates,
+  type LoadedMuteCandidate,
+  type MuteCategory,
+} from "./mute-candidates";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +34,44 @@ export const metadata: Metadata = {
 
 interface SettingsPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+interface LoadedPreferences {
+  preferences: NotificationPreferences;
+  muted: Record<MuteCategory, MutedSenderView[]>;
+  candidates: Record<MuteCategory, LoadedMuteCandidate[]>;
+}
+
+async function loadPreferencesView(
+  token: string,
+  viewer: { sub: string; username: string },
+): Promise<LoadedPreferences> {
+  const preferences = (await getPreferences(token)).preferences;
+  const loaded = await loadMuteCandidates(token, viewer);
+  const allMuted = [
+    ...preferences.mutedDirect,
+    ...preferences.mutedGroup,
+    ...preferences.mutedThread,
+  ];
+  const labels = await resolveUserLabels(allMuted, viewer);
+  const toMutedView = (subs: string[]): MutedSenderView[] =>
+    subs.map((authSub, index) => {
+      const label = labels.get(authSub);
+      return {
+        index,
+        label: label?.label ?? "App user",
+        ...(label?.username === undefined ? {} : { username: label.username }),
+      };
+    });
+  return {
+    preferences,
+    muted: {
+      direct: toMutedView(preferences.mutedDirect),
+      group: toMutedView(preferences.mutedGroup),
+      thread: toMutedView(preferences.mutedThread),
+    },
+    candidates: loaded,
+  };
 }
 
 export default async function MessageSettingsPage({ searchParams }: SettingsPageProps) {
@@ -87,6 +140,45 @@ export default async function MessageSettingsPage({ searchParams }: SettingsPage
     logMessageFailure("message settings read", error);
   }
 
+  let preferencesView: LoadedPreferences | null = null;
+  let preferencesLoadFailed = false;
+  try {
+    preferencesView = await loadPreferencesView(token, {
+      sub: user.sub,
+      username: user.username,
+    });
+  } catch (error) {
+    preferencesLoadFailed = true;
+    logMessageFailure("message preferences read", error);
+  }
+
+  let identityView: CryptoIdentityView | null = null;
+  let cryptoReady = false;
+  try {
+    const readiness = getCryptoReadiness(user.sub);
+    cryptoReady = readiness.ready;
+    if (readiness.identity) {
+      identityView = {
+        fingerprint: readiness.identity.fingerprint,
+        publicIdentityJson: readiness.identity.publicIdentityJson,
+        backup: readiness.backup
+          ? {
+              identityFingerprint: readiness.backup.identityFingerprint,
+              suite: readiness.backup.suite,
+              kdf: readiness.backup.kdf,
+              kdfIterations: readiness.backup.kdfIterations,
+              salt: readiness.backup.salt,
+              nonce: readiness.backup.nonce,
+              ciphertext: readiness.backup.ciphertext,
+              version: readiness.backup.version,
+            }
+          : null,
+      };
+    }
+  } catch (error) {
+    logMessageFailure("crypto readiness read", error);
+  }
+
   return (
     <main className="page">
       <div className="container message-container">
@@ -104,19 +196,44 @@ export default async function MessageSettingsPage({ searchParams }: SettingsPage
           </p>
           <DisplayNameForm currentName={user.name} />
         </section>
+
         {addressState === null ? (
           <section className="message-section" aria-labelledby="address-heading">
-            <h2 id="address-heading">Forwarding address</h2>
-            <p>Message settings are unavailable right now.</p>
+            <h2 id="address-heading">Notification email address</h2>
+            <p>Notification settings are unavailable right now.</p>
             <Link href="/messages/settings">Reload</Link>
           </section>
         ) : (
-          <AddressForms
-            address={addressState.address}
-            verified={addressState.verified}
-            forwardToEmail={addressState.forwardToEmail}
+          <AddressForms address={addressState.address} verified={addressState.verified} />
+        )}
+
+        {preferencesLoadFailed || preferencesView === null ? (
+          <section className="message-section" aria-labelledby="notification-preferences-heading">
+            <h2 id="notification-preferences-heading">Email notifications</h2>
+            <p>Notification preferences are unavailable right now.</p>
+            <Link href="/messages/settings">Reload</Link>
+          </section>
+        ) : (
+          <PreferencesForms
+            preferences={{
+              direct: preferencesView.preferences.direct,
+              group: preferencesView.preferences.group,
+              thread: preferencesView.preferences.thread,
+            }}
+            muted={preferencesView.muted}
+            candidates={{
+              direct: publicMuteCandidates(preferencesView.candidates.direct),
+              group: publicMuteCandidates(preferencesView.candidates.group),
+              thread: publicMuteCandidates(preferencesView.candidates.thread),
+            }}
           />
         )}
+
+        <CryptoSettings
+          viewerAuthSub={user.sub}
+          ready={cryptoReady}
+          identity={identityView}
+        />
       </div>
     </main>
   );

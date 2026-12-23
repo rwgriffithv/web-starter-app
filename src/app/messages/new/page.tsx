@@ -1,41 +1,23 @@
 import type { Metadata } from "next";
-import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
-import {
-  getAddress,
-  isMessageConfigured,
-  logMessageFailure,
-} from "@/lib/message-client";
-import { normalizeMessageUsername } from "@/lib/message-recipients";
+import { isMessageConfigured } from "@/lib/message-client";
+import { getCryptoReadiness } from "@/lib/message-crypto-store";
 import { MessageNav } from "../message-nav";
-import { SendForm } from "./send-form";
+import { SendMessageForm } from "./send-form";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
-export const metadata: Metadata = {
-  robots: { index: false, follow: false },
-  referrer: "no-referrer",
-};
-
-interface NewMessagePageProps {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}
-
-function singleQueryValue(raw: string | string[] | undefined): string | null {
-  return typeof raw === "string" ? raw : null;
-}
-
-export default async function NewMessagePage({ searchParams }: NewMessagePageProps) {
-  const params = await searchParams;
-
+export default async function NewConversationPage() {
   const user = await getCurrentUser();
-  if (!user) {
+  const token = await getSessionToken();
+  if (!user || !token) {
     return (
       <main className="page">
         <div className="container message-container">
-          <h1>New message</h1>
-          <p>Sign in to send messages.</p>
+          <h1>New conversation</h1>
+          <p>Sign in to start a conversation.</p>
           <Link href="/login" className="btn btn-primary">
             Sign in
           </Link>
@@ -43,63 +25,35 @@ export default async function NewMessagePage({ searchParams }: NewMessagePagePro
       </main>
     );
   }
-
   if (!isMessageConfigured()) {
     return (
       <main className="page">
         <div className="container message-container">
-          <h1>New message</h1>
+          <h1>New conversation</h1>
           <MessageNav active="send" />
           <p>Messages are not configured for this deployment.</p>
         </div>
       </main>
     );
   }
-
-  const token = await getSessionToken();
-  if (!token) {
-    return (
-      <main className="page">
-        <div className="container message-container">
-          <h1>New message</h1>
-          <p>Sign in to send messages.</p>
-          <Link href="/login" className="btn btn-primary">
-            Sign in
-          </Link>
-        </div>
-      </main>
-    );
-  }
-
-  const rawTo = singleQueryValue(params.to);
-  const initialRecipient = rawTo === null ? "" : (normalizeMessageUsername(rawTo) ?? "");
-  const rawSubject = singleQueryValue(params.subject);
-  const initialSubject =
-    rawSubject === null ? "" : Array.from(rawSubject.trim()).slice(0, 200).join("");
-
-  let canForward = false;
-  try {
-    const addressState = await getAddress(token);
-    canForward =
-      addressState.address !== null &&
-      addressState.address !== "" &&
-      addressState.verified &&
-      addressState.forwardToEmail;
-  } catch (error) {
-    logMessageFailure("forwarding eligibility read", error);
-  }
-
+  const viewerReady = getCryptoReadiness(user.sub).ready;
   return (
     <main className="page">
       <div className="container message-container">
-        <h1>New message</h1>
+        <h1>New conversation</h1>
         <MessageNav active="send" />
-        <SendForm
-          initialRecipient={initialRecipient}
-          initialSubject={initialSubject}
-          canForward={canForward}
-          initialIdempotencyKey={randomUUID()}
-        />
+        <p className="message-help">
+          New creates a fresh direct conversation every time; open an existing conversation to
+          continue it. Duplicate conversations with the same recipients remain separate.
+        </p>
+        <p className="message-help">
+          Notifications are controlled by each recipient&apos;s email preferences and verified
+          address; senders have no per-message notification control.
+        </p>
+        <section className="message-section" aria-labelledby="new-conversation-heading">
+          <h2 id="new-conversation-heading">Start a conversation</h2>
+          <SendMessageForm viewerReady={viewerReady} />
+        </section>
       </div>
     </main>
   );
