@@ -247,12 +247,4 @@ describe("ConversationsPage", () => {
     expect(screen.getByText("No general conversation labels are configured.")).toBeInTheDocument();
     expect(container.querySelector('[data-testid="create-conversation-form"]')).toBeNull();
   });
-
-  it("links to the inbox from the conversation home", async () => {
-    render(await renderPage());
-    expect(screen.getByRole("link", { name: "View inbox" })).toHaveAttribute(
-      "href",
-      "/messages/inbox",
-    );
-  });
 });

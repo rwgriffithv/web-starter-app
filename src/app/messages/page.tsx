@@ -137,8 +137,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
         <p className="message-actions">
           <Link href="/messages/new" className="btn btn-primary">
             New conversation
-          </Link>{" "}
-          <Link href="/messages/inbox">View inbox</Link>
+          </Link>
         </p>
         <section className="message-section" aria-labelledby="conversations-heading">
           <h2 id="conversations-heading">Your conversations</h2>
