@@ -378,6 +378,13 @@ footer { border-top: 1px solid var(--color-border); padding: 2rem 0; text-align:
 .message-shortcuts a { color: var(--color-muted); white-space: nowrap; }
 .message-shortcuts a:hover { color: var(--color-primary); }
 .message-shortcuts-label { color: var(--color-muted); opacity: 0.8; }
+.thread-reply { border-left: 2px solid var(--color-border); }
+.thread-reply-depth-1 { margin-left: 0; }
+.thread-reply-depth-2 { margin-left: 1.25rem; }
+.thread-reply-depth-3 { margin-left: 2.5rem; }
+.thread-reply-depth-4 { margin-left: 3.75rem; }
+.thread-reply-depth-5 { margin-left: 5rem; }
+.thread-reply-depth-6 { margin-left: 6.25rem; }
 .message-section { margin-top: 1.25rem; }
 .message-section h2 { font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; }
 .message-list { list-style: none; display: flex; flex-direction: column; gap: 0.75rem; }

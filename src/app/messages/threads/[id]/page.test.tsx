@@ -318,8 +318,9 @@ describe("ThreadPage", () => {
     expect(screen.getByRole("heading", { name: "Root subject" })).toBeInTheDocument();
     expect(screen.getAllByText("Reply zero").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Reply one").length).toBeGreaterThan(0);
-    expect(screen.getByText("Replying to root")).toBeInTheDocument();
-    expect(screen.getByText("Replying to an earlier reply")).toBeInTheDocument();
+    expect(screen.getByText("Replying to the root message")).toBeInTheDocument();
+    expect(screen.getByText("Replying to Reply zero")).toBeInTheDocument();
+    expect(container.querySelector('[data-depth="2"]')).not.toBeNull();
     expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
       "href",
       `/messages/threads/${THREAD_ID}?cursor=mc&cursor=mnext`,
@@ -344,6 +345,7 @@ describe("ThreadPage", () => {
       rootMessageId: ROOT_ID,
       submitLabel: "Send reply",
       ownWrap: null,
+      initialReplyToMessageId: "reply-0",
     });
     expect(formProps.groupId).toBeUndefined();
     expect(formProps.disabledMessage).toBeUndefined();

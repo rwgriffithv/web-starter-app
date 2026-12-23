@@ -1,7 +1,7 @@
 # Messages
 
 - **Date:** 2026-12-23
-- **Scope:** Unified conversations, inbox/outbox, opaque envelopes with E2EE/managed/plaintext protection, self-custody E2EE identity/recovery, recipient-controlled metadata-only email notifications, flat root-bound threads, admin read-only visibility, sender-only failed-fanout retry, composer-driven admin broadcast, and cursor pagination — backed by the shared `message-server` service.
+- **Scope:** Unified conversations, inbox/outbox, opaque envelopes with E2EE/managed/plaintext protection, self-custody E2EE identity/recovery, recipient-controlled metadata-only email notifications, root-bound threads with nested reply display, admin read-only visibility, sender-only failed-fanout retry, composer-driven admin broadcast, and cursor pagination — backed by the shared `message-server` service.
 
 ## Overview
 
@@ -37,8 +37,9 @@ Every send explicitly declares one protection mode; the service never assumes a 
 ## Threads (P19)
 
 - Root/top-level messages remain group-level with `messages.thread_id` null. Starting a thread uses `POST /threads` with the existing visible `rootMessageId` and creates the thread plus its first reply atomically; the first reply may carry an optional thread catalog `label`.
-- Threads are flat: `threads.root_message_id` is `NOT NULL UNIQUE`, immutable, and retained even after the root message is purged. Later replies use the thread reply route with optional `replyToMessageId` only referencing a root/reply in the same flat thread and `sourceApp`.
-- There is no rootless thread creation, recipient-array thread create, nested thread object/route/depth, top-level thread selector, or inline `threadLabel` on group sends. Thread protection is derived from the owning group → root message → earliest surviving reply and must agree (unknown rejects replies). Group-less root threads allow only explicit `managed`/`plaintext` matching the root; `e2ee` is rejected.
+- Replies are stored flat with a parent edge: `threads.root_message_id` is `NOT NULL UNIQUE`, immutable, and retained even after the root message is purged. Later replies use the thread reply route with optional `replyToMessageId` only referencing a root/reply in the same thread and `sourceApp`; the parent edge is the tree structure.
+- The thread page renders that edge as a nested tree: each reply is indented under its parent (siblings oldest-first), indentation is capped at display depth 6 (deeper replies stay at the cap with a notice), and a reply whose parent is on an earlier page or was purged by GC renders at the top level with an orphan note instead of disappearing. Each reply links to a prefilled reply target (`?replyTo=<id>#reply-form`). The message service does not enforce a depth limit; the cap is UI-only.
+- There is no rootless thread creation, recipient-array thread create, nested thread object/route, top-level thread selector, or inline `threadLabel` on group sends; only replies nest within one thread. Thread protection is derived from the owning group → root message → earliest surviving reply and must agree (unknown rejects replies). Group-less root threads allow only explicit `managed`/`plaintext` matching the root; `e2ee` is rejected.
 - Reply payload/wrap AAD binds the known `rootMessageId`, not the server-generated thread id. The thread page shows the oldest-first timeline and reply form; inbox/delivery outbox/conversation surfaces gate “Reply in thread” from fetched metadata and preserve surface/cursor state.
 - **Public board demonstration:** a plaintext `kind='list'` general group can act as a community board with top-level root posts, first replies via `POST /threads`, and flat replies. There are no board-specific tables, routes, or UI; membership is snapshot-based, so later-added members cannot see older messages (no backfill), and anonymous public access is out of scope.
 
@@ -77,11 +78,12 @@ Every send explicitly declares one protection mode; the service never assumes a 
 
 | Route | Access | Purpose |
 |---|---|---|
-| `/messages` | Signed in | Inbox list (`?state=archived` for archived), cursor-paginated `limit=20`, metadata-only previews with E2EE placeholders/decryption. |
-| `/messages/[id]` | Signed in | Delivery detail by delivery id: content (managed/plaintext server decode or E2EE browser decrypt), sender label + Admin badge, transitions, delete, direct reply link, conversation/thread links, and Reply in thread entry. |
-| `/messages/conversations` | Signed in | Unified conversation list (member scope for every role), member-scoped cursor pagination, fresh direct/general creation guidance and form. |
-| `/messages/conversations/[id]` | Signed in | Conversation metadata, protection badge, member directory visibility, owner member/role/settings controls (including direct-only title clear-to-default), message timeline, send form, E2EE setup/repair; admins get read-only views for groups they do not belong to. Deleted groups are read-only. |
-| `/messages/threads/[id]` | Signed in | Flat thread timeline rooted at a root message's first reply with reply form. |
+| `/messages` | Signed in | Primary message UI: unified conversation list (member scope for every role), member-scoped cursor pagination, fresh direct/general creation guidance and form; low-key shortcuts to settings and the raw service views. |
+| `/messages/[id]` | Signed in | Conversation detail: metadata, protection badge, member directory visibility, owner member/role/settings controls (including direct-only title clear-to-default), root-only message timeline with thread links, send form, E2EE setup/repair; admins get read-only views for groups they do not belong to. Deleted groups are read-only. |
+| `/messages/conversations` | Signed in | Redirects to `/messages` (the conversation list moved to the messages home). |
+| `/messages/inbox` | Signed in | Flat delivery inbox (`?state=archived` for archived), cursor-paginated `limit=20`, metadata-only previews with E2EE placeholders/decryption. |
+| `/messages/inbox/[id]` | Signed in | Delivery detail by delivery id: content (managed/plaintext server decode or E2EE browser decrypt), sender label + Admin badge, transitions, delete, direct reply link, conversation/thread links, and Reply in thread entry. |
+| `/messages/threads/[id]` | Signed in | Nested reply tree rooted at a root message's first reply with reply form; visual depth capped at 6. |
 | `/messages/new` | Signed in | Fresh direct conversation start: 1..N non-self recipients, optional direct title with computed default, explicit protection choice, canonical content; refuses uninitialized E2EE recipients before any send. |
 | `/messages/outbox` | Signed in | Sent messages list, cursor-paginated `limit=20`. |
 | `/messages/outbox/[id]` | Signed in | Sent message detail: content/opaque E2EE display, protection/group/thread metadata, fan-out progress, sender-only failed-fanout retry, cursor-paginated deliveries; no notification job/preference state. |

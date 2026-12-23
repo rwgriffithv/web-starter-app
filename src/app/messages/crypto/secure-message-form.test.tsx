@@ -328,4 +328,31 @@ describe("SecureMessageForm", () => {
     expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("");
     expect(window.sessionStorage.getItem(`message.e2eeDraft:${GROUP_ID}`)).toBeNull();
   });
+
+  it("preselects an initial reply target only when it is an available option", async () => {
+    const action = vi.fn().mockResolvedValue({ success: false, error: "failed" });
+    const first = renderForm({
+      action,
+      replyToOptions: [
+        { value: "msg-0", label: "Earlier message" },
+        { value: "msg-1", label: "Other message" },
+      ],
+      initialReplyToMessageId: "msg-1",
+    });
+    expect((screen.getByLabelText("Reply context (optional)") as HTMLSelectElement).value).toBe(
+      "msg-1",
+    );
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "S" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "B" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    expect((action.mock.calls[0]?.[1] as FormData).get("replyToMessageId")).toBe("msg-1");
+    first.unmount();
+
+    renderForm({
+      replyToOptions: [{ value: "msg-0", label: "Earlier message" }],
+      initialReplyToMessageId: "msg-missing",
+    });
+    expect((screen.getByLabelText("Reply context (optional)") as HTMLSelectElement).value).toBe("");
+  });
 });

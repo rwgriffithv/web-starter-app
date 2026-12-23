@@ -41,6 +41,7 @@ export interface SecureMessageFormProps {
   showThreadLabel?: boolean;
   threadLabels?: Array<{ label: string; displayName: string }>;
   replyToOptions?: Array<{ value: string; label: string }>;
+  initialReplyToMessageId?: string | undefined;
   disabledMessage?: string | undefined;
 }
 
@@ -83,6 +84,7 @@ export function SecureMessageForm({
   showThreadLabel = false,
   threadLabels = [],
   replyToOptions = [],
+  initialReplyToMessageId,
   disabledMessage,
 }: SecureMessageFormProps) {
   const router = useRouter();
@@ -93,7 +95,12 @@ export function SecureMessageForm({
   const [body, setBody] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState("");
   const [threadLabel, setThreadLabel] = useState("");
-  const [replyToMessageId, setReplyToMessageId] = useState("");
+  const [replyToMessageId, setReplyToMessageId] = useState(() =>
+    initialReplyToMessageId !== undefined &&
+    replyToOptions.some((option) => option.value === initialReplyToMessageId)
+      ? initialReplyToMessageId
+      : "",
+  );
   const domKey = idempotencyKey || reactId;
   const draftRaw = useSyncExternalStore(
     subscribeE2eeDraft,

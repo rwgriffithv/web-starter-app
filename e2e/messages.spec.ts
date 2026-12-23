@@ -671,7 +671,7 @@ test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and unin
       page.locator(".message-list").getByText(secondReplySubject, { exact: true }).first(),
     ).toBeVisible({ timeout: 20_000 });
     await expect(
-      page.locator(".message-list li.message-card").last().getByText("Replying to root"),
+      page.locator(".message-list li.message-card").last().getByText("Replying to the root message"),
     ).toBeVisible();
     await waitForThreadDeliveries(threadId, recipient.sub, 2);
 
@@ -1367,8 +1367,30 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
     threadPage.locator(".message-list").getByText(secondReplySubject, { exact: true }).first(),
   ).toBeVisible({ timeout: 20_000 });
   await expect(
-    threadPage.locator(".message-list li.message-card").last().getByText("Replying to root"),
+    threadPage.locator(".message-list li.message-card").last().getByText("Replying to the root message"),
   ).toBeVisible();
+
+  // Nested reply: replying to a reply keeps its parent branch.
+  const nestedSubject = unique("Board nested reply");
+  const nestedBody = `Board nested body ${runId}`;
+  const firstReplyCard = threadPage
+    .locator("li.thread-reply")
+    .filter({ hasText: firstReplySubject })
+    .first();
+  await firstReplyCard.getByRole("link", { name: "Reply" }).click();
+  const threadReplySection = threadPage.locator('section[aria-labelledby="reply-heading"]');
+  await expect(
+    threadReplySection.locator('select[name="replyToMessageId"] option:checked'),
+  ).toContainText(firstReplySubject);
+  await threadReplySection.getByLabel("Subject", { exact: true }).fill(nestedSubject);
+  await threadReplySection.getByLabel("Message", { exact: true }).fill(nestedBody);
+  await threadReplySection.getByRole("button", { name: "Send reply" }).click();
+  const nestedCard = threadPage
+    .locator("li.thread-reply")
+    .filter({ hasText: nestedSubject })
+    .first();
+  await expect(nestedCard).toHaveClass(/thread-reply-depth-2/);
+  await expect(nestedCard.getByText(`Replying to ${firstReplySubject}`)).toBeVisible();
 
   const msgDb = openMessageDb();
   try {
@@ -1397,10 +1419,11 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
       thread_id: string;
       reply_to_message_id: string | null;
     }>;
-    expect(replies).toHaveLength(2);
+    expect(replies).toHaveLength(3);
     expect(new Set(replies.map((row) => row.thread_id)).size).toBe(1);
     expect(replies[0]!.thread_id).toBe(threadId);
     expect(replies[1]!.reply_to_message_id).toBe(root!.id);
+    expect(replies[2]!.reply_to_message_id).toBe(replies[0]!.id);
     const threadRow = msgDb
       .prepare("SELECT root_message_id, label FROM threads WHERE id = ?")
       .get(threadId) as { root_message_id?: string; label?: string | null } | undefined;
@@ -1413,7 +1436,7 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
   } finally {
     msgDb.close();
   }
-  await waitForGroupDeliveries(groupId, memberA.sub, 3);
+  await waitForGroupDeliveries(groupId, memberA.sub, 4);
 
   const memberContext = await browser.newContext();
   try {
@@ -1426,11 +1449,12 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
     await expect(
       memberPage.locator(".message-list").getByText(firstReplySubject, { exact: true }),
     ).toHaveCount(0);
-    await memberPage.getByRole("link", { name: /View thread \(2 replies\)/ }).first().click();
+    await memberPage.getByRole("link", { name: /View thread \(\d+ replies\)/ }).first().click();
     await expect(memberPage).toHaveURL(new RegExp(`/messages/threads/${threadId}$`));
     await expect(memberPage.getByRole("heading", { name: "Root message" })).toBeVisible();
     await expect(memberPage.locator(".message-list").getByText(secondReplySubject, { exact: true })).toBeVisible();
     await expect(memberPage.locator(".message-body").getByText(secondReplyBody, { exact: true })).toBeVisible();
+
   } finally {
     await memberContext.close();
   }

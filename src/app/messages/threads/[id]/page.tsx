@@ -47,6 +47,7 @@ import {
   topCursor,
 } from "../../pagination";
 import { SecureMessageForm } from "../../crypto/secure-message-form";
+import { buildThreadTree } from "../../thread-tree";
 import { E2eeMessageContent } from "../../crypto/e2ee-message-content";
 import { sendThreadReplyAction } from "../actions";
 
@@ -298,20 +299,34 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
     }
   }
 
-  const allMessages = [...messagesResult.messages].reverse();
+  const orderedMessages = messagesResult.messages;
   const subs: string[] = [];
-  for (const item of allMessages) {
+  for (const item of orderedMessages) {
     if (item.message.senderAuthSub) subs.push(item.message.senderAuthSub);
   }
   if (rootItem?.message.senderAuthSub) subs.push(rootItem.message.senderAuthSub);
   const labels = await resolveUserLabels(subs, { sub: user.sub, username: user.username });
 
   const rootContent = rootItem ? await resolveContent(rootItem.message, undefined) : null;
+  const treeEntries = buildThreadTree(
+    orderedMessages.map((item) => ({
+      item,
+      id: item.message.id,
+      replyToMessageId: item.message.replyToMessageId,
+    })),
+    { rootMessageId: thread.rootMessageId },
+  );
+  const previews = new Map<string, string>();
   const replyRows = [];
-  for (const item of allMessages) {
+  for (const entry of treeEntries) {
+    const item = entry.item.item;
     const content = await resolveContent(item.message, thread.rootMessageId);
+    previews.set(item.message.id, plainPreview(content));
     replyRows.push({
       item,
+      depth: entry.depth,
+      flattened: entry.flattened,
+      orphan: entry.orphan,
       content,
       view: toConversationMessageRowView(item, labels, { content }),
     });
@@ -339,6 +354,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
   if (e2ee && ownWrap === null) canPost = false;
   const rootIsGroupLessE2ee = !thread.groupId && rootProtection === "e2ee";
 
+  const stack = parsedStack.stack;
   const replyToOptions = [
     ...(rootItem
       ? [{ value: rootItem.message.id, label: `Root: ${plainPreview(rootContent ?? opaqueContentView(effectiveProtection, "metadata"))}` }]
@@ -348,10 +364,41 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
       label: `${plainPreview(content)} (${formatUtcTimestamp(item.message.createdAt)})`,
     })),
   ];
-  const stack = parsedStack.stack;
-  const nextHref = nextCursorHref(`/messages/threads/${encodeURIComponent(thread.id)}`, stack, messagesResult.nextCursor);
-  const previousHref = previousCursorHref(`/messages/threads/${encodeURIComponent(thread.id)}`, stack);
-  const sourceApp = rootItem?.message.sourceApp ?? allMessages[0]?.message.sourceApp ?? "app";
+  // A `?replyTo=` target from a reply link is preselected only when it is a
+  // real message on this page; append it when it fell outside the option cap.
+  const requestedReplyTo = typeof query.replyTo === "string" ? query.replyTo : undefined;
+  let initialReplyToMessageId: string | undefined;
+  if (requestedReplyTo !== undefined) {
+    const targetItem = orderedMessages.find((item) => item.message.id === requestedReplyTo);
+    if (requestedReplyTo === rootItem?.message.id || targetItem !== undefined) {
+      initialReplyToMessageId = requestedReplyTo;
+      if (!replyToOptions.some((option) => option.value === requestedReplyTo)) {
+        replyToOptions.push({
+          value: requestedReplyTo,
+          label:
+            requestedReplyTo === rootItem?.message.id
+              ? `Root: ${plainPreview(rootContent ?? opaqueContentView(effectiveProtection, "metadata"))}`
+              : `${previews.get(requestedReplyTo) ?? "Message"} (${formatUtcTimestamp(targetItem!.message.createdAt)})`,
+        });
+      }
+    }
+  }
+  const threadPath = `/messages/threads/${encodeURIComponent(thread.id)}`;
+  const replyHref = (messageId: string): string => {
+    const params = new URLSearchParams();
+    for (const cursorValue of stack) params.append("cursor", cursorValue);
+    params.set("replyTo", messageId);
+    return `${threadPath}?${params.toString()}#reply-form`;
+  };
+  function replyParentLabel(replyToMessageId: string | undefined, orphan: boolean): string | null {
+    if (replyToMessageId === undefined) return null;
+    if (replyToMessageId === thread.rootMessageId) return "the root message";
+    if (orphan) return "an earlier message (not on this page)";
+    return previews.get(replyToMessageId) ?? "an earlier message";
+  }
+  const nextHref = nextCursorHref(threadPath, stack, messagesResult.nextCursor);
+  const previousHref = previousCursorHref(threadPath, stack);
+  const sourceApp = rootItem?.message.sourceApp ?? orderedMessages[0]?.message.sourceApp ?? "app";
 
   return (
     <main className="page">
@@ -437,8 +484,13 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
             <p className="message-empty">No replies yet.</p>
           ) : (
             <ul className="message-list">
-              {replyRows.map(({ item, content, view: row }) => (
-                <li key={item.message.id} className="message-card">
+              {replyRows.map(({ item, content, view: row, depth, flattened, orphan }) => (
+                <li
+                  key={item.message.id}
+                  className={`message-card thread-reply thread-reply-depth-${depth}`}
+                  data-depth={depth}
+                  data-flattened={flattened ? "true" : undefined}
+                >
                   <article className="message-detail-card">
                     <p className="message-meta">
                       <span className="message-sender">{row.senderLabel}</span>
@@ -462,9 +514,19 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
                         <div className="message-body">{row.body}</div>
                       </>
                     )}
-                    {row.replyToMessageId ? (
+                    {replyParentLabel(row.replyToMessageId, orphan) !== null ? (
                       <p className="message-meta-line">
-                        Replying to {row.replyToMessageId === thread.rootMessageId ? "root" : "an earlier reply"}
+                        Replying to {replyParentLabel(row.replyToMessageId, orphan)}
+                      </p>
+                    ) : null}
+                    {flattened ? (
+                      <p className="message-meta-line">
+                        Deeper reply shown at the display limit.
+                      </p>
+                    ) : null}
+                    {canPost ? (
+                      <p className="message-meta-line">
+                        <Link href={replyHref(item.message.id)}>Reply</Link>
                       </p>
                     ) : null}
                   </article>
@@ -480,9 +542,10 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
           )}
         </section>
 
-        <section className="message-section" aria-labelledby="reply-heading">
+        <section className="message-section" aria-labelledby="reply-heading" id="reply-form">
           <h2 id="reply-heading">Reply</h2>
           <SecureMessageForm
+            key={initialReplyToMessageId ?? "thread-reply-form"}
             action={sendThreadReplyAction}
             hiddenFields={{ threadId: thread.id }}
             effectiveProtection={effectiveProtection}
@@ -493,6 +556,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
             ownWrap={ownWrap}
             submitLabel="Send reply"
             replyToOptions={replyToOptions}
+            initialReplyToMessageId={initialReplyToMessageId}
             disabledMessage={
               canPost
                 ? undefined
