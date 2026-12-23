@@ -54,9 +54,9 @@ const PURPOSE_DEFINITIONS = [
 ];
 const MESSAGE_PURPOSE_DEFINITIONS = [
   {
-    name: "message_read",
+    name: "message_box",
     description:
-      "List, read, update, and soft-delete the subject's own inbox/outbox and read durable groups and threads within the granted scope.",
+      "List, read, update, retry, and soft-delete the subject's own inbox/outbox and read durable groups/threads, admin scope-all read-only, and sender-only outbox fanout retry within the granted scope.",
     defaultTtlSeconds: 600,
     maxTtlSeconds: 3600,
     maxMintsPerMinute: 6000,
@@ -83,9 +83,9 @@ const MESSAGE_PURPOSE_DEFINITIONS = [
     },
   },
   {
-    name: "message_address",
+    name: "message_notifications",
     description:
-      "Manage the subject's forwarding address, confirmation, and forwarding preference.",
+      "Manage the subject's notification email address, verification, preferences, and mute lists.",
     defaultTtlSeconds: 600,
     maxTtlSeconds: 3600,
     maxMintsPerMinute: 600,
@@ -104,7 +104,7 @@ const MESSAGE_PURPOSE_DEFINITIONS = [
     claimSchema: {
       required: ["scope", "max_members"],
       properties: {
-        scope: { type: "string", enum: ["owned", "all"] },
+        scope: { type: "string", enum: ["owned"] },
         max_members: { type: "integer", minimum: 1, maximum: 1000000 },
       },
     },
@@ -143,7 +143,7 @@ const contract = {
 };
 
 const messageContract = {
-  version: 1,
+  version: 2,
   audience: "message",
   purposes: MESSAGE_PURPOSE_DEFINITIONS.map((purpose) => ({
     ...purpose,
@@ -437,23 +437,26 @@ const server = http.createServer((req, res) => {
 
 function runSeed(envOverrides = {}) {
   return new Promise((resolve, reject) => {
+    const seedEnv = {
+      ...process.env,
+      NODE_ENV: "production",
+      DATABASE_URL: `file:${dbPath}`,
+      AUTH_SERVICE_URL: `http://127.0.0.1:${port}`,
+      MEDIA_SERVICE_URL: `http://127.0.0.1:${port}`,
+      MESSAGE_SERVICE_URL: `http://127.0.0.1:${port}`,
+      AUTH_API_TOKEN: AUTH_TOKEN,
+      MEDIA_API_TOKEN: MEDIA_TOKEN,
+      MESSAGE_API_TOKEN: MESSAGE_TOKEN,
+      ADMIN_USERNAME: USERNAME,
+      ADMIN_PASSWORD: PASSWORD,
+      ADMIN_NAME: "Admin",
+      ...envOverrides,
+    };
+    // The content key is app-only; the seed job must never receive it.
+    delete seedEnv.MESSAGE_CONTENT_KEY;
     const child = spawn(process.execPath, [SEED_ENTRYPOINT], {
       cwd: process.cwd(),
-      env: {
-        ...process.env,
-        NODE_ENV: "production",
-        DATABASE_URL: `file:${dbPath}`,
-        AUTH_SERVICE_URL: `http://127.0.0.1:${port}`,
-        MEDIA_SERVICE_URL: `http://127.0.0.1:${port}`,
-        MESSAGE_SERVICE_URL: `http://127.0.0.1:${port}`,
-        AUTH_API_TOKEN: AUTH_TOKEN,
-        MEDIA_API_TOKEN: MEDIA_TOKEN,
-        MESSAGE_API_TOKEN: MESSAGE_TOKEN,
-        ADMIN_USERNAME: USERNAME,
-        ADMIN_PASSWORD: PASSWORD,
-        ADMIN_NAME: "Admin",
-        ...envOverrides,
-      },
+      env: seedEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

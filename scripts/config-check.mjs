@@ -447,6 +447,12 @@ function checkRealFile(root, contract, documented, allowIncomplete, errors, warn
       addIssue(warnings, message);
     }
   }
+  if (contract.name !== ".env" && Object.hasOwn(parsed, "MESSAGE_CONTENT_KEY")) {
+    addIssue(
+      errors,
+      `${contract.name}: MESSAGE_CONTENT_KEY must live only in .env (server-only app content key); remove it from ${contract.real}`,
+    );
+  }
 
   if (!allowIncomplete) {
     for (const key of contract.required) {
@@ -695,6 +701,67 @@ export function checkConfiguration(options = {}) {
           `.env.seed: key ${key} is also defined in .env.app; seed-only keys must not be in both files`,
         );
       }
+    }
+  }
+
+  // The app content key is generated in .env only and forwarded by Compose to
+  // the app container alone. Missing/malformed fails closed outside
+  // --allow-incomplete; any copy outside .env is always rejected above.
+  const realEnvPath = path.join(root, ".env");
+  if (fs.existsSync(realEnvPath)) {
+    const envValues = parseEnvFile(realEnvPath);
+    const contentKey = envValues.MESSAGE_CONTENT_KEY ?? "";
+    if (contentKey !== "" && !/^[0-9a-f]{64}$/.test(contentKey)) {
+      addIssue(
+        errors,
+        ".env: MESSAGE_CONTENT_KEY must be exactly 64 lowercase hex characters (32 bytes)",
+      );
+    } else if (contentKey === "" && !allowIncomplete) {
+      addIssue(
+        errors,
+        ".env: required key MESSAGE_CONTENT_KEY is missing or empty in .env",
+      );
+    }
+  } else if (!allowIncomplete) {
+    addIssue(
+      errors,
+      ".env: missing .env; run the bootstrap/init command or pass --allow-incomplete",
+    );
+  }
+
+  // Redacted Compose key-isolation check: interpolation appears exactly once,
+  // inside the app service block. Never prints Compose contents.
+  const primaryCompose = readText(
+    path.join(root, "web-deploy-env/templates/docker-compose.yml"),
+  );
+  if (primaryCompose !== null) {
+    const matches = [
+      ...primaryCompose.matchAll(/^[ \t]*-?[ \t]*MESSAGE_CONTENT_KEY=\$\{MESSAGE_CONTENT_KEY:-\}$/gm),
+    ];
+    let inApp = false;
+    if (matches.length === 1 && matches[0]?.index !== undefined) {
+      const before = primaryCompose.slice(0, matches[0].index);
+      const serviceHeaders = [...before.matchAll(/^  ([a-zA-Z0-9_-]+):$/gm)];
+      inApp = serviceHeaders.at(-1)?.[1] === "app";
+    }
+    if (!inApp) {
+      addIssue(
+        errors,
+        "primary Compose: MESSAGE_CONTENT_KEY must be forwarded exactly once and only to the app service",
+      );
+    }
+  }
+  for (const forbidden of [
+    "web-deploy-env/templates/.env.app.example",
+    "web-deploy-env/templates/.env.seed.example",
+    "web-deploy-env/templates/.env.message.example",
+  ]) {
+    const contents = readText(path.join(root, forbidden));
+    if (contents !== null && /MESSAGE_CONTENT_KEY/.test(contents)) {
+      addIssue(
+        errors,
+        `${forbidden}: must not document or assign MESSAGE_CONTENT_KEY (app-only .env key)`,
+      );
     }
   }
 

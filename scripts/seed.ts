@@ -11,9 +11,9 @@ import {
   registerMediaCapabilityContract,
 } from "../src/lib/media-contract";
 import {
-  MESSAGE_PURPOSE_ADDRESS,
+  MESSAGE_PURPOSE_BOX,
   MESSAGE_PURPOSE_GROUP_MANAGE,
-  MESSAGE_PURPOSE_READ,
+  MESSAGE_PURPOSE_NOTIFICATIONS,
   MESSAGE_PURPOSE_SEND,
   registerMessageCapabilityContract,
 } from "../src/lib/message-contract";
@@ -122,9 +122,9 @@ async function main(): Promise<void> {
     appClientId: configuredClientId(),
     appClientKind: "first_party",
     requiredPurposes: [
-      MESSAGE_PURPOSE_READ,
+      MESSAGE_PURPOSE_BOX,
       MESSAGE_PURPOSE_SEND,
-      MESSAGE_PURPOSE_ADDRESS,
+      MESSAGE_PURPOSE_NOTIFICATIONS,
       MESSAGE_PURPOSE_GROUP_MANAGE,
     ],
   });

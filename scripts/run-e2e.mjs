@@ -94,6 +94,7 @@ Object.assign(process.env, {
   SPEECH_API_TOKEN: crypto.randomBytes(24).toString("hex"),
   MESSAGE_API_TOKEN: crypto.randomBytes(24).toString("hex"),
   MESSAGE_CURSOR_KEY: crypto.randomBytes(32).toString("hex"),
+  MESSAGE_CONTENT_KEY: crypto.randomBytes(32).toString("hex"),
   SPEECH_INTERRUPT_PROFILE: "interrupt",
   // Fresh message databases read these as first-boot setting seeds.
   MESSAGE_RATE_LIMIT_SEND: "100000",

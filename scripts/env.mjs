@@ -63,6 +63,22 @@ export function withoutEmpty(env) {
 }
 
 /**
+ * Return a shallow copy of an env object with one key removed. Used by dev,
+ * E2E, and seed runners so server-only secrets reach only the intended child.
+ * @param {Record<string, string | undefined>} env
+ * @param {string} key
+ * @returns {EnvRecord}
+ */
+export function stripEnvKey(env, key) {
+  const result = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (name === key || value === undefined) continue;
+    result[name] = value;
+  }
+  return result;
+}
+
+/**
  * Merge env files in order, then the process environment (the shell wins),
  * on top of optional defaults. Empty values never override anything.
  * @param {string[]} files

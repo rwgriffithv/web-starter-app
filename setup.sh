@@ -238,7 +238,17 @@ source "web-deploy-env/scripts/lib/env.sh"
 # shellcheck disable=SC1091
 source "web-deploy-env/scripts/lib/env-init.sh"
 
-append_missing_env_keys "$APP_ENV_EXAMPLE" "$APP_ENV_FILE"
+# MESSAGE_CONTENT_KEY is generated in .env and forwarded only to the app
+# container by Compose. Never append it to .env.app (the seed job loads the
+# app file too). Filter any active copy defensively before the additive step.
+filtered_app_example="$(mktemp "${TMPDIR:-/tmp}/web-starter-app-env.XXXXXX")"
+trap 'rm -f "$filtered_app_example"' EXIT
+grep -vE '^[[:space:]]*(export[[:space:]]+)?MESSAGE_CONTENT_KEY=' "$APP_ENV_EXAMPLE" \
+    >"$filtered_app_example" || true
+
+append_missing_env_keys "$filtered_app_example" "$APP_ENV_FILE"
+rm -f "$filtered_app_example"
+trap - EXIT
 append_missing_env_keys "$SEED_ENV_EXAMPLE" "$SEED_ENV_FILE"
 
 # The seed job loads .env.app then .env.seed. A key in both files would shadow

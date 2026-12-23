@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadEnv } from "./env.mjs";
+import { loadEnv, stripEnvKey } from "./env.mjs";
 import { assertPortsFree } from "./ports.mjs";
 
 const mode = process.argv[2] ?? "all";
@@ -32,6 +32,10 @@ const messageCursorKey =
   process.env.MESSAGE_CURSOR_KEY?.trim() ||
   loadEnv([".env.message"], {}, {}).MESSAGE_CURSOR_KEY?.trim() ||
   "dev-message-cursor-key-32-bytes-minimum";
+const messageContentKey =
+  process.env.MESSAGE_CONTENT_KEY?.trim() ||
+  loadEnv([".env"], {}, {}).MESSAGE_CONTENT_KEY?.trim() ||
+  "";
 
 const appEnv = {
   // `.env.seed` supplies seed-only first-admin values for the dev fallback.
@@ -63,7 +67,13 @@ const appEnv = {
 // wrapper may supply it to this runner so the message child can receive it,
 // but `loadEnv` merges the process environment into every child env; strip the
 // key from every non-message child so the app, seed, media, and auth never see
-// it.
+// it. `MESSAGE_CONTENT_KEY` is the reverse: app-only, generated in .env, and
+// explicitly removed from every non-app child (message, auth, media, seed).
+if (messageContentKey) {
+  appEnv.MESSAGE_CONTENT_KEY = messageContentKey;
+} else {
+  delete appEnv.MESSAGE_CONTENT_KEY;
+}
 delete appEnv.MESSAGE_CURSOR_KEY;
 
 const mediaRoot = path.resolve("data", "media");
@@ -86,6 +96,7 @@ const mediaEnv = {
   MEDIA_TUS_DIR: process.env.MEDIA_TUS_DIR || path.join(mediaRoot, "tmp", "tus"),
 };
 delete mediaEnv.MESSAGE_CURSOR_KEY;
+delete mediaEnv.MESSAGE_CONTENT_KEY;
 
 const authRoot = path.resolve("data", "auth");
 const authEnv = {
@@ -106,6 +117,7 @@ const authEnv = {
   AUTH_DB_PATH: process.env.AUTH_DB_PATH || path.join(authRoot, "db", "auth.db"),
 };
 delete authEnv.MESSAGE_CURSOR_KEY;
+delete authEnv.MESSAGE_CONTENT_KEY;
 
 const messageRoot = path.resolve("data", "message");
 const messageEnv = {
@@ -127,6 +139,8 @@ const messageEnv = {
 // Compose supplies the shared canonical public origin; local dev uses the same
 // localhost origin for the app and message service.
 messageEnv.PUBLIC_ORIGIN = appEnv.PUBLIC_ORIGIN;
+delete messageEnv.MESSAGE_CONTENT_KEY;
+const seedEnv = stripEnvKey(appEnv, "MESSAGE_CONTENT_KEY");
 
 const children = new Set();
 let stopping = false;
@@ -261,7 +275,7 @@ async function waitForHealth(url, label, timeoutMs = 60_000) {
 function runE2ESeed() {
   console.log("[dev] running the E2E seed...");
   const seeded = spawnSync(process.execPath, [path.join("dist", "scripts", "seed.js")], {
-    env: appEnv,
+    env: seedEnv,
     stdio: "inherit",
   });
   if (seeded.error) {

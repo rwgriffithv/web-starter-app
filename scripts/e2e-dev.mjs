@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureChromium } from "./playwright-browsers.mjs";
+import { stripEnvKey } from "./env.mjs";
 import { assertPortsFree, resolveE2EPorts } from "./ports.mjs";
 
 const root = process.cwd();
@@ -220,14 +221,14 @@ async function main() {
   if (!process.env.MESSAGE_CURSOR_KEY) fail("MESSAGE_CURSOR_KEY is not set; run npm run test:e2e");
 
   start(process.execPath, [path.join(root, "e2e", "support", "fake-smtp.mjs")], {
-    ...process.env,
+    ...stripEnvKey(process.env, "MESSAGE_CONTENT_KEY"),
     E2E_SMTP_PORT: smtpPort,
     E2E_SMTP_HTTP_PORT: smtpHttpPort,
   });
   await waitFor(`http://127.0.0.1:${smtpHttpPort}/healthz`, 30_000, "fake smtp");
 
   const fakeSpeech = start(process.execPath, [path.join(root, "e2e", "support", "fake-speech.mjs")], {
-    ...process.env,
+    ...stripEnvKey(process.env, "MESSAGE_CONTENT_KEY"),
     SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,
   });
   void fakeSpeech;
