@@ -27,7 +27,8 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 | Data fetching | Server Components | Eliminates client-server waterfall, reduces bundle size |
 | Mutations | Server Actions | Type-safe, colocated with routes, no API boilerplate |
 | Database | SQLite via better-sqlite3 | Zero-config, file-based, no external server process |
-| Auth | Shared auth service issues opaque sessions and short-lived JWKS access tokens; app owns roles | Auth answers identity, the app answers permissions (see [Authentication](../features/authentication.md)) |
+| Auth | Shared auth service issues opaque sessions, short-lived JWKS access tokens, and capability tokens; app owns roles | Auth answers identity, the app answers permissions (see [Authentication](../features/authentication.md)) |
+| Message crypto | Browser E2EE, app-managed E2, or plaintext explicit per send | Service stores one bounded opaque envelope and never sees plaintext content in E2EE or managed modes (see [Messages](../features/messages.md)) |
 | Deployment | Multi-stage Docker | Dev dependencies stripped for lean production images |
 | TLS | Cloudflare edge | The tunnel is outbound-only; Caddy serves HTTP behind it (see `web-deploy-env` docs) |
 
@@ -79,7 +80,7 @@ npm run dev
 
 This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081), the auth server on `AUTH_PORT` (default 8082), and the message server on `MESSAGE_PORT` (default 8084) when their dependencies are installed (`npm run dev:app` starts only Next.js; `npm run message:dev` starts only the message service). In `all` mode the Go services start and are health-waited before Next.js so dev contract registration succeeds on a cold build; a missing `go.mod` is skipped with a warning and a health failure aborts before Next starts. Local dev supplies a loopback `MESSAGE_SERVICE_URL`, a shared `MESSAGE_API_TOKEN`, a service-only `MESSAGE_CURSOR_KEY`, and a default `PUBLIC_ORIGIN` of `http://localhost:${PORT}`; message SMTP is disabled unless `.env.message` configures it. The speech service is not part of the local dev runner; speech runs in the deployed Docker/Caddy stack and behind the E2E fixture. The dev server supports hot module replacement and displays errors in-browser.
 
-In production, `deploy.sh` starts auth, media, speech, and message, waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the media/speech/message capability contracts (the message contract has four purposes), creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
+In production, `deploy.sh` starts auth, media, speech, and message, waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the media/speech/message capability contracts (the version 2 message contract has four purposes: `message_box`, `message_send`, `message_notifications`, and `message_group_manage` owned-only), creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
 
 ### 4. Run Tests
 
@@ -102,23 +103,26 @@ npm run test:e2e:ui   # wrapper: isolated stack + playwright test --ui
 ```
 
 E2E tests are in `e2e/`. `npm run test:e2e` is the authoritative entry point: it
-preflights non-default loopback ports, generates per-run speech and message
-management tokens, builds the seed and Go services, ensures Chromium under
+preflights non-default loopback ports, generates per-run speech, message, and
+cursor/content secrets, builds the seed and Go services, ensures Chromium under
 `.cache/ms-playwright`, then starts a disposable stack under `.cache/e2e` and
 launches Playwright. The stack includes auth, media, message, Next.js, a
 test-only speech fixture that serves the management routes and a scripted
 recognition WebSocket (no browser client or synthesis), and a test-only
-loopback fake SMTP/HTTP sink for address verification and forwarding capture;
-the app uses `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}` with the message service
-allowlist pinned to the same origin. Fresh disposable auth/message databases
-receive the message contract directly, and the message suite covers direct
-sends, forwarding, sealed-cursor pagination, label catalog, durable groups and
-member visibility, fan-out, group/standalone threads and private replies,
-explicit-audience broadcast without group/label, and outbox pagination.
-Real microphone, AEC,
-Opus, WSS, TTS, and live SMTP verification stay on the deployed Docker/Caddy
-stack. The suite never attaches to the developer `.next` or `data/`
-directories.
+loopback fake SMTP/HTTP sink for address verification and metadata-only
+notification capture; the app uses
+`PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}` with the message service origin
+validation pinned to the same value. Fresh disposable auth/message databases
+receive the version 2 message contract directly, and the serial message suite
+covers E2EE identity/recovery/group setup/two-phase send/decrypt/restore,
+managed/plaintext flows, admin read-only all-group visibility and sender-only
+retry, recipient notification preferences/mutes and metadata-only email,
+fresh direct groups and bounded titles, P19 first-reply threads/flat replies
+and a public-board demonstration, P20/P21 limitations and identity reset,
+auth keyset pagination, cursor recovery, and the composer-driven broadcast
+flow. Real microphone, AEC, Opus, WSS, TTS, and live SMTP verification stay on
+the deployed Docker/Caddy stack. The suite never attaches to the developer
+`.next` or `data/` directories.
 
 Both suites run inside the devcontainer. Playwright's Chromium cache is warmed
 by `npm run e2e:install` or automatically by the wrapper; see
@@ -172,14 +176,14 @@ Host: ./deploy.sh (production deploy)
 | `/features` | Dynamic | Full feature listing |
 | `/features/speech` | Dynamic | Signed-in speech demo: dictation, TTS, phrase detection, interrupt |
 | `/messages` | Dynamic | Signed-in message inbox (`?state=archived` for archived) |
-| `/messages/[id]` | Dynamic | Signed-in delivery detail, transitions, delete, reply, group/thread links, and start-thread form |
-| `/messages/groups` | Dynamic | Signed-in durable group list/create form and label policies |
-| `/messages/groups/[id]` | Dynamic | Signed-in group detail, directory visibility, membership/roles, messages, and group send |
-| `/messages/threads/[id]` | Dynamic | Signed-in group/standalone thread view with distinct “Reply to group” / “Reply to selected members (this message only)” and standalone “Reply to thread participants” / “Add participants” controls |
+| `/messages/[id]` | Dynamic | Signed-in delivery detail, transitions, delete, direct reply, conversation/thread links, and reply-in-thread entry |
+| `/messages/conversations` | Dynamic | Signed-in unified conversation list, fresh-create form (direct or labeled general) with explicit protection mode and bounded title |
+| `/messages/conversations/[id]` | Dynamic | Signed-in conversation detail: metadata, directory visibility, membership/roles, messages, send form, and E2EE setup/repair entry |
+| `/messages/threads/[id]` | Dynamic | Signed-in flat thread view starting at a root message's first reply, with reply controls |
 | `/messages/outbox` | Dynamic | Signed-in sent messages list |
-| `/messages/outbox/[id]` | Dynamic | Signed-in sent message detail with optional group/thread metadata, audience kind, fan-out progress/retry, sealed-cursor paginated deliveries and email jobs |
-| `/messages/new` | Dynamic | Signed-in point-to-point send/reply form |
-| `/messages/settings` | Dynamic | Signed-in display name and forwarding-address settings |
+| `/messages/outbox/[id]` | Dynamic | Signed-in sent message detail with group/thread metadata, fan-out progress, sender-only failed-fanout retry, and cursor-paginated deliveries (no notification job/skip state) |
+| `/messages/new` | Dynamic | Signed-in fresh conversation/compose form with explicit protection mode, required bounded title, and protection-aware content entry |
+| `/messages/settings` | Dynamic | Signed-in display name, notification address/preferences/mutes, and E2EE identity/recovery/backup/reset settings |
 | `/messages/settings/confirm` | Dynamic | Signed-in explicit confirm action for the emailed verification token |
 | `/about` | Dynamic | Architecture and stack description |
 | `/login` | Dynamic | Authentication form |
@@ -195,8 +199,8 @@ Host: ./deploy.sh (production deploy)
 | `/admin/media/asset/[id]` | Dynamic | Asset detail with one asset capability (protected) |
 | `/admin/speech` | Dynamic | Speech settings, phrase profiles, and active interrupt profile (protected) |
 | `/admin/messages` | Dynamic | Message stats, service-defined settings, label catalog/non-admin cap, and retention cleanup (protected) |
-| `/admin/messages/groups` | Dynamic | All durable groups and failed fan-out discovery/retry (protected) |
-| `/admin/messages/broadcast` | Dynamic | Durable one-shot all-active broadcast records over staged explicit audiences (status/history; protected) |
+| `/admin/messages/groups` | Dynamic | Read-only all durable groups (including direct/expanded/deleted) and failed-fan-out discovery (protected) |
+| `/admin/messages/broadcast` | Dynamic | Plaintext subject/body composer over staged all-active audiences with a creator-only tab-open auto-runner and bounded durable records (protected) |
 | `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/session` | Dynamic | Current-session probe |

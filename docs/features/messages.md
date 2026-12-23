@@ -1,651 +1,125 @@
 # Messages
 
-- **Date:** 2026-12-19
-- **Scope:** Signed-in inbox/outbox, point-to-point sends/replies, durable groups and threads with fan-out, optional verified email forwarding, label catalog and admin panels (groups, broadcast, settings, GC) — backed by the shared `message-server` service
+- **Date:** 2026-12-23
+- **Scope:** Unified conversations, inbox/outbox, opaque envelopes with E2EE/managed/plaintext protection, self-custody E2EE identity/recovery, recipient-controlled metadata-only email notifications, flat root-bound threads, admin read-only visibility, sender-only failed-fanout retry, composer-driven admin broadcast, and cursor pagination — backed by the shared `message-server` service.
 
 ## Overview
 
-The message UI is a server-first Next.js App Router feature. Server Components
-render every read, Server Actions perform every mutation, and small Client
-Components own only pending/confirm/input state. The browser never calls
-`message-server` directly: there is no Caddy route, no CORS, and no `/message/*`
-proxy. The message service owns durable groups, memberships, threads,
-send-time audiences, fan-out, delivery-filtered history, retention/GC, and the
-wire contract; the app owns identity/display-name resolution, roles, label
-configuration, eligibility filtering, broadcast operation records, and all UI
-behavior. Service schema, settings, cursor format, GC rules, and host
-verification are owned by
-[`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md).
+The message UI is a server-first Next.js App Router feature. Server Components render reads, Server Actions perform mutations, and small Client Components own only pending/confirm/input state and browser-only E2EE crypto. The browser never calls `message-server` directly: there is no Caddy route, no CORS, and no `/message/*` proxy. The message service stores one bounded opaque envelope per message, owns durable groups/memberships, flat threads, send-time audiences, fan-out, deliveries, retention/GC, notification email jobs, and recipient notification preferences; the app owns identity/display resolution, roles, label configuration, all UI behavior, E2EE/managed content cryptography, crypto/prepared-send SQLite tables, and broadcast operation records. Service schema, settings, cursor format, GC rules, and host verification are owned by [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md).
 
-All message data goes through server-only modules:
+## Protection Modes and Opaque Envelopes
 
-| Module | Responsibility |
-|---|---|
-| `src/lib/message-client.ts` | Runtime-guarded client for inbox/outbox/detail/send/address/settings/stats/GC, group/member/group-message, thread/participant/thread-message, distinct immediate/group-snapshot/selected-subset/staged-audience sends, audience metadata/entries/seal/delete, fan-out admin list/retry, and outbox pagination; normalized `MessageServiceError`; source- and credential-specific error mapping; bounded timeouts |
-| `src/lib/message-capabilities.ts` | Claim validation and capability minting for `message_read`, `message_send`, `message_address`, and `message_group_manage` |
-| `src/lib/message-contract.ts` | Seed-time registration/validation of the message capability contract and its four purposes (version 1), fail-closed on owned drift |
-| `src/lib/message-recipients.ts` | Server-only username grammar, active/non-banned/non-deleted eligibility predicate (reuses `isUsableIdentity`), bounded concurrency/deadline username resolution, dedupe, and group/member/participant resolution helpers; raw auth subs never leave the server |
-| `src/lib/message-labels.ts` | Server-only `site_config.message_labels` catalog and `message_group_max_non_admin_members` validation/defaults, group/thread label grammar/policy helpers (no broadcast label reservation) |
-| `src/lib/message-groups.ts` | Server-only group policy/create/visibility/cap helpers, runtime limit reads, and send budgets (`groupSendBudget`) |
-| `src/lib/message-audiences.ts` | Server-only staged explicit-audience wrappers (every call minted with `groupSendBudget(limits)` and owner-scoped by the admin auth sub), owner-filtered terminal cleanup sweep, GET/DELETE reconciliation, and transient/structured error classification |
-| `src/lib/message-broadcasts.ts` | Server-only bounded `site_config.message_broadcasts` record store and one-shot broadcast state machine helpers (server-counted `entryCount`, `audienceId`, initiator `excludeAuthSub` as both scan exclusion and record owner; no group/label); no schema migration |
-| `src/lib/app-origin.ts` | Server-only `PUBLIC_ORIGIN` parsing and canonicalization for verification links |
-| `src/app/messages/labels.ts` | Server-only auth label resolution with Admin badge semantics and reply eligibility |
-| `src/app/messages/format.ts`, `pagination.ts`, `error-message.ts` | Display-allowlisted view models, opaque cursor stacks, and friendly error mapping for direct, group, thread, fan-out, and broadcast surfaces |
+Every send explicitly declares one protection mode; the service never assumes a backend default and never parses the inner payload:
+
+| Mode | Who encrypts/decrypts | Service/admin visibility | Use |
+|---|---|---|---|
+| `e2ee` | Browser only; per-conversation 32-byte group key wrapped to each participant's X25519 public identity | Opaque ciphertext envelope and metadata only; admin non-members cannot decrypt | Recommended/default guidance for private DMs and groups |
+| `managed` | App server with `MESSAGE_CONTENT_KEY` (AES-256-GCM); stored as an opaque envelope | Authorized app views and admin P15-A surfaces decrypt with the app key | General app-managed content |
+| `plaintext` | Canonical plaintext envelope encoded by the app | Readable by app/admin views after decoding | Public groups/boards, service-token messages, admin broadcasts, verification email |
+
+- **Canonical protocol (`src/lib/message-crypto-protocol.ts`, client-safe):** Preset A fixed bounds — payload JSON ≤65,536 bytes, subject 1–200 UTF-8 bytes, body 1–16,384 bytes, optional `data` canonical JSON object ≤16,384 bytes, optional `actionUrl` absolute `http(s)` ≤2,048 bytes, optional `sourceRef` 1–128 bytes; envelope canonical unpadded base64url ≤174,763 chars / decoded ≤131,072 bytes. Wire field names are `kind`, `subject`, `body`, optional `data`, `actionUrl`, `sourceRef`; optionals are absent rather than null, unknown/duplicate keys reject, `data` keys sort recursively, lone surrogates reject, and JSON escaping is deterministic. Strict canonical base64url rejects padding, whitespace, and non-zero trailing bits.
+- **AAD binding:** payload AAD binds protection, suite, source app, optional group id, and thread `rootMessageId` (empty for roots/top-level, the existing root id for replies — never the server `threadId`). Group wrap AAD binds group id, recipient, fingerprint, creator, and suite. Backup AAD binds auth subject, fingerprint, suite, KDF, and iterations.
+- **E2EE suite (`src/lib/message-crypto-browser.ts`):** `bcs1-x25519-ed25519-aes256gcm-hkdf-sha256` uses WebCrypto X25519/Ed25519 + HKDF-SHA-256 + AES-256-GCM; browser-only keys live in IndexedDB by `auth_sub`. Browsers without these primitives fail closed (no plaintext downgrade).
+- **Identity and backup:** A user creates one identity and an encrypted PBKDF2-SHA-256 (`600,000`–`10,000,000` iterations) backup with a generated high-entropy recovery code. The code is shown once, is never sent to or stored on the server, and must be stored by the user. Identity+backup (`ready && identity?.backup`) are both required for E2EE readiness; an identity without a backup is a retryable half-setup. Create-only identity insert is enforced server-side; restore/verify checks fingerprint/signature and rejects wrong codes or stale backup versions.
+- **Reset (P21):** Explicit identity reset is a CAS transaction on expected fingerprint + backup version. It deletes only wraps where the caller is the recipient, keeps wraps the caller created for other participants, and blocks repairing wraps into groups that predate the caller's current identity. Old keys are not revoked: the reset caller can no longer decrypt older content and must create a new group; other members keep access. The UI warns clearly before reset.
+- **Managed key (`src/lib/message-content-crypto.ts`):** `MESSAGE_CONTENT_KEY` must be exactly 64 lowercase hexadecimal characters in `.env`; it is app-only (never sent to message/auth/media/speech/seed services). Missing/malformed values fail closed for managed/plaintext server decoding with no plaintext fallback. There is no key rotation in v1.
+- **E2EE group setup:** An E2EE conversation is created empty; the creator then runs setup that loads each member's registered public identity, creates a group key and one wrap per participant, and commits wraps to the app DB before any first message can be sent. Incomplete wrap coverage fails closed; users can repair missing wraps by unwrapping the existing group key, unless the reset/group-age rule forbids it. E2EE membership is immutable and protection mode cannot be changed.
+
+## Durable Conversations, Titles, and Fresh Direct Starts
+
+- **Fresh every start (P13-B):** every logical direct start creates a new `kind='direct'` group; there is no pair dedupe, reuse, or `direct_key`. `clientKey` on group create is per-request retry idempotency only (same key + same payload replays the group; changed payload conflicts; soft-deleted/invalid state fails closed). The UI states that New creates a new conversation and existing conversations are used to continue.
+- **Direct start recipients:** 1..N unique active, non-banned, non-deleted users by username (N cap 100; self is rejected in direct starts). N=1 creates a two-person direct group with symmetric owners; N>1 creates a multi-person direct-start group where the creator is owner and recipients are members. Recipients see each other normally.
+- **Required bounded title (P12):** every group stores a non-null `display_name` of 1–80 Unicode code points and ≤320 UTF-8 bytes with ASCII-space trim and rejected `Cc`/`Cf`/`Zl`/`Zp` control/format/line/paragraph characters. The app computes direct defaults (`Direct conversation` for 1:1; `New Group (<total participants>) by <owner display name>` with `New Group (<total>)` fallback). Clearing a direct-group title restores that default; general/labeled groups require an explicit non-empty title and reject blank/clear. The service stores only the explicit name (no auto-title/`counterpartAuthSub`).
+- **General groups:** created through `/messages/conversations` from configured group labels with explicit protection, initial members, member limit, and policy; group labels/names are non-unique and each create is a fresh group. Label catalog `direct` is reserved for direct groups; removed legacy `defaultForwardToEmail` (and other unknown fields) are ignored with an admin-visible warning and never automatically rewritten — only an explicit admin re-save normalizes stored JSON. Generic group create requires explicit protection and title; E2EE groups require a non-empty roster. Non-E2EE groups support membership changes; E2EE group membership is immutable.
+- **Ownership/roles:** owners manage members/roles/settings/delete; members read/post according to `postPolicy` and member visibility; deleted groups remain readable with writes disabled and one-member direct conversations disable sending. Last-owner demotion is rejected.
+- **Deleted-account limitation (P20):** there is no cross-service account-deletion hook, self-promotion, or admin membership override. If an account is deleted while holding membership/ownership, its membership rows are inert; owner loss can leave a group read-only. Recovery is operator-only manual SQL or destructive reset.
+
+## Threads (P19)
+
+- Root/top-level messages remain group-level with `messages.thread_id` null. Starting a thread uses `POST /threads` with the existing visible `rootMessageId` and creates the thread plus its first reply atomically; the first reply may carry an optional thread catalog `label`.
+- Threads are flat: `threads.root_message_id` is `NOT NULL UNIQUE`, immutable, and retained even after the root message is purged. Later replies use the thread reply route with optional `replyToMessageId` only referencing a root/reply in the same flat thread and `sourceApp`.
+- There is no rootless thread creation, recipient-array thread create, nested thread object/route/depth, top-level thread selector, or inline `threadLabel` on group sends. Thread protection is derived from the owning group → root message → earliest surviving reply and must agree (unknown rejects replies). Group-less root threads allow only explicit `managed`/`plaintext` matching the root; `e2ee` is rejected.
+- Reply payload/wrap AAD binds the known `rootMessageId`, not the server-generated thread id. The thread page shows the oldest-first timeline and reply form; inbox/delivery outbox/conversation surfaces gate “Reply in thread” from fetched metadata and preserve surface/cursor state.
+- **Public board demonstration:** a plaintext `kind='list'` general group can act as a community board with top-level root posts, first replies via `POST /threads`, and flat replies. There are no board-specific tables, routes, or UI; membership is snapshot-based, so later-added members cannot see older messages (no backfill), and anonymous public access is out of scope.
+
+## Admin Read Model, Visibility, and Sender Retry
+
+- **Read-only all-group visibility:** admins open `/admin/messages/groups` and conversation detail for all groups including direct, expanded direct, and soft-deleted groups using `message_box` with `group_scope: "all"` and `box: "none"`. Group-less messages are excluded from scope-all reads; admin discovery is limited to the failed-fanout list plus the admin's own outbox.
+- **No manage override:** admins have no cross-user group management, role changes, deletion, or messaging overrides outside their ordinary owner/member capabilities. Group management is owner-only with `message_group_manage` `scope: "owned"`; the old `all` scope and admin retry route are removed.
+- **Content visibility (P15-A):** E2EE messages remain opaque ciphertext for non-member admins. Authorized admin app surfaces may decode `managed`/plaintext envelopes using the app key; an admin who is an active E2EE member uses their own browser identity/wrap like any member.
+- **Failed fanout:** admins see failed fan-out metadata read-only (including direct/expanded/service rows) with no retry control. Only the original human sender can retry their own failed job via `POST /message/api/v1/outbox/{message_id}/fanout/retry` using `message_box` `box: "outbox"`; wrong sender/cross-app/missing/service-token rows return 404. Already-queued retry is idempotent; retries reset the attempt cycle and are send-class rate limited; outside failure retention returns `fanout_not_retryable`. Service-token messages have no sender auth subject and stay worker/GC only.
+
+## Email Notifications (Recipient-Controlled)
+
+- There is no per-sender or per-message email notification flag; the old sender fields/forms/label catalog default are removed. Emails are metadata-only in every protection mode: sender display snapshot, bounded group display name, thread catalog label only (never root subject/title), timestamps, and a safe app link — never message content, root subject, `actionUrl`, or ciphertext.
+- **Recipient address:** `/messages/settings` manages one notification email address with double opt-in verification (`/messages/settings/confirm?token=…`). Verification email copy says notification address. Replacing, removing, or re-verifying an address never resets existing notification preferences/mutes; the address preference row persists.
+- **Preferences API:** `GET/PUT /message/api/v1/preferences` (`message_notifications`, exact `{action:"manage"}`) is caller-only with the strict six-field shape `{direct, group, thread, mutedDirect, mutedGroup, mutedThread}`. Absent rows default all categories enabled and all mute lists empty. PUT is full replacement with no unknown/null fields; mute arrays are canonical no-whitespace JSON arrays of 1–128 visible user authSubs, unique, sorted by UTF-8 bytes, max 500 per category. The service does not verify that a muted sender exists.
+- **Classification:** thread messages classify as `thread` (precedence); direct messages, group-less service/admin broadcasts, and direct groups classify as `direct`; other group messages classify as `group`. Self-sent/self-included recipients are never emailed. User senders can be muted by authSub per category; service-token messages are category-only (no per-sender mute).
+- **Eligibility:** email is created/claimed only when SMTP is enabled, recipient has a verified address, category is enabled, and sender is not muted. Claim-time rechecks fail closed internally (for example `notifications_disabled`, `sender_muted`, `source_unavailable`) and support-triggered suppressions are invisible to senders and in inboxes/outboxes. A sender without a verified address does not gate recipient email; recipient preferences alone decide delivery.
+- **Link policy (P10):** `notificationPath` is optional; when absent it is stored as SQL NULL and the link defaults to canonical `PUBLIC_ORIGIN` (scheme+host+optional port, no trailing slash/path/query/fragment). Supplied paths must be app-derived relative paths ≤2,048 bytes: single leading `/`, not `//`, no scheme/host, backslash, control chars, whitespace, query, or fragment (`/` is accepted). Invalid paths reject the send. The message service renders links at claim time from current `PUBLIC_ORIGIN` plus stored path, so origin changes apply to queued jobs; long links fold safely in plain-text email.
+- **Sender outbox privacy:** sender outbox/detail omits notification email-job rows, skip reasons, and preference outcomes; deliveries and fan-out progress remain visible.
+- SMTP configuration lives only in `.env.message`; when disabled, address writes fail with `409 email_disabled` while inbox/outbox still work.
+
+## Broadcast Composer and Runner
+
+- `/admin/messages/broadcast` is a simple plaintext composer (subject ≤200 bytes, body ≤16,384 bytes, payload within Preset A) sent through the common explicit-audience path to all eligible active auth users excluding the initiating admin. There is no separate group or broadcast label created.
+- One start action and a tab-open auto-runner drive scanning/adding audience entries/sealing/sending to terminal status; admins do not configure scan windows/offsets/audience internals. Reopening the page resumes only for the creator.
+- Stored records in `site_config.message_broadcasts` are bounded (max 50 records / 16 MiB, terminal-only pruning, fail-closed reads, active cap refusal) and carry immutable `subject`/`body`, creator `excludeAuthSub`, opaque `authCursor`, counts, `status`, `revision`, optional `audienceId`/`messageId`, and bounded `lastError`. Every mutation uses transactional owner/status/revision CAS; a same-owner second tab or stale revision gets a clear "changed in another session" recovery path. Changing composer content rotates the broadcast id; same-payload double-submit resumes; corrupted cursors restart from the top with a reset counter without looping.
+- Only the creator can advance, abandon, or perform terminal audience cleanup; a second admin sees the record read-only with no takeover/cleanup controls. Broadcast messages classify as `direct` notifications.
+
+## Cursors, Pagination, and Auth Keyset
+
+- Message lists use route-bound sealed opaque cursors keyed by the single required service-only `MESSAGE_CURSOR_KEY`; `seq` ordering is used for group/thread message routes, and rotating the key invalidates outstanding cursors (`invalid_cursor`). The app keeps a bounded cursor stack in links (`?cursor=a&cursor=b`) using `parseCursorStack`/`topCursor` for previous/next navigation; malformed or rejected cursor links show a friendly message with **Start over**, never an error loop.
+- Inbox/outbox/conversation/thread message and delivery lists cap pages (≤1 MiB page bound in the service; UI limits 20/50). Metadata-only list projection (`includeContent=false`) omits envelopes; detail/selected views request content.
+- Auth admin-user listing supports additive keyset pagination (optional opaque `cursor`, `nextCursor`, strict validation, offset compatibility unchanged) used by bounded broadcast scans; existing offset admin UI continues to work. Unified roster composition is deferred (A11) and is not claimed by this feature.
 
 ## Routes and Access
 
 | Route | Access | Purpose |
 |---|---|---|
-| `/messages` | Signed in | Inbox list. `?state=archived` shows archived deliveries; only a single string `archived` selects it (`all`, arrays, and unknown values normalize to active). Cursor-paginated with `limit=20`. |
-| `/messages/[id]` | Signed in | Delivery detail by **delivery** id: content, sender label + Admin badge, recipient `You`, state, state-transition actions, soft delete, Reply for eligible user senders, group/thread links resolved server-side, and Start-thread form when the message has no thread. |
-| `/messages/groups` | Signed in | Durable group list (admin sees `all`, others `member`), cursor-paginated, plus a create-group form for labels allowed by the account's create policy. |
-| `/messages/groups/[id]` | Signed in | Group metadata, visibility-filtered member directory with pagination, owner/admin member management and group settings, delivery-filtered group messages, and group-send form (optional thread label; always group snapshot). Deleted groups stay readable with writes disabled. |
-| `/messages/threads/[id]` | Signed in | Group or standalone thread: metadata, oldest-first delivery-filtered message list with visible/hidden parent context, standalone participant list, and reply form with distinct “Reply to group” / “Reply to selected members (this message only)” (group threads) versus “Reply to thread participants” / “Add participants” (standalone). `?replyTo=` is accepted only when the target message is visible on the current page. |
-| `/messages/outbox` | Signed in | Sent messages list, cursor-paginated with `limit=20`. |
-| `/messages/outbox/[id]` | Signed in | Sent message detail by **message** id: content, group/thread metadata, fan-out progress and error/attempt state, admin retry for failed fan-out, paginated deliveries and email-job status, counts, and summaries when present. |
-| `/messages/new` | Signed in | Direct point-to-point send form with optional reply prefill (`?to=<username>&subject=…`). |
-| `/messages/settings` | Signed in | Display-name form, forwarding address state/actions, and preference toggle. `?verified=1` renders the verified notice. |
-| `/messages/settings/confirm` | Signed in | Explicit confirmation page for the emailed link (`?token=…`). |
-| `/admin/messages` | Admin (existing layout guard) | Message stats, dynamic service-driven settings form, label catalog/non-admin cap editor, and retention GC (including unreferenced audience purges). Every Server Action re-checks `isAdmin()`. |
-| `/admin/messages/groups` | Admin | All durable groups (including soft-deleted) with pagination and the failed fan-out job discovery/retry list (audience kind and group link only when present). |
-| `/admin/messages/broadcast` | Admin | Durable one-shot all-active broadcast records over staged explicit audiences: owner-only cleanup sweep, start/create-or-get, resumable bounded auth scanning, seal/send/idempotent replay, recovery/reconciliation, terminal/no-recipient/abandoned states, and history. Another admin views a record read-only. No group or `bc-` label is created. |
+| `/messages` | Signed in | Inbox list (`?state=archived` for archived), cursor-paginated `limit=20`, metadata-only previews with E2EE placeholders/decryption. |
+| `/messages/[id]` | Signed in | Delivery detail by delivery id: content (managed/plaintext server decode or E2EE browser decrypt), sender label + Admin badge, transitions, delete, direct reply link, conversation/thread links, and Reply in thread entry. |
+| `/messages/conversations` | Signed in | Unified conversation list (member scope for every role), member-scoped cursor pagination, fresh direct/general creation guidance and form. |
+| `/messages/conversations/[id]` | Signed in | Conversation metadata, protection badge, member directory visibility, owner member/role/settings controls (including direct-only title clear-to-default), message timeline, send form, E2EE setup/repair; admins get read-only views for groups they do not belong to. Deleted groups are read-only. |
+| `/messages/threads/[id]` | Signed in | Flat thread timeline rooted at a root message's first reply with reply form. |
+| `/messages/new` | Signed in | Fresh direct conversation start: 1..N non-self recipients, optional direct title with computed default, explicit protection choice, canonical content; refuses uninitialized E2EE recipients before any send. |
+| `/messages/outbox` | Signed in | Sent messages list, cursor-paginated `limit=20`. |
+| `/messages/outbox/[id]` | Signed in | Sent message detail: content/opaque E2EE display, protection/group/thread metadata, fan-out progress, sender-only failed-fanout retry, cursor-paginated deliveries; no notification job/preference state. |
+| `/messages/settings` | Signed in | Display-name form, notification address state/actions, email notification categories + per-category muted senders, E2EE identity/recovery/backup/restore/reset controls. `?verified=1` shows the verified notice. |
+| `/messages/settings/confirm` | Signed in | Explicit confirmation for an emailed notification-address verification token. |
+| `/admin/messages` | Admin layout guard | Stats (17 cards), service-driven settings (36 definitions), label catalog + non-admin member cap editor with normalization warnings, retention GC. Every Server Action re-checks `isAdmin()`. |
+| `/admin/messages/groups` | Admin | Read-only all-group list including direct/expanded/deleted and failed-fan-out discovery; links to conversation read-only views; no retry/manage controls. |
+| `/admin/messages/broadcast` | Admin | Plaintext composer, creator-only start/auto-runner/advance/abandon/cleanup CAS flow, and durable history. |
 
-Signed-out visits to `/messages*` show a sign-in prompt and fetch no message
-data. Signed-out Server Actions return an authorization error. `/admin/messages*`
-is protected by the existing admin layout redirect. The signed-out confirm page
-specifically instructs the visitor to sign in in another tab and reload the
-original link; login redirect behavior is unchanged (there is no `next`
-redirect).
+Signed-out visits show a sign-in prompt and fetch no message data; signed-out Server Actions return an authorization error. The legacy `/messages/groups` pages and `/messages/groups/[id]` route are removed (the single-segment path no longer serves group UI and nested paths are 404); there is no compatibility redirect. `/admin/messages` is protected by the existing admin layout.
 
-## Direct Point-to-Point Sending and Replies
+## Server Modules and Boundaries
 
-Every signed-in user, including admins, can send one direct message to exactly
-one recipient: themselves or one other active, non-banned, non-deleted auth
-account by exact username. The direct form has one recipient field; group and
-broadcast sending live on their dedicated routes.
-
-- **Recipient resolution:** Direct send resolves the username server-side with
-  a 3 s auth lookup and accepts it only when the returned username matches the
-  requested one case-insensitively. Unknown, inactive, banned, deleted, or
-  mismatched users receive the same generic unavailable message. Self is
-  allowed without the eligibility check. Eligibility is best-effort at submit
-  time (auth state can change before the message service call).
-- **Human-admin sender:** Admin sends use the same `message_send` capability
-  and human sender path (`senderKind: "user"`), appear in the admin's outbox,
-  and replies arrive in the admin's inbox. No service-token send mode is exposed
-  in the UI.
-- **Replies:** Reply creates a new direct message to the original user sender.
-  The detail page offers Reply only when the sender is an eligible live user
-  account. Service/System senders have no Reply link. The link prefills
-  `/messages/new?to=<username>&subject=Re%3A%20<subject>`. Only single-string
-  `to`/`subject` query values are honored, and `/messages/new` sets
-  `no-referrer` metadata. Durable group/thread replies are described below.
-- **Validation:** Subject is 1–200 code points and body is 1–65,536 code points.
-  The fixed message kind is `demo_note`; the form exposes no `data`,
-  `actionUrl`, or `sourceRef` inputs. The Server Action validates code points
-  authoritatively.
-- **Idempotency:** The server generates an initial UUID for the form and passes
-  it to the client leaf. The leaf binds that key to the exact payload
-  (recipient, subject, body, forwarding choice): it reuses the key when retrying
-  the same payload — including editing and reverting back to the original
-  payload — rotates it before submission when the payload differs, rotates it on
-  `idempotency_conflict` or `idempotency_expired` (with a resubmit prompt), and
-  rotates after success. Group/thread forms bind the equivalent payloads
-  (thread label/audience/selected recipients included) the same way.
-- **Optional forwarding:** The forwarding checkbox appears only when the user
-  has a non-null verified address with forwarding enabled. The Server Action
-  re-checks that eligibility before sending and rejects an ineligible request
-  with a friendly error. If the address or preference disappears after that
-  re-check, the message still sends without creating a forward job (an accepted
-  TOCTOU race; only `email_disabled` creates a skipped job, and a race-absent job
-  cannot be surfaced in the outbox). Group/thread sends honor the label's
-  `defaultForwardToEmail` default only when the same eligibility check passes.
-- **After send:** The direct/conversation action revalidates message pages and
-  the direct action redirects to `/messages/outbox/<messageId>`, where email-job
-  state and skip/failure reasons are visible. Conversation send responses omit
-  deliveries; fan-out progress and deliveries appear in the outbox detail.
-
-## Durable Groups
-
-Groups, memberships, labels, and message history are durable service data
-(schema v1). The app configures **labels**, while the service
-owns the rows and policy checks.
-
-- **Label catalog (`site_config.message_labels`):** Defaults are the `general`
-  room (`postPolicy: members`, `memberVisibility: members`, `createPolicy:
-  users`) and `announcements` list (`postPolicy: owners`, `createPolicy: admin`,
-  `memberVisibility: members`), plus a `general` thread label. Admins edit the
-  bounded JSON catalog (at most 50 group and 50 thread labels): label token
-  `^[a-z][a-z0-9._-]{0,63}$`, display name 1–80 bytes, kind `list`/`room`,
-  post policy `members`/`owners`, member visibility `members`/`owners`,
-  create policy `admin`/`users`, boolean `defaultForwardToEmail`, and optional
-  `memberLimit` 1–1,000,000. Duplicate labels are rejected; ordinary tokens
-  including `bc-*` are simply labels (no broadcast namespace is reserved), and
-  malformed stored JSON falls back safely to defaults.
-- **Non-admin cap (`site_config.message_group_max_non_admin_members`):** Integer
-  1–1,000, default 20. It bounds non-admin group member limits and non-admin
-  group-management grants; admins use the service runtime
-  `max_group_members` cap. Non-admin creation also requires a label whose
-  `createPolicy` is `users`; admins may create any configured label.
-- **Create and list:** Group creation is a durable roster operation, not a
-  send or an audience. It sends the label's configured kind, post policy, member
-  visibility, and the chosen member limit after validation; the creator becomes
-  owner. The service is create-or-get per `(source_app, label)` with
-  natural-key semantics: existing manageable matching-kind groups return
-  `created:false` with stored metadata and ignore requested mutable
-  policy/limit values; deleted, kind-mismatched, or unauthorized label matches
-  return `group_label_taken`. Creation carries no initial member list, and
-  creation/membership batches are separate, so a group with only its owner is
-  valid while batches continue. Labels stay reserved while a group is
-  soft-deleted and become reusable only after GC hard-purges the empty group
-  (which also requires no referencing messages, threads, fan-out jobs, or
-  audiences; audience/message retention and the 90-day broadcast record window
-  extend the delay). No `bc-` broadcast group or label exists.
-- **Membership:** Owners/admins add or remove usernames in bounded batches and
-  update roles (`member`/`owner`). Usernames are resolved server-side to auth
-  subjects: adds require eligible live users, while removals and role updates
-  also resolve inactive, banned, or soft-deleted members so stale memberships
-  can be cleaned up. The service atomically applies batches, keeps membership
-  intervals/version snapshots, and enforces last-owner/limit/role precedence.
-  Member directory visibility follows `memberVisibility`:
-  `members` shows the directory to active members, `owners` hides it from
-  non-owner members (admins and owners always see it); the UI omits the
-  directory request entirely when hidden.
-- **Posting and visibility:** `postPolicy: members` lets active members post;
-  `owners` limits posting to owners. Admins manage any group with
-  `scope: all`, while group owners manage their own group with `scope: owned`;
-  posting and thread replies always require an active membership and, under
-  `owners`, the owner role; a non-member admin cannot post. Group message
-  history is delivery-filtered: a message is visible to its sender/group
-  members with a live delivery (or creator), never as an unfiltered group-wide
-  dump. New members do not see old history.
-- **Sending and fan-out:** A top-level group send creates one immutable logical
-  message row, one internal `group` audience created directly in `sent` state
-  (snapshotting the group membership version and excluding the sender), and one
-  durable fan-out job in the same transaction. The worker drains bounded batches
-  (with lease/CAS/reclaim, retry/backoff, and backlog admission), branching on
-  `audienceKind` (`group` snapshot vs `explicit` entries); the outbox detail
-  shows progress, audience kind, target/delivered counts, attempts, errors, and
-  paginated deliveries/jobs. Group send is capped by the effective send budget
-  (`min` of capability claim and runtime caps) and runtime
-  `max_group_recipients`; synchronous immediate-recipient conversation sends are
-  also bounded by `max_sync_recipients`. Soft-deleting a group preserves history
-  reads and lets an active fan-out complete; writes are disabled.
-- **Forwarding:** Group/thread sends request `forwardToEmail` only when the
-  signed-in user has a verified address with forwarding enabled; the label's
-  default only pre-checks the form when eligible. Verification, SMTP, and
-  threaded forwarded-header rules are owned by
-  [`message-server.md#email-forwarding`](../../web-deploy-env/docs/message-server.md#email-forwarding).
-
-## Vocabulary
-
-Terminology — **audience**, **group**, **group audience**, **explicit/staged
-audience**, **immediate recipients**, **thread participants**, and **delivery
-recipients** — is defined by
-[`web-deploy-env/docs/message-server.md#terminology`](../../web-deploy-env/docs/message-server.md#terminology).
-Use those terms consistently in service docs, UI copy, error mapping, and tests.
-
-## Threads and Conversation Sends
-
-- **Thread creation:** From an inbox/outbox message detail without a thread, a
-  sender can start a thread using any configured thread label (or no label).
-  The first reply is a conversation message; for group-root messages the thread
-  is group-bound, and for direct/service-root messages it becomes a standalone
-  arbitrary thread. Root attachment is transactional and enforces one root
-  thread per message (`thread_exists` maps to an existing thread link when
-  discoverable). Root/thread reads remain delivery-filtered. Standalone thread
-  create with neither a root message nor recipients is `invalid_request`.
-- **Thread reply:** A thread page shows messages oldest-first with visible
-  parent references (or "In reply to an earlier message" when the parent is
-  hidden from the viewer). Group-thread replies offer **“Reply to group”** (the
-  full current group snapshot, async fan-out) or **“Reply to selected members
-  (this message only)”** (active group members only, synchronous, one message
-  only, no participant/roster change; the next reply to the group still targets
-  the full current group). Standalone replies offer “Reply to thread
-  participants” (synchronous to current participants) or **“Add participants”**
-  (supplied live auth users are added to `thread_members` within participant
-  bounds and receive this synchronous reply; future omitted-recipient replies
-  include them). The picker offers server-resolved candidates from the loaded
-  directory page (up to 200 entries, viewer excluded) and also accepts exact
-  usernames not listed, resolved server-side; for group threads selected
-  recipients must be active group members. Only sender and selected recipients
-  ever see a private reply, including in thread, group, and inbox reads (admins
-  do not bypass delivery filtering). The service hides non-member/
-  non-participant threads as not found, rejects hidden-parent `replyTo`
-  references, and enforces participant/recipient bounds.
-- **Recipient paths (choose deliberately):** Immediate recipients (direct send
-  with `recipients`; standalone thread create/reply with supplied or omitted
-  recipients targeting current/seeded participants; group-thread
-  root-attach/reply with supplied `recipients`) are synchronous and omit
-  `fanout`. Group snapshot sends (`POST /groups/{id}/messages` always; group
-  thread root-attach/reply with `recipients` omitted) and staged audience sends
-  (`/audiences` create → entries → seal → send) are asynchronous and include
-  `fanout`. Request shapes are presence-strict: mismatched fields (including
-  `[]`/`null`/`""`) are rejected, standalone thread create without root or
-  recipients is `invalid_request`, direct >100 is `invalid_request`,
-  conversation sync over `max_sync_recipients`/budget is `recipient_limit`/
-  `capability_scope`, and standalone participant growth is
-  `thread_participant_limit`. There is no async selected-subset thread path.
-  Ordinary small sends never go through create/add/seal/send; the broadcast
-  helper hides that protocol behind one action.
-- **Standalone participants:** Standalone threads expose a paginated
-  participant directory (`participantsCursor`) and seed participants from the
-  root sender/deliveries plus the creator. The page lists participants only to
-  members/participants under the read access matrix; reply candidates exclude
-  the viewer, and the thread read reports `callerIsParticipant` so reply
-  eligibility never depends on the displayed directory page.
-- **Responses and errors:** Conversation and explicit-audience sends return the
-  logical message, optional thread, `idempotentReplay`, and optional fan-out
-  summary, never delivery rows. `fanout` presence is the async discriminator;
-  it carries `audienceKind` (`group`/`explicit`) and optional
-  `groupId`/`membershipVersion` only for group audiences. Idempotency lookup
-  runs before mutable group/thread/audience checks, so replays after group
-  soft-delete/member removal/thread success/sent audience return the original
-  result; `thread_exists`, `recipient_not_member`, `group_post_forbidden`,
-  `group_directory_forbidden`, `group_label_taken`, `group_owner_required`,
-  `group_member_limit`, `recipient_limit`, `no_recipients`, `invalid_state`,
-  `thread_participant_limit`, `audience_limit`, `fanout_not_retryable`, and
-  `fanout_backlog_full` map to friendly page/action messages.
-
-## Inbox, Outbox, and Transitions
-
-Inbox and outbox lists always send `limit=20`. Cursor pagination keeps a
-bounded navigation stack (maximum 20 entries) in repeated `?cursor=` parameters:
-only the top entry is sent to the service, Next slides and drops the oldest at
-the cap, Previous pops, and Start over resets. Changing tabs drops cursor
-parameters. Invalid or service-rejected cursors render invalid-link recovery.
-Group lists and group/thread message lists use bounded opaque cursors;
-member/participant lists use dedicated `membersCursor`/`participantsCursor`
-query keys. Sealed envelope format, route/size bounds, rotation semantics, and
-`invalid_cursor` behavior are owned by
-[`message-server.md#cursors`](../../web-deploy-env/docs/message-server.md#cursors);
-parent page links stay within the 1024-character bound.
-
-Inbox detail state transitions match the service state machine:
-
-| Current state | Controls |
+| Module | Responsibility |
 |---|---|
-| Active unread | Mark read, Archive, Delete |
-| Active read | Mark unread, Archive, Delete |
-| Archived | Mark read, Mark unread, Delete |
+| `src/lib/message-client.ts` | Runtime-guarded service client for inbox/outbox, direct/group/thread/audience sends, groups/members, threads, notification address/preferences, sender retry, admin fan-out discovery, stats/settings/GC; normalized `MessageServiceError` and bounded timeouts. |
+| `src/lib/message-capabilities.ts`, `src/lib/message-contract.ts` | Claim validation and capability minting for contract **version 2**: `message_box` (`box` inbox/outbox/both/none, optional `group_scope` member/all), `message_send` (`max_recipients` 1–1,000,000), `message_notifications` (`action: "manage"`), `message_group_manage` (`scope: "owned"` only, `max_members` 1–1,000,000). Seed-time contract validation/registration fails closed on owned drift. |
+| `src/lib/message-crypto-protocol.ts`, `message-crypto-browser.ts`, `message-content-crypto.ts`, `message-crypto-store.ts` | Canonical serializer/envelope/AAD guards and constants; browser WebCrypto/IndexedDB E2EE identity/backup/group/envelope operations; server-only `MESSAGE_CONTENT_KEY` managed/plaintext codec; SQLite identity/backup/wrap/prepared-send CAS, coverage, reset, cleanup, and cache helpers. |
+| `src/lib/message-server.ts` | Conversation viewer access, E2EE readiness/all-member listing, authorized server decode, sender name snapshot, notification path builders, prepared-send reservation with request hash. |
+| `src/lib/message-groups.ts`, `message-labels.ts`, `message-sender.ts` | Group policy/access/validation/title helpers, runtime limits/grant specs/send budgets, label catalog/non-admin cap validation and strict normalization warnings, display-name default/sanitization. |
+| `src/lib/message-recipients.ts`, `message-audiences.ts`, `message-broadcasts.ts` | Username resolution with active/non-banned/non-deleted eligibility and E2EE readiness; staged explicit-audience wrappers/cleanup; broadcast records/CAS state machine/runner helpers. |
+| `src/lib/auth-client.ts`, `app-origin.ts`, `site-config.ts` | Auth client with `updateOwnProfile` and cursor-guarded admin user listing; canonical `PUBLIC_ORIGIN`; app DB/site config transactions. |
+| `src/app/messages/*`, `src/app/admin/messages/*` | Server Components, dedicated Server Actions returning structured `{ success, data?, error?, regenerateKey? }`, and minimal client leaves. |
 
-There is no "Move to inbox" control; marking read/unread clears archived state.
-Soft delete asks for confirmation and redirects to `/messages`. Missing,
-soft-deleted, or other-subject deliveries render the same "not found" state.
-Opening a detail page never writes. Group and thread metadata failures degrade
-to safe labels without failing the detail page; `?threadExists=1` shows the
-existing-thread notice.
+Idempotency keys on all send/create forms are generated in the client leaf and bound to the exact payload: editing rotates the key, editing back can reuse the original binding only until a key has been consumed, and `idempotency_conflict`/`idempotency_expired` or stale prepared-send outcomes set `regenerateKey: true` so the form rotates and asks the user to resubmit. Prepared sends are stored with a 31-day TTL plus 60-day post-expiry grace and bind route, target ids, protection, envelope hash, and notification path so a changed payload can never silently reuse a cached envelope.
 
-Outbox detail renders optional group/thread metadata (group link only when
-`groupId` is present), fan-out progress (`state`, audience kind
-`group`/`explicit`, membership version and group link only when present for
-group audiences, target/delivered counts, recipient limit, attempts, last
-error, failed-at), paginated deliveries and email jobs (default page limit 100
-with `deliveriesCursor`/`emailJobsCursor`, `HasMore` links, and Start over;
-pages follow delivery `seq` ascending), and delivery/email-job summaries only
-when the service returns them (summaries are omitted above 10k rows while O(1)
-fan-out counters remain). Failed fan-out shows an admin-only retry button inside
-the failed-retention window; non-admins see that an admin can retry. Rendered
-email-job fields are exactly `purpose`,
-`state`, `attempts`, `skipReason?`, `lastError?`, `nextAttemptAt?`, `sentAt?`,
-`createdAt`, and `updatedAt`. Internal or non-rendered fields — `authSub`,
-`deliveryId`, `leasedUntil`, `toAddress`, `verificationUrl`, `claimToken`,
-`idempotencyKey`, `requestHash`, sender/recipient principals and auth subjects,
-address, capability tokens, service tokens, and broadcast record internals — are
-never rendered or passed to client leaves. Timestamps render in deterministic
-UTC (`YYYY-MM-DD HH:mm UTC`); `actionUrl` is a link only when it revalidates as
-absolute `http(s)` without credentials/whitespace/control, and `data` renders
-as escaped pretty JSON.
+## Configuration, Reset, and Boundaries
 
-## Display Names, Labels, and Admin Badge
+- `MESSAGE_CONTENT_KEY` is generated once into `.env` as 64 lowercase hex by `web-deploy-env/scripts/bootstrap.sh`, forwarded by Compose only to the app container, and never documented or assigned in `.env.app`/`.env.seed`/service env files. `setup.sh` skips it. `npm run config:check` validates its presence/format and redacted Compose key isolation; dev/E2E/test-seed environments strip it from non-app children.
+- `PUBLIC_ORIGIN` is canonical (`http(s)://host[:port]`, lowercase host, no trailing slash/path/query/fragment) and used for verification links and notification links rendered at claim time.
+- The message schema is the fresh overwritten **version 1** exact 14-table shape (no content columns/digest/thread-protection/`direct_key`, required group `display_name`, `seq` + unique `id` with named indexes, retained `threads.root_message_id NOT NULL UNIQUE`, recipient preference columns/mute arrays, optional `notification_path`). There is no migration or backup/restore: wipe `HOST_MESSAGE_DATA_DIR` before deploying this revision. Auth contract version 2 renames purposes and removes group-manage `all`; perform the destructive auth reset and delete every `auth_sub`-keyed app row (or reset the app DB) as documented in [`auth-initialization.md`](../architecture/auth-initialization.md).
+- E2EE private keys, group keys, and recovery codes never reach the server; app crypto tables hold only public identity JSON, encrypted backup ciphertext/metadata, per-recipient wraps, and prepared-send envelopes. No secret or message content is logged.
 
-Auth remains the identity and display-name source of truth; the message server
-stores no sender-name snapshot.
+## Known Limits and Design Boundaries
 
-- **Display-name form:** `/messages/settings` shows the current auth display
-  name and edits it via `PATCH /auth/api/v1/me` (`updateOwnProfile`) with a 10 s
-  timeout and forwarded `X-Client-IP` (for auth's account-mutation rate limit).
-  The trimmed name must be 1–128 UTF-8 bytes, matching auth's limit. Success
-  revalidates the message layout so new labels appear on subsequent renders.
-- **Label resolution at render:** Message, group, member, participant, and
-  outbox pages resolve unique user `auth_sub` values server-side from auth and
-  show current display names. Fallbacks are `You` for the viewer (derived
-  without a lookup), `App user` when a lookup fails or no name is available, and
-  `Former user` when the account is missing or deleted. Internal auth subjects
-  are never displayed or passed in props; usernames are shown only as
-  directory/reply-candidate hints where needed.
-- **Configured labels:** Group and thread labels resolve through the app label
-  catalog to their display names (`resolveGroupLabelView`/
-  `resolveThreadLabelView`). Labels follow the ordinary `message_labels`
-  catalog grammar (no `bc-` broadcast reservation or special rendering); unknown
-  thread labels fall back to "Uncategorized thread" (or raw thread label when
-  safe), and unknown group labels fall back to the token. Raw catalog internals
-  stay server-side.
-- **Admin badge:** The local `user_roles` admin role is joined at display time
-  and shown only on labels resolved to live auth identities with a display name.
-  It is not shown for `Former user`, `App user`, service senders, or the
-  viewer's `You` label. Local role changes affect future renders without
-  mutating stored messages.
-- **Bounded lookups:** All auth label/recipient lookups on a page share one 3 s
-  deadline, use remaining-time per-call timeouts, and run with concurrency 8;
-  queued lookups are skipped after the deadline. Auth outages or per-user
-  lookup failures degrade labels/actions instead of failing the page. A local
-  role lookup failure omits badges. Username resolution dedupes and rejects
-  malformed/duplicate/ineligible entries; broadcast scans use bounded auth
-  pages (`listUsers`) and fail the window cleanly on errors.
-
-## Forwarding Address Settings and Verification
-
-`/messages/settings` shows the current address (`null` or value), verified
-flag, forwarding preference, and the display-name form. Server Actions require
-sessions and re-check authorization.
-
-- **Setting an address:** The trimmed address is validated (3–254 UTF-8 bytes,
-  no whitespace/control characters). The action builds the verification link
-  from `PUBLIC_ORIGIN` as `${PUBLIC_ORIGIN}/messages/settings/confirm` and sends
-  it as the address `verificationUrl`. Missing or invalid `PUBLIC_ORIGIN` fails
-  before calling the service with "Could not build the verification link."
-- **`PUBLIC_ORIGIN` canonical config:** `PUBLIC_ORIGIN` is one absolute `http(s)`
-  origin with no credentials, path, query, fragment, whitespace, control chars,
-  or list syntax, at most 512 characters. It is canonicalized to
-  `URL.origin` (lowercase scheme/host, default port omitted, non-default port
-  preserved, optional trailing slash removed). Request headers (`Origin`,
-  `X-Forwarded-Proto`, `Host`, request URL) are never consulted. Precedence:
-  Compose supplies `https://${DOMAIN}` to the app, message, and speech
-  containers; local dev defaults to `http://localhost:${PORT}` (shell override
-  only); E2E sets `http://127.0.0.1:${E2E_PORT}`.
-- **Service origin check:** the message service requires the shared
-  `PUBLIC_ORIGIN` at startup (`https://${DOMAIN}` in Compose). When SMTP is
-  enabled, it accepts a verification URL only when its canonical
-  `scheme://host[:port]` origin matches that value; any other origin returns
-  `400 invalid_request`. `message-server.md#sender-smtp-and-threaded-headers`
-  owns canonicalization and validation.
-- **Confirmation:** The emailed link opens `/messages/settings/confirm?token=…`
-  with `robots: noindex` and `referrer: no-referrer`. The page shows a hidden
-  token field and requires an explicit POST ("Confirm email address") so mail
-  scanners and prefetches cannot consume the one-time token. The token is the
-  sole hidden-input exception in the boundary proof; it is never rendered as
-  visible text and never logged by the app. Success redirects to
-  `/messages/settings?verified=1` so the token leaves the URL. On
-  `invalid_verification` or a mutation timeout, the action re-reads address
-  state: a verified address is treated as success and redirects the same way;
-  otherwise the generic invalid-link message appears.
-- **Resend and cooldown:** Resending hits the service's resend cooldown; a `429`
-  shows the `Retry-After` seconds when provided.
-- **Removal and preference:** Removing the address asks for confirmation.
-  The forwarding preference remains usable with no address and persists after
-  address removal; sends offer forwarding only while a verified address and the
-  preference are both present.
-- **SMTP disabled:** With no SMTP configured, address writes return the
-  service's `email_disabled` error, mapped to a friendly message.
-
-## Admin Panel
-
-`/admin/messages` renders isolated sections so one service failure does not
-blank the others:
-
-- **Statistics:** Uptime, request/rate-limit counters, message/delivery/state
-  counts, addresses/preferences/tombstones, and email-job states.
-- **Settings:** Fields are driven by the service's setting definitions, not a
-  hardcoded key list; names, ranges, and defaults are owned by
-  [`message-server.md#settings-and-retention`](../../web-deploy-env/docs/message-server.md#settings-and-retention).
-  Inputs are integers validated server-side with strict `/^-?\d+$/` plus each
-  definition's range; the PATCH body is a flat numeric map (no `$ACTION_*`
-  fields). Invalid settings show a friendly validation error.
-- **Label catalog:** Edits the bounded `message_labels` JSON and
-  `message_group_max_non_admin_members` cap through Server Actions that re-check
-  `isAdmin()` and validate duplicates, field bounds, label grammar,
-  and cap 1–1,000 (no reserved broadcast prefix); both keys are validated
-  before one transactional write and validation errors are shown inline.
-- **Maintenance (GC):** "Run cleanup" prompts for confirmation and calls the
-  admin GC endpoint with a 12 s client budget, below the service's 15 s write
-  timeout. The response is validated as `{ result }` and renders delivery,
-  message, email-job, audience (`audiencesPurged`), tombstone, and
-  verification-hash counts. A timeout or mid-call transport failure reports
-  that cleanup may have been partially applied and asks the user to refresh to
-  check the result.
-- **Group management (`/admin/messages/groups`):** Lists all groups including
-  soft-deleted metadata (`scope: all`, cursor-paginated) and failed fan-out
-  jobs (`state: failed`, paginated with admin retry; rows show audience kind and
-  link the group only when `groupId` is present). Retry is available only inside
-  the failed-retention window; invalid cursors and service errors degrade per
-  section.
-- **All-active broadcast (`/admin/messages/broadcast`):** Starts a durable
-  record in server-only `site_config.message_broadcasts` (bounded latest 50
-  within 90 days; fields `broadcastId`, `status`, optional `audienceId`,
-  `excludeAuthSub`, `authOffset`, `eligibleCount`, service-counted
-  `entryCount`, optional `authTotal`/`messageId`/`lastError`, timestamps; no
-  `label`/`groupId`). The broadcast is a one-shot **explicit audience**
-  workflow, not a group: no group or `bc-` label is created. The initiating
-  admin's immutable `excludeAuthSub` is both the scan exclusion and the record
-  owner identity. Only that admin can advance, abandon, or clean up the record;
-  another admin sees the metadata read-only with an ownership notice and no
-  controls, and their actions fail non-destructively. Before creating a
-  new audience an admin runs the terminal cleanup sweep over only their own
-  terminal non-sent records (`stopped`, `no_recipients`, `abandoned`) with an
-  `audienceId`: DELETE each audience, clear `audienceId` on success/`not_found`,
-  reconcile `invalid_state` via GET, retain the id with a retryable error on
-  transient failure, and refuse to create a new audience until that owner's
-  sweep succeeds. Another admin's record and `audienceId` are never swept,
-  blocked on, or cleared.
-  Start/retry creates-or-gets the audience with
-  `clientKey = broadcast:<broadcastId>` and saves `audienceId` (lost responses
-  retry idempotently; no orphan). GET reconciliation drives advance: `not_found`
-  stops and clears the id (audience expired/purged; start a new broadcast);
-  `sent` + `messageId` records `sent` and returns (recovering a lost send
-  response); `sent` without `messageId` records terminal `sent` with no outbox
-  link (message GC cascaded the job; never resent); `sealed` with zero target
-  marks `no_recipients` and attempts cleanup; `sealed` with target > 0 skips to
-  send; `collecting` scans. "Scan next window" ingests bounded auth pages fully
-  before advancing the saved offset, skips `excludeAuthSub` (the initiating
-  admin) and ineligible/duplicate users, adds eligible subs in idempotent
-  batches, updates `entryCount` from the service response (not an app-side
-  sum), and stops safely when the auth total drifts instead of risking skipped
-  accounts. The guarantee is “eligible users observed by a bounded scan with a
-  stable auth total”; constant-total auth churn can still miss an account
-  (auth keyset pagination is a separate follow-up). All staged calls mint
-  `message_send` with the full `groupSendBudget(limits)` (add/seal/send).
-  On completion, seal freezes the service-counted target: zero target marks
-  `no_recipients` and attempts cleanup/delete (retaining `audienceId` until
-  success/404); positive target sends once with idempotency key
-  `broadcast:<broadcastId>` and records `sent` + `messageId`. Non-transient
-  structured errors (`capability_scope`, `recipient_limit`, `audience_limit`,
-  `invalid_state`, `idempotency_conflict`, `idempotency_expired`,
-  `no_recipients`, `not_found`) stop with cleanup and trigger GET
-  reconciliation; only transport/429 rate-limit/backlog/auth-unavailable errors
-  stay resumable. Abandon GETs the audience first (recording sent instead if a
-  concurrent send won), then guarded DELETE; `invalid_state` reconciles via GET
-  before marking `abandoned`/keeping cleanup retryable. Terminal states (`sent`,
-  `no_recipients`, `stopped`, `abandoned`) never resend; only the initiating
-  admin can resume or abandon, and sender exclusion is only the scan's
-  `excludeAuthSub` entry property, so another eligible admin is included if
-  scanned. Cap breach from `max_open_audiences_per_principal`
-  returns the friendly `audience_limit` message. GC
-  (`audience_retention_days`) is the mandatory backstop for crashes/leaks;
-  owner cleanup is the normal path. A missing/invalid `?broadcast=` shows a
-  safe notice, and history lists recent records without record internals or raw
-  auth subjects, labeling them "Started by you" or "Started by another admin".
-
-The admin calls use `MESSAGE_API_TOKEN` server-side only. An admin
-service-token 401/403 is reported as rejected app credentials, never as an
-expired user session.
-
-## Capability and Security Boundary
-
-- **Four purposes:** Seed registration requires and fail-closed validates all
-  four message purposes (`message_read`, `message_send`, `message_address`,
-  `message_group_manage`); schemas, TTLs, mint rates, and registration are
-  owned by
-  [`web-deploy-env/docs/message-server.md#purpose-registration`](../../web-deploy-env/docs/message-server.md#purpose-registration).
-- **Minting:** Every user operation mints only the needed purpose with
-  validated claims; no custom TTL is sent (auth applies registered defaults).
-  Direct inbox/outbox reads mint `message_read` with `box: "inbox"` or
-  `"outbox"` (never `"both"`). Group/thread reads mint `message_read` with
-  `box: "none"` and `group_scope: "member"` for non-admins or `"all"` for admins.
-  Direct sends mint `message_send` with the default `max_recipients: 1`;
-  group/thread sends mint `max_recipients` from the runtime group recipient
-  budget (clamped 1–1,000,000) and the service enforces the unified
-  claim/runtime/sync/admission precedence. Broadcast staged-audience calls
-  (create/get/entries/seal/send/delete) mint `message_send` with the full
-  `groupSendBudget(limits)` budget, never the default 1; the service enforces
-  that budget at entry add/seal and at send. Group create/update/delete,
-  membership batches, and roles mint `message_group_manage` with
-  `scope: "owned"` and the non-admin cap for non-admins, or `scope: "all"` and
-  runtime `max_group_members` for admins; broadcast never uses
-  `message_group_manage`. Address operations mint `message_address` with
-  `action: "manage"`.
-  Capabilities are server-side and never leave the server.
-- **No browser secrets:** No capability, `MESSAGE_API_TOKEN`,
-  `MESSAGE_SERVICE_URL`, other message server env value, raw auth `authSub`,
-  email address, broadcast record internals, or full server-side view model
-  object reaches a browser bundle or Client Component. A source-boundary test
-  enforces module isolation and prop/view-model allowlists for direct, group,
-  thread, fan-out, and broadcast surfaces; the confirm page's hidden token is
-  the sole input-token exception, the settings Client Component receives only
-  the viewer's own forwarding address for display/resend, and reply usernames
-  are prefill-only.
-- **Error normalization:** `MessageServiceError` carries only source
-  (`auth`/`message`/`config`), status, sanitized code, optional retry-after
-  seconds, and timeout flag. Auth session-mint 401 means the session is invalid;
-  mint 400/403 contract drift is "message service unavailable" rather than a
-  sign-in loop; lookup 401/403 does not mean an expired session; profile errors
-  map to display-name validation; admin service-token 401/403 maps to rejected
-  app credentials; group/thread/audience/errors map to friendly page/action
-  messages (including `thread_exists`, visibility/post-policy denials,
-  recipient limits, `audience_limit`, `fanout_backlog_full`, and failed
-  fan-out retry errors). Unavailable/invalid responses degrade the affected
-  page section or action with a friendly message.
-- **Timeouts:** Message reads 3 s; ordinary mutations 10 s; GC 12 s; capability
-  minting uses the operation's timeout; auth label/recipient lookups use one
-  shared 3 s deadline with concurrency 8; the display-name profile PATCH uses
-  10 s. The underlying auth client keeps its 15 s default when no timeout is
-  supplied.
-- **Logging:** Application failure logs contain only the operation and normalized
-  source/status/code — never raw response bodies, message content, subjects,
-  addresses, names, or tokens.
-
-## Data, Schema, and Retention
-
-- **Service data:** Message schema, runtime settings, retention/GC, and
-  backup/failure rules are owned by
-  [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md)
-  (`#storage-and-schema`, `#settings-and-retention`, `#gc-rules`). The schema is
-  fresh-data-only: back up or wipe `HOST_MESSAGE_DATA_DIR` when changing schema
-  across revisions; there is no runtime migration or compatibility shim. The
-  admin UI reads the service's setting definitions dynamically and updates
-  through the settings API/UI.
-- **App-owned state:** `site_config` stores `message_labels`,
-  `message_group_max_non_admin_members`, and server-only `message_broadcasts`
-  records; no app-owned schema change or migration is introduced. Broadcast
-  records are bounded operational state (latest 50 within 90 days, corrupt or
-  oversized reads treated as empty) holding the explicit `audienceId`, service
-  `entryCount`, initiator `excludeAuthSub`, scan offset/total, and optional
-  `messageId`/`lastError`; they may be cleared with new-broadcast guidance, and
-  message backups restore them with the rest of the app database. Terminal
-  non-sent records retain `audienceId` until cleanup DELETE succeeds/returns
-  `not_found`; `audience_retention_days` service GC is the backstop.
-- **Host verification:** Operator-run host checks are owned by
-  [`web-deploy-env/docs/message-server.md#host-verification`](../../web-deploy-env/docs/message-server.md#host-verification);
-  their status remains **Operator — pending** until the operator runs and
-  records them.
-
-## Known Limits and Residual Risks
-
-- **Account deletion:** Deleting or removing an auth identity does not remove
-  that subject's message rows, addresses, preferences, group memberships, or
-  email jobs from `message-server`; retention GC handles them under its normal
-  rules only. A lifecycle purge would require a message-server hook or admin
-  purge endpoint and is out of scope for this phase.
-- **Reply username in URL:** Reply prefill puts the recipient username and
-  subject in the `/messages/new` query string (browser history/access logs).
-  `/messages/new` sets `no-referrer`; the username is not a secret because any
-  signed-in user can type one, and the form re-resolves it at submit time. A
-  sender rename or username reuse between opening the reply link and sending
-  resolves to the current account for that username.
-- **Confirm token in URL:** The token travels in the request URL by design of
-  emailed links and is not logged by the application. Host/edge access logs must
-  keep query strings out of retained logs or redact them (operator host check).
-- **Forwarding race:** Forwarding eligibility is re-checked by the Server
-  Action; an address/preference change between that check and the message send
-  can still send without a forward job and without a skip marker.
-- **Scan-time eligibility:** Group/broadcast membership additions and
-  fan-out snapshots capture eligibility at scan/add/send time; there is no
-  continuous moderation sync into forward-only groups or explicit audiences.
-  Broadcast recipients therefore reflect eligible accounts observed by the
-  bounded scan with a stable auth total (constant-total churn can miss an
-  account; auth keyset pagination is a separate follow-up), and removing an
-  account afterwards does not rewrite existing audiences/groups/deliveries.
-- **Content and audience lock:** Each send stores one immutable logical
-  message and its recipient source (immediate recipients, group snapshot
-  version, or sealed explicit audience) at send time; later group
-  membership/policy changes do not rewrite existing messages or deliveries, and
-  entries are immutable after seal. New group members see no old history, and a
-  selected-member private reply cannot be read through a shared group/thread
-  view by non-recipients.
-- **Hidden parent context:** A recipient who receives a reply without the
-  original parent delivery may see "In reply to an earlier message"; private
-  reply content itself remains delivery-filtered.
-- **Shared forwarded Message-ID:** Forwarded copies of one logical conversation
-  message share its list-style Message-ID with bounded thread headers; this is
-  deliberate for mailing-list/thread continuity, and headers are validated
-  size/depth/cycle/injection-safely.
-- **Failed-retention limit:** Admin fan-out retry is available only inside the
-  failed-retention window; after expiry GC purges remainder and tombstones the
-  send key. Retry does not resurrect purged deliveries.
-- **Broadcast scanning bounds:** Broadcast scans are bounded per window and
-  resumable from the durable record; a stopped record never rescans or
-  resends, and starting again requires a new broadcast record id. Broadcasts
-  use one-shot explicit audiences (not reusable named lists): repeating a
-  broadcast creates a new audience and rescans. Terminal non-sent records keep
-  `audienceId` until the cleanup sweep deletes it or sees `not_found`;
-  transient failures stay retryable and block new audience creation, while
-  `audience_retention_days` GC is the mandatory backstop.
-
-## Local Development and E2E
-
-- **`npm run dev`:** Starts Next.js together with media, auth, and message when
-  their `go.mod` files are present (`npm run message:dev` starts only the
-  message service; `npm run dev:app` starts only Next.js). The message process
-  loads `.env` + `.env.message`; `MESSAGE_API_TOKEN` resolves from the shell,
-  then `.env`, then the dev default and is shared with the app. The message
-  process also receives a separate service-only `MESSAGE_CURSOR_KEY` from the
-  shell, `.env.message`, or a dev-only 32-byte default; it is stripped from
-  non-message child environments and never sent to the app or seed. The service
-  requires a non-empty API token and a cursor key of at least 32 bytes at
-  startup and exits otherwise.
-  `MESSAGE_SERVICE_URL` points at loopback and only the shell overrides it.
-  `PUBLIC_ORIGIN` defaults to `http://localhost:${PORT}` and only the shell
-  overrides it (values in `.env`/`.env.app`/`.env.message` are ignored). In
-  `all` mode the Go services start and are health-waited before Next so the
-  dev-only instrumentation contract registration works on a cold build (the
-  message
-  contract with four purposes); a health failure aborts before Next starts. Without
-  SMTP in `.env.message`, inbox/outbox/send/groups/threads work while address
-  writes return the friendly `email_disabled` message. `src/instrumentation.ts`
-  registers media and message in independent guarded blocks. Local dev uses a
-  fresh message data directory; switching schema requires wiping/restoring
-  `data/message`.
-- **E2E:** `npm run test:e2e` builds and starts a disposable `message-server`
-  and a loopback fake SMTP/HTTP sink under `.cache/e2e`, with per-run
-  `MESSAGE_API_TOKEN` and `MESSAGE_CURSOR_KEY` values,
-  `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}`, and SMTP first-boot settings
-  that keep send rate limits and email send caps high, resend cooldown short,
-  and GC interval disabled. The fixture acknowledges `DATA` with `250` (or `552`
-  over its size cap), dot-unstuffs, and captures mail for assertions. Ports are
-  `E2E_PORT=3100`, `E2E_MEDIA_PORT=3181`, `E2E_AUTH_PORT=3182`,
-  `E2E_SPEECH_PORT=3183`, `E2E_MESSAGE_PORT=3184`, `E2E_SMTP_PORT=3185`, and
-  `E2E_SMTP_HTTP_PORT=3186`. `e2e/messages.spec.ts` runs serially with retries
-  disabled; each test opens a fresh browser context and signs in as needed. It
-  covers signed-out/guest gates, direct labels/reply/display-name updates,
-  inbox/outbox pagination with sealed cursor links (105-row inbox pages),
-  forwarding address verification/cooldown/removal,
-  admin settings (service-defined fields), label catalog validation (ordinary label
-  grammar; no reserved prefix), member-visibility and list/room group lifecycle,
-  membership batches, soft delete readability, group send/outbox fan-out with
-  `audienceKind` metadata/pagination, group/standalone
-  thread privacy/participants and reply labels, owner-only explicit-audience
-  broadcast with second-admin read-only/sweep isolation, initiator exclusion,
-  zero-recipient cleanup/open-cap/terminal states, phone-width layout, and live
-  status/accessibility regressions.
-  E2E runs on fresh auth/message data, so the seed registers the current contract directly.
+- E2EE has no key rotation, admin escrow, or mutable membership in v1; changing participants requires a new group. Old content is not recoverable after identity reset or auth data wipe (P21/P17-B).
+- Deleted auth accounts leave inert group membership rows; owner loss has no in-product recovery (P20).
+- Plaintext mode is readable by the app/admin after canonical decode and is not secret; `managed` protects against direct message-DB readers but trusts the app key; E2EE trusts the browser/device and user-held recovery code.
+- No anonymous/public unauthenticated message access; the public-board demonstration uses signed-in pre-provisioned members only, with no snapshot backfill for later additions.
+- Unified roster composition remains deferred (A11); legacy admin user offset pagination remains supported beside the additive keyset controls.
+- Notification suppression/preferences and failed-fanout state are recipient-internal; senders cannot see whether an email was skipped or muted.

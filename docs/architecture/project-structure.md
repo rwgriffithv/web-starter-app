@@ -23,7 +23,7 @@ web-starter-app/
 ├── src/                    # Application source code (Next.js App Router)
 │   ├── app/                # Pages, layouts, API routes; messages/ + admin/messages/ feature folders
 │   ├── components/         # Reusable UI components
-│   ├── lib/                # Shared utilities (db/roles, auth + auth-client, media, speech, message client/capabilities/contract/labels/groups/audiences/broadcasts/recipients, app-origin, site config)
+│   ├── lib/                # Shared utilities (db/roles, auth + auth-client, media, speech, message client/capabilities/contract/crypto/groups/labels/audiences/broadcasts/recipients/server, app-origin, site config)
 │   └── test/               # Vitest setup
 ├── docs/                   # Architecture and feature documentation
 ├── e2e/                    # Playwright end-to-end tests
@@ -63,14 +63,14 @@ web-starter-app/
 
 | Directory | Purpose |
 |---|---|
-| `src/app/` | Next.js App Router pages and API routes (`layout.tsx`, `page.tsx`, `route.ts`), including the `/messages*` feature routes and `/admin/messages` |
+| `src/app/` | Next.js App Router pages and API routes (`layout.tsx`, `page.tsx`, `route.ts`), including unified `/messages/conversations*`, inbox/outbox, threads, settings, crypto components, and `/admin/messages` |
 | `src/components/` | Reusable client/server components with colocated `*.test.tsx` unit tests |
-| `src/lib/` | Server-only utilities (`db.ts`, `auth.ts`, `auth-client.ts`, media/speech clients and contracts, message contract plus `message-client.ts`/`message-capabilities.ts`/`message-recipients.ts`/`message-labels.ts`/`message-groups.ts`/`message-audiences.ts`/`message-broadcasts.ts`, `app-origin.ts`) with colocated unit tests |
+| `src/lib/` | Server-only utilities (`db.ts`, `schema.ts`, `auth.ts`, `auth-client.ts`, media/speech clients and contracts, message contract/client/capabilities/crypto/content/store/groups/labels/audiences/broadcasts/recipients/sender/server helpers, `app-origin.ts`) with colocated unit tests; client-safe protocol primitives live in `message-crypto-protocol.ts` and browser-only crypto in `message-crypto-browser.ts` |
 | `scripts/` | Utility scripts: the dev runner (`dev.mjs`), config and Node pin checkers, the E2E wrapper, and the one-shot seed entry (`seed.ts`) |
 | `docs/architecture/` | ADRs and design records for architectural decisions |
 | `docs/features/` | Feature specifications (auth, admin, media, speech, messages, health, error handling) |
-| `e2e/` | Playwright E2E specs (`*.spec.ts`), including `messages.spec.ts` (direct/groups/threads/explicit-audience broadcast/cursors/outbox), and `support/` helpers (message setup, fake SMTP sink) |
-| `data/` | Service data roots (gitignored): `app/` (SQLite DBs), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db` and keys), `speech/` (config-only `db/speech.db`), `message/` (message service data and `db/message.db`; schema owned by `web-deploy-env/docs/message-server.md`) |
+| `e2e/` | Playwright E2E specs (`*.spec.ts`), including `messages.spec.ts` (E2EE/managed/plaintext, admin read-only/retry, notification prefs/SMTP, P19 threads/board, broadcast composer runner, cursor recovery, auth wipe), and `support/` helpers (message setup/DB inspection, fake SMTP sink) |
+| `data/` | Service data roots (gitignored): `app/` (SQLite DB with roles, site config, and E2EE metadata/prepared-send cache), `media/` (originals, derivatives, `db/media.db`), `auth/` (`db/auth.db` and keys), `speech/` (config-only `db/speech.db`), `message/` (message service data and `db/message.db`, overwritten schema version 1; schema owned by `web-deploy-env/docs/message-server.md`) |
 | `dist/` | Compiled one-shot seed command copied into the app image (gitignored build artifact) |
 | `backups/` | Backup archives written by `backup.sh` (gitignored) |
 
@@ -84,17 +84,18 @@ The message UI spans these parent modules (see
 
 | Path | Role |
 |---|---|
-| `src/lib/auth-client.ts` | Auth service client, including `updateOwnProfile` (`PATCH /auth/api/v1/me`) and optional lookup timeouts used by message recipients/labels |
-| `src/lib/message-client.ts` | Server-only runtime-guarded message client, normalized errors, and inbox/outbox (sealed cursor pagination), group/member, thread/participant, distinct immediate/group-snapshot/selected-subset/staged-audience sends, audience metadata/entries/seal/delete, fan-out admin, and paginated outbox operations |
-| `src/lib/message-capabilities.ts` | Server-only claim validation and capability minting (`message_read` boxes + group scope, `message_send` budgets, `message_address`, `message_group_manage`) |
-| `src/lib/message-recipients.ts` | Server-only username grammar, active/non-banned/non-deleted eligibility, and bounded recipient/member/participant resolution helpers |
-| `src/lib/message-labels.ts`, `src/lib/message-groups.ts`, `src/lib/message-audiences.ts`, `src/lib/message-broadcasts.ts` | Server-only label catalog/non-admin cap, group policy/runtime-limit/grant/budget helpers, staged explicit-audience wrappers/owner-scoped cleanup sweep, and bounded broadcast operation records/state machine helpers |
-| `src/lib/message-contract.ts` | Seed-time message contract validation/registration for the four purposes |
-| `src/lib/app-origin.ts` | Server-only canonical `PUBLIC_ORIGIN` parser for verification links |
-| `src/app/messages/` | Layout/loading, shared conversation-form/pagination/labels/format/error/nav helpers, and the inbox, detail, groups, threads, outbox, send, settings, and confirm routes with their actions and client leaves; thread replies distinguish “Reply to group” / “Reply to selected members (this message only)” from standalone “Reply to thread participants” / “Add participants” |
-| `src/app/admin/messages/` | Admin stats/settings/GC + label catalog page, admin groups/failed-fan-out page, explicit-audience broadcast page, Server Actions, and client forms |
-| `e2e/support/fake-smtp.mjs`, `fake-smtp-core.mjs`, `messages.ts` | Test-only SMTP capture sink, pure mail/exchange helpers, and message/auth/admin E2E setup |
-| `e2e/messages.spec.ts`, `e2e/admin-mobile.spec.ts` | Serial message E2E flows (gates, direct/send/reply, transitions, sealed-cursor inbox/outbox pagination, mail flows, label catalog, groups/member visibility/fan-out, group/standalone threads/private replies, owner-only explicit-audience broadcast without group/label, admin settings/groups/broadcast, mobile, accessibility) |
+| `src/lib/auth-client.ts` | Auth service client, including `updateOwnProfile` (`PATCH /auth/api/v1/me`), admin users keyset/offset support, and optional lookup timeouts used by message recipients/labels |
+| `src/lib/message-client.ts` | Server-only runtime-guarded message client, normalized errors, and inbox/outbox (sealed cursor pagination), group/member (fresh direct-group create), thread/participant (first-reply `POST /threads`), explicit-protection sends, audience metadata/entries/seal/delete, sender failed-fanout retry, read-only admin fan-out, notification address/preferences, and paginated outbox operations |
+| `src/lib/message-capabilities.ts`, `src/lib/message-contract.ts` | Server-only claim validation and capability minting (`message_box` boxes + group scope, `message_send` budgets, `message_notifications`, owned-only `message_group_manage`) and seed-time contract v2 validation/registration for the four purposes |
+| `src/lib/message-crypto-protocol.ts`, `src/lib/message-content-crypto.ts`, `src/lib/message-crypto-store.ts`, `src/lib/message-crypto-browser.ts` | Client-safe canonical envelope/serializer/AAD/guard constants, server-only `MESSAGE_CONTENT_KEY` managed/plaintext codec, server-only app SQLite identity/backup/wrap/prepared-send store and cleanup/reset rules, and browser-only WebCrypto X25519/Ed25519+HKDF/AES-GCM identity/backup/group-wrap/envelope APIs with IndexedDB storage |
+| `src/lib/message-recipients.ts`, `src/lib/message-sender.ts`, `src/lib/message-groups.ts` | Server-only username grammar, active/non-banned/non-deleted eligibility, bounded resolution helpers, bounded sender display-name snapshots, and group policy/protection/title/runtime-limit/grant/budget helpers |
+| `src/lib/message-labels.ts`, `src/lib/message-audiences.ts`, `src/lib/message-broadcasts.ts` | Server-only label catalog/non-admin cap with strict normalization, staged explicit-audience wrappers/creator-scoped cleanup sweep, and bounded broadcast composer records (owner/status/revision CAS, content/id rotation, terminal-only pruning, auto-runner) helpers |
+| `src/lib/app-origin.ts` | Server-only canonical `PUBLIC_ORIGIN` parser for verification and default-root notification links |
+| `src/lib/message-server.ts` | Server-only conversation access/readiness/decode helpers (managed/plaintext server view, E2EE opaque, sender retry/reserve preconditions) |
+| `src/app/messages/` | Layout/loading, shared conversation-form/pagination/labels/format/error/nav helpers, inbox, delivery detail, unified `conversations` list/detail, flat `threads/[id]`, outbox + sender retry, `new`, `settings` (display name, notification address/preferences/mutes, E2EE identity/recovery/reset), `crypto/` components, and confirm routes |
+| `src/app/admin/messages/` | Admin stats/settings/GC + label catalog page, read-only groups/failed-fan-out page (approved managed/plaintext decode), plaintext composer/broadcast auto-runner page, Server Actions, and client forms |
+| `e2e/support/fake-smtp.mjs`, `fake-smtp-core.mjs`, `messages.ts` | Test-only SMTP capture sink, pure mail/exchange helpers, and message/auth/admin/E2E setup including app/message SQLite inspection and service token helpers |
+| `e2e/messages.spec.ts`, `e2e/admin-mobile.spec.ts` | Serial message E2E flows (capabilities/old-route gates, plaintext/managed/E2EE flows, recovery/restore/P21 reset, three-way admin read-only/P15 decode/sender retry, recipient notification prefs/mutes/metadata-only SMTP, P19 board-style threads/flat replies, admin broadcast auto-runner, cursor recovery, auth wipe) plus admin mobile/accessibility |
 
 ## Template Sync
 

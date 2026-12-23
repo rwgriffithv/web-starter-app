@@ -69,11 +69,11 @@ The seed stages are independent on purpose:
    first; invalid, missing, or disabled values fail the seed and write nothing.
    An existing selection is never read from the env or rewritten.
 6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
-   fetch the message contract, require `message_read`,
-   `message_send`, `message_address`, and `message_group_manage`, fail closed
-   on message-owned drift, create absent purposes, and union in this app. An
-   unset URL skips message registration cleanly. A fresh auth database seeds
-   all four purposes.
+   fetch the message contract (version 2), require `message_box`,
+   `message_send`, `message_notifications`, and `message_group_manage`, fail
+   closed on message-owned drift, create absent purposes, and union in this
+   app. An unset URL skips message registration cleanly. A fresh auth database
+   seeds all four purposes.
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent and registers the media and message contracts
@@ -88,7 +88,10 @@ one-shot seed service loads `.env.app` plus `.env.seed`; `.env.seed` is the only
 file containing `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_NAME`, so the
 long-running app never receives them. `AUTH_CLIENT_ID` and its optional
 `AUTH_CLIENT_AUDIENCES` live in `.env.app` because both the app (login) and the
-seed (client registration) need the same client identity. There is no entrypoint
+seed (client registration) need the same client identity. `MESSAGE_CONTENT_KEY`
+(64 lowercase hex characters) lives only in `.env`; Compose forwards it only to
+the app container, never to the seed, message, or other services, and the
+message server never holds it. There is no entrypoint
 filter and no credential marker. `AUTH_API_TOKEN` remains in the app because its
 admin UI uses the management API; that is an app capability, not a seed
 credential. The seed job also receives `MEDIA_SERVICE_URL`/`MEDIA_API_TOKEN` and
@@ -152,16 +155,18 @@ seed job fails closed.
 
 ### Message capability contract
 
-- Message owns the contract at `GET /message/api/v1/capability-contract`.
-  When `MESSAGE_SERVICE_URL` is configured, the seed fetches it
-  with `MESSAGE_API_TOKEN`, requires `message_read`, `message_send`,
-  `message_address`, and `message_group_manage`, validates the
+- Message owns the contract at `GET /message/api/v1/capability-contract`
+  (version **2**). When `MESSAGE_SERVICE_URL` is configured, the seed fetches
+  it with `MESSAGE_API_TOKEN`, requires `message_box`, `message_send`,
+  `message_notifications`, and `message_group_manage`, validates the
   version/shape/audience, and registers each absent purpose through auth's
-  management API. `message_read` accepts `box` `inbox|outbox|both|none` with
+  management API. `message_box` accepts `box` `inbox|outbox|both|none` with
   optional `group_scope` `member|all`; `message_send` accepts
-  `max_recipients` 1–1,000,000; `message_address` stays exact
-  (`action: "manage"`); `message_group_manage` requires `scope`
-  `owned|all` and `max_members` 1–1,000,000.
+  `max_recipients` 1–1,000,000; `message_notifications` stays exact
+  (`action: "manage"`); `message_group_manage` requires `scope` `owned` only
+  and `max_members` 1–1,000,000. The previous `message_read` and
+  `message_address` purposes and the `message_group_manage` `all` scope are
+  removed, with no alias or compatibility path.
 - Message-owned fields use the same fail-closed drift comparison as media and
   speech; drift reports the purpose, field, expected value, and actual value
   without rewriting the operator's purpose. Existing extra minters are
@@ -169,6 +174,42 @@ seed job fails closed.
 - An unset `MESSAGE_SERVICE_URL` skips message registration cleanly; local
   `npm run dev` points the app and message service at loopback, and Compose
   supplies the URL and token to the production seed.
+
+### Destructive auth data/contract reset (P17-B) and E2EE cleanup
+
+The renamed message purposes and removed group-manage `all` scope require a
+one-time **destructive auth data reset**: stop services, wipe
+`HOST_AUTH_DATA_DIR` (users, sessions, signing keys, and contract registry),
+and wipe `HOST_MESSAGE_DATA_DIR` for the overwritten message schema v1 shape.
+There is no migration, backup/restore, or compatibility path for these
+binaries. Before re-seeding, delete every `auth_sub`-keyed app row —
+`user_roles`, `verified_identities`, `message_crypto_identities`,
+`message_crypto_backups`, `message_crypto_group_wraps`, and
+`message_prepared_sends` — or reset the app database; preserve only
+non-auth-sub-keyed settings such as `site_config`. E2EE identities, backups,
+and wraps cannot survive an auth wipe because `auth_sub` values change, and
+old E2EE content cannot be decrypted without the old identities/wraps.
+
+Then run the coordinated build/deploy/seed, reinitialize the first account and
+roles, and create explicit non-admin test users A/B through the normal admin
+account flow. Each user establishes their own E2EE identity and recovery
+backup in their own browser. Record the new `auth_sub` values; do not assume
+the seed creates A/B or that old app rows match the new identities. If the
+preserved label catalog still contains removed `defaultForwardToEmail` or the
+reserved `direct` token, reads/validations surface a warning and never rewrite
+the stored value until an admin explicitly re-saves it.
+
+Deleted auth accounts leave group membership rows inert (P20): there is no
+cross-service deletion hook, self-promotion, or admin membership override.
+Owner loss can leave a group read-only; recovery is operator-only destructive
+reset or manual SQL. Explicit E2EE identity reset (P21) is a CAS operation on
+the app identity; it deletes only wraps where the caller is the recipient,
+keeps wraps the caller created for others, blocks repairing wraps into groups
+that predate the caller's current identity, and does not revoke old keys —
+old content becomes unreadable to the reset caller and a new group is required.
+See [`web-deploy-env/docs/auth-server.md`](../../web-deploy-env/docs/auth-server.md)
+and [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md)
+for the service-owned reset and lifecycle details.
 
 ### Storage
 
@@ -202,7 +243,7 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
-| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract, require its four purposes, fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
+| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract (version 2), require its four purposes (`message_box`, `message_send`, `message_notifications`, `message_group_manage`), fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
 | `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes (including `speech_phrases`), and union the app minter; also the server-only management client for the capability BFF, requested-profile verification, and `/admin/speech` reads/writes. |
 | `src/lib/speech-active-profile.ts` | App-owned active **interrupt** profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. Phrase-detection profiles are request-scoped and have no app key. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
