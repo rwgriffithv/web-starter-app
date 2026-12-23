@@ -105,7 +105,7 @@ async function restoreE2eeIdentity(page: Page, recoveryCode: string): Promise<vo
 }
 
 async function waitForConversationSetup(page: Page): Promise<string> {
-  await expect(page).toHaveURL(/\/messages\/conversations\/[^/?]+/);
+  await expect(page).toHaveURL(/\/messages\/[0-9a-f-]{36}/);
   const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
   expect(groupId).not.toBe("");
   await expect(
@@ -137,7 +137,7 @@ async function createDirectConversation(
     await waitForConversationSetup(page);
     return;
   }
-  await expect(page).toHaveURL(/\/messages\/conversations\/[^/?]+$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/messages\/[0-9a-f-]{36}$/, { timeout: 20_000 });
 }
 
 async function createGeneralConversation(
@@ -150,7 +150,7 @@ async function createGeneralConversation(
     memberLimit?: string;
   },
 ): Promise<void> {
-  await page.goto("/messages/conversations");
+  await page.goto("/messages");
   await page.getByLabel("Conversation type").selectOption(input.label);
   await page.getByLabel("Conversation name").fill(input.displayName);
   await page.getByLabel("Content protection").selectOption(input.protection);
@@ -165,7 +165,7 @@ async function createGeneralConversation(
     await waitForConversationSetup(page);
     return;
   }
-  await expect(page).toHaveURL(/\/messages\/conversations\/[^/?]+$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/messages\/[0-9a-f-]{36}$/, { timeout: 20_000 });
 }
 
 async function sendInConversation(
@@ -345,15 +345,19 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   test.setTimeout(120_000);
 
   for (const [path, copy] of [
-    ["/messages", "Sign in to view your messages."],
+    ["/messages", "Sign in to view your conversations."],
+    ["/messages/inbox", "Sign in to view your messages."],
     ["/messages/new", "Sign in to start a conversation."],
     ["/messages/settings", "Sign in to manage your message settings."],
-    ["/messages/conversations", "Sign in to view your conversations."],
   ] as const) {
     await page.goto(path);
     await expect(page.locator("main").getByText(copy)).toBeVisible();
     await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
   }
+
+  // The retired conversation list URL now lands on the messages home.
+  await page.goto("/messages/conversations");
+  await expect(page).toHaveURL(/\/messages$/);
 
   const oldNested = await page.request.get(`${appOrigin()}/messages/groups/example`, {
     maxRedirects: 0,
@@ -476,7 +480,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   );
   await expect(page).toHaveURL(/\/messages\/new$/);
 
-  await page.goto("/messages/conversations");
+  await page.goto("/messages");
   const conversationCards = page.locator("li.message-card .message-card-link");
   await expect(conversationCards).toHaveCount(2);
 
@@ -499,7 +503,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
     expect(rows[0]!.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(rows[0]!.content_envelope).not.toContain(firstSubject);
     expect(rows[0]!.content_envelope).not.toContain(firstBody);
-    expect(rows[0]!.notification_path).toBe(`/messages/conversations/${firstGroupId}`);
+    expect(rows[0]!.notification_path).toBe(`/messages/${firstGroupId}`);
   } finally {
     msgDb.close();
   }
@@ -507,7 +511,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   const recipientPage = await page.context().browser()!.newContext().then((context) => context.newPage());
   try {
     await signInAs(recipientPage, recipient.username, recipient.password);
-    await recipientPage.goto("/messages");
+    await recipientPage.goto("/messages/inbox");
     await expect(recipientPage.getByRole("heading", { name: "Inbox" })).toBeVisible();
     const inboxText = await messageMainText(recipientPage);
     expect(inboxText).toContain("Message — open to view");
@@ -518,7 +522,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
 
     const card = cardWithPlaceholder(recipientPage).last();
     await card.locator(".message-card-link").click();
-    await expect(recipientPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
+    await expect(recipientPage).toHaveURL(/\/messages\/inbox\/[0-9a-f-]+$/);
     const detailText = await messageMainText(recipientPage);
     expect(detailText).toContain(firstBody);
     expect(detailText).not.toContain("Message — open to view");
@@ -532,14 +536,14 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
     await expect(recipientPage.getByRole("button", { name: "Mark read" })).toBeVisible();
     await expect(recipientPage.locator(".message-meta-list")).toContainText("Archived");
 
-    await recipientPage.goto("/messages?state=archived");
+    await recipientPage.goto("/messages/inbox?state=archived");
     await expect(cardWithPlaceholder(recipientPage).first()).toBeVisible();
     await cardWithPlaceholder(recipientPage).first().locator(".message-card-link").click();
     await expect(recipientPage.getByRole("button", { name: "Delete" })).toBeVisible();
     acceptDialogs(recipientPage);
     await recipientPage.getByRole("button", { name: "Delete" }).click();
-    await expect(recipientPage).toHaveURL(/\/messages$/);
-    await recipientPage.goto("/messages?state=archived");
+    await expect(recipientPage).toHaveURL(/\/messages\/inbox$/);
+    await recipientPage.goto("/messages/inbox?state=archived");
     await expect(cardWithPlaceholder(recipientPage)).toHaveCount(0);
   } finally {
     await recipientPage.context().close();
@@ -580,6 +584,16 @@ test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and unin
     });
     const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
     await expect(page.getByText("No messages yet.")).toBeVisible();
+    // The composed message is parked until setup finishes, then offered back.
+    await expect(
+      page.getByText(
+        "You composed a message that was not sent yet: starting this encrypted conversation had to finish encryption setup first.",
+      ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Restore unsent message" }).click();
+    const draftSection = page.locator('section[aria-labelledby="send-heading"]');
+    await expect(draftSection.getByLabel("Subject", { exact: true })).toHaveValue(rootSubject);
+    await expect(draftSection.getByLabel("Message", { exact: true })).toHaveValue(rootBody);
     await sendInConversation(page, rootSubject, rootBody);
     await expect(
       page.locator(".message-list").getByText(rootSubject, { exact: true }).first(),
@@ -625,7 +639,7 @@ test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and unin
     }
 
     await waitForGroupDeliveries(groupId, recipient.sub, 1);
-    await recipientPage.goto(`/messages/conversations/${groupId}`);
+    await recipientPage.goto(`/messages/${groupId}`);
     await expect(
       recipientPage.getByText("End-to-end encryption keys are ready for all members."),
     ).toBeVisible({ timeout: 20_000 });
@@ -677,7 +691,7 @@ test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and unin
       const restoredPage = await secondDevice.newPage();
       await signInAs(restoredPage, recipient.username, recipient.password);
       await restoreE2eeIdentity(restoredPage, recipientRecoveryCode);
-      await restoredPage.goto(`/messages/conversations/${groupId}`);
+      await restoredPage.goto(`/messages/${groupId}`);
       await expect(
         restoredPage.locator(".message-list").getByText(rootSubject, { exact: true }).first(),
       ).toBeVisible({ timeout: 20_000 });
@@ -730,7 +744,7 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
     const recipientPage = await recipientContext.newPage();
     await signInAs(recipientPage, state.recipient.username, state.recipient.password);
     await restoreE2eeIdentity(recipientPage, state.recipientRecoveryCode);
-    await recipientPage.goto(`/messages/conversations/${state.groupId}`);
+    await recipientPage.goto(`/messages/${state.groupId}`);
     await expect(
       recipientPage.locator(".message-list").getByText(state.rootSubject, { exact: true }).first(),
     ).toBeVisible({ timeout: 20_000 });
@@ -764,7 +778,7 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
       appDb.close();
     }
 
-    await recipientPage.goto(`/messages/conversations/${state.groupId}`);
+    await recipientPage.goto(`/messages/${state.groupId}`);
     const missingText = await messageMainText(recipientPage);
     expect(missingText).toContain(
       "Your conversation key is missing on this account; repair or restore encryption first.",
@@ -774,7 +788,7 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
 
     await signInAs(page, state.sender.username, state.sender.password);
     await restoreE2eeIdentity(page, state.senderRecoveryCode);
-    await page.goto(`/messages/conversations/${state.groupId}`);
+    await page.goto(`/messages/${state.groupId}`);
     await expect(
       page.locator(".message-list").getByText(state.rootSubject, { exact: true }).first(),
     ).toBeVisible({ timeout: 20_000 });
@@ -799,7 +813,7 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
     ).toBeVisible({ timeout: 20_000 });
 
     await waitForGroupDeliveries(newGroupId, state.recipient.sub, 1);
-    await recipientPage.goto(`/messages/conversations/${newGroupId}`);
+    await recipientPage.goto(`/messages/${newGroupId}`);
     await expect(
       recipientPage.locator(".message-list").getByText(newSubject, { exact: true }).first(),
     ).toBeVisible({ timeout: 20_000 });
@@ -858,7 +872,7 @@ test("managed group admin read-only three-way access and sender-only failed fano
   try {
     const memberPage = await memberContext.newPage();
     await signInAs(memberPage, member.username, member.password);
-    await memberPage.goto(`/messages/conversations/${groupId}`);
+    await memberPage.goto(`/messages/${groupId}`);
     await expect(memberPage.locator(".message-list").getByText(subject, { exact: true }).first()).toBeVisible();
     await expect(memberPage.locator(".message-body").getByText(body, { exact: true })).toBeVisible();
 
@@ -866,7 +880,7 @@ test("managed group admin read-only three-way access and sender-only failed fano
     try {
       const outsiderPage = await outsiderContext.newPage();
       await signInAs(outsiderPage, outsider.username, outsider.password);
-      await outsiderPage.goto(`/messages/conversations/${groupId}`);
+      await outsiderPage.goto(`/messages/${groupId}`);
       await expect(outsiderPage.getByRole("heading", { name: "Conversation not found" })).toBeVisible();
     } finally {
       await outsiderContext.close();
@@ -879,7 +893,7 @@ test("managed group admin read-only three-way access and sender-only failed fano
   try {
     const adminPage = await adminContext.newPage();
     await signInAs(adminPage, ADMIN_USERNAME, ADMIN_PASSWORD);
-    await adminPage.goto(`/messages/conversations/${groupId}`);
+    await adminPage.goto(`/messages/${groupId}`);
     const adminText = await messageMainText(adminPage);
     expect(adminText).toContain(
       "Admin read-only view: you can read this conversation and its posts, including managed and plaintext content.",
@@ -1286,7 +1300,7 @@ test("recipient preferences, address verification preservation, metadata-only SM
     const groupMail = await waitForNotificationMail(secondAddress, (mail) =>
       mail.text.includes(`Conversation: ${groupName}`),
     );
-    expect(groupMail.text).toContain(`Open: ${appOrigin()}/messages/conversations/${groupId}`);
+    expect(groupMail.text).toContain(`Open: ${appOrigin()}/messages/${groupId}`);
     expect(groupMail.text).not.toContain(groupSubject);
     expect(groupMail.text).not.toContain(groupBody);
 
@@ -1334,8 +1348,9 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
   const rootSubject = unique("Board root post");
   const rootBody = `Board root body ${runId}`;
   await sendInConversation(page, rootSubject, rootBody);
+  const firstReplySubject = unique("Board first reply");
   const threadId = await firstThreadReply(page, rootSubject, {
-    subject: unique("Board first reply"),
+    subject: firstReplySubject,
     body: `Board reply body ${runId}`,
     threadLabel: "general",
   });
@@ -1404,8 +1419,13 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
   try {
     const memberPage = await memberContext.newPage();
     await signInAs(memberPage, memberA.username, memberA.password);
-    await memberPage.goto(`/messages/conversations/${groupId}`);
+    await memberPage.goto(`/messages/${groupId}`);
     await expect(memberPage.locator(".message-list").getByText(rootSubject, { exact: true }).first()).toBeVisible();
+    // Thread replies are reachable only through the thread link, never listed
+    // as top-level siblings of their root.
+    await expect(
+      memberPage.locator(".message-list").getByText(firstReplySubject, { exact: true }),
+    ).toHaveCount(0);
     await memberPage.getByRole("link", { name: /View thread \(2 replies\)/ }).first().click();
     await expect(memberPage).toHaveURL(new RegExp(`/messages/threads/${threadId}$`));
     await expect(memberPage.getByRole("heading", { name: "Root message" })).toBeVisible();
@@ -1432,7 +1452,7 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
     recipientSub: await getAdminSub(),
     subjectPrefix: unique("Groupless root"),
   });
-  await page.goto(`/messages/${delivery.deliveryIds[0]}`);
+  await page.goto(`/messages/inbox/${delivery.deliveryIds[0]}`);
   const startThread = page.locator('section[aria-labelledby="start-thread-heading"]');
   await expect(startThread.getByRole("heading", { name: "Reply in thread" })).toBeVisible();
   const standaloneReply = unique("Groupless reply");
@@ -1535,11 +1555,11 @@ test("admin broadcast auto-runner sends one plaintext message to all eligible no
   try {
     const readPage = await readContext.newPage();
     await signInAs(readPage, recipient.username, recipient.password);
-    await readPage.goto("/messages");
+    await readPage.goto("/messages/inbox");
     const listText = await messageMainText(readPage);
     expect(listText).toContain("Message — open to view");
     expect(listText).not.toContain(subject);
-    await readPage.goto(`/messages/${recipientDeliveryId}`);
+    await readPage.goto(`/messages/inbox/${recipientDeliveryId}`);
     await expect(readPage.getByRole("heading", { name: subject })).toBeVisible();
     await expect(readPage.locator(".message-body").getByText(body, { exact: true })).toBeVisible();
   } finally {
@@ -1562,7 +1582,7 @@ test("inbox/outbox cursor pagination keeps bounded sealed stack and invalid link
   const peer = await createMessagePeer(`${runId}pg`);
   const seeded = await seedInboxDeliveries(105, { recipientSub: peer.sub });
   await signInAs(page, peer.username, peer.password);
-  await page.goto("/messages");
+  await page.goto("/messages/inbox");
   await expect(cardWithPlaceholder(page).first()).toBeVisible();
   expect(await cardWithPlaceholder(page).count()).toBeLessThanOrEqual(20);
   await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
@@ -1580,13 +1600,13 @@ test("inbox/outbox cursor pagination keeps bounded sealed stack and invalid link
   await expect(page.getByRole("link", { name: "Previous" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
   await page.getByRole("link", { name: "Start over" }).click();
-  await page.waitForURL((url) => url.pathname === "/messages" && url.search === "");
+  await page.waitForURL((url) => url.pathname === "/messages/inbox" && url.search === "");
 
-  await page.goto("/messages?cursor=not-a-valid-cursor");
+  await page.goto("/messages/inbox?cursor=not-a-valid-cursor");
   await expect(page.getByText("This page link is invalid.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
   await page.getByRole("link", { name: "Start over" }).click();
-  await expect(page).toHaveURL(/\/messages$/);
+  await expect(page).toHaveURL(/\/messages\/inbox$/);
 
   await page.goto("/messages/outbox?cursor=not-a-valid-cursor");
   await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();

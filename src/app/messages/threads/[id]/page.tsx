@@ -146,7 +146,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
           <div className="container message-container">
             <h1>Thread not found</h1>
             <p>This thread is not available.</p>
-            <Link href="/messages/conversations">Back to conversations</Link>
+            <Link href="/messages">Back to conversations</Link>
           </div>
         </main>
       );
@@ -359,11 +359,11 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
         <MessageNav active={thread.groupId ? "conversations" : "inbox"} />
         <p className="message-back">
           {thread.groupId ? (
-            <Link href={`/messages/conversations/${encodeURIComponent(thread.groupId)}`}>
+            <Link href={`/messages/${encodeURIComponent(thread.groupId)}`}>
               ← Back to conversation
             </Link>
           ) : (
-            <Link href="/messages">← Back to inbox</Link>
+            <Link href="/messages/inbox">← Back to inbox</Link>
           )}
         </p>
         <header className="message-section">
@@ -373,9 +373,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
               {protectionLabel(effectiveProtection)}
             </span>{" "}
             created {threadView.createdAtLabel} · root{" "}
-            <Link href={`/messages/${encodeURIComponent(thread.rootMessageId)}`}>
-              {thread.rootMessageId.slice(0, 8)}
-            </Link>
+            <code>{thread.rootMessageId.slice(0, 8)}</code>
           </p>
           {thread.groupId ? (
             <p className="message-help">

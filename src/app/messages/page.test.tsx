@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({
@@ -10,35 +10,83 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
   return {
     ...actual,
     isMessageConfigured: vi.fn(),
-    listInbox: vi.fn(),
+    listGroups: vi.fn(),
+    logMessageFailure: vi.fn(),
   };
 });
-vi.mock("./labels", () => ({ resolveUserLabels: vi.fn() }));
+vi.mock("@/lib/message-labels", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-labels")>();
+  return {
+    ...actual,
+    getMessageGroupNonAdminCap: vi.fn(),
+    getMessageLabelCatalog: vi.fn(),
+  };
+});
+vi.mock("./create-conversation-form", () => ({
+  CreateConversationForm: (props: Record<string, unknown>) => (
+    <div data-testid="create-conversation-form" data-props={JSON.stringify(props)} />
+  ),
+}));
 
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   MessageServiceError,
   isMessageConfigured,
-  listInbox,
+  listGroups,
+  logMessageFailure,
+  type MessageGroup,
 } from "@/lib/message-client";
 import {
-  makeAppUser,
-  makeDelivery,
-  makeMessage,
-  makeServiceMessage,
-  VIEWER,
-} from "@/test/message-fixtures";
-import { resolveUserLabels } from "./labels";
-import MessagesInboxPage from "./page";
+  getMessageGroupNonAdminCap,
+  getMessageLabelCatalog,
+  type MessageLabelCatalog,
+} from "@/lib/message-labels";
+import { makeAppUser } from "@/test/message-fixtures";
+import ConversationsPage from "./page";
 
 const mockUser = vi.mocked(getCurrentUser);
 const mockToken = vi.mocked(getSessionToken);
 const mockConfigured = vi.mocked(isMessageConfigured);
-const mockListInbox = vi.mocked(listInbox);
-const mockLabels = vi.mocked(resolveUserLabels);
+const mockListGroups = vi.mocked(listGroups);
+const mockLogFailure = vi.mocked(logMessageFailure);
+const mockCatalog = vi.mocked(getMessageLabelCatalog);
+const mockCap = vi.mocked(getMessageGroupNonAdminCap);
+
+const catalog: MessageLabelCatalog = {
+  groups: [
+    {
+      label: "general",
+      displayName: "General",
+      kind: "room",
+      postPolicy: "members",
+      memberVisibility: "members",
+      createPolicy: "users",
+    },
+  ],
+  threads: [{ label: "topic", displayName: "Topic Thread" }],
+};
+
+function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
+  return {
+    id: "g1",
+    label: "general",
+    kind: "room",
+    displayName: "General chat",
+    contentProtection: "plaintext",
+    postPolicy: "members",
+    memberVisibility: "members",
+    memberLimit: 20,
+    memberCount: 3,
+    membershipVersion: 1,
+    role: "member",
+    createdAt: 1_700_000_000,
+    updatedAt: 1_700_000_000,
+    ...overrides,
+  };
+}
 
 function renderPage(params: Record<string, string | string[] | undefined> = {}) {
-  return MessagesInboxPage({ searchParams: Promise.resolve(params) });
+  return ConversationsPage({ searchParams: Promise.resolve(params) });
 }
 
 beforeEach(() => {
@@ -46,193 +94,161 @@ beforeEach(() => {
   mockUser.mockResolvedValue(makeAppUser());
   mockToken.mockResolvedValue("session-token");
   mockConfigured.mockReturnValue(true);
-  mockListInbox.mockResolvedValue({ items: [] });
-  mockLabels.mockResolvedValue(new Map());
+  mockCatalog.mockReturnValue(catalog);
+  mockCap.mockReturnValue(20);
+  mockListGroups.mockResolvedValue({ groups: [] });
 });
 
-describe("MessagesInboxPage", () => {
-  it("prompts signed-out visitors and does not fetch", async () => {
-    mockUser.mockResolvedValue(null);
-    render(await renderPage());
-    expect(screen.getByText("Sign in to view your messages.")).toBeInTheDocument();
+describe("ConversationsPage", () => {
+  it("prompts signed-out visitors and missing sessions without fetching", async () => {
+    mockUser.mockResolvedValueOnce(null);
+    const signedOut = render(await renderPage());
+    expect(screen.getByText("Sign in to view your conversations.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
-    expect(mockListInbox).not.toHaveBeenCalled();
-  });
+    expect(mockListGroups).not.toHaveBeenCalled();
+    signedOut.unmount();
 
-  it("shows a not-configured state without fetching", async () => {
-    mockConfigured.mockReturnValue(false);
+    mockToken.mockResolvedValueOnce(null);
     render(await renderPage());
-    expect(
-      screen.getByText("Messages are not configured for this deployment."),
-    ).toBeInTheDocument();
-    expect(mockListInbox).not.toHaveBeenCalled();
+    expect(screen.getByText("Sign in to view your conversations.")).toBeInTheDocument();
+    expect(mockListGroups).not.toHaveBeenCalled();
   });
 
-  it("renders the empty active inbox and marks Inbox as the active tab", async () => {
-    render(await renderPage());
-    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("No messages.")).toBeInTheDocument();
-    expect(mockListInbox).toHaveBeenCalledWith("session-token", {
-      state: "active",
-      limit: 20,
-    });
-  });
+  it("shows unconfigured and invalid cursor states without listing", async () => {
+    mockConfigured.mockReturnValueOnce(false);
+    const off = render(await renderPage());
+    expect(screen.getByText("Messages are not configured for this deployment.")).toBeInTheDocument();
+    expect(mockListGroups).not.toHaveBeenCalled();
+    off.unmount();
 
-  it("renders list cards with resolved labels, Admin badges only for user senders, and pagination", async () => {
-    mockListInbox.mockResolvedValue({
-      items: [
-        {
-          delivery: makeDelivery({ id: "d-1", state: "unread" }),
-          message: makeMessage({
-            senderKind: "user",
-            senderAuthSub: "sub-admin",
-            contentProtection: "managed",
-          }),
-        },
-        {
-          delivery: makeDelivery({ id: "d-2", state: "read" }),
-          message: makeServiceMessage({
-            sourceApp: "app",
-            contentProtection: "plaintext",
-          }),
-        },
-      ],
-      nextCursor: "cursor-2",
-    });
-    mockLabels.mockResolvedValue(
-      new Map([
-        [
-          "sub-admin",
-          { label: "Admin User", admin: true, canReply: true, username: "admin" },
-        ],
-      ]),
-    );
-
-    render(await renderPage());
-    expect(mockLabels).toHaveBeenCalledWith(["sub-admin"], {
-      sub: VIEWER.sub,
-      username: VIEWER.username,
-    });
-    const cards = screen.getAllByRole("listitem");
-    expect(cards).toHaveLength(2);
-    expect(within(cards[0]!).getByText("Admin User")).toBeInTheDocument();
-    expect(within(cards[0]!).getByText("Admin")).toBeInTheDocument();
-    expect(within(cards[0]!).getByText("Message — open to view").tagName).toBe("STRONG");
-    expect(within(cards[0]!).getByRole("link")).toHaveAttribute("href", "/messages/d-1");
-    expect(within(cards[0]!).getByText(/Managed encryption/)).toBeInTheDocument();
-    expect(within(cards[1]!).getByText("System (app)")).toBeInTheDocument();
-    expect(within(cards[1]!).queryByText("Admin")).not.toBeInTheDocument();
-    expect(within(cards[1]!).getByText("Message — open to view").tagName).not.toBe("STRONG");
-    expect(within(cards[1]!).getByText(/Plaintext/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
-      "href",
-      "/messages?cursor=cursor-2",
-    );
-    expect(screen.queryByRole("link", { name: "Previous" })).not.toBeInTheDocument();
-  });
-
-  it("normalizes archived state and sends the top cursor only", async () => {
-    mockListInbox.mockResolvedValue({ items: [], nextCursor: "cursor-3" });
-    const view = await renderPage({
-      state: "archived",
-      cursor: ["cursor-1", "cursor-2"],
-    });
-    const { container } = render(view);
-    expect(mockListInbox).toHaveBeenCalledWith("session-token", {
-      state: "archived",
-      limit: 20,
-      cursor: "cursor-2",
-    });
-    expect(screen.getByRole("link", { name: "Archived" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByRole("heading", { name: "Archived" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute(
-      "href",
-      "/messages?state=archived&cursor=cursor-1",
-    );
-    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
-      "href",
-      "/messages?state=archived&cursor=cursor-1&cursor=cursor-2&cursor=cursor-3",
-    );
-    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
-      "href",
-      "/messages?state=archived",
-    );
-    expect(container).toBeInTheDocument();
-  });
-
-  it.each([["all"], ["unknown"], [["archived"]]])(
-    "normalizes state %j to active",
-    async (state) => {
-      mockListInbox.mockResolvedValue({ items: [] });
-      render(await renderPage({ state }));
-      expect(mockListInbox).toHaveBeenCalledWith("session-token", {
-        state: "active",
-        limit: 20,
-      });
-      expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
-    },
-  );
-
-  it("recovers from invalid cursor stacks and service invalid_cursor errors", async () => {
-    const { unmount } = render(
-      await renderPage({ cursor: ["x".repeat(257)] }),
-    );
+    const invalid = render(await renderPage({ cursor: "x".repeat(257) }));
     expect(screen.getByText("This page link is invalid.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
       "href",
       "/messages",
     );
-    expect(mockListInbox).not.toHaveBeenCalled();
-    unmount();
+    expect(mockListGroups).not.toHaveBeenCalled();
+    invalid.unmount();
 
-    mockListInbox.mockRejectedValue(
+    mockListGroups.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 400, code: "invalid_cursor" }),
     );
-    render(await renderPage({ state: "archived", cursor: "bad" }));
+    render(await renderPage({ cursor: "bad-cursor" }));
     expect(screen.getByText("This page link is invalid.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
-      "href",
-      "/messages?state=archived",
-    );
+    expect(mockListGroups).toHaveBeenCalledWith("session-token", {
+      scope: "member",
+      limit: 20,
+      cursor: "bad-cursor",
+    });
   });
 
-  it("shows unavailable state with a reload link on service failures", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockListInbox.mockRejectedValue(
+  it("shows a safe unavailable state and logs failures", async () => {
+    mockListGroups.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 503, code: "unavailable" }),
     );
-    render(await renderPage({ cursor: "cursor-1" }));
-    expect(screen.getByText("Messages are unavailable right now.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Reload" })).toHaveAttribute(
+    render(await renderPage());
+    expect(
+      screen.getByText("The message service is unavailable. Try again shortly."),
+    ).toBeInTheDocument();
+    expect(mockLogFailure).toHaveBeenCalledWith("conversation list", expect.any(MessageServiceError));
+  });
+
+  it("renders empty state, New copy, and the general conversation form", async () => {
+    const { container } = render(await renderPage());
+    expect(mockListGroups).toHaveBeenCalledWith("session-token", {
+      scope: "member",
+      limit: 20,
+    });
+    expect(screen.getByRole("link", { name: "Conversations" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByText(/New creates a new conversation/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New conversation" })).toHaveAttribute(
+      "href",
+      "/messages/new",
+    );
+    expect(screen.getByText("No conversations yet.")).toBeInTheDocument();
+    expect(
+      JSON.parse(
+        container
+          .querySelector('[data-testid="create-conversation-form"]')
+          ?.getAttribute("data-props") ?? "null",
+      ),
+    ).toEqual({ groups: catalog.groups, defaultMemberLimit: 20 });
+    expect(container.innerHTML).not.toContain("/messages/groups");
+  });
+
+  it("renders conversation rows with protection, role, created date, deleted state, and cursor pagination", async () => {
+    const withoutCount = group({
+      id: "g-2",
+      displayName: "",
+      label: "general",
+      deletedAt: 1_700_000_500,
+      role: null,
+    });
+    delete withoutCount.memberCount;
+    mockListGroups.mockResolvedValue({
+      groups: [
+        group({
+          id: "g/1",
+          displayName: "Launch Plan",
+          contentProtection: "e2ee",
+          role: "owner",
+          memberCount: 4,
+        }),
+        withoutCount,
+      ],
+      nextCursor: "next-cursor",
+    });
+    const { container } = render(
+      await renderPage({ cursor: ["cursor-1", "cursor-2"] }),
+    );
+    expect(mockListGroups).toHaveBeenCalledWith("session-token", {
+      scope: "member",
+      limit: 20,
+      cursor: "cursor-2",
+    });
+    const links = [
+      ...container.querySelectorAll("li.message-card a.message-card-link"),
+    ];
+    expect(links[0]).toHaveAttribute("href", "/messages/g%2F1");
+    expect(links[0]).toHaveTextContent("Launch Plan");
+    expect(links[0]).toHaveTextContent("End-to-end encrypted");
+    expect(links[0]).toHaveTextContent("Owner");
+    expect(links[0]).toHaveTextContent("4 members");
+    expect(links[0]).toHaveTextContent("2023-11-14 22:13 UTC");
+    expect(links[1]).toHaveTextContent("General");
+    expect(links[1]).toHaveTextContent("Deleted");
+    expect(links[1]).toHaveTextContent("Member");
+    expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute(
       "href",
       "/messages?cursor=cursor-1",
     );
-    expect(warn).toHaveBeenCalledWith(
-      "[server] inbox list failed: source=message status=503 code=unavailable",
+    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
+      "href",
+      "/messages?cursor=cursor-1&cursor=cursor-2&cursor=next-cursor",
     );
-    warn.mockRestore();
+    expect(screen.getByRole("link", { name: "Start over" })).toHaveAttribute(
+      "href",
+      "/messages",
+    );
+    expect(container.innerHTML).not.toContain("authSub");
+    expect(container.innerHTML).not.toContain("auth_sub");
   });
 
-  it("logs and tolerates label resolution degradation", async () => {
-    mockListInbox.mockResolvedValue({
-      items: [
-        {
-          delivery: makeDelivery({ id: "d-1" }),
-          message: makeMessage({ senderAuthSub: "sub-sender" }),
-        },
-      ],
-    });
-    mockLabels.mockResolvedValue(
-      new Map([["sub-sender", { label: "App user", admin: false, canReply: false }]]),
-    );
+  it("hides the create form when no general conversation labels are configured", async () => {
+    mockCatalog.mockReturnValue({ groups: [], threads: [] });
+    const { container } = render(await renderPage());
+    expect(screen.getByText("No general conversation labels are configured.")).toBeInTheDocument();
+    expect(container.querySelector('[data-testid="create-conversation-form"]')).toBeNull();
+  });
+
+  it("links to the flat inbox from the conversation home", async () => {
     render(await renderPage());
-    expect(screen.getByText("App user")).toBeInTheDocument();
-    expect(screen.queryByText("Admin")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View flat inbox" })).toHaveAttribute(
+      "href",
+      "/messages/inbox",
+    );
   });
 });

@@ -2,14 +2,13 @@ export const MESSAGE_PAGE_LIMIT = 20;
 export const MAX_CURSOR_STACK = 20;
 
 export type MessageListState = "active" | "archived";
-export type MessageListPath = "/messages" | "/messages/outbox";
-export type MessageTabKey = "inbox" | "archived" | "outbox" | "conversations" | "send" | "settings";
+export type MessageListPath = "/messages/inbox" | "/messages/outbox";
+export type MessageTabKey = "inbox" | "outbox" | "conversations" | "send" | "settings";
 
 export const MESSAGE_TAB_HREFS: Record<MessageTabKey, string> = {
-  inbox: "/messages",
-  archived: "/messages?state=archived",
+  conversations: "/messages",
+  inbox: "/messages/inbox",
   outbox: "/messages/outbox",
-  conversations: "/messages/conversations",
   send: "/messages/new",
   settings: "/messages/settings",
 };
@@ -71,14 +70,14 @@ function buildListHref(
   cursors: string[],
 ): string {
   const params = new URLSearchParams();
-  if (path === "/messages" && state === "archived") params.set("state", "archived");
+  if (path === "/messages/inbox" && state === "archived") params.set("state", "archived");
   for (const cursor of cursors) params.append("cursor", cursor);
   const query = params.toString();
   return query === "" ? path : `${path}?${query}`;
 }
 
 export function inboxHref(state: MessageListState, cursors: string[] = []): string {
-  return buildListHref("/messages", state, cursors);
+  return buildListHref("/messages/inbox", state, cursors);
 }
 
 export function outboxHref(cursors: string[] = []): string {

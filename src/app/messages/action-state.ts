@@ -4,4 +4,7 @@ export interface MessageFormActionState {
   message?: string;
   regenerateKey?: boolean;
   threadId?: string;
+  /** Client-side destination for a created conversation that needs setup. */
+  redirectTo?: string;
+  groupId?: string;
 }

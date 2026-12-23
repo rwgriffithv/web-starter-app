@@ -196,7 +196,7 @@ export async function reservePreparedMessage(
 
 /** Safe relative notification path for a conversation route. */
 export function conversationNotificationPath(groupId: string): string {
-  return validateNotificationPath(`/messages/conversations/${encodeURIComponent(groupId)}`);
+  return validateNotificationPath(`/messages/${encodeURIComponent(groupId)}`);
 }
 
 export function threadNotificationPath(threadId: string): string {

@@ -68,37 +68,40 @@ describe("cursor stack parsing", () => {
 
 describe("list hrefs", () => {
   it("preserves normalized archived state only for the inbox and repeats cursor history", () => {
-    expect(inboxHref("active")).toBe("/messages");
-    expect(inboxHref("active", ["a", "b"])).toBe("/messages?cursor=a&cursor=b");
-    expect(inboxHref("archived")).toBe("/messages?state=archived");
+    expect(inboxHref("active")).toBe("/messages/inbox");
+    expect(inboxHref("active", ["a", "b"])).toBe("/messages/inbox?cursor=a&cursor=b");
+    expect(inboxHref("archived")).toBe("/messages/inbox?state=archived");
     expect(inboxHref("archived", ["a", "b"])).toBe(
-      "/messages?state=archived&cursor=a&cursor=b",
+      "/messages/inbox?state=archived&cursor=a&cursor=b",
     );
     expect(outboxHref()).toBe("/messages/outbox");
     expect(outboxHref(["a", "b"])).toBe("/messages/outbox?cursor=a&cursor=b");
   });
 
   it("builds next, previous, and start-over links", () => {
-    expect(nextHrefFor("/messages", "active", [], "next")).toBe("/messages?cursor=next");
-    expect(nextHrefFor("/messages", "archived", ["a"], "next")).toBe(
-      "/messages?state=archived&cursor=a&cursor=next",
+    expect(nextHrefFor("/messages/inbox", "active", [], "next")).toBe(
+      "/messages/inbox?cursor=next",
     );
-    expect(nextHrefFor("/messages", "active", [], undefined)).toBeNull();
-    expect(previousHrefFor("/messages", "archived", ["a", "b"])).toBe(
-      "/messages?state=archived&cursor=a",
+    expect(nextHrefFor("/messages/inbox", "archived", ["a"], "next")).toBe(
+      "/messages/inbox?state=archived&cursor=a&cursor=next",
     );
-    expect(previousHrefFor("/messages", "active", [])).toBeNull();
-    expect(startOverHrefFor("/messages", "archived")).toBe("/messages?state=archived");
+    expect(nextHrefFor("/messages/inbox", "active", [], undefined)).toBeNull();
+    expect(previousHrefFor("/messages/inbox", "archived", ["a", "b"])).toBe(
+      "/messages/inbox?state=archived&cursor=a",
+    );
+    expect(previousHrefFor("/messages/inbox", "active", [])).toBeNull();
+    expect(startOverHrefFor("/messages/inbox", "archived")).toBe(
+      "/messages/inbox?state=archived",
+    );
     expect(startOverHrefFor("/messages/outbox", "active")).toBe("/messages/outbox");
   });
 
   it("keeps tabs cursor-free and limits pages to 20", () => {
     expect(MESSAGE_PAGE_LIMIT).toBe(20);
     expect(MESSAGE_TAB_HREFS).toEqual({
-      inbox: "/messages",
-      archived: "/messages?state=archived",
+      conversations: "/messages",
+      inbox: "/messages/inbox",
       outbox: "/messages/outbox",
-      conversations: "/messages/conversations",
       send: "/messages/new",
       settings: "/messages/settings",
     });

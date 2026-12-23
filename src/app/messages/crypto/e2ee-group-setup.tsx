@@ -13,7 +13,7 @@ import {
   loadGroupWrapSetupContextAction,
   submitInitialGroupWrapsAction,
   submitWrapRepairsAction,
-} from "@/app/messages/conversations/actions";
+} from "@/app/messages/actions";
 
 export interface E2eeGroupSetupProps {
   groupId: string;

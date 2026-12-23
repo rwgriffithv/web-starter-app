@@ -317,7 +317,7 @@ describe("createThreadAction", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "managed",
       contentEnvelope: ENVELOPE,
-      notificationPath: `/messages/conversations/${GROUP_ID}`,
+      notificationPath: `/messages/${GROUP_ID}`,
       hash: {
         groupId: GROUP_ID,
         rootMessageId: ROOT_ID,
@@ -328,14 +328,14 @@ describe("createThreadAction", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "managed",
       contentEnvelope: ENVELOPE,
-      notificationPath: `/messages/conversations/${GROUP_ID}`,
+      notificationPath: `/messages/${GROUP_ID}`,
       senderDisplayName: "Viewer",
       rootMessageId: ROOT_ID,
       label: "topic",
       replyToMessageId: "m0",
     });
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith("/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox");
     expect(mockRedirect).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
@@ -668,7 +668,7 @@ describe("sendThreadReplyAction", () => {
       replyToMessageId: "m0",
     });
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/threads/${THREAD_ID}`);
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith("/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox");
   });

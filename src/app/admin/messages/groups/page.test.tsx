@@ -181,7 +181,7 @@ describe("AdminMessageGroupsPage", () => {
     expect(screen.getByText(/Admin reads are read-only/)).toBeInTheDocument();
 
     const groupCard = screen.getByRole("link", { name: /Team Room/ });
-    expect(groupCard).toHaveAttribute("href", `/messages/conversations/${GROUP_ID}`);
+    expect(groupCard).toHaveAttribute("href", `/messages/${GROUP_ID}`);
     expect(groupCard).toHaveTextContent("List");
     expect(groupCard).toHaveTextContent("Managed encryption");
     expect(groupCard).toHaveTextContent("team");
@@ -218,7 +218,7 @@ describe("AdminMessageGroupsPage", () => {
     expect(within(failed).queryByTestId("retry-button")).not.toBeInTheDocument();
     expect(within(failed).getByRole("link", { name: "View group" })).toHaveAttribute(
       "href",
-      `/messages/conversations/${GROUP_ID}`,
+      `/messages/${GROUP_ID}`,
     );
     expect(screen.getByRole("link", { name: /More failed jobs/ })).toHaveAttribute(
       "href",

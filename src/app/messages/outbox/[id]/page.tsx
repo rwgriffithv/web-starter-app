@@ -249,7 +249,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
               <>
                 <dt>Group</dt>
                 <dd>
-                  <Link href={`/messages/conversations/${encodeURIComponent(view.group.id)}`}>
+                  <Link href={`/messages/${encodeURIComponent(view.group.id)}`}>
                     {view.group.displayName}
                   </Link>{" "}
                   <span className="badge badge-guest">{view.group.kindLabel}</span>

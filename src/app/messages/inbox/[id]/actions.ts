@@ -13,7 +13,7 @@ import {
   NOT_FOUND_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
   actionFailure,
-} from "../error-message";
+} from "../../error-message";
 
 export interface InboxActionState {
   success: boolean;
@@ -64,8 +64,8 @@ export async function setInboxStateAction(
   } catch (error) {
     return actionFailure("inbox state update", error);
   }
-  revalidatePath("/messages");
-  revalidatePath(`/messages/${id}`);
+  revalidatePath("/messages/inbox");
+  revalidatePath(`/messages/inbox/${id}`);
   return { success: true };
 }
 
@@ -86,7 +86,7 @@ export async function deleteInboxAction(
   } catch (error) {
     return actionFailure("inbox delete", error);
   }
-  revalidatePath("/messages");
-  revalidatePath(`/messages/${id}`);
-  redirect("/messages");
+  revalidatePath("/messages/inbox");
+  revalidatePath(`/messages/inbox/${id}`);
+  redirect("/messages/inbox");
 }

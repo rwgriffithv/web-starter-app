@@ -317,7 +317,7 @@ describe("prepared message reservation", () => {
 describe("notification paths and conversation access", () => {
   it("derives encoded relative conversation and thread links", () => {
     expect(conversationNotificationPath("group/with slash")).toBe(
-      "/messages/conversations/group%2Fwith%20slash",
+      "/messages/group%2Fwith%20slash",
     );
     expect(threadNotificationPath("thread?x")).toBe("/messages/threads/thread%3Fx");
   });

@@ -330,12 +330,9 @@ describe("ThreadPage", () => {
     );
     expect(screen.getByRole("link", { name: "← Back to inbox" })).toHaveAttribute(
       "href",
-      "/messages",
+      "/messages/inbox",
     );
-    expect(screen.getByRole("link", { name: ROOT_ID.slice(0, 8) })).toHaveAttribute(
-      "href",
-      `/messages/${encodeURIComponent(ROOT_ID)}`,
-    );
+    expect(screen.getByText(ROOT_ID.slice(0, 8))).toBeInTheDocument();
 
     const formProps = JSON.parse(
       screen.getByTestId("secure-message-form").getAttribute("data-props") ?? "{}",
@@ -445,7 +442,7 @@ describe("ThreadPage", () => {
     expect(screen.getByText(/Group-bound thread/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "← Back to conversation" })).toHaveAttribute(
       "href",
-      `/messages/conversations/${GROUP_ID}`,
+      `/messages/${GROUP_ID}`,
     );
     const parsedFormProps = formProps();
     expect(parsedFormProps).toMatchObject({

@@ -4,10 +4,9 @@ import { MESSAGE_TAB_HREFS, type MessageTabKey } from "./pagination";
 export type MessageNavActive = MessageTabKey;
 
 const TABS: Array<{ key: MessageTabKey; label: string }> = [
-  { key: "inbox", label: "Inbox" },
-  { key: "archived", label: "Archived" },
-  { key: "outbox", label: "Outbox" },
   { key: "conversations", label: "Conversations" },
+  { key: "inbox", label: "Inbox" },
+  { key: "outbox", label: "Outbox" },
   { key: "send", label: "Send" },
   { key: "settings", label: "Settings" },
 ];

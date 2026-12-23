@@ -1,7 +1,13 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import {
+  clearE2eeDraft,
+  parseE2eeDraft,
+  readE2eeDraftRaw,
+  subscribeE2eeDraft,
+} from "@/lib/message-drafts";
 import {
   MESSAGE_BODY_MAX_BYTES,
   MESSAGE_SUBJECT_MAX_BYTES,
@@ -89,6 +95,24 @@ export function SecureMessageForm({
   const [threadLabel, setThreadLabel] = useState("");
   const [replyToMessageId, setReplyToMessageId] = useState("");
   const domKey = idempotencyKey || reactId;
+  const draftRaw = useSyncExternalStore(
+    subscribeE2eeDraft,
+    () => (groupId === undefined ? null : readE2eeDraftRaw(groupId)),
+    () => null,
+  );
+  const pendingDraft = parseE2eeDraft(draftRaw);
+  const [draftResolved, setDraftResolved] = useState(false);
+  const restoreDraft = () => {
+    if (pendingDraft === null || groupId === undefined) return;
+    setSubject(pendingDraft.subject);
+    setBody(pendingDraft.body);
+    clearE2eeDraft(groupId);
+    setDraftResolved(true);
+  };
+  const discardDraft = () => {
+    if (groupId !== undefined) clearE2eeDraft(groupId);
+    setDraftResolved(true);
+  };
 
   if (disabledMessage !== undefined) {
     return <p className="message-notice">{disabledMessage}</p>;
@@ -167,6 +191,7 @@ export function SecureMessageForm({
       setThreadLabel("");
       setReplyToMessageId("");
       setIdempotencyKey(crypto.randomUUID());
+      if (groupId !== undefined) clearE2eeDraft(groupId);
       router.refresh();
     } catch (error) {
       if (isRedirectError(error)) return;
@@ -178,6 +203,25 @@ export function SecureMessageForm({
 
   return (
     <form className="message-form" onSubmit={handleSubmit}>
+      {pendingDraft !== null && !draftResolved ? (
+        <div className="message-notice" role="status">
+          <p>
+            You composed a message that was not sent yet: starting this encrypted
+            conversation had to finish encryption setup first.
+          </p>
+          <p className="message-meta-line">
+            <strong>{pendingDraft.subject}</strong>
+          </p>
+          <p className="message-actions">
+            <button type="button" className="btn btn-outline" onClick={restoreDraft}>
+              Restore unsent message
+            </button>{" "}
+            <button type="button" className="btn btn-outline" onClick={discardDraft}>
+              Discard
+            </button>
+          </p>
+        </div>
+      ) : null}
       <div className="form-group">
         <label htmlFor={`subject-${domKey}`}>Subject</label>
         <input

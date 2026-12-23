@@ -35,7 +35,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Link href="/">Home</Link>
               <Link href="/features">Features</Link>
               <Link href="/about">About</Link>
-              {user ? <Link href="/messages">Inbox</Link> : null}
+              {user ? <Link href="/messages">Messages</Link> : null}
               {user ? (
                 <SignOutButton />
               ) : (

@@ -113,7 +113,7 @@ beforeEach(() => {
   mockGetSettings.mockResolvedValue(makeMessageSettings());
   mockRedirect.mockImplementation(() => {
     const error = new Error("NEXT_REDIRECT") as Error & { digest?: string };
-    error.digest = "NEXT_REDIRECT;replace;/messages/conversations";
+    error.digest = "NEXT_REDIRECT;replace;/messages";
     throw error;
   });
   mockResolveRecipients.mockResolvedValue({
@@ -145,7 +145,7 @@ beforeEach(() => {
       idempotencyKey: "key-12345678",
       contentProtection: "plaintext",
       contentEnvelope: ENVELOPE,
-      notificationPath: `/messages/conversations/${GROUP_ID}`,
+      notificationPath: `/messages/${GROUP_ID}`,
     },
   });
   mockSendGroup.mockResolvedValue({
@@ -239,7 +239,7 @@ describe("sendDirectMessageAction", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "plaintext",
       contentEnvelope: ENVELOPE,
-      notificationPath: `/messages/conversations/${GROUP_ID}`,
+      notificationPath: `/messages/${GROUP_ID}`,
       hash: { groupId: GROUP_ID },
     });
     expect(mockSendGroup).toHaveBeenCalledWith(
@@ -250,13 +250,13 @@ describe("sendDirectMessageAction", () => {
         idempotencyKey: "key-12345678",
         contentProtection: "plaintext",
         contentEnvelope: ENVELOPE,
-        notificationPath: `/messages/conversations/${GROUP_ID}`,
+        notificationPath: `/messages/${GROUP_ID}`,
         senderDisplayName: "Viewer",
       },
     );
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox");
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/conversations");
-    expect(mockRedirect).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
+    expect(mockRedirect).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
   });
 
   it("requires viewer and recipient E2EE readiness before creating the group", async () => {
@@ -299,7 +299,7 @@ describe("sendDirectMessageAction", () => {
     expect(mockCreateDirect).not.toHaveBeenCalled();
   });
 
-  it("redirects to E2EE setup after group creation before any message is sent", async () => {
+  it("hands off to E2EE setup after group creation before any message is sent", async () => {
     mockCryptoReadiness.mockReturnValue({
       identity: {} as never,
       backup: {} as never,
@@ -307,19 +307,21 @@ describe("sendDirectMessageAction", () => {
       backupVersion: 1,
     });
     mockE2eeReadiness.mockReturnValue({ ready: true, readyRecipients: [], missingAuthSubs: [] });
-    await expect(
-      sendDirectMessageAction(null, formData({ contentProtection: "e2ee" })),
-    ).rejects.toThrow();
+    expect(
+      await sendDirectMessageAction(null, formData({ contentProtection: "e2ee" })),
+    ).toEqual({
+      success: true,
+      groupId: GROUP_ID,
+      redirectTo: `/messages/${GROUP_ID}?setup=1`,
+    });
     expect(mockCreateDirect).toHaveBeenCalledWith("session-token", expect.any(Number), expect.objectContaining({
       contentProtection: "e2ee",
     }));
     expect(mockCompose).not.toHaveBeenCalled();
     expect(mockReserve).not.toHaveBeenCalled();
     expect(mockSendGroup).not.toHaveBeenCalled();
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/conversations");
-    expect(mockRedirect).toHaveBeenCalledWith(
-      `/messages/conversations/${GROUP_ID}?setup=1`,
-    );
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
+    expect(mockRedirect).not.toHaveBeenCalled();
   });
 
   it("returns regenerateKey on prepared-send conflict and maps service errors", async () => {

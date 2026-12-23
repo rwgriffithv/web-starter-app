@@ -166,7 +166,7 @@ export default async function AdminMessageGroupsPage({
                   {groupRows.map((group) => (
                     <li key={group.id} className="message-card">
                       <Link
-                        href={`/messages/conversations/${encodeURIComponent(group.id)}`}
+                        href={`/messages/${encodeURIComponent(group.id)}`}
                         className="message-card-link"
                       >
                         <span className="message-meta">
@@ -220,7 +220,7 @@ export default async function AdminMessageGroupsPage({
                             <dt>Group</dt>
                             <dd>
                               <Link
-                                href={`/messages/conversations/${encodeURIComponent(job.groupId)}`}
+                                href={`/messages/${encodeURIComponent(job.groupId)}`}
                               >
                                 View group
                               </Link>

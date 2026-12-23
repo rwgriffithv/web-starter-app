@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const router = { push: vi.fn() };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("./actions", () => ({ sendDirectMessageAction: vi.fn() }));
 
 import { sendDirectMessageAction } from "./actions";
@@ -20,6 +22,7 @@ function hidden(container: HTMLElement, name: string): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.sessionStorage.clear();
   mockSend.mockResolvedValue({ success: false, error: "failed" });
 });
 
@@ -101,5 +104,29 @@ describe("SendMessageForm", () => {
     submit();
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
     expect((mockSend.mock.calls[1]?.[1] as FormData).get("idempotencyKey")).toBe(initial);
+  });
+
+  it("parks the composed message when E2EE creation hands off to setup", async () => {
+    mockSend.mockResolvedValueOnce({
+      success: true,
+      groupId: "group-1",
+      redirectTo: "/messages/group-1?setup=1",
+    });
+    render(<SendMessageForm viewerReady />);
+    fireEvent.change(screen.getByLabelText("Recipients (usernames)"), {
+      target: { value: "peer.user" },
+    });
+    fireEvent.change(screen.getByLabelText("Content protection"), {
+      target: { value: "e2ee" },
+    });
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Unsent subject" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Unsent body" } });
+    submit();
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/messages/group-1?setup=1"),
+    );
+    expect(window.sessionStorage.getItem("message.e2eeDraft:group-1")).toContain(
+      "Unsent subject",
+    );
   });
 });

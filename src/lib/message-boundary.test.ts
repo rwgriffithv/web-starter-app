@@ -139,11 +139,11 @@ describe("message client/server boundary", () => {
   it("finds the message client leaves to scan", () => {
     expect(CLIENT_FILES.length).toBeGreaterThan(0);
     const rels = CLIENT_FILES.map(rel);
-    expect(rels).toContain("src/app/messages/[id]/inbox-actions.tsx");
+    expect(rels).toContain("src/app/messages/inbox/[id]/inbox-actions.tsx");
     expect(rels).toContain("src/app/messages/new/send-form.tsx");
     expect(rels).toContain("src/app/messages/settings/confirm/confirm-form.tsx");
     expect(rels).toContain("src/app/admin/messages/message-settings-form.tsx");
-    expect(rels).toContain("src/app/messages/conversations/create-conversation-form.tsx");
+    expect(rels).toContain("src/app/messages/create-conversation-form.tsx");
     expect(rels).toContain("src/app/messages/crypto/secure-message-form.tsx");
     expect(rels).toContain("src/app/messages/crypto/e2ee-message-content.tsx");
     expect(rels).toContain("src/app/messages/crypto/e2ee-group-setup.tsx");

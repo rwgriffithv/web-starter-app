@@ -29,7 +29,7 @@ import {
   MUTATION_TIMEOUT_MESSAGE,
   NOT_FOUND_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
-} from "../error-message";
+} from "../../error-message";
 import { deleteInboxAction, setInboxStateAction } from "./actions";
 
 const mockUser = vi.mocked(getCurrentUser);
@@ -104,8 +104,8 @@ describe("inbox detail actions", () => {
         success: true,
       });
       expect(mockUpdate).toHaveBeenCalledWith("session-token", ID, state);
-      expect(mockRevalidate).toHaveBeenCalledWith("/messages");
-      expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${ID}`);
+      expect(mockRevalidate).toHaveBeenCalledWith("/messages/inbox");
+      expect(mockRevalidate).toHaveBeenCalledWith(`/messages/inbox/${ID}`);
     },
   );
 
@@ -139,9 +139,9 @@ describe("inbox detail actions", () => {
   it("deletes an inbox item and redirects to the inbox after revalidation", async () => {
     await deleteInboxAction(null, formData({ id: ID }));
     expect(mockDelete).toHaveBeenCalledWith("session-token", ID);
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${ID}`);
-    expect(mockRedirect).toHaveBeenCalledWith("/messages");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages/inbox");
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/inbox/${ID}`);
+    expect(mockRedirect).toHaveBeenCalledWith("/messages/inbox");
   });
 
   it("does not redirect or revalidate when delete fails", async () => {

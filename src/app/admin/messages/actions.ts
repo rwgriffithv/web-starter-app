@@ -63,7 +63,7 @@ export async function saveMessageLabelCatalogAction(
   }
 
   revalidatePath("/admin/messages");
-  revalidatePath("/messages/conversations");
+  revalidatePath("/messages");
   revalidatePath("/messages/new");
   return { success: true };
 }

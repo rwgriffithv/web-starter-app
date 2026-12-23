@@ -296,4 +296,36 @@ describe("SecureMessageForm", () => {
     );
     expect(action).not.toHaveBeenCalled();
   });
+
+  it("restores a parked E2EE draft and clears it from storage", async () => {
+    window.sessionStorage.setItem(
+      `message.e2eeDraft:${GROUP_ID}`,
+      JSON.stringify({ subject: "Parked subject", body: "Parked body", savedAt: Date.now() }),
+    );
+    renderForm({ effectiveProtection: "e2ee", ownWrap: WRAP });
+    expect(
+      await screen.findByText(
+        "You composed a message that was not sent yet: starting this encrypted conversation had to finish encryption setup first.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore unsent message" }));
+    expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe(
+      "Parked subject",
+    );
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe(
+      "Parked body",
+    );
+    expect(window.sessionStorage.getItem(`message.e2eeDraft:${GROUP_ID}`)).toBeNull();
+  });
+
+  it("discards a parked E2EE draft without touching the form", async () => {
+    window.sessionStorage.setItem(
+      `message.e2eeDraft:${GROUP_ID}`,
+      JSON.stringify({ subject: "Parked", body: "Body", savedAt: Date.now() }),
+    );
+    renderForm({ effectiveProtection: "e2ee", ownWrap: WRAP });
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("");
+    expect(window.sessionStorage.getItem(`message.e2eeDraft:${GROUP_ID}`)).toBeNull();
+  });
 });

@@ -116,8 +116,15 @@ export async function sendDirectMessageAction(
     });
     const groupId = groupResult.group.id;
     if (protection === "e2ee") {
-      revalidatePath("/messages/conversations");
-      redirect(`/messages/conversations/${encodeURIComponent(groupId)}?setup=1`);
+      // The group key does not exist yet, so the composed message cannot be
+      // encrypted here. Hand the destination back to the client, which parks
+      // the draft until setup finishes instead of silently dropping it.
+      revalidatePath("/messages");
+      return {
+        success: true,
+        groupId,
+        redirectTo: `/messages/${encodeURIComponent(groupId)}?setup=1`,
+      };
     }
     const envelope = await composeServerEnvelope({
       protection: protection as "plaintext" | "managed",
@@ -152,9 +159,9 @@ export async function sendDirectMessageAction(
       ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
     });
     revalidatePath("/messages");
+    revalidatePath("/messages/inbox");
     revalidatePath("/messages/outbox");
-    revalidatePath("/messages/conversations");
-    redirect(`/messages/conversations/${encodeURIComponent(groupId)}`);
+    redirect(`/messages/${encodeURIComponent(groupId)}`);
   } catch (error) {
     if (
       error instanceof Error &&

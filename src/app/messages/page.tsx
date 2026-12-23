@@ -3,182 +3,190 @@ import Link from "next/link";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   isMessageConfigured,
-  listInbox,
+  listGroups,
   logMessageFailure,
   MessageServiceError,
 } from "@/lib/message-client";
+import { getMessageLabelCatalog, getMessageGroupNonAdminCap } from "@/lib/message-labels";
+import { resolveGroupLabelView } from "@/lib/message-groups";
+import { formatUtcTimestamp, toGroupView } from "./format";
+import { MessageNav } from "./message-nav";
 import {
-  MESSAGE_PAGE_LIMIT,
-  inboxHref,
-  nextHrefFor,
-  normalizeInboxState,
+  INVALID_PAGE_LINK_MESSAGE,
+  messageActionErrorMessage,
+} from "./error-message";
+import {
+  nextCursorHref,
   parseCursorStack,
-  previousHrefFor,
-  startOverHrefFor,
+  previousCursorHref,
   topCursor,
 } from "./pagination";
-import { resolveUserLabels } from "./labels";
-import { toInboxListRowView } from "./format";
-import { MessageNav } from "./message-nav";
-import { INVALID_PAGE_LINK_MESSAGE } from "./error-message";
+import { CreateConversationForm } from "./create-conversation-form";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
-export const metadata: Metadata = {
-  robots: { index: false, follow: false },
-};
-
-interface InboxPageProps {
+interface ConversationsPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-function PageFrame({
-  children,
-  active,
-}: {
-  children: React.ReactNode;
-  active?: "inbox" | "archived";
-}) {
-  return (
-    <main className="page">
-      <div className="container message-container">
-        <h1>Messages</h1>
-        {active ? <MessageNav active={active} /> : null}
-        {children}
-      </div>
-    </main>
-  );
-}
-
-export default async function MessagesInboxPage({ searchParams }: InboxPageProps) {
+export default async function ConversationsPage({ searchParams }: ConversationsPageProps) {
   const params = await searchParams;
-  const state = normalizeInboxState(params.state);
-  const active = state === "archived" ? "archived" : "inbox";
-  const parsed = parseCursorStack(params.cursor);
-
+  const parsedStack = parseCursorStack(params.cursor);
   const user = await getCurrentUser();
   if (!user) {
     return (
-      <PageFrame>
-        <p>Sign in to view your messages.</p>
-        <Link href="/login" className="btn btn-primary">
-          Sign in
-        </Link>
-      </PageFrame>
+      <main className="page">
+        <div className="container message-container">
+          <h1>Messages</h1>
+          <p>Sign in to view your conversations.</p>
+          <Link href="/login" className="btn btn-primary">
+            Sign in
+          </Link>
+        </div>
+      </main>
     );
   }
-
-  if (!isMessageConfigured()) {
-    return (
-      <PageFrame active={active}>
-        <p>Messages are not configured for this deployment.</p>
-      </PageFrame>
-    );
-  }
-
-  if (!parsed.valid) {
-    return (
-      <PageFrame active={active}>
-        <p>{INVALID_PAGE_LINK_MESSAGE}</p>
-        <Link href={startOverHrefFor("/messages", state)}>Start over</Link>
-      </PageFrame>
-    );
-  }
-
   const token = await getSessionToken();
   if (!token) {
     return (
-      <PageFrame>
-        <p>Sign in to view your messages.</p>
-        <Link href="/login" className="btn btn-primary">
-          Sign in
-        </Link>
-      </PageFrame>
+      <main className="page">
+        <div className="container message-container">
+          <h1>Messages</h1>
+          <p>Sign in to view your conversations.</p>
+          <Link href="/login" className="btn btn-primary">
+            Sign in
+          </Link>
+        </div>
+      </main>
     );
   }
-
-  const cursor = topCursor(parsed.stack);
-  let data;
+  if (!isMessageConfigured()) {
+    return (
+      <main className="page">
+        <div className="container message-container">
+          <h1>Messages</h1>
+          <MessageNav active="conversations" />
+          <p>Messages are not configured for this deployment.</p>
+        </div>
+      </main>
+    );
+  }
+  if (!parsedStack.valid) {
+    return (
+      <main className="page">
+        <div className="container message-container">
+          <h1>Messages</h1>
+          <MessageNav active="conversations" />
+          <p>{INVALID_PAGE_LINK_MESSAGE}</p>
+          <Link href="/messages">Start over</Link>
+        </div>
+      </main>
+    );
+  }
+  const cursor = topCursor(parsedStack.stack);
+  let result;
   try {
-    data = await listInbox(token, {
-      state,
-      limit: MESSAGE_PAGE_LIMIT,
+    result = await listGroups(token, {
+      scope: "member",
+      limit: 20,
       ...(cursor === undefined ? {} : { cursor }),
     });
   } catch (error) {
     if (error instanceof MessageServiceError && error.code === "invalid_cursor") {
       return (
-        <PageFrame active={active}>
-          <p>{INVALID_PAGE_LINK_MESSAGE}</p>
-          <Link href={startOverHrefFor("/messages", state)}>Start over</Link>
-        </PageFrame>
+        <main className="page">
+          <div className="container message-container">
+            <h1>Messages</h1>
+            <MessageNav active="conversations" />
+            <p>{INVALID_PAGE_LINK_MESSAGE}</p>
+            <Link href="/messages">Start over</Link>
+          </div>
+        </main>
       );
     }
-    logMessageFailure("inbox list", error);
+    logMessageFailure("conversation list", error);
     return (
-      <PageFrame active={active}>
-        <p>Messages are unavailable right now.</p>
-        <Link href={inboxHref(state, parsed.stack)}>Reload</Link>
-      </PageFrame>
+      <main className="page">
+        <div className="container message-container">
+          <h1>Messages</h1>
+          <MessageNav active="conversations" />
+          <p>{messageActionErrorMessage(error)}</p>
+        </div>
+      </main>
     );
   }
-
-  const subs: string[] = [];
-  for (const item of data.items) {
-    if (item.message.senderKind === "user" && item.message.senderAuthSub) {
-      subs.push(item.message.senderAuthSub);
-    }
-  }
-  const labels = await resolveUserLabels(subs, {
-    sub: user.sub,
-    username: user.username,
-  });
-  const rows = data.items.map((item) => toInboxListRowView(item, labels));
-  const nextHref = nextHrefFor("/messages", state, parsed.stack, data.nextCursor);
-  const previousHref = previousHrefFor("/messages", state, parsed.stack);
-  const startOverHref = startOverHrefFor("/messages", state);
-
+  const catalog = getMessageLabelCatalog();
+  const rows = result.groups.map((group) => ({
+    view: toGroupView(group, group.displayName || resolveGroupLabelView(group.label, catalog).displayName),
+    raw: group,
+  }));
+  const stack = parsedStack.stack;
+  const nextHref = nextCursorHref("/messages", stack, result.nextCursor);
+  const previousHref = previousCursorHref("/messages", stack);
+  const startOverHref = "/messages";
   return (
-    <PageFrame active={active}>
-      <section aria-labelledby="inbox-heading" className="message-section">
-        <h2 id="inbox-heading">{state === "archived" ? "Archived" : "Inbox"}</h2>
-        {rows.length === 0 ? (
-          <p className="message-empty">
-            {state === "archived" ? "No archived messages." : "No messages."}
-          </p>
-        ) : (
-          <ul className="message-list">
-            {rows.map((row) => (
-              <li key={row.id} className="message-card">
-                <Link href={`/messages/${row.id}`} className="message-card-link">
-                  <span className="message-meta">
-                    <span className="message-sender">{row.senderLabel}</span>
-                    {row.senderAdmin ? (
-                      <span className="badge badge-admin">Admin</span>
-                    ) : null}
-                    <span className="badge badge-guest">{row.stateLabel}</span>
-                  </span>
-                  {row.unread ? (
-                    <strong className="message-subject">{row.subject}</strong>
-                  ) : (
-                    <span className="message-subject">{row.subject}</span>
-                  )}
-                  <span className="message-meta-line">
-                    {row.kind} · {row.createdAtLabel}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        {(nextHref || previousHref) && (
-          <nav className="message-pagination" aria-label="Pagination">
-            {previousHref ? <Link href={previousHref}>Previous</Link> : null}
-            {nextHref ? <Link href={nextHref}>Next</Link> : null}
-            {parsed.stack.length > 0 ? <Link href={startOverHref}>Start over</Link> : null}
-          </nav>
-        )}
-      </section>
-    </PageFrame>
+    <main className="page">
+      <div className="container message-container">
+        <h1>Messages</h1>
+        <MessageNav active="conversations" />
+        <p className="message-help">
+          New creates a new conversation; open an existing conversation to continue it.
+          Duplicate direct conversations with the same participants are separate conversations.
+        </p>
+        <p className="message-actions">
+          <Link href="/messages/new" className="btn btn-primary">
+            New conversation
+          </Link>{" "}
+          <Link href="/messages/inbox">View flat inbox</Link>
+        </p>
+        <section className="message-section" aria-labelledby="conversations-heading">
+          <h2 id="conversations-heading">Your conversations</h2>
+          {rows.length === 0 ? (
+            <p className="message-empty">No conversations yet.</p>
+          ) : (
+            <ul className="message-list">
+              {rows.map(({ view, raw }) => (
+                <li key={view.id} className="message-card">
+                  <Link
+                    href={`/messages/${encodeURIComponent(view.id)}`}
+                    className="message-card-link"
+                  >
+                    <span className="message-meta">
+                      <span className="message-sender">{view.displayName}</span>
+                      <span className="badge badge-guest">{view.protectionLabel}</span>
+                      {view.deleted ? <span className="badge badge-guest">Deleted</span> : null}
+                    </span>
+                    <span className="message-meta-line">
+                      {view.kindLabel} · created {formatUtcTimestamp(raw.createdAt)} ·{" "}
+                      {view.roleLabel ?? "Member"}
+                      {view.memberCount === undefined ? "" : ` · ${view.memberCount} members`}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(nextHref || previousHref) && (
+            <nav className="message-pagination" aria-label="Pagination">
+              {previousHref ? <Link href={previousHref}>Previous</Link> : null}
+              {nextHref ? <Link href={nextHref}>Next</Link> : null}
+              {stack.length > 0 ? <Link href={startOverHref}>Start over</Link> : null}
+            </nav>
+          )}
+        </section>
+        <section className="message-section" aria-labelledby="create-conversation-heading">
+          <h2 id="create-conversation-heading">Create a general conversation</h2>
+          {catalog.groups.length === 0 ? (
+            <p className="message-empty">No general conversation labels are configured.</p>
+          ) : (
+            <CreateConversationForm
+              groups={catalog.groups}
+              defaultMemberLimit={getMessageGroupNonAdminCap()}
+            />
+          )}
+        </section>
+      </div>
+    </main>
   );
 }

@@ -240,7 +240,7 @@ describe("OutboxDetailPage", () => {
     expect(screen.getByText(/"ticket": 42/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Team Room" })).toHaveAttribute(
       "href",
-      "/messages/conversations/g1",
+      "/messages/g1",
     );
     expect(screen.getByRole("link", { name: "Topic Thread" })).toHaveAttribute(
       "href",

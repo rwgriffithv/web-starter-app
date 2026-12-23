@@ -328,8 +328,9 @@ export async function createThreadAction(
     const threadId = result.thread?.id;
     if (!threadId) return { success: false, error: "The thread could not be created." };
     revalidatePath(`/messages/threads/${threadId}`);
-    if (groupId) revalidatePath(`/messages/conversations/${groupId}`);
+    if (groupId) revalidatePath(`/messages/${groupId}`);
     revalidatePath("/messages");
+    revalidatePath("/messages/inbox");
     revalidatePath("/messages/outbox");
     redirect(`/messages/threads/${encodeURIComponent(threadId)}`);
   } catch (error) {
@@ -464,10 +465,11 @@ export async function sendThreadReplyAction(
     });
     revalidatePath(`/messages/threads/${thread.id}`);
     if (groupId) {
-      revalidatePath(`/messages/conversations/${groupId}`);
+      revalidatePath(`/messages/${groupId}`);
       revalidatePath(`/messages/threads/${thread.id}`);
     }
     revalidatePath("/messages");
+    revalidatePath("/messages/inbox");
     revalidatePath("/messages/outbox");
     return { success: true, message: "Reply sent." };
   } catch (error) {

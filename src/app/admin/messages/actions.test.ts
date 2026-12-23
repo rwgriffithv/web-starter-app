@@ -401,7 +401,7 @@ describe("label catalog action", () => {
       threads: [{ label: "topic", displayName: "Topic" }],
     });
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages");
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/conversations");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/new");
   });
 });

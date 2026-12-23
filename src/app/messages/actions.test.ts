@@ -105,12 +105,12 @@ import {
   GROUP_MEMBERS_IMMUTABLE_MESSAGE,
   REQUEST_REJECTED_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
-} from "../error-message";
+} from "./error-message";
 import {
   CONVERSATION_KEY_ERROR,
   CONVERSATION_PROTECTION_ERROR,
   CONVERSATION_SUBJECT_BODY_ERROR,
-} from "../conversation-form";
+} from "./conversation-form";
 import {
   addConversationMembersAction,
   createConversationAction,
@@ -341,7 +341,7 @@ beforeEach(() => {
   });
   mockRedirect.mockImplementation(() => {
     const error = new Error("NEXT_REDIRECT") as Error & { digest?: string };
-    error.digest = "NEXT_REDIRECT;replace;/messages/conversations";
+    error.digest = "NEXT_REDIRECT;replace;/messages";
     throw error;
   });
 });
@@ -395,8 +395,8 @@ describe("createConversationAction", () => {
         clientKey: "client-key-12345678",
       },
     );
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/conversations");
-    expect(mockRedirect).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
+    expect(mockRedirect).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
   });
 
   it("blocks E2EE create until viewer and every initial member are ready", async () => {
@@ -414,7 +414,7 @@ describe("createConversationAction", () => {
     ).rejects.toThrow("NEXT_REDIRECT");
     expect(mockReadiness).toHaveBeenCalledWith(["sub-viewer", "sub-peer"]);
     expect(mockRedirect).toHaveBeenCalledWith(
-      `/messages/conversations/${GROUP_ID}?setup=1`,
+      `/messages/${GROUP_ID}?setup=1`,
     );
 
     mockReadiness.mockReturnValueOnce({
@@ -576,7 +576,7 @@ describe("sendConversationMessageAction", () => {
         idempotencyKey: "key-12345678",
         contentProtection: "managed",
         contentEnvelope: ENVELOPE,
-        notificationPath: `/messages/conversations/${GROUP_ID}`,
+        notificationPath: `/messages/${GROUP_ID}`,
         hash: { groupId: GROUP_ID },
       }),
     );
@@ -589,7 +589,7 @@ describe("sendConversationMessageAction", () => {
         senderDisplayName: "Viewer",
       }),
     );
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
     expect(mockRevalidate).toHaveBeenCalledWith("/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/outbox");
   });
@@ -753,7 +753,7 @@ describe("conversation settings and management actions", () => {
       GROUP_ID,
       { displayName: "Updated Name", postPolicy: "members", memberLimit: 12 },
     );
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
 
     mockGetGroup.mockResolvedValueOnce({
       group: group({ kind: "direct", label: "direct", displayName: "Custom" }),
@@ -781,9 +781,9 @@ describe("conversation settings and management actions", () => {
       { scope: "owned", maxMembers: 20 },
       GROUP_ID,
     );
-    expect(mockRevalidate).toHaveBeenCalledWith("/messages/conversations");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages/groups");
-    expect(mockRedirect).toHaveBeenCalledWith("/messages/conversations");
+    expect(mockRedirect).toHaveBeenCalledWith("/messages");
 
     mockDeleteGroup.mockRejectedValueOnce(
       new MessageServiceError({ source: "message", status: 404, code: "not_found" }),
@@ -993,7 +993,7 @@ describe("E2EE wrap setup actions", () => {
       activeRoster: ["sub-viewer", "sub-peer"],
       wraps: [wrap()],
     });
-    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/conversations/${GROUP_ID}`);
+    expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
 
     mockWriteWraps.mockImplementationOnce(() => {
       throw new MessageCryptoStoreError("write_once", "write once");

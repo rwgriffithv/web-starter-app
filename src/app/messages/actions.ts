@@ -226,10 +226,10 @@ export async function createConversationAction(
     if (error instanceof MessageLabelCatalogError) return { success: false, error: error.message };
     return fail("conversation create", error);
   }
-  revalidatePath("/messages/conversations");
+  revalidatePath("/messages");
   revalidatePath("/admin/messages/groups");
   redirect(
-    `/messages/conversations/${encodeURIComponent(createdGroupId)}${isE2ee ? "?setup=1" : ""}`,
+    `/messages/${encodeURIComponent(createdGroupId)}${isE2ee ? "?setup=1" : ""}`,
   );
 }
 
@@ -325,7 +325,7 @@ export async function sendConversationMessageAction(
       notificationPath,
       ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
     });
-    revalidatePath(`/messages/conversations/${groupId}`);
+    revalidatePath(`/messages/${groupId}`);
     revalidatePath("/messages");
     revalidatePath("/messages/outbox");
     return { success: true, message: "Message sent." };
@@ -403,8 +403,8 @@ export async function updateConversationSettingsAction(
     }
     const grant = groupManageGrantSpec(session.user.role, limits);
     await patchGroup(session.token, grant, groupId, patch);
-    revalidatePath(`/messages/conversations/${groupId}`);
-    revalidatePath("/messages/conversations");
+    revalidatePath(`/messages/${groupId}`);
+    revalidatePath("/messages");
     return { success: true, message: "Conversation settings updated." };
   } catch (error) {
     return fail("conversation update", error);
@@ -428,9 +428,9 @@ export async function deleteConversationAction(
   } catch (error) {
     return fail("conversation delete", error);
   }
-  revalidatePath("/messages/conversations");
+  revalidatePath("/messages");
   revalidatePath("/admin/messages/groups");
-  redirect("/messages/conversations");
+  redirect("/messages");
 }
 
 export async function addConversationMembersAction(
@@ -459,7 +459,7 @@ export async function addConversationMembersAction(
     const result = await batchGroupMembers(session.token, grant, groupId, {
       add: resolved.subs,
     });
-    revalidatePath(`/messages/conversations/${groupId}`);
+    revalidatePath(`/messages/${groupId}`);
     return {
       success: true,
       message: `Added ${result.added}; unchanged ${result.unchanged}. Member count ${result.memberCount}.`,
@@ -499,7 +499,7 @@ export async function removeConversationMembersAction(
     const batch = await batchGroupMembers(session.token, grant, groupId, {
       remove: result.resolved.map((item) => item.authSub),
     });
-    revalidatePath(`/messages/conversations/${groupId}`);
+    revalidatePath(`/messages/${groupId}`);
     return {
       success: true,
       message: `Removed ${batch.removed}; unchanged ${batch.unchanged}. Member count ${batch.memberCount}.`,
@@ -538,7 +538,7 @@ export async function setConversationMemberRoleAction(
       result.resolved[0]!.authSub,
       role,
     );
-    revalidatePath(`/messages/conversations/${groupId}`);
+    revalidatePath(`/messages/${groupId}`);
     return { success: true, message: "Member role updated." };
   } catch (error) {
     return fail("conversation member role", error);
@@ -635,7 +635,7 @@ export async function submitInitialGroupWrapsAction(input: {
       activeRoster: roster,
       wraps,
     });
-    revalidatePath(`/messages/conversations/${input.groupId}`);
+    revalidatePath(`/messages/${input.groupId}`);
     return { ok: true, inserted: result.inserted, unchanged: result.unchanged };
   } catch (error) {
     if (error instanceof MessageProtocolError || error instanceof MessageCryptoStoreError) {
@@ -682,7 +682,7 @@ export async function submitWrapRepairsAction(input: {
       if (result.status === "created") created += 1;
       else unchanged += 1;
     }
-    revalidatePath(`/messages/conversations/${input.groupId}`);
+    revalidatePath(`/messages/${input.groupId}`);
     return { ok: true, created, unchanged };
   } catch (error) {
     if (error instanceof MessageProtocolError || error instanceof MessageCryptoStoreError) {

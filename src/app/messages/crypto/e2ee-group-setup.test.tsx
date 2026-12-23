@@ -13,7 +13,7 @@ vi.mock("@/lib/message-crypto-browser", async (importOriginal) => {
     unwrapGroupKey: vi.fn(),
   };
 });
-vi.mock("@/app/messages/conversations/actions", () => ({
+vi.mock("@/app/messages/actions", () => ({
   loadGroupWrapSetupContextAction: vi.fn(),
   submitInitialGroupWrapsAction: vi.fn(),
   submitWrapRepairsAction: vi.fn(),
@@ -29,7 +29,7 @@ import {
   loadGroupWrapSetupContextAction,
   submitInitialGroupWrapsAction,
   submitWrapRepairsAction,
-} from "@/app/messages/conversations/actions";
+} from "@/app/messages/actions";
 import {
   MESSAGE_E2EE_SUITE,
   encodeBase64Url,

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import type { MessageFormActionState } from "@/app/messages/action-state";
+import { saveE2eeDraft } from "@/lib/message-drafts";
 import { sendDirectMessageAction } from "./actions";
 
 function isRedirectError(error: unknown): boolean {
@@ -15,6 +17,7 @@ function isRedirectError(error: unknown): boolean {
 }
 
 export function SendMessageForm({ viewerReady }: { viewerReady: boolean }) {
+  const router = useRouter();
   const [state, setState] = useState<MessageFormActionState | null>(null);
   const [pending, setPending] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState("");
@@ -48,6 +51,13 @@ export function SendMessageForm({ viewerReady }: { viewerReady: boolean }) {
         formData.set("clientKey", generated);
       }
       const result = await sendDirectMessageAction(null, formData);
+      if (result.redirectTo !== undefined) {
+        if (result.groupId !== undefined && contentProtection === "e2ee") {
+          saveE2eeDraft(result.groupId, { subject, body });
+        }
+        router.push(result.redirectTo);
+        return;
+      }
       setState(result);
       if (result.regenerateKey) rotateKeys();
     } catch (error) {
