@@ -948,10 +948,13 @@ test("managed group admin read-only three-way access and sender-only failed fano
       },
       { timeout: 15_000 },
     )
-    .toBe("pending");
-  await expect(
-    page.locator('section[aria-labelledby="fanout-heading"]'),
-  ).toContainText("Pending");
+    .not.toBe("failed");
+  // The worker may drain the retried job before this page reloads, so accept
+  // any re-queued state; the point is that the sender's retry cleared failure.
+  await page.reload();
+  const retriedFanout = page.locator('section[aria-labelledby="fanout-heading"]');
+  await expect(retriedFanout).toBeVisible();
+  await expect(retriedFanout.locator("dd").first()).not.toHaveText("Failed");
 });
 
 test("recipient preferences, address verification preservation, metadata-only SMTP, mutes, and self exclusion", async ({
