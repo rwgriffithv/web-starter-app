@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
 import { adminCredentials } from "../credentials";
+import { buildPlaintextEnvelope } from "../../src/lib/message-crypto-protocol";
 import {
   extractLinks,
   extractMailRecipients,
@@ -55,6 +58,20 @@ export interface AdminIdentity {
   name: string;
 }
 
+export interface AuthSession {
+  sessionToken: string;
+  sub: string;
+}
+
+export interface CapabilityToken {
+  token: string;
+  jti: string;
+  expiresAt: number;
+  purpose: string;
+  audience: string;
+  sub: string;
+}
+
 export interface ServiceSendResult {
   messageId: string;
   deliveryIds: string[];
@@ -75,19 +92,11 @@ export interface MessageServiceStats {
   };
 }
 
-export interface OutboxEmailJobView {
-  purpose: string;
-  state: string;
-  attempts: number;
-  skipReason?: string;
-  lastError?: string;
-  nextAttemptAt?: string;
-  sentAt?: string;
-  createdAt?: string;
-  updatedAt?: string;
+export interface MessageCapabilityContractView {
+  version: number;
+  audience: string;
+  purposes: Array<{ name: string; claimSchema: unknown }>;
 }
-
-export type EmailJobWireState = "pending" | "sending" | "sent" | "failed" | "skipped";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -110,29 +119,65 @@ function smtpControlBase(): string {
   return `http://127.0.0.1:${process.env.E2E_SMTP_HTTP_PORT || "3186"}`;
 }
 
-function messageBase(): string {
+export function messageBase(): string {
   return `http://127.0.0.1:${process.env.E2E_MESSAGE_PORT || "3184"}`;
 }
 
-function authBase(): string {
+export function authBase(): string {
   return `http://127.0.0.1:${process.env.E2E_AUTH_PORT || "3182"}`;
 }
 
-function messageToken(): string {
+export function messageToken(): string {
   return requiredEnv("MESSAGE_API_TOKEN");
 }
 
-function authToken(): string {
+export function authToken(): string {
   return requiredEnv("AUTH_API_TOKEN");
 }
 
-function sleep(ms: number): Promise<void> {
+export function e2eDataRoot(): string {
+  return path.resolve(process.cwd(), ".cache", "e2e", "data");
+}
+
+export function appDbPath(): string {
+  return path.join(e2eDataRoot(), "app", "e2e.db");
+}
+
+export function messageDbPath(): string {
+  return path.join(e2eDataRoot(), "message", "db", "e2e.db");
+}
+
+export function authDbPath(): string {
+  return path.join(e2eDataRoot(), "auth", "db", "e2e.db");
+}
+
+/** Open the disposable app SQLite database for E2E assertions/inspection. */
+export function openAppDb(): DatabaseSync {
+  const db = new DatabaseSync(appDbPath());
+  db.exec("PRAGMA busy_timeout = 5000");
+  return db;
+}
+
+/** Open the disposable message SQLite database for assertions/test seams. */
+export function openMessageDb(): DatabaseSync {
+  const db = new DatabaseSync(messageDbPath());
+  db.exec("PRAGMA busy_timeout = 5000");
+  return db;
+}
+
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function readJson(response: Response, label: string): Promise<unknown> {
   if (!response.ok) {
-    throw new Error(`${label} failed (HTTP ${response.status})`);
+    let detail = "";
+    try {
+      detail = `: ${(await response.text()).slice(0, 300)}`;
+    } catch {
+      // Ignore unreadable error bodies.
+    }
+    throw new Error(`${label} failed (HTTP ${response.status})${detail}`);
   }
   try {
     return await response.json();
@@ -240,10 +285,10 @@ export async function waitForMail(
 
 let cachedAdminIdentity: AdminIdentity | null = null;
 
-async function authAdmin(path: string, init: RequestInit = {}): Promise<Response> {
+async function authAdmin(pathname: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${authToken()}`);
-  return fetch(`${authBase()}${path}`, {
+  return fetch(`${authBase()}${pathname}`, {
     ...init,
     headers,
     signal: AbortSignal.timeout(10_000),
@@ -295,14 +340,17 @@ export async function getAdminSub(): Promise<string> {
 
 /**
  * Create one unique active guest account through the auth management API.
- * The returned sub is used only for admin API cleanup and local assertions; it
- * is never placed in a browser URL or form.
+ * The returned sub is used only for admin API cleanup, local assertions, and
+ * direct protocol calls; it is never placed in a browser URL or normal form.
  */
-export async function createMessagePeer(seed: string = runId): Promise<MessagePeer> {
+export async function createMessagePeer(
+  seed: string = runId,
+  options: { name?: string } = {},
+): Promise<MessagePeer> {
   const suffix = crypto.randomBytes(3).toString("hex");
   const username = `peer${seed}${suffix}`.toLowerCase();
   const password = `e2e-password-${seed}-${suffix}`;
-  const displayName = `Guest ${seed} ${suffix}`;
+  const displayName = options.name ?? `Guest ${seed} ${suffix}`;
   const response = await authAdmin("/auth/api/v1/admin/users", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -422,6 +470,93 @@ export async function reactivateAuthUsers(subs: readonly string[]): Promise<void
   }
 }
 
+/** Sign in directly against auth to obtain a session and capability tokens. */
+export async function loginAuthUser(username: string, password: string): Promise<AuthSession> {
+  const response = await fetch(`${authBase()}/auth/api/v1/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ identifier: username, password, clientId: "app" }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const payload = await readJson(response, "auth session login");
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    typeof (payload as { sessionToken?: unknown }).sessionToken !== "string" ||
+    typeof (payload as { user?: { sub?: unknown } }).user?.sub !== "string"
+  ) {
+    throw new Error("auth session login returned an unexpected payload");
+  }
+  return {
+    sessionToken: (payload as { sessionToken: string }).sessionToken,
+    sub: (payload as { user: { sub: string } }).user.sub,
+  };
+}
+
+export async function mintMessageCapability(
+  sessionToken: string,
+  purpose: string,
+  claims: Record<string, unknown>,
+): Promise<CapabilityToken> {
+  const response = await fetch(`${authBase()}/auth/api/v1/capabilities`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${sessionToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ purpose, claims }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const payload = await readJson(response, "message capability mint");
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    typeof (payload as { token?: unknown }).token !== "string"
+  ) {
+    throw new Error("message capability mint returned an unexpected payload");
+  }
+  return payload as unknown as CapabilityToken;
+}
+
+export interface MessageApiRawResponse {
+  status: number;
+  body: unknown;
+  text: string;
+}
+
+/** Raw message-service call with either a Capability token or service bearer token. */
+export async function messageApiRaw(
+  pathname: string,
+  options: {
+    method?: string;
+    capability?: string;
+    service?: boolean;
+    body?: unknown;
+  } = {},
+): Promise<MessageApiRawResponse> {
+  const headers = new Headers({ accept: "application/json" });
+  if (options.capability !== undefined) {
+    headers.set("authorization", `Capability ${options.capability}`);
+  } else if (options.service === true) {
+    headers.set("authorization", `Bearer ${messageToken()}`);
+  }
+  if (options.body !== undefined) headers.set("content-type", "application/json");
+  const response = await fetch(`${messageBase()}${pathname}`, {
+    method: options.method ?? "GET",
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  return { status: response.status, body, text };
+}
+
 export async function getMessageServiceStats(): Promise<MessageServiceStats> {
   const response = await fetch(`${messageBase()}/message/api/v1/admin/stats`, {
     headers: { authorization: `Bearer ${messageToken()}` },
@@ -451,19 +586,41 @@ export async function getMessageServiceStats(): Promise<MessageServiceStats> {
   };
 }
 
-interface ServiceSendInput {
+export async function getMessageCapabilityContract(): Promise<MessageCapabilityContractView> {
+  const response = await fetch(`${messageBase()}/message/api/v1/capability-contract`, {
+    headers: { authorization: `Bearer ${messageToken()}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  const payload = await readJson(response, "message capability contract");
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    typeof (payload as { version?: unknown }).version !== "number" ||
+    typeof (payload as { audience?: unknown }).audience !== "string" ||
+    !Array.isArray((payload as { purposes?: unknown }).purposes)
+  ) {
+    throw new Error("message capability contract returned an unexpected payload");
+  }
+  return payload as MessageCapabilityContractView;
+}
+
+export interface ServiceSendInput {
   recipientSub: string;
   subject: string;
   body: string;
   kind?: string;
   sourceApp?: string;
-  forwardToEmail?: boolean;
   idempotencyKey?: string;
+  notificationPath?: string;
+  data?: Record<string, unknown>;
+  actionUrl?: string;
+  sourceRef?: string;
 }
 
 /**
- * Send one service-principal message (sourceApp "app" by default). Service
- * sends are not part of the human admin's outbox.
+ * Send one service-principal message (sourceApp "app" by default) using the
+ * required explicit plaintext envelope contract. Service sends are not part of
+ * the human admin's outbox.
  */
 export async function sendServiceMessage(
   input: ServiceSendInput,
@@ -471,6 +628,14 @@ export async function sendServiceMessage(
   const idempotencyKey =
     input.idempotencyKey ??
     `service-${runId}-${crypto.randomBytes(6).toString("hex")}`;
+  const contentEnvelope = buildPlaintextEnvelope({
+    kind: input.kind ?? "demo_note",
+    subject: input.subject,
+    body: input.body,
+    ...(input.data === undefined ? {} : { data: input.data }),
+    ...(input.actionUrl === undefined ? {} : { actionUrl: input.actionUrl }),
+    ...(input.sourceRef === undefined ? {} : { sourceRef: input.sourceRef }),
+  });
   const response = await fetch(`${messageBase()}/message/api/v1/service/messages`, {
     method: "POST",
     headers: {
@@ -479,14 +644,15 @@ export async function sendServiceMessage(
     },
     body: JSON.stringify({
       recipients: [input.recipientSub],
-      kind: input.kind ?? "demo_note",
-      subject: input.subject,
-      body: input.body,
+      contentProtection: "plaintext",
+      contentEnvelope,
       idempotencyKey,
       sourceApp: input.sourceApp ?? "app",
-      ...(input.forwardToEmail === true ? { forwardToEmail: true } : {}),
+      ...(input.notificationPath === undefined
+        ? {}
+        : { notificationPath: input.notificationPath }),
     }),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(15_000),
   });
   const payload = await readJson(response, "message service send");
   if (
@@ -571,84 +737,12 @@ export async function signInAs(
   username: string,
   password: string,
 ): Promise<void> {
+  // Switching accounts on the same page must not bounce an existing admin
+  // session from /login to /admin before the form renders.
+  await page.context().clearCookies();
   await page.goto("/login");
   await page.fill("input[name=username]", username);
   await page.fill("input[name=password]", password);
   await page.getByRole("button", { name: "Sign In" }).click();
   await page.waitForURL((url) => url.pathname !== "/login", { timeout: 15_000 });
-}
-
-async function readEmailJobs(page: Page): Promise<OutboxEmailJobView[]> {
-  const section = page.locator('section[aria-labelledby="email-jobs-heading"]');
-  const cards = section.locator(".message-detail-card");
-  const count = await cards.count();
-  const jobs: OutboxEmailJobView[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const pairs = await cards.nth(index).evaluate((card) => {
-      const values: Record<string, string> = {};
-      for (const dt of card.querySelectorAll("dt")) {
-        const dd = dt.nextElementSibling;
-        if (dd && dd.tagName === "DD") {
-          values[(dt.textContent ?? "").trim()] = (dd.textContent ?? "").trim();
-        }
-      }
-      return values;
-    });
-    jobs.push({
-      purpose: pairs.Purpose ?? "",
-      state: pairs.State ?? "",
-      attempts: Number.parseInt(pairs.Attempts ?? "0", 10) || 0,
-      ...(pairs["Skip reason"] === undefined ? {} : { skipReason: pairs["Skip reason"] }),
-      ...(pairs["Last error"] === undefined ? {} : { lastError: pairs["Last error"] }),
-      ...(pairs["Next attempt"] === undefined
-        ? {}
-        : { nextAttemptAt: pairs["Next attempt"] }),
-      ...(pairs.Sent === undefined ? {} : { sentAt: pairs.Sent }),
-      ...(pairs.Created === undefined ? {} : { createdAt: pairs.Created }),
-      ...(pairs.Updated === undefined ? {} : { updatedAt: pairs.Updated }),
-    });
-  }
-  return jobs;
-}
-
-/**
- * Reload an outbox detail page (bounded, 250 ms polling) until a matching
- * email job reaches the expected wire state. Returns the rendered jobs.
- */
-export async function waitForOutboxEmailJobState(
-  page: Page,
-  messageId: string,
-  options: {
-    state: EmailJobWireState;
-    purpose?: string;
-    timeoutMs?: number;
-  },
-): Promise<OutboxEmailJobView[]> {
-  const timeoutMs = options.timeoutMs ?? 15_000;
-  const deadline = Date.now() + timeoutMs;
-  const expected = options.state;
-  let lastJobs: OutboxEmailJobView[] = [];
-  for (;;) {
-    await page.goto(`/messages/outbox/${encodeURIComponent(messageId)}`);
-    await page
-      .locator('section[aria-labelledby="email-jobs-heading"]')
-      .waitFor({ state: "visible" });
-    lastJobs = await readEmailJobs(page);
-    if (
-      lastJobs.some(
-        (job) =>
-          (options.purpose === undefined || job.purpose === options.purpose) &&
-          job.state === expected,
-      )
-    ) {
-      return lastJobs;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `outbox email job did not reach ${expected} after ${timeoutMs} ms: ` +
-          JSON.stringify(lastJobs),
-      );
-    }
-    await page.waitForTimeout(250);
-  }
 }

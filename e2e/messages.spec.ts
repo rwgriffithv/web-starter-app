@@ -1,96 +1,58 @@
+import { execFileSync } from "node:child_process";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { buildPlaintextEnvelope } from "../src/lib/message-crypto-protocol";
 import { adminCredentials } from "./credentials";
 import {
   acceptDialogs,
+  appDbPath,
   appOrigin,
   clearMail,
   createMessagePeer,
-  deactivateOtherAuthUsers,
   decodeCapturedMail,
-  deleteMessagePeer,
-  getAdminIdentity,
-  getAuthUserSub,
-  getMessageServiceStats,
-  reactivateAuthUsers,
+  getAdminSub,
+  getMessageCapabilityContract,
+  loginAuthUser,
+  messageApiRaw,
+  mintMessageCapability,
+  openAppDb,
+  openMessageDb,
   readCapturedMail,
   runId,
   seedInboxDeliveries,
+  sendServiceMessage,
   signInAs,
+  sleep,
   waitForMail,
-  waitForOutboxEmailJobState,
+  type DecodedCapturedMail,
+  type MessagePeer,
 } from "./support/messages";
 
 test.describe.configure({ mode: "serial", retries: 0 });
 
 const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = adminCredentials();
 
-let admin = { sub: "", username: ADMIN_USERNAME, name: "" };
-let adminSentMessageId = "";
-let seededDeliveryId = "";
-let seededSubjects: string[] = [];
-let generalGroupId = "";
-let groupThreadId = "";
-let standaloneThreadId = "";
-
-interface LabelCatalogJson {
-  groups: Array<Record<string, unknown>>;
-  threads: Array<Record<string, unknown>>;
+let sequence = 0;
+function unique(prefix: string): string {
+  sequence += 1;
+  return `${prefix} ${runId}-${sequence}`;
 }
 
-const PRIVATE_GROUP_LABEL: Record<string, unknown> = {
-  label: "private",
-  displayName: "Private Room",
-  kind: "room",
-  postPolicy: "members",
-  memberVisibility: "owners",
-  createPolicy: "users",
-  defaultForwardToEmail: false,
-};
+interface SharedE2eeState {
+  sender: MessagePeer;
+  recipient: MessagePeer;
+  senderRecoveryCode: string;
+  recipientRecoveryCode: string;
+  groupId: string;
+  rootSubject: string;
+  rootBody: string;
+  threadId: string;
+}
+let sharedE2ee: SharedE2eeState | null = null;
 
-test.beforeAll(async () => {
-  admin = await getAdminIdentity();
-});
-
-function cardWithSubject(page: Page, subject: string) {
-  return page
-    .locator(".message-card")
-    .filter({ has: page.getByText(subject, { exact: true }) });
+function cardWithPlaceholder(page: Page) {
+  return page.locator("li.message-card").filter({ has: page.locator(".message-card-link") });
 }
 
-function assertSealedCursor(url: string): string {
-  const cursor = new URL(url).searchParams.get("cursor");
-  expect(cursor).toBeTruthy();
-  expect(cursor!.length).toBeLessThanOrEqual(1024);
-  const decoded = Buffer.from(cursor!, "base64url").toString("utf8");
-  expect(decoded).not.toMatch(/"(route|seq|createdAt|messageId|authSub|id)"/);
-  return cursor!;
-}
-
-function addressStatus(page: Page) {
-  return page.locator('section[aria-labelledby="address-heading"] .message-status');
-}
-
-async function expectNoHorizontalOverflow(page: Page, context: string): Promise<void> {
-  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(scrollWidth, `${context} scrolls horizontally`).toBeLessThanOrEqual(clientWidth);
-}
-
-async function expectStatusesLive(statuses: Locator): Promise<void> {
-  const count = await statuses.count();
-  expect(count).toBeGreaterThan(0);
-  for (let index = 0; index < count; index += 1) {
-    await expect(statuses.nth(index)).toHaveAttribute("aria-live", "polite");
-  }
-}
-
-/**
- * Reads the visible message page content after the route loading fallback has
- * been replaced by the streamed page. During dev streaming both `<main>`
- * elements can briefly coexist, which makes a bare `locator("main")` ambiguous.
- */
 async function messageMainText(page: Page): Promise<string> {
   await expect(page.locator(".message-loading")).toHaveCount(0);
   const container = page.locator("main .message-container");
@@ -98,7 +60,7 @@ async function messageMainText(page: Page): Promise<string> {
   return container.innerText();
 }
 
-async function metaPairs(scope: Locator): Promise<Record<string, string>> {
+async function metaPairs(scope: Page | Locator): Promise<Record<string, string>> {
   return scope.locator("dl.message-meta-list").first().evaluate((dl) => {
     const pairs: Record<string, string> = {};
     for (const dt of dl.querySelectorAll("dt")) {
@@ -111,1901 +73,1571 @@ async function metaPairs(scope: Locator): Promise<Record<string, string>> {
   });
 }
 
-// React hydration initializes an uncontrolled <textarea> from its defaultValue
-// and can overwrite a value filled before hydration finishes, so wait for
-// React's fiber/props attachment on the element before interacting.
-async function waitForReactHydration(page: Page, selector: string): Promise<void> {
-  await page.waitForFunction(
-    (target: string) => {
-      const element = document.querySelector(target);
-      return (
-        element !== null &&
-        Object.keys(element).some((key) => key.startsWith("__react"))
-      );
-    },
-    selector,
-  );
+async function setupE2eeIdentity(page: Page): Promise<string> {
+  await page.goto("/messages/settings");
+  await expect(page.getByRole("heading", { name: "End-to-end encryption identity" })).toBeVisible();
+  await page.getByRole("button", { name: "Set up end-to-end encryption" }).click();
+  await expect(
+    page.getByText(
+      "Encryption identity and encrypted backup saved. Store this recovery code now; it is shown once and never stored on the server.",
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  const recoveryCode = (await page.locator(".message-data").first().innerText()).trim();
+  expect(recoveryCode.length).toBeGreaterThan(20);
+  await page.getByRole("button", { name: "I have stored it" }).click();
+  await expect(page.getByText("E2EE ready", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("This device ready", { exact: true })).toBeVisible();
+  return recoveryCode;
 }
 
-async function ensurePrivateLabel(page: Page): Promise<void> {
-  await page.goto("/admin/messages");
-  await waitForReactHydration(page, "#message-label-catalog");
-  const textarea = page.getByLabel("Label catalog JSON");
-  const catalog = JSON.parse(await textarea.inputValue()) as LabelCatalogJson;
-  if (catalog.groups.some((group) => group.label === "private")) return;
-  catalog.groups.push({ ...PRIVATE_GROUP_LABEL });
-  await textarea.fill(JSON.stringify(catalog, null, 2));
-  await page.getByRole("button", { name: "Save label catalog" }).click();
-  await expect(page.getByText("Label catalog saved.")).toBeVisible();
+async function restoreE2eeIdentity(page: Page, recoveryCode: string): Promise<void> {
+  await page.goto("/messages/settings");
+  await expect(
+    page.getByRole("heading", { name: "Restore encryption identity on this device" }),
+  ).toBeVisible({ timeout: 20_000 });
+  await page.getByLabel("Recovery code").fill(recoveryCode);
+  await page.getByRole("button", { name: "Restore on this device" }).click();
+  await expect(
+    page.getByText("Encryption identity restored on this device from backup."),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("E2EE ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("This device ready", { exact: true })).toBeVisible();
 }
 
-async function waitForFanoutComplete(
+async function waitForConversationSetup(page: Page): Promise<string> {
+  await expect(page).toHaveURL(/\/messages\/conversations\/[^/?]+/);
+  const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  expect(groupId).not.toBe("");
+  await expect(
+    page.getByText("End-to-end encryption keys are ready for all members."),
+  ).toBeVisible({ timeout: 45_000 });
+  return groupId;
+}
+
+async function createDirectConversation(
   page: Page,
-  messageId: string,
-  expectedTarget?: number,
-): Promise<string> {
-  const deadline = Date.now() + 25_000;
-  for (;;) {
-    await page.goto(`/messages/outbox/${encodeURIComponent(messageId)}`);
-    await page
-      .locator('section[aria-labelledby="email-jobs-heading"]')
-      .waitFor({ state: "visible" });
-    const fanout = page.locator('section[aria-labelledby="fanout-heading"]');
-    if ((await fanout.count()) > 0) {
-      await fanout.waitFor({ state: "visible" });
-      const text = await fanout.innerText();
-      const match = text.match(
-        /Complete\s*·\s*([^·\n]+?)\s*·\s*(\d+)\s+of\s+(\d+)\s+deliveries/,
-      );
-      if (match) {
-        const delivered = Number(match[2]);
-        const target = Number(match[3]);
-        if (
-          delivered === target &&
-          (expectedTarget === undefined || target === expectedTarget)
-        ) {
-          return text;
-        }
-      }
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`fan-out for ${messageId} did not complete as expected`);
-    }
-    await page.waitForTimeout(500);
-  }
-}
-
-async function waitForBroadcastStatus(
-  page: Page,
-  broadcastUrl: string,
-  status: string,
+  input: {
+    recipients: string;
+    displayName?: string;
+    protection: "plaintext" | "managed" | "e2ee";
+    subject: string;
+    body: string;
+  },
 ): Promise<void> {
-  const deadline = Date.now() + 25_000;
+  await page.goto("/messages/new");
+  await page.getByLabel("Recipients (usernames)").fill(input.recipients);
+  if (input.displayName !== undefined) {
+    await page.getByLabel("Conversation title (optional)").fill(input.displayName);
+  }
+  await page.getByLabel("Content protection").selectOption(input.protection);
+  await page.getByLabel("Subject", { exact: true }).fill(input.subject);
+  await page.getByLabel("Message", { exact: true }).fill(input.body);
+  await page.getByRole("button", { name: "Start conversation" }).click();
+  if (input.protection === "e2ee") {
+    await waitForConversationSetup(page);
+    return;
+  }
+  await expect(page).toHaveURL(/\/messages\/conversations\/[^/?]+$/, { timeout: 20_000 });
+}
+
+async function createGeneralConversation(
+  page: Page,
+  input: {
+    label: string;
+    displayName: string;
+    protection: "plaintext" | "managed" | "e2ee";
+    initialMembers?: string;
+    memberLimit?: string;
+  },
+): Promise<void> {
+  await page.goto("/messages/conversations");
+  await page.getByLabel("Conversation type").selectOption(input.label);
+  await page.getByLabel("Conversation name").fill(input.displayName);
+  await page.getByLabel("Content protection").selectOption(input.protection);
+  if (input.initialMembers !== undefined) {
+    await page.getByLabel(/Initial members/).fill(input.initialMembers);
+  }
+  if (input.memberLimit !== undefined) {
+    await page.getByLabel("Member limit").fill(input.memberLimit);
+  }
+  await page.getByRole("button", { name: "Create conversation" }).click();
+  if (input.protection === "e2ee") {
+    await waitForConversationSetup(page);
+    return;
+  }
+  await expect(page).toHaveURL(/\/messages\/conversations\/[^/?]+$/, { timeout: 20_000 });
+}
+
+async function sendInConversation(
+  page: Page,
+  subject: string,
+  body: string,
+): Promise<void> {
+  const section = page.locator('section[aria-labelledby="send-heading"]');
+  await section.getByLabel("Subject", { exact: true }).fill(subject);
+  await section.getByLabel("Message", { exact: true }).fill(body);
+  await section.getByRole("button", { name: "Send message" }).click();
+  await expect(section.getByText("Message sent.", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page.locator(".message-list").getByText(subject, { exact: true }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+}
+
+async function firstThreadReply(
+  page: Page,
+  rootSubject: string,
+  input: { subject: string; body: string; threadLabel?: string },
+): Promise<string> {
+  const rootCard = page
+    .locator("li.message-card")
+    .filter({ has: page.getByRole("heading", { name: rootSubject, exact: true }) })
+    .first();
+  await expect(rootCard).toBeVisible();
+  await rootCard.getByText("Reply in thread", { exact: true }).click();
+  const details = rootCard.locator("details");
+  await details.getByLabel("Subject", { exact: true }).fill(input.subject);
+  await details.getByLabel("Message", { exact: true }).fill(input.body);
+  if (input.threadLabel !== undefined) {
+    await details.getByLabel("Thread label (optional)").selectOption(input.threadLabel);
+  }
+  await details.getByRole("button", { name: "Post first thread reply" }).click();
+  await expect(page).toHaveURL(/\/messages\/threads\/[^/?]+/, { timeout: 20_000 });
+  return new URL(page.url()).pathname.split("/").pop() ?? "";
+}
+
+async function waitForNotificationMail(
+  to: string,
+  predicate: (mail: DecodedCapturedMail) => boolean,
+  timeoutMs = 20_000,
+): Promise<DecodedCapturedMail> {
+  const deadline = Date.now() + timeoutMs;
+  const recipient = to.toLowerCase();
   for (;;) {
-    await page.goto(broadcastUrl);
-    const section = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    if ((await section.count()) > 0) {
-      await section.waitFor({ state: "visible" });
-      const text = await section.innerText();
-      if (new RegExp(`Status\\s+${status}\\b`).test(text)) return;
+    const captured = await readCapturedMail();
+    for (const mail of captured) {
+      const decoded = decodeCapturedMail(mail);
+      const envelope = mail.to.map((value) => value.toLowerCase());
+      const headers = decoded.recipients.map((value) => value.toLowerCase());
+      if (!envelope.includes(recipient) && !headers.includes(recipient)) continue;
+      if (decoded.subject !== "New message notification") continue;
+      if (predicate(decoded)) return decoded;
     }
     if (Date.now() >= deadline) {
-      throw new Error(`broadcast did not reach ${status}`);
+      throw new Error(`timed out waiting for notification email to ${to}`);
     }
-    await page.waitForTimeout(500);
+    await sleep(250);
   }
 }
 
-test("signed-out and guest gates stay read-only", async ({ page, browser }) => {
+async function waitForBroadcastStatus(page: Page, status: string): Promise<void> {
+  const current = page.locator('section[aria-labelledby="current-broadcast-heading"]');
+  await expect(current).toBeVisible();
+  await expect
+    .poll(async () => (await metaPairs(current)).Status, { timeout: 60_000 })
+    .toBe(status);
+}
+
+async function waitForMessageFanout(messageId: string, state: string): Promise<void> {
+  await expect
+    .poll(
+      () => {
+        const db = openMessageDb();
+        try {
+          const row = db
+            .prepare("SELECT state FROM fanout_jobs WHERE message_id = ?")
+            .get(messageId) as { state?: string } | undefined;
+          return row?.state;
+        } finally {
+          db.close();
+        }
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(state);
+}
+
+async function waitForGroupDeliveries(
+  groupId: string,
+  recipientSub: string,
+  expected: number,
+): Promise<void> {
+  await expect
+    .poll(
+      () => {
+        const db = openMessageDb();
+        try {
+          const row = db
+            .prepare(
+              `SELECT COUNT(*) AS count FROM deliveries d
+               JOIN messages m ON m.id = d.message_id
+               WHERE m.group_id = ? AND d.recipient_auth_sub = ? AND d.deleted_at IS NULL`,
+            )
+            .get(groupId, recipientSub) as { count: number };
+          return row.count;
+        } finally {
+          db.close();
+        }
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(expected);
+}
+
+async function waitForThreadDeliveries(
+  threadId: string,
+  recipientSub: string,
+  expected: number,
+): Promise<void> {
+  await expect
+    .poll(
+      () => {
+        const db = openMessageDb();
+        try {
+          const row = db
+            .prepare(
+              `SELECT COUNT(*) AS count FROM deliveries d
+               JOIN messages m ON m.id = d.message_id
+               WHERE m.thread_id = ? AND d.recipient_auth_sub = ? AND d.deleted_at IS NULL`,
+            )
+            .get(threadId, recipientSub) as { count: number };
+          return row.count;
+        } finally {
+          db.close();
+        }
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(expected);
+}
+
+function markFanoutFailed(messageId: string): void {
+  const db = openMessageDb();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const result = db
+      .prepare(
+        `UPDATE fanout_jobs
+         SET state = 'failed', failed_at = ?, next_attempt_at = NULL,
+             leased_until = NULL, claim_token = NULL, last_error = 'e2e_injected_failure'
+         WHERE message_id = ?`,
+      )
+      .run(now, messageId);
+    expect(Number(result.changes)).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+function claimSchemaRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "string"
+    ? (JSON.parse(value) as Record<string, unknown>)
+    : (value as Record<string, unknown>);
+}
+
+function preferencesOf(body: unknown): Record<string, unknown> {
+  expect(body).toMatchObject({ success: true });
+  return (body as { preferences: Record<string, unknown> }).preferences;
+}
+
+test("capability contract, signed-out gates, admin read-only surfaces, and old route removal", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
 
-  await page.goto("/messages");
-  await expect(page.locator("main").getByText("Sign in to view your messages.")).toBeVisible();
-  await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
-
-  await page.goto("/messages/new");
-  await expect(page.locator("main").getByText("Sign in to send messages.")).toBeVisible();
-  await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
-
-  await page.goto("/messages/settings");
-  await expect(
-    page.locator("main").getByText("Sign in to manage your message settings."),
-  ).toBeVisible();
-  await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
-
-  await page.goto("/messages/settings/confirm?token=abc");
-  const confirmMain = page.locator("main");
-  await expect(confirmMain.getByRole("heading", { name: "Confirm email address" })).toBeVisible();
-  await expect(
-    confirmMain.getByText("Sign in in another tab, then reload this page."),
-  ).toBeVisible();
-  await expect(confirmMain.getByRole("link", { name: /sign in/i })).toHaveCount(0);
-  await expect(page.locator('meta[name="referrer"]')).toHaveAttribute(
-    "content",
-    "no-referrer",
-  );
-  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
-
-  const before = await getMessageServiceStats();
-  const guest = await createMessagePeer(runId);
-  const guestContext = await browser.newContext();
-  try {
-    const guestPage = await guestContext.newPage();
-    await signInAs(guestPage, guest.username, guest.password);
-    await guestPage.goto("/messages");
-    await expect(guestPage.getByRole("heading", { name: "Messages" })).toBeVisible();
-    await expect(guestPage.getByText("No messages.", { exact: true })).toBeVisible();
-
-    await guestPage.goto("/messages/new");
-    await expect(guestPage.getByLabel("To (username)")).toBeVisible();
-    await expect(guestPage.getByRole("button", { name: "Send message" })).toBeVisible();
-
-    await guestPage.goto("/messages/settings");
-    await expect(guestPage.getByText("No forwarding address saved.")).toBeVisible();
-    await expect(guestPage.getByText("Forwarding is disabled.")).toBeVisible();
-
-    await guestPage.goto("/admin/messages");
-    await expect(guestPage).toHaveURL(/\/login$/);
-  } finally {
-    await guestContext.close();
-    await deleteMessagePeer(guest.sub);
+  for (const [path, copy] of [
+    ["/messages", "Sign in to view your messages."],
+    ["/messages/new", "Sign in to start a conversation."],
+    ["/messages/settings", "Sign in to manage your message settings."],
+    ["/messages/conversations", "Sign in to view your conversations."],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.locator("main").getByText(copy)).toBeVisible();
+    await expect(page.locator("main").getByRole("link", { name: "Sign in" })).toBeVisible();
   }
 
-  const after = await getMessageServiceStats();
-  expect(after.storage.addresses).toBe(before.storage.addresses);
-  expect(after.storage.preferences).toBe(before.storage.preferences);
+  const oldNested = await page.request.get(`${appOrigin()}/messages/groups/example`, {
+    maxRedirects: 0,
+  });
+  expect(oldNested.status(), "/messages/groups/example must be removed").toBe(404);
+  // `/messages/groups` collides with the dynamic `/messages/[id]` delivery
+  // route, so it must not serve any group UI or redirect; signed-out visits
+  // reach the generic sign-in gate and signed-in visits treat `groups` as a
+  // missing delivery id.
+  const oldList = await page.request.get(`${appOrigin()}/messages/groups`, {
+    maxRedirects: 0,
+  });
+  expect([200, 404]).toContain(oldList.status());
+  expect(oldList.status()).not.toBe(307);
+  expect(oldList.status()).not.toBe(308);
+  const oldListBody = await oldList.text();
+  expect(oldListBody).not.toContain("Create group");
+  expect(oldListBody).not.toContain("Durable groups");
+
+  const contract = await getMessageCapabilityContract();
+  expect(contract.version).toBe(2);
+  expect(contract.audience).toBe("message");
+  const purposeNames = contract.purposes.map((purpose) => purpose.name).sort();
+  expect(purposeNames).toEqual([
+    "message_box",
+    "message_group_manage",
+    "message_notifications",
+    "message_send",
+  ]);
+  const groupManage = contract.purposes.find((purpose) => purpose.name === "message_group_manage");
+  const groupClaimSchema = claimSchemaRecord(groupManage?.claimSchema);
+  expect(JSON.stringify(groupClaimSchema)).toContain('"owned"');
+  expect(JSON.stringify(groupClaimSchema)).not.toContain('"all"');
+  const notifications = contract.purposes.find(
+    (purpose) => purpose.name === "message_notifications",
+  );
+  expect(JSON.stringify(claimSchemaRecord(notifications?.claimSchema))).toContain('"manage"');
+
+  const adminSub = await getAdminSub();
+  const appDb = openAppDb();
+  try {
+    const role = appDb
+      .prepare("SELECT role FROM user_roles WHERE auth_sub = ?")
+      .get(adminSub) as { role?: string } | undefined;
+    expect(role?.role).toBe("admin");
+  } finally {
+    appDb.close();
+  }
+
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  await page.goto("/admin/messages");
+  await expect(page.getByRole("heading", { name: "Statistics" })).toBeVisible();
+  expect(await page.locator(".stat-card").count()).toBe(17);
+  expect(await page.locator('input[name^="setting_"]').count()).toBe(36);
+  await expect(page.getByLabel("Label catalog JSON")).toBeVisible();
+  await expect(page.getByLabel("Non-admin group member limit cap")).toBeVisible();
+
+  await page.goto("/admin/messages/groups");
+  await expect(page.getByRole("heading", { name: "Groups", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Failed fan-out jobs (read-only)" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /Retry/ })).toHaveCount(0);
+
+  await page.goto("/admin/messages/broadcast");
+  await expect(page.getByRole("heading", { name: "All-active broadcast" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start new broadcast" })).toBeVisible();
+
+  const guest = await createMessagePeer(`${runId}g`);
+  await signInAs(page, guest.username, guest.password);
+  await page.goto("/admin/messages/groups");
+  await page.waitForURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
+  await page.goto("/admin/messages/broadcast");
+  await page.waitForURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
 });
 
-test("cross-user point-to-point labels, reply, and display name update", async ({
+test("plaintext fresh direct conversations, metadata list, inbox transitions, and DB envelope checks", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const sender = await createMessagePeer(`${runId}ps`);
+  const recipient = await createMessagePeer(`${runId}pr`);
+
+  await signInAs(page, sender.username, sender.password);
+  const firstSubject = unique("Plain first");
+  const firstBody = `Plain body ${runId}`;
+  await createDirectConversation(page, {
+    recipients: recipient.username,
+    protection: "plaintext",
+    subject: firstSubject,
+    body: firstBody,
+  });
+  const firstGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  await expect(
+    page.locator(".message-list").getByText(firstSubject, { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.locator(".message-body").getByText(firstBody, { exact: true })).toBeVisible();
+
+  const secondSubject = unique("Plain second");
+  await createDirectConversation(page, {
+    recipients: recipient.username,
+    protection: "plaintext",
+    subject: secondSubject,
+    body: `Second body ${runId}`,
+  });
+  const secondGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  expect(secondGroupId).not.toBe(firstGroupId);
+
+  expect(secondGroupId).not.toBe(firstGroupId);
+
+  await page.goto("/messages/new");
+  await page.getByLabel("Recipients (usernames)").fill(sender.username);
+  await page.getByLabel("Subject", { exact: true }).fill(unique("Plain self"));
+  await page.getByLabel("Message", { exact: true }).fill(`Self body ${runId}`);
+  await page.getByRole("button", { name: "Start conversation" }).click();
+  await expect(page.locator(".message-error")).toContainText(
+    "You cannot add yourself as an initial member.",
+  );
+  await expect(page).toHaveURL(/\/messages\/new$/);
+
+  await page.goto("/messages/conversations");
+  const conversationCards = page.locator("li.message-card .message-card-link");
+  await expect(conversationCards).toHaveCount(2);
+
+  const msgDb = openMessageDb();
+  try {
+    const rows = msgDb
+      .prepare(
+        `SELECT id, content_protection, content_envelope, notification_path, group_id
+         FROM messages WHERE group_id = ? ORDER BY seq ASC`,
+      )
+      .all(firstGroupId) as Array<{
+      id: string;
+      content_protection: string;
+      content_envelope: string;
+      notification_path: string | null;
+      group_id: string;
+    }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.content_protection).toBe("plaintext");
+    expect(rows[0]!.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(rows[0]!.content_envelope).not.toContain(firstSubject);
+    expect(rows[0]!.content_envelope).not.toContain(firstBody);
+    expect(rows[0]!.notification_path).toBe(`/messages/conversations/${firstGroupId}`);
+  } finally {
+    msgDb.close();
+  }
+
+  const recipientPage = await page.context().browser()!.newContext().then((context) => context.newPage());
+  try {
+    await signInAs(recipientPage, recipient.username, recipient.password);
+    await recipientPage.goto("/messages");
+    await expect(recipientPage.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    const inboxText = await messageMainText(recipientPage);
+    expect(inboxText).toContain("Message — open to view");
+    expect(inboxText).not.toContain(firstSubject);
+    expect(inboxText).not.toContain(firstBody);
+    expect(inboxText).not.toContain(secondSubject);
+    await expect(cardWithPlaceholder(recipientPage)).toHaveCount(2);
+
+    const card = cardWithPlaceholder(recipientPage).last();
+    await card.locator(".message-card-link").click();
+    await expect(recipientPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
+    const detailText = await messageMainText(recipientPage);
+    expect(detailText).toContain(firstBody);
+    expect(detailText).not.toContain("Message — open to view");
+
+    await recipientPage.getByRole("button", { name: "Mark read" }).click();
+    await expect(recipientPage.getByRole("button", { name: "Mark unread" })).toBeVisible();
+    await expect(recipientPage.locator(".message-meta-list")).toContainText("Read");
+    await recipientPage.getByRole("button", { name: "Mark unread" }).click();
+    await expect(recipientPage.getByRole("button", { name: "Mark read" })).toBeVisible();
+    await recipientPage.getByRole("button", { name: "Archive" }).click();
+    await expect(recipientPage.getByRole("button", { name: "Mark read" })).toBeVisible();
+    await expect(recipientPage.locator(".message-meta-list")).toContainText("Archived");
+
+    await recipientPage.goto("/messages?state=archived");
+    await expect(cardWithPlaceholder(recipientPage).first()).toBeVisible();
+    await cardWithPlaceholder(recipientPage).first().locator(".message-card-link").click();
+    await expect(recipientPage.getByRole("button", { name: "Delete" })).toBeVisible();
+    acceptDialogs(recipientPage);
+    await recipientPage.getByRole("button", { name: "Delete" }).click();
+    await expect(recipientPage).toHaveURL(/\/messages$/);
+    await recipientPage.goto("/messages?state=archived");
+    await expect(cardWithPlaceholder(recipientPage)).toHaveCount(0);
+  } finally {
+    await recipientPage.context().close();
+  }
+
+  await page.goto("/messages/outbox");
+  const outboxText = await messageMainText(page);
+  expect(outboxText).toContain("Message — open to view");
+  expect(outboxText).not.toContain(firstSubject);
+});
+
+test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and uninitialized block", async ({
   page,
   browser,
 }) => {
-  test.setTimeout(180_000);
-  const peer = await createMessagePeer(runId);
-  const peerContext = await browser.newContext();
+  test.setTimeout(300_000);
+  const sender = await createMessagePeer(`${runId}es`);
+  const recipient = await createMessagePeer(`${runId}er`);
+  const unready = await createMessagePeer(`${runId}eu`);
 
+  const recipientContext = await browser.newContext();
   try {
-    await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+    const recipientPage = await recipientContext.newPage();
+    await signInAs(recipientPage, recipient.username, recipient.password);
+    const recipientRecoveryCode = await setupE2eeIdentity(recipientPage);
+
+    await signInAs(page, sender.username, sender.password);
+    const senderRecoveryCode = await setupE2eeIdentity(page);
+
+    const rootSubject = unique("Secret root");
+    const rootBody = `Secret body ${runId}`;
+    await createDirectConversation(page, {
+      recipients: recipient.username,
+      displayName: `Secret chat ${runId}`,
+      protection: "e2ee",
+      subject: rootSubject,
+      body: rootBody,
+    });
+    const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    await expect(page.getByText("No messages yet.")).toBeVisible();
+    await sendInConversation(page, rootSubject, rootBody);
+    await expect(
+      page.locator(".message-list").getByText(rootSubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".message-body").getByText(rootBody, { exact: true })).toBeVisible();
+
+    const appDb = openAppDb();
+    try {
+      const wraps = appDb
+        .prepare(
+          "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = ? ORDER BY recipient_auth_sub",
+        )
+        .all(groupId) as Array<{ recipient_auth_sub: string }>;
+      expect(wraps.map((row) => row.recipient_auth_sub).sort()).toEqual(
+        [sender.sub, recipient.sub].sort(),
+      );
+    } finally {
+      appDb.close();
+    }
+
+    const msgDb = openMessageDb();
+    try {
+      const row = msgDb
+        .prepare(
+          `SELECT id, content_protection, content_envelope
+           FROM messages WHERE group_id = ? ORDER BY seq ASC LIMIT 1`,
+        )
+        .get(groupId) as
+        | { id: string; content_protection: string; content_envelope: string }
+        | undefined;
+      expect(row?.content_protection).toBe("e2ee");
+      expect(row?.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(row!.content_envelope).not.toContain(rootSubject);
+      expect(row!.content_envelope).not.toContain(rootBody);
+      const raw = msgDb
+        .prepare("SELECT * FROM messages WHERE id = ?")
+        .get(row!.id) as Record<string, unknown>;
+      const serialized = JSON.stringify(raw);
+      expect(serialized).not.toContain(rootSubject);
+      expect(serialized).not.toContain(rootBody);
+    } finally {
+      msgDb.close();
+    }
+
+    await waitForGroupDeliveries(groupId, recipient.sub, 1);
+    await recipientPage.goto(`/messages/conversations/${groupId}`);
+    await expect(
+      recipientPage.getByText("End-to-end encryption keys are ready for all members."),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      recipientPage.locator(".message-list").getByText(rootSubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      recipientPage.locator(".message-body").getByText(rootBody, { exact: true }),
+    ).toBeVisible();
+
+    const replySubject = unique("Secret reply");
+    const replyBody = `Secret reply body ${runId}`;
+    const threadId = await firstThreadReply(page, rootSubject, {
+      subject: replySubject,
+      body: replyBody,
+      threadLabel: "general",
+    });
+    await expect(page.locator(".message-list").getByText(replySubject, { exact: true })).toBeVisible();
+    await expect(page.locator(".message-body").getByText(replyBody, { exact: true })).toBeVisible();
+
+    const replySection = page.locator('section[aria-labelledby="reply-heading"]');
+    const secondReplySubject = unique("Secret flat reply");
+    const secondReplyBody = `Flat reply body ${runId}`;
+    await replySection.getByLabel("Subject", { exact: true }).fill(secondReplySubject);
+    await replySection.getByLabel("Message", { exact: true }).fill(secondReplyBody);
+    await replySection.getByLabel("Reply context (optional)").selectOption({ index: 1 });
+    await replySection.getByRole("button", { name: "Send reply" }).click();
+    await expect(
+      page.locator(".message-list").getByText(secondReplySubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.locator(".message-list li.message-card").last().getByText("Replying to root"),
+    ).toBeVisible();
+    await waitForThreadDeliveries(threadId, recipient.sub, 2);
+
+    await recipientPage.goto(`/messages/threads/${threadId}`);
+    await expect(
+      recipientPage.getByRole("heading", { name: "Root message" }),
+    ).toBeVisible();
+    await expect(recipientPage.locator(".message-list").getByText(replySubject, { exact: true })).toBeVisible(
+      { timeout: 20_000 },
+    );
+    await expect(
+      recipientPage.locator(".message-body").getByText(secondReplyBody, { exact: true }),
+    ).toBeVisible();
+
+    const secondDevice = await browser.newContext();
+    try {
+      const restoredPage = await secondDevice.newPage();
+      await signInAs(restoredPage, recipient.username, recipient.password);
+      await restoreE2eeIdentity(restoredPage, recipientRecoveryCode);
+      await restoredPage.goto(`/messages/conversations/${groupId}`);
+      await expect(
+        restoredPage.locator(".message-list").getByText(rootSubject, { exact: true }).first(),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(
+        restoredPage.locator(".message-body").getByText(rootBody, { exact: true }),
+      ).toBeVisible();
+    } finally {
+      await secondDevice.close();
+    }
+
     await page.goto("/messages/new");
-    await expect(page.locator('input[name="recipient"]')).toHaveCount(1);
+    await page.getByLabel("Recipients (usernames)").fill(unready.username);
+    await page.getByLabel("Content protection").selectOption("e2ee");
+    await page.getByLabel("Subject", { exact: true }).fill(unique("Blocked secret"));
+    await page.getByLabel("Message", { exact: true }).fill("Must not send");
+    await page.getByRole("button", { name: "Start conversation" }).click();
     await expect(
-      page.locator(
-        'input[name="recipients"], input[name="cc"], input[name="bcc"], textarea[name="recipients"]',
+      page.getByText(
+        "One or more recipients have not set up end-to-end encryption yet. No messages were sent.",
       ),
-    ).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /broadcast/i })).toHaveCount(0);
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/messages\/new$/);
 
-    const subject = `Point to point ${runId}`;
-    const body = `Admin message body ${runId}`;
-    await page.getByLabel("To (username)").fill(peer.username);
-    await page.getByLabel("Subject").fill(subject);
-    await page.getByLabel("Message", { exact: true }).fill(body);
-    await page.getByRole("button", { name: "Send message" }).click();
-    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-    adminSentMessageId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    expect(adminSentMessageId).not.toBe("");
-
-    await expect(page.getByRole("heading", { name: subject })).toBeVisible();
-    await expect(page.locator(".message-body")).toContainText(body);
-    const deliveries = page.locator('section[aria-labelledby="deliveries-heading"]');
-    await expect(deliveries.locator(".message-sender")).toHaveText(peer.displayName);
-    await expect(deliveries.locator(".badge-admin")).toHaveCount(0);
-    await expect(page.locator("body")).not.toContainText(peer.sub);
-    await expect(page.locator("body")).not.toContainText(admin.sub);
-
-    await page.goto("/messages/outbox");
-    await expect(cardWithSubject(page, subject)).toBeVisible();
-
-    const peerPage = await peerContext.newPage();
-    await signInAs(peerPage, peer.username, peer.password);
-    await peerPage.goto("/messages");
-    const inboxCard = cardWithSubject(peerPage, subject);
-    await expect(inboxCard).toBeVisible();
-    await expect(inboxCard.locator(".message-sender")).toHaveText(admin.name);
-    await expect(inboxCard.locator(".badge-admin")).toHaveText("Admin");
-    await inboxCard.locator(".message-card-link").click();
-    await expect(peerPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
-    await expect(peerPage.getByRole("heading", { name: subject })).toBeVisible();
-    await expect(peerPage.locator(".message-body")).toContainText(body);
-    const from = peerPage.locator(".message-meta-list").first();
-    await expect(from).toContainText(admin.name);
-    await expect(from.locator(".badge-admin")).toHaveText("Admin");
-    await expect(peerPage.locator("body")).not.toContainText(admin.sub);
-    await expect(peerPage.locator("body")).not.toContainText(peer.sub);
-
-    const replyLink = peerPage.getByRole("link", { name: "Reply" });
-    await expect(replyLink).toBeVisible();
-    await replyLink.click();
-    await expect(peerPage).toHaveURL(/\/messages\/new\?/);
-    await expect(peerPage.getByLabel("To (username)")).toHaveValue(admin.username);
-    await expect(peerPage.getByLabel("Subject")).toHaveValue(`Re: ${subject}`);
-    const replyBody = `Peer reply body ${runId}`;
-    await peerPage.getByLabel("Message", { exact: true }).fill(replyBody);
-    await peerPage.getByRole("button", { name: "Send message" }).click();
-    await expect(peerPage).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-    const peerDeliveries = peerPage.locator('section[aria-labelledby="deliveries-heading"]');
-    await expect(peerDeliveries.locator(".message-sender")).toHaveText(admin.name);
-    await expect(peerDeliveries.locator(".badge-admin")).toHaveText("Admin");
-
-    await page.goto("/messages");
-    const replyCard = cardWithSubject(page, `Re: ${subject}`);
-    await expect(replyCard).toBeVisible();
-    await expect(replyCard.locator(".message-sender")).toHaveText(peer.displayName);
-    await expect(replyCard.locator(".badge-admin")).toHaveCount(0);
-    await replyCard.locator(".message-card-link").click();
-    await expect(page.getByRole("heading", { name: `Re: ${subject}` })).toBeVisible();
-    await expect(page.locator(".message-body")).toContainText(replyBody);
-
-    const adminReplyLink = page.getByRole("link", { name: "Reply" });
-    await expect(adminReplyLink).toBeVisible();
-    await adminReplyLink.click();
-    await expect(page).toHaveURL(/\/messages\/new\?/);
-    await expect(page.getByLabel("To (username)")).toHaveValue(peer.username);
-    await expect(page.getByLabel("Subject")).toHaveValue(`Re: Re: ${subject}`);
-    await page.getByLabel("Message", { exact: true }).fill(`Admin follow-up ${runId}`);
-    await page.getByRole("button", { name: "Send message" }).click();
-    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-
-    await page.goto("/messages/outbox");
-    const sentOriginal = cardWithSubject(page, subject);
-    const sentFollowUp = cardWithSubject(page, `Re: Re: ${subject}`);
-    await expect(sentOriginal).toBeVisible();
-    await expect(sentFollowUp).toBeVisible();
-    const originalHref = await sentOriginal.locator(".message-card-link").getAttribute("href");
-    const followUpHref = await sentFollowUp.locator(".message-card-link").getAttribute("href");
-    expect(originalHref).not.toBe(followUpHref);
-    expect(await messageMainText(page)).not.toMatch(/thread/i);
-
-    const updatedName = `Updated ${runId}`;
-    await peerPage.goto("/messages/settings");
-    await expect(
-      peerPage.locator("p").filter({ hasText: "Current display name:" }),
-    ).toContainText(peer.displayName);
-    await peerPage.getByRole("textbox", { name: "Display name" }).fill(updatedName);
-    await peerPage.getByRole("button", { name: "Save display name" }).click();
-    await expect(peerPage.getByText("Display name saved.")).toBeVisible();
-    await peerPage.reload();
-    await expect(
-      peerPage.locator("p").filter({ hasText: "Current display name:" }),
-    ).toContainText(updatedName);
-    await expect(peerPage.getByRole("textbox", { name: "Display name" })).toHaveValue(updatedName);
-    expect(peerPage.url()).not.toContain(updatedName);
-    expect(peerPage.url()).not.toContain(peer.displayName);
-
-    await page.goto("/messages");
-    const updatedReplyCard = cardWithSubject(page, `Re: ${subject}`);
-    await expect(updatedReplyCard.locator(".message-sender")).toHaveText(updatedName);
-    await updatedReplyCard.locator(".message-card-link").click();
-    await expect(page.locator(".message-meta-list").first()).toContainText(updatedName);
-    await expect(page.locator(".badge-admin")).toHaveCount(0);
-    await expect(page.locator(".message-container")).not.toContainText(peer.displayName);
-    expect(page.url()).not.toContain(updatedName);
+    sharedE2ee = {
+      sender,
+      recipient,
+      senderRecoveryCode,
+      recipientRecoveryCode,
+      groupId,
+      rootSubject,
+      rootBody,
+      threadId,
+    };
   } finally {
-    await peerContext.close();
-    await deleteMessagePeer(peer.sub);
+    await recipientContext.close();
   }
 });
 
-test("self-send inbox transitions, archive, and delete", async ({ page }) => {
-  test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  const subject = `Self ${runId}`;
-  const body = `Self body ${runId}`;
+test("P21 identity reset removes only caller wraps, keeps others, blocks repair, and requires a new group", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  const state = sharedE2ee;
+  expect(state, "E2EE setup test must run first").not.toBeNull();
+  if (!state) return;
 
-  await page.goto("/messages/new");
-  await page.getByLabel("To (username)").fill(ADMIN_USERNAME);
-  await page.getByLabel("Subject").fill(subject);
-  await page.getByLabel("Message", { exact: true }).fill(body);
-  await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-  await expect(page.getByRole("heading", { name: subject })).toBeVisible();
-  await expect(page.locator(".message-body")).toContainText(body);
-  const deliveries = page.locator('section[aria-labelledby="deliveries-heading"]');
-  await expect(deliveries.locator(".message-sender")).toHaveText("You");
-  await expect(deliveries.locator(".badge-admin")).toHaveCount(0);
-  const emailJobs = page.locator('section[aria-labelledby="email-jobs-heading"]');
-  await expect(emailJobs).toBeVisible();
-  await expect(emailJobs).toContainText(/No email jobs\.|Skipped/);
+  const recipientContext = await browser.newContext();
+  try {
+    const recipientPage = await recipientContext.newPage();
+    await signInAs(recipientPage, state.recipient.username, state.recipient.password);
+    await restoreE2eeIdentity(recipientPage, state.recipientRecoveryCode);
+    await recipientPage.goto(`/messages/conversations/${state.groupId}`);
+    await expect(
+      recipientPage.locator(".message-list").getByText(state.rootSubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
 
-  await page.goto("/messages/outbox");
-  await expect(cardWithSubject(page, subject)).toBeVisible();
+    await sleep(1500);
+    await recipientPage.goto("/messages/settings");
+    await expect(
+      recipientPage.getByText(/Other members keep access; start a new encrypted conversation/),
+    ).toBeVisible();
+    await recipientPage.getByLabel("Type RESET to confirm").fill("RESET");
+    await recipientPage.getByRole("button", { name: "Confirm identity reset" }).click();
+    await expect(
+      recipientPage.getByText(
+        "Encryption identity reset. Previous encrypted content is unreadable with this identity; start a new encrypted conversation. Store your new recovery code now.",
+      ),
+    ).toBeVisible({ timeout: 30_000 });
+    const newRecipientRecoveryCode = (
+      await recipientPage.locator(".message-data").first().innerText()
+    ).trim();
+    await recipientPage.getByRole("button", { name: "I have stored it" }).click();
 
-  await page.goto("/messages");
-  const inboxCard = cardWithSubject(page, subject);
-  await expect(inboxCard).toBeVisible();
-  await expect(inboxCard).toContainText("Unread");
-  await inboxCard.locator(".message-card-link").click();
-  await expect(page.getByRole("heading", { name: subject })).toBeVisible();
-  await expect(page.locator(".message-body")).toContainText(body);
+    const appDb = openAppDb();
+    try {
+      const wraps = appDb
+        .prepare(
+          "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = ?",
+        )
+        .all(state.groupId) as Array<{ recipient_auth_sub: string }>;
+      expect(wraps.map((row) => row.recipient_auth_sub)).toEqual([state.sender.sub]);
+    } finally {
+      appDb.close();
+    }
 
-  await page.getByRole("button", { name: "Mark read" }).click();
-  await expect(page.getByRole("button", { name: "Mark unread" })).toBeVisible();
-  await expect(page.locator(".message-meta-list")).toContainText("Read");
-  await page.getByRole("button", { name: "Mark unread" }).click();
-  await expect(page.getByRole("button", { name: "Mark read" })).toBeVisible();
-  await page.getByRole("button", { name: "Archive" }).click();
-  await expect(page.getByRole("button", { name: "Mark read" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Mark unread" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Move to inbox" })).toHaveCount(0);
-  await expect(page.locator(".message-meta-list")).toContainText("Archived");
+    await recipientPage.goto(`/messages/conversations/${state.groupId}`);
+    const missingText = await messageMainText(recipientPage);
+    expect(missingText).toContain(
+      "Your conversation key is missing on this account; repair or restore encryption first.",
+    );
+    expect(missingText).not.toContain(state.rootSubject);
+    expect(missingText).not.toContain(state.rootBody);
 
-  await page.goto("/messages?state=archived");
-  const archivedCard = cardWithSubject(page, subject);
-  await expect(archivedCard).toBeVisible();
-  await archivedCard.locator(".message-card-link").click();
-  await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Mark read" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Mark unread" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Move to inbox" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Mark read" }).click();
-  await expect(page.locator(".message-meta-list")).toContainText("Read");
+    await signInAs(page, state.sender.username, state.sender.password);
+    await restoreE2eeIdentity(page, state.senderRecoveryCode);
+    await page.goto(`/messages/conversations/${state.groupId}`);
+    await expect(
+      page.locator(".message-list").getByText(state.rootSubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Create or repair conversation keys" }).click();
+    await expect(
+      page.getByText("cannot repair a wrap into a group predating the recipient's current identity"),
+    ).toBeVisible({ timeout: 20_000 });
 
-  await page.goto("/messages");
-  const activeCard = cardWithSubject(page, subject);
-  await expect(activeCard).toBeVisible();
-  await expect(activeCard).toContainText("Read");
-  await page.goto("/messages?state=archived");
-  await expect(cardWithSubject(page, subject)).toHaveCount(0);
+    const newSubject = unique("After reset secret");
+    const newBody = `New group body ${runId}`;
+    await createDirectConversation(page, {
+      recipients: state.recipient.username,
+      protection: "e2ee",
+      subject: newSubject,
+      body: newBody,
+    });
+    const newGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+    expect(newGroupId).not.toBe(state.groupId);
+    await sendInConversation(page, newSubject, newBody);
+    await expect(
+      page.locator(".message-list").getByText(newSubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
 
-  await page.goto("/messages");
-  await cardWithSubject(page, subject).locator(".message-card-link").click();
-  acceptDialogs(page);
-  await page.getByRole("button", { name: "Delete" }).click();
-  await expect(page).toHaveURL(/\/messages$/);
-  await expect(cardWithSubject(page, subject)).toHaveCount(0);
-  await page.goto("/messages?state=archived");
-  await expect(cardWithSubject(page, subject)).toHaveCount(0);
-  await page.goto("/messages/outbox");
-  await expect(cardWithSubject(page, subject)).toBeVisible();
+    await waitForGroupDeliveries(newGroupId, state.recipient.sub, 1);
+    await recipientPage.goto(`/messages/conversations/${newGroupId}`);
+    await expect(
+      recipientPage.locator(".message-list").getByText(newSubject, { exact: true }).first(),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      recipientPage.locator(".message-body").getByText(newBody, { exact: true }),
+    ).toBeVisible();
+    expect(newRecipientRecoveryCode.length).toBeGreaterThan(20);
+  } finally {
+    await recipientContext.close();
+  }
 });
 
-test("inbox pagination keeps cursors in a bounded stack", async ({ page }) => {
-  test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  const seeded = await seedInboxDeliveries(105);
-  seededDeliveryId = seeded.deliveryIds[0] ?? "";
-  seededSubjects = seeded.subjects;
-  expect(seededDeliveryId).not.toBe("");
-  expect(seededSubjects).toHaveLength(105);
-
-  await page.goto("/messages");
-  await expect(page.locator(".message-card").first()).toBeVisible();
-  expect(await page.locator(".message-card").count()).toBeLessThanOrEqual(20);
-  await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
-
-  const seenSubjects: string[] = [];
-  async function collectPage(): Promise<void> {
-    const subjects = await page.locator(".message-card .message-subject").allInnerTexts();
-    expect(subjects.length).toBeLessThanOrEqual(20);
-    seenSubjects.push(...subjects);
-  }
-
-  await collectPage();
-  await page.getByRole("link", { name: "Next" }).click();
-  await page.waitForURL(/cursor=/);
-  assertSealedCursor(page.url());
-  await expect(page.getByRole("link", { name: "Previous" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
-  await collectPage();
-
-  await page.getByRole("link", { name: "Previous" }).click();
-  await page.waitForURL(
-    (url) => url.pathname === "/messages" && url.search === "",
-  );
-  await expect(page.getByRole("link", { name: "Previous" })).toHaveCount(0);
-
-  await page.getByRole("link", { name: "Next" }).click();
-  await page.waitForURL(/cursor=/);
-  assertSealedCursor(page.url());
-  let pages = 1;
-  while ((await page.getByRole("link", { name: "Next" }).count()) > 0) {
-    pages += 1;
-    expect(pages).toBeLessThan(10);
-    const previousUrl = page.url();
-    await page.getByRole("link", { name: "Next" }).click();
-    await page.waitForURL((url) => url.toString() !== previousUrl);
-    assertSealedCursor(page.url());
-    await collectPage();
-  }
-
-  for (const subject of seededSubjects) {
-    expect(
-      seenSubjects.filter((seen) => seen === subject),
-      `${subject} should appear exactly once across pages`,
-    ).toHaveLength(1);
-  }
-
-  await page.getByRole("link", { name: "Start over" }).click();
-  await page.waitForURL(
-    (url) => url.pathname === "/messages" && url.search === "",
-  );
-  expect(page.url()).not.toContain("cursor=");
-
-  await page.getByRole("link", { name: "Next" }).click();
-  await page.waitForURL(/cursor=/);
-  assertSealedCursor(page.url());
-  await page
-    .locator(".message-nav")
-    .getByRole("link", { name: "Archived", exact: true })
-    .click();
-  await page.waitForURL(/\/messages\?state=archived$/);
-  expect(page.url()).not.toContain("cursor=");
-  await page
-    .locator(".message-nav")
-    .getByRole("link", { name: "Inbox", exact: true })
-    .click();
-  await page.waitForURL((url) => url.pathname === "/messages" && url.search === "");
-  expect(page.url()).not.toContain("cursor=");
-});
-
-test("address verification, cooldown, forwarding, and removal", async ({
+test("managed group admin read-only three-way access and sender-only failed fanout retry", async ({
   page,
   browser,
 }) => {
   test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  await page.goto("/messages/settings");
+  const sender = await createMessagePeer(`${runId}ms`);
+  const member = await createMessagePeer(`${runId}mm`);
+  const outsider = await createMessagePeer(`${runId}mo`);
 
-  if ((await page.getByRole("button", { name: "Remove address" }).count()) > 0) {
-    acceptDialogs(page);
-    await page.getByRole("button", { name: "Remove address" }).click();
-    await expect(page.getByText("No forwarding address saved.")).toBeVisible();
+  await signInAs(page, sender.username, sender.password);
+  const roomName = unique("Managed Room");
+  await createGeneralConversation(page, {
+    label: "general",
+    displayName: roomName,
+    protection: "managed",
+    initialMembers: member.username,
+  });
+  const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  const subject = unique("Managed secret");
+  const body = `Managed body ${runId}`;
+  await sendInConversation(page, subject, body);
+  await expect(page.locator(".message-body").getByText(body, { exact: true })).toBeVisible();
+
+  const msgDb = openMessageDb();
+  let messageId = "";
+  try {
+    const row = msgDb
+      .prepare(
+        "SELECT id, content_protection, content_envelope FROM messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(groupId) as
+      | { id: string; content_protection: string; content_envelope: string }
+      | undefined;
+    expect(row?.content_protection).toBe("managed");
+    expect(row?.content_envelope).not.toContain(subject);
+    expect(row?.content_envelope).not.toContain(body);
+    messageId = row!.id;
+  } finally {
+    msgDb.close();
   }
-  if ((await page.getByRole("button", { name: "Disable forwarding" }).count()) > 0) {
-    await page.getByRole("button", { name: "Disable forwarding" }).click();
-    await expect(page.getByText("Forwarding is disabled.")).toBeVisible();
+  await waitForGroupDeliveries(groupId, member.sub, 1);
+
+  const memberContext = await browser.newContext();
+  try {
+    const memberPage = await memberContext.newPage();
+    await signInAs(memberPage, member.username, member.password);
+    await memberPage.goto(`/messages/conversations/${groupId}`);
+    await expect(memberPage.locator(".message-list").getByText(subject, { exact: true }).first()).toBeVisible();
+    await expect(memberPage.locator(".message-body").getByText(body, { exact: true })).toBeVisible();
+
+    const outsiderContext = await browser.newContext();
+    try {
+      const outsiderPage = await outsiderContext.newPage();
+      await signInAs(outsiderPage, outsider.username, outsider.password);
+      await outsiderPage.goto(`/messages/conversations/${groupId}`);
+      await expect(outsiderPage.getByRole("heading", { name: "Conversation not found" })).toBeVisible();
+    } finally {
+      await outsiderContext.close();
+    }
+  } finally {
+    await memberContext.close();
   }
 
-  const address = `e2e-${runId}@example.test`;
-  await page.getByLabel("Forwarding email address").fill(address);
-  await page.getByRole("button", { name: "Save address" }).click();
-  await expect(page.getByText("Not verified")).toBeVisible();
+  const adminContext = await browser.newContext();
+  try {
+    const adminPage = await adminContext.newPage();
+    await signInAs(adminPage, ADMIN_USERNAME, ADMIN_PASSWORD);
+    await adminPage.goto(`/messages/conversations/${groupId}`);
+    const adminText = await messageMainText(adminPage);
+    expect(adminText).toContain(
+      "Admin read-only view: you can read this conversation and its posts, including managed and plaintext content.",
+    );
+    expect(adminText).toContain(subject);
+    expect(adminText).toContain(body);
+    await expect(adminPage.getByRole("heading", { name: "Conversation settings" })).toHaveCount(0);
+    await expect(adminPage.locator('section[aria-labelledby="send-heading"]')).toContainText(
+      "Admin read-only view: you are not a member of this conversation.",
+    );
+
+    await adminPage.goto(`/messages/outbox/${messageId}`);
+    await expect(adminPage.getByRole("heading", { name: "Message not found" })).toBeVisible();
+
+    markFanoutFailed(messageId);
+    await adminPage.goto("/admin/messages/groups");
+    await expect(
+      adminPage.getByRole("heading", { name: "Failed fan-out jobs (read-only)" }),
+    ).toBeVisible();
+    await expect(adminPage.getByRole("button", { name: /Retry/ })).toHaveCount(0);
+  } finally {
+    await adminContext.close();
+  }
+
+  markFanoutFailed(messageId);
+  const adminSession = await loginAuthUser(ADMIN_USERNAME, ADMIN_PASSWORD);
+  const adminCapability = await mintMessageCapability(adminSession.sessionToken, "message_box", {
+    box: "outbox",
+  });
+  const memberSession = await loginAuthUser(member.username, member.password);
+  const memberCapability = await mintMessageCapability(memberSession.sessionToken, "message_box", {
+    box: "outbox",
+  });
+
+  const serviceRetry = await messageApiRaw(
+    `/message/api/v1/outbox/${encodeURIComponent(messageId)}/fanout/retry`,
+    { method: "POST", service: true },
+  );
+  expect(serviceRetry.status).toBe(404);
+  const adminRetry = await messageApiRaw(
+    `/message/api/v1/outbox/${encodeURIComponent(messageId)}/fanout/retry`,
+    { method: "POST", capability: adminCapability.token },
+  );
+  expect(adminRetry.status).toBe(404);
+  const memberRetry = await messageApiRaw(
+    `/message/api/v1/outbox/${encodeURIComponent(messageId)}/fanout/retry`,
+    { method: "POST", capability: memberCapability.token },
+  );
+  expect(memberRetry.status).toBe(404);
+
+  await page.goto(`/messages/outbox/${messageId}`);
+  await expect(page.getByRole("heading", { name: subject })).toBeVisible();
+  await page.getByRole("button", { name: "Retry failed fan-out" }).click();
+  await expect
+    .poll(
+      () => {
+        const db = openMessageDb();
+        try {
+          const job = db
+            .prepare("SELECT state FROM fanout_jobs WHERE message_id = ?")
+            .get(messageId) as { state?: string } | undefined;
+          return job?.state;
+        } finally {
+          db.close();
+        }
+      },
+      { timeout: 15_000 },
+    )
+    .toBe("pending");
   await expect(
-    page.locator('section[aria-labelledby="address-heading"]'),
-  ).toContainText(address);
+    page.locator('section[aria-labelledby="fanout-heading"]'),
+  ).toContainText("Pending");
+});
 
+test("recipient preferences, address verification preservation, metadata-only SMTP, mutes, and self exclusion", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  const recipient = await createMessagePeer(`${runId}nr`);
+  const sender = await createMessagePeer(`${runId}ns`);
+
+  const senderContext = await browser.newContext();
+  const senderPage = await senderContext.newPage();
+  try {
+    await signInAs(senderPage, sender.username, sender.password);
+    // Ensure a visible direct sender candidate exists for recipient mute UI.
+    await createDirectConversation(senderPage, {
+      recipients: recipient.username,
+      protection: "plaintext",
+      subject: unique("Pre-mute ping"),
+      body: "Visible sender for mute candidate",
+    });
+  } finally {
+    await senderContext.close();
+  }
+
+  await signInAs(page, recipient.username, recipient.password);
+  await page.goto("/messages/settings");
+  const address = `notify-${runId}@example.test`;
+  await page.locator("#notification-email").fill(address);
+  await page.getByRole("button", { name: "Save notification address" }).click();
+  await expect(
+    page.locator('section[aria-labelledby="address-heading"] .message-status'),
+  ).toHaveText("Verification email sent.");
   const verification = await waitForMail({
     to: address,
     subject: "Confirm your email address",
   });
   expect(verification.confirm).not.toBeNull();
-  const confirm = verification.confirm;
-  if (!confirm) throw new Error("verification mail did not contain a confirm link");
+  const confirm = verification.confirm!;
   expect(confirm.origin).toBe(appOrigin());
-  expect(verification.links).toContain(confirm.link);
 
-  const confirmContext = await browser.newContext();
+  const confirmPage = await page.context().newPage();
   try {
-    const confirmPage = await confirmContext.newPage();
     await confirmPage.goto(confirm.link);
-    await expect(
-      confirmPage.getByRole("heading", { name: "Confirm email address" }),
-    ).toBeVisible();
-    await expect(
-      confirmPage.getByText("Sign in in another tab, then reload this page."),
-    ).toBeVisible();
-    const signInTab = await confirmContext.newPage();
-    await signInAs(signInTab, ADMIN_USERNAME, ADMIN_PASSWORD);
-    await confirmPage.reload();
-    await expect(
-      confirmPage.getByRole("button", { name: "Confirm email address" }),
-    ).toBeVisible();
-    expect(await confirmPage.locator("body").innerText()).not.toContain(confirm.token);
-    await expect(confirmPage.locator('meta[name="referrer"]')).toHaveAttribute(
-      "content",
-      "no-referrer",
-    );
-    await expect(confirmPage.locator('meta[name="robots"]')).toHaveAttribute(
-      "content",
-      /noindex/,
-    );
+    await expect(confirmPage.getByRole("heading", { name: "Confirm email address" })).toBeVisible();
+    await expect(confirmPage.locator('meta[name="referrer"]')).toHaveAttribute("content", "no-referrer");
     await confirmPage.getByRole("button", { name: "Confirm email address" }).click();
     await expect(confirmPage).toHaveURL(/\/messages\/settings\?verified=1$/);
     await expect(confirmPage.getByText("Email address verified.")).toBeVisible();
-    await expect(confirmPage.getByText("Verified", { exact: true })).toBeVisible();
-    expect(await messageMainText(confirmPage)).not.toContain(confirm.token);
   } finally {
-    await confirmContext.close();
+    await confirmPage.close();
   }
-
   await page.reload();
   await expect(page.getByText("Verified", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Enable forwarding" }).click();
-  await expect(page.getByText("Forwarding is enabled.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Disable forwarding" })).toBeVisible();
 
-  const forwardSubject = `Forward ${runId}`;
-  const forwardBody = `Forwarded body ${runId}`;
-  await page.goto("/messages/new");
-  await expect(page.getByLabel("Forward a copy to my email")).toBeVisible();
-  await page.getByLabel("To (username)").fill(ADMIN_USERNAME);
-  await page.getByLabel("Subject").fill(forwardSubject);
-  await page.getByLabel("Message", { exact: true }).fill(forwardBody);
-  await page.getByLabel("Forward a copy to my email").check();
-  await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-  const forwardMessageId = new URL(page.url()).pathname.split("/").pop() ?? "";
-
-  const forwardMail = await waitForMail({ to: address, subject: forwardSubject });
-  expect(forwardMail.text).toContain(forwardBody);
-  const jobs = await waitForOutboxEmailJobState(page, forwardMessageId, {
-    purpose: "forward",
-    state: "sent",
-  });
-  const job = jobs.find((candidate) => candidate.purpose === "forward");
-  expect(job).toMatchObject({
-    purpose: "forward",
-    state: "sent",
-    attempts: 1,
-  });
-  expect(job?.sentAt).toBeTruthy();
-  expect(job?.createdAt).toBeTruthy();
-  expect(job?.updatedAt).toBeTruthy();
-  expect(job).not.toHaveProperty("skipReason");
-  expect(job).not.toHaveProperty("lastError");
-  const jobsText = await page
-    .locator('section[aria-labelledby="email-jobs-heading"]')
-    .innerText();
-  expect(jobsText).not.toContain(address);
-  expect(jobsText).not.toContain(admin.sub);
-  expect(jobsText).not.toContain("authSub");
-  expect(jobsText).not.toContain("idempotency");
-  expect(jobsText).not.toContain("deliveryId");
-  expect(jobsText).not.toContain("toAddress");
-  expect(jobsText).not.toContain("leasedUntil");
-  const outboxDetailText = await messageMainText(page);
-  expect(outboxDetailText).not.toContain(address);
-  expect(outboxDetailText).not.toContain(admin.sub);
-  expect(outboxDetailText).not.toContain("idempotency");
-
-  await page.goto("/messages/settings");
-  acceptDialogs(page);
-  await page.getByRole("button", { name: "Remove address" }).click();
-  await expect(page.getByText("No forwarding address saved.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Disable forwarding" })).toBeVisible();
-
-  const secondAddress = `e2e-resend-${runId}@example.test`;
-  await page.getByLabel("Forwarding email address").fill(secondAddress);
-  await page.getByRole("button", { name: "Save address" }).click();
-  await expect(page.getByText("Not verified")).toBeVisible();
-  await expect(
-    page.locator('section[aria-labelledby="address-heading"]'),
-  ).toContainText(secondAddress);
-
-  await page.getByRole("button", { name: "Resend verification email" }).click();
-  await expect(addressStatus(page)).toContainText(
-    /Too many requests\. Try again in \d+ seconds\./,
+  // Defaults are all enabled/empty; UI save keeps direct and disables group/thread.
+  const recipientLogin = await loginAuthUser(recipient.username, recipient.password);
+  const prefsCapability = await mintMessageCapability(
+    recipientLogin.sessionToken,
+    "message_notifications",
+    { action: "manage" },
   );
+  const defaults = await messageApiRaw("/message/api/v1/preferences", {
+    capability: prefsCapability.token,
+  });
+  expect(defaults.status).toBe(200);
+  expect(preferencesOf(defaults.body)).toEqual({
+    direct: true,
+    group: true,
+    thread: true,
+    mutedDirect: [],
+    mutedGroup: [],
+    mutedThread: [],
+  });
 
-  const initialResendMail = await waitForMail({
+  const directCheckbox = page.getByLabel("Direct messages");
+  const groupCheckbox = page.getByLabel("Group messages");
+  const threadCheckbox = page.getByLabel("Thread replies");
+  await expect(directCheckbox).toBeChecked();
+  await groupCheckbox.uncheck();
+  await threadCheckbox.uncheck();
+  await page.getByRole("button", { name: "Save notification preferences" }).click();
+  await expect(page.getByText("Notification preferences saved.")).toBeVisible();
+
+  const muteSection = page.locator('section[aria-labelledby="mute-direct-heading"]');
+  await expect(muteSection.getByLabel("Mute a sender")).toBeVisible();
+  await muteSection.getByLabel("Mute a sender").selectOption({ index: 0 });
+  await muteSection.getByRole("button", { name: "Mute sender" }).click();
+  await expect(muteSection.getByText("Sender muted for this category.")).toBeVisible();
+  const muted = await messageApiRaw("/message/api/v1/preferences", {
+    capability: prefsCapability.token,
+  });
+  expect(preferencesOf(muted.body)).toMatchObject({
+    direct: true,
+    group: false,
+    thread: false,
+  });
+  const mutedPayload = preferencesOf(muted.body) as { mutedDirect: string[] };
+  expect(mutedPayload.mutedDirect).toHaveLength(1);
+
+  // Canonicalization / strict full replacement API checks.
+  const apiCanonical = await messageApiRaw("/message/api/v1/preferences", {
+    method: "PUT",
+    capability: prefsCapability.token,
+    body: {
+      direct: true,
+      group: false,
+      thread: false,
+      mutedDirect: [sender.sub, recipient.sub],
+      mutedGroup: [],
+      mutedThread: [recipient.sub, sender.sub],
+    },
+  });
+  expect(apiCanonical.status).toBe(200);
+  const canonicalPreferences = preferencesOf(apiCanonical.body);
+  expect(canonicalPreferences).toEqual({
+    direct: true,
+    group: false,
+    thread: false,
+    mutedDirect: [recipient.sub, sender.sub].sort(),
+    mutedGroup: [],
+    mutedThread: [sender.sub, recipient.sub].sort(),
+  });
+  const invalidPrefs = await messageApiRaw("/message/api/v1/preferences", {
+    method: "PUT",
+    capability: prefsCapability.token,
+    body: {
+      direct: true,
+      group: true,
+      thread: true,
+      mutedDirect: [],
+      mutedGroup: [],
+    },
+  });
+  expect(invalidPrefs.status).toBe(400);
+  const duplicatePrefs = await messageApiRaw("/message/api/v1/preferences", {
+    method: "PUT",
+    capability: prefsCapability.token,
+    body: {
+      direct: true,
+      group: true,
+      thread: true,
+      mutedDirect: [sender.sub, sender.sub],
+      mutedGroup: [],
+      mutedThread: [],
+    },
+  });
+  expect(duplicatePrefs.status).toBe(400);
+
+  // Restore UI rows for sender mute preservation check.
+  await page.reload();
+  await page.getByLabel("Group messages").uncheck();
+  await page.getByLabel("Thread replies").uncheck();
+  await page.getByRole("button", { name: "Save notification preferences" }).click();
+  await expect(page.getByText("Notification preferences saved.")).toBeVisible();
+  const beforeRemove = await messageApiRaw("/message/api/v1/preferences", {
+    capability: prefsCapability.token,
+  });
+  const savedPreferences = preferencesOf(beforeRemove.body);
+
+  acceptDialogs(page);
+  await page.getByRole("button", { name: "Remove notification address" }).click();
+  await expect(page.getByText("Notification address removed.")).toBeVisible();
+  const afterRemove = await messageApiRaw("/message/api/v1/preferences", {
+    capability: prefsCapability.token,
+  });
+  expect(preferencesOf(afterRemove.body)).toEqual(savedPreferences);
+
+  const secondAddress = `notify2-${runId}@example.test`;
+  await page.locator("#notification-email").fill(secondAddress);
+  await page.getByRole("button", { name: "Save notification address" }).click();
+  await expect(page.locator('section[aria-labelledby="address-heading"] .message-status')).toHaveText(
+    "Verification email sent.",
+  );
+  const secondVerification = await waitForMail({
     to: secondAddress,
     subject: "Confirm your email address",
   });
-  const priorToken = initialResendMail.confirm?.token;
-  expect(priorToken).toBeTruthy();
-  await clearMail();
-
-  const deadline = Date.now() + 25_000;
-  let newMail: Awaited<ReturnType<typeof waitForMail>> | null = null;
-  while (Date.now() < deadline) {
-    const resend = page.getByRole("button", { name: "Resend verification email" });
-    const actionResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/messages/settings",
-    );
-    await resend.click();
-    await actionResponse;
-    await expect(resend).toBeEnabled({ timeout: 10_000 });
-    const status = await addressStatus(page).innerText();
-    const capturedResend = (await readCapturedMail()).some((mail) => {
-      const decoded = decodeCapturedMail(mail);
-      if (decoded.subject !== "Confirm your email address") return false;
-      if (decoded.confirm?.token === undefined || decoded.confirm.token === priorToken) {
-        return false;
-      }
-      return (
-        mail.to.some((value) => value.toLowerCase() === secondAddress.toLowerCase()) ||
-        decoded.recipients.some((value) => value.toLowerCase() === secondAddress.toLowerCase())
-      );
-    });
-    if (status.includes("Verification email sent.") || capturedResend) {
-      newMail = await waitForMail({
-        to: secondAddress,
-        subject: "Confirm your email address",
-        excludeTokens: priorToken ? [priorToken] : [],
-        timeoutMs: Math.max(1_000, deadline - Date.now()),
-      });
-      break;
-    }
-    await page.waitForTimeout(1_000);
+  const secondConfirmPage = await page.context().newPage();
+  try {
+    await secondConfirmPage.goto(secondVerification.confirm!.link);
+    await secondConfirmPage.getByRole("button", { name: "Confirm email address" }).click();
+    await expect(secondConfirmPage).toHaveURL(/\/messages\/settings\?verified=1$/);
+  } finally {
+    await secondConfirmPage.close();
   }
-  expect(newMail).not.toBeNull();
-  expect(newMail?.confirm?.token).toBeTruthy();
-  expect(newMail?.confirm?.token).not.toBe(priorToken);
-
-  acceptDialogs(page);
-  await page.getByRole("button", { name: "Remove address" }).click();
-  await expect(page.getByText("No forwarding address saved.")).toBeVisible();
-  await page.getByRole("button", { name: "Disable forwarding" }).click();
-  await expect(page.getByText("Forwarding is disabled.")).toBeVisible();
-  await page.goto("/messages/new");
-  await expect(page.getByLabel("Forward a copy to my email")).toHaveCount(0);
-});
-
-test("admin label catalog validates label grammar and saves visibility labels", async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  await page.goto("/admin/messages");
-  await waitForReactHydration(page, "#message-label-catalog");
-  const textarea = page.getByLabel("Label catalog JSON");
-  const capInput = page.getByLabel("Non-admin group member limit cap");
-  const originalCatalog = JSON.parse(await textarea.inputValue()) as LabelCatalogJson;
-  await expect(capInput).toHaveValue("20");
-
-  const invalidLabelCatalog = {
-    ...originalCatalog,
-    groups: [
-      ...originalCatalog.groups,
-      {
-        label: "Invalid Label",
-        displayName: "Invalid",
-        kind: "room",
-        postPolicy: "members",
-        memberVisibility: "members",
-        createPolicy: "users",
-        defaultForwardToEmail: false,
-      },
-    ],
-  };
-  const saveButton = page.getByRole("button", { name: "Save label catalog" });
-  const invalidCatalogJson = JSON.stringify(invalidLabelCatalog);
-  await textarea.fill(invalidCatalogJson);
-  await expect(textarea).toHaveValue(invalidCatalogJson);
-  await saveButton.click();
-  await expect(page.getByText(/label must be a lowercase label token/)).toBeVisible();
-  // React resets uncontrolled form fields once a form action completes, so
-  // wait for the button to settle and re-fill before the next submission.
-  await expect(saveButton).toBeEnabled();
-
-  const nextCatalog = {
-    ...originalCatalog,
-    groups: [
-      ...originalCatalog.groups.filter((group) => group.label !== "private"),
-      { ...PRIVATE_GROUP_LABEL },
-    ],
-  };
-  await textarea.fill(JSON.stringify(nextCatalog, null, 2));
-  await capInput.fill("0");
-  await saveButton.click();
-  await expect(
-    page.getByText(/non-admin group member cap must be 1–1,?000/),
-  ).toBeVisible();
-  await expect(saveButton).toBeEnabled();
-
-  await textarea.fill(JSON.stringify(nextCatalog, null, 2));
-  await capInput.fill("20");
-  await saveButton.click();
-  await expect(page.getByText("Label catalog saved.")).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("Label catalog JSON")).toHaveValue(/"label": "private"/);
+  const afterReverify = await messageApiRaw("/message/api/v1/preferences", {
+    capability: prefsCapability.token,
+  });
+  expect(preferencesOf(afterReverify.body)).toEqual(savedPreferences);
+
+  // Enable direct notifications/clear mutes through the API for metadata mail checks.
+  const resetPrefs = await messageApiRaw("/message/api/v1/preferences", {
+    method: "PUT",
+    capability: prefsCapability.token,
+    body: {
+      direct: true,
+      group: true,
+      thread: true,
+      mutedDirect: [],
+      mutedGroup: [],
+      mutedThread: [],
+    },
+  });
+  expect(resetPrefs.status).toBe(200);
+
+  // Metadata-only direct notification with default PUBLIC_ORIGIN root link.
+  await clearMail();
+  const secretSubject = unique("TOP SECRET SUBJECT");
+  const secretBody = `TOP SECRET BODY ${runId}`;
+  await sendServiceMessage({
+    recipientSub: recipient.sub,
+    subject: secretSubject,
+    body: secretBody,
+    actionUrl: "https://example.test/secret-action",
+  });
+  const directMail = await waitForNotificationMail(secondAddress, (mail) =>
+    mail.text.includes(`Open: ${appOrigin()}`),
+  );
+  expect(directMail.text).toContain("Automated service");
+  expect(directMail.text).not.toContain(secretSubject);
+  expect(directMail.text).not.toContain(secretBody);
+  expect(directMail.text).not.toContain("secret-action");
+
+  // Supplied relative notificationPath joins canonical origin.
+  await clearMail();
+  await sendServiceMessage({
+    recipientSub: recipient.sub,
+    subject: unique("Path subject"),
+    body: "Path body secret",
+    notificationPath: "/messages/settings",
+  });
+  const pathMail = await waitForNotificationMail(secondAddress, (mail) =>
+    mail.text.includes(`Open: ${appOrigin()}/messages/settings`),
+  );
+  expect(pathMail.text).not.toContain("Path body secret");
+
+  // `/` is an accepted explicit relative path; query/fragment paths reject.
+  const rootPathSend = await messageApiRaw("/message/api/v1/service/messages", {
+    method: "POST",
+    service: true,
+    body: {
+      sourceApp: "app",
+      recipients: [recipient.sub],
+      contentProtection: "plaintext",
+      contentEnvelope: buildPlaintextEnvelope({
+        kind: "demo_note",
+        subject: unique("Root path"),
+        body: "Root path body",
+      }),
+      notificationPath: "/",
+      idempotencyKey: `root-path-${runId}-${Date.now()}`,
+    },
+  });
+  expect(rootPathSend.status).toBe(201);
+  for (const badPath of ["/messages/settings?x=1", "/messages/settings#frag", "//evil.test/x"]) {
+    const rejected = await messageApiRaw("/message/api/v1/service/messages", {
+      method: "POST",
+      service: true,
+      body: {
+        sourceApp: "app",
+        recipients: [recipient.sub],
+        contentProtection: "plaintext",
+        contentEnvelope: buildPlaintextEnvelope({
+          kind: "demo_note",
+          subject: unique("Bad path"),
+          body: "Bad path body",
+        }),
+        notificationPath: badPath,
+        idempotencyKey: `bad-path-${runId}-${sequence}-${Date.now()}`,
+      },
+    });
+    expect(rejected.status).toBeGreaterThanOrEqual(400);
+    expect(rejected.status).toBeLessThan(500);
+  }
+
+  // The sender is excluded from their own group fan-out and notification jobs.
+  await createDirectConversation(page, {
+    recipients: sender.username,
+    protection: "plaintext",
+    subject: unique("Self secret"),
+    body: "Self body secret",
+  });
+  const selfGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  const db = openMessageDb();
+  try {
+    const selfMessage = db
+      .prepare("SELECT id FROM messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1")
+      .get(selfGroupId) as { id?: string } | undefined;
+    const selfMessageId = selfMessage?.id;
+    expect(typeof selfMessageId).toBe("string");
+    if (selfMessageId === undefined) throw new Error("missing self message id");
+    const selfDeliveries = db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM deliveries WHERE message_id = ? AND recipient_auth_sub = ?",
+      )
+      .get(selfMessageId, recipient.sub) as { count: number };
+    expect(selfDeliveries.count).toBe(0);
+    const jobs = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM email_jobs e
+         JOIN deliveries d ON d.id = e.delivery_id
+         WHERE d.message_id = ? AND d.recipient_auth_sub = ? AND e.purpose = 'notification'`,
+      )
+      .get(selfMessageId, recipient.sub) as { count: number };
+    expect(jobs.count).toBe(0);
+  } finally {
+    db.close();
+  }
+
+  // Managed group + thread notifications are metadata-only (group/thread prefs enabled).
+  const groupSenderContext = await browser.newContext();
+  try {
+    const groupSenderPage = await groupSenderContext.newPage();
+    await signInAs(groupSenderPage, sender.username, sender.password);
+    const groupName = unique("Notify Group");
+    await createGeneralConversation(groupSenderPage, {
+      label: "general",
+      displayName: groupName,
+      protection: "managed",
+      initialMembers: recipient.username,
+    });
+    const groupId = new URL(groupSenderPage.url()).pathname.split("/").pop() ?? "";
+    await clearMail();
+    const groupSubject = unique("GROUP SECRET SUBJECT");
+    const groupBody = `GROUP SECRET BODY ${runId}`;
+    await sendInConversation(groupSenderPage, groupSubject, groupBody);
+    const groupMail = await waitForNotificationMail(secondAddress, (mail) =>
+      mail.text.includes(`Conversation: ${groupName}`),
+    );
+    expect(groupMail.text).toContain(`Open: ${appOrigin()}/messages/conversations/${groupId}`);
+    expect(groupMail.text).not.toContain(groupSubject);
+    expect(groupMail.text).not.toContain(groupBody);
+
+    await clearMail();
+    const threadSubject = unique("THREAD SECRET SUBJECT");
+    const threadBody = `THREAD SECRET BODY ${runId}`;
+    await firstThreadReply(groupSenderPage, groupSubject, {
+      subject: threadSubject,
+      body: threadBody,
+      threadLabel: "general",
+    });
+    const threadMail = await waitForNotificationMail(secondAddress, (mail) =>
+      mail.text.includes("Thread: general"),
+    );
+    expect(threadMail.text).toContain(`Conversation: ${groupName}`);
+    expect(threadMail.text).not.toContain(groupSubject);
+    expect(threadMail.text).not.toContain(threadSubject);
+    expect(threadMail.text).not.toContain(threadBody);
+    expect(threadMail.text).not.toContain(groupBody);
+  } finally {
+    await groupSenderContext.close();
+  }
 });
 
-test("durable groups: membership, visibility, and group fan-out", async ({
+test("P19 board-style list group with flat first-reply threads, group-less plaintext root thread, and no board-specific schema/routes", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const memberA = await createMessagePeer(`${runId}ba`);
+  const memberB = await createMessagePeer(`${runId}bb`);
+
+  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const boardName = unique("Public Board");
+  await createGeneralConversation(page, {
+    label: "announcements",
+    displayName: boardName,
+    protection: "plaintext",
+    initialMembers: `${memberA.username}, ${memberB.username}`,
+  });
+  const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  const sendSection = page.locator('section[aria-labelledby="send-heading"]');
+  await expect(sendSection.getByLabel("Thread label (optional)")).toHaveCount(0);
+
+  const rootSubject = unique("Board root post");
+  const rootBody = `Board root body ${runId}`;
+  await sendInConversation(page, rootSubject, rootBody);
+  const threadId = await firstThreadReply(page, rootSubject, {
+    subject: unique("Board first reply"),
+    body: `Board reply body ${runId}`,
+    threadLabel: "general",
+  });
+  const threadPage = page;
+  const replySection = threadPage.locator('section[aria-labelledby="reply-heading"]');
+  await expect(threadPage.getByText("Reply in thread", { exact: true })).toHaveCount(0);
+  const secondReplySubject = unique("Board flat reply");
+  const secondReplyBody = `Board flat body ${runId}`;
+  await replySection.getByLabel("Subject", { exact: true }).fill(secondReplySubject);
+  await replySection.getByLabel("Message", { exact: true }).fill(secondReplyBody);
+  await replySection.getByLabel("Reply context (optional)").selectOption({ index: 1 });
+  await replySection.getByRole("button", { name: "Send reply" }).click();
+  await expect(
+    threadPage.locator(".message-list").getByText(secondReplySubject, { exact: true }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(
+    threadPage.locator(".message-list li.message-card").last().getByText("Replying to root"),
+  ).toBeVisible();
+
+  const msgDb = openMessageDb();
+  try {
+    const tables = msgDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all() as Array<{ name: string }>;
+    expect(tables).toHaveLength(14);
+    const tableNames = tables.map((row) => row.name);
+    expect(tableNames.some((name) => /board|conversation|nested/i.test(name))).toBe(false);
+    const root = msgDb
+      .prepare(
+        "SELECT id, thread_id FROM messages WHERE group_id = ? AND thread_id IS NULL ORDER BY seq ASC LIMIT 1",
+      )
+      .get(groupId) as { id?: string; thread_id?: string | null } | undefined;
+    expect(root?.id).toBeTruthy();
+    expect(root?.thread_id).toBeNull();
+    const replies = msgDb
+      .prepare(
+        `SELECT id, thread_id, reply_to_message_id FROM messages
+         WHERE group_id = ? AND thread_id IS NOT NULL ORDER BY seq ASC`,
+      )
+      .all(groupId) as Array<{
+      id: string;
+      thread_id: string;
+      reply_to_message_id: string | null;
+    }>;
+    expect(replies).toHaveLength(2);
+    expect(new Set(replies.map((row) => row.thread_id)).size).toBe(1);
+    expect(replies[0]!.thread_id).toBe(threadId);
+    expect(replies[1]!.reply_to_message_id).toBe(root!.id);
+    const threadRow = msgDb
+      .prepare("SELECT root_message_id, label FROM threads WHERE id = ?")
+      .get(threadId) as { root_message_id?: string; label?: string | null } | undefined;
+    expect(threadRow?.root_message_id).toBe(root!.id);
+    expect(threadRow?.label).toBe("general");
+    const threadColumns = msgDb
+      .prepare("PRAGMA table_info(threads)")
+      .all() as Array<{ name: string }>;
+    expect(threadColumns.some((column) => column.name === "content_protection")).toBe(false);
+  } finally {
+    msgDb.close();
+  }
+  await waitForGroupDeliveries(groupId, memberA.sub, 3);
+
+  const memberContext = await browser.newContext();
+  try {
+    const memberPage = await memberContext.newPage();
+    await signInAs(memberPage, memberA.username, memberA.password);
+    await memberPage.goto(`/messages/conversations/${groupId}`);
+    await expect(memberPage.locator(".message-list").getByText(rootSubject, { exact: true }).first()).toBeVisible();
+    await memberPage.getByRole("link", { name: /View thread \(2 replies\)/ }).first().click();
+    await expect(memberPage).toHaveURL(new RegExp(`/messages/threads/${threadId}$`));
+    await expect(memberPage.getByRole("heading", { name: "Root message" })).toBeVisible();
+    await expect(memberPage.locator(".message-list").getByText(secondReplySubject, { exact: true })).toBeVisible();
+    await expect(memberPage.locator(".message-body").getByText(secondReplyBody, { exact: true })).toBeVisible();
+  } finally {
+    await memberContext.close();
+  }
+
+  for (const path of ["/messages/board", "/messages/groups"]) {
+    const response = await page.request.get(`${appOrigin()}${path}`, { maxRedirects: 0 });
+    expect([200, 404], path).toContain(response.status());
+    expect([307, 308], path).not.toContain(response.status());
+    const body = await response.text();
+    expect(body).not.toMatch(/Create (board|group)|Durable (board|group)/i);
+  }
+  for (const path of ["/messages/board/example", "/messages/groups/example"]) {
+    const nested = await page.request.get(`${appOrigin()}${path}`, { maxRedirects: 0 });
+    expect(nested.status(), path).toBe(404);
+  }
+
+  // Group-less plaintext root from a service message supports a standalone first-reply thread.
+  const delivery = await seedInboxDeliveries(1, {
+    recipientSub: await getAdminSub(),
+    subjectPrefix: unique("Groupless root"),
+  });
+  await page.goto(`/messages/${delivery.deliveryIds[0]}`);
+  const startThread = page.locator('section[aria-labelledby="start-thread-heading"]');
+  await expect(startThread.getByRole("heading", { name: "Reply in thread" })).toBeVisible();
+  const standaloneReply = unique("Groupless reply");
+  await startThread.getByLabel("Subject", { exact: true }).fill(standaloneReply);
+  await startThread.getByLabel("Message", { exact: true }).fill("Standalone plaintext reply body");
+  await startThread.getByRole("button", { name: "Post first thread reply" }).click();
+  await expect(page).toHaveURL(/\/messages\/threads\/[^/?]+/);
+  await expect(page.getByRole("heading", { name: "Root message" })).toBeVisible();
+  await expect(page.locator(".message-list").getByText(standaloneReply, { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Standalone thread on a group-less root: explicit managed or plaintext protection"),
+  ).toBeVisible();
+});
+
+test("admin broadcast auto-runner sends one plaintext message to all eligible non-self users with metadata-only mail", async ({
   page,
   browser,
 }) => {
   test.setTimeout(300_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  await ensurePrivateLabel(page);
-  const peerA = await createMessagePeer(`${runId}ga`);
-  const peerB = await createMessagePeer(`${runId}gb`);
-  const peerC = await createMessagePeer(`${runId}gc`);
-  const peerAContext = await browser.newContext();
-  const peerBContext = await browser.newContext();
-  const peerCContext = await browser.newContext();
-  const peerAPage = await peerAContext.newPage();
-  const peerBPage = await peerBContext.newPage();
-  const peerCPage = await peerCContext.newPage();
+  const recipient = await createMessagePeer(`${runId}br`);
+  const address = `broadcast-${runId}@example.test`;
+
+  const recipientContext = await browser.newContext();
   try {
-    await signInAs(peerAPage, peerA.username, peerA.password);
-    await signInAs(peerBPage, peerB.username, peerB.password);
-    await signInAs(peerCPage, peerC.username, peerC.password);
-
-    await page.goto("/messages/groups");
-    await expect(page.getByRole("heading", { name: "Your groups" })).toBeVisible();
-    await page.getByLabel("Group label").selectOption("general");
-    await page.getByLabel("Member limit").fill("10");
-    await page.getByRole("button", { name: "Create group" }).click();
-    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
-    generalGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    expect(generalGroupId).not.toBe("");
-    const groupDetail = page.locator("article.message-detail");
-    await expect(groupDetail).toContainText("General");
-    await expect(groupDetail).toContainText("Any member can post");
-    await expect(groupDetail).toContainText("Members can view the directory");
-
-    const addForm = page
-      .locator("form")
-      .filter({ has: page.getByRole("button", { name: "Add members" }) });
-    await addForm
-      .getByLabel("Add members (usernames)")
-      .fill(`${peerA.username} ${peerB.username} ${peerC.username}`);
-    await addForm.getByRole("button", { name: "Add members" }).click();
-    await expect(addForm.locator(".message-status")).toHaveText(
-      /Added 3; unchanged 0\. Member count 4\./,
-    );
-
-    const removeForm = page
-      .locator("form")
-      .filter({ has: page.getByRole("button", { name: "Remove members" }) });
-    await removeForm.getByLabel("Remove members (usernames)").fill(peerC.username);
-    await removeForm.getByRole("button", { name: "Remove members" }).click();
-    await expect(removeForm.locator(".message-status")).toHaveText(
-      /Removed 1; unchanged 0\. Member count 3\./,
-    );
-
-    await addForm.getByLabel("Add members (usernames)").fill(peerC.username);
-    await addForm.getByRole("button", { name: "Add members" }).click();
-    await expect(addForm.locator(".message-status")).toHaveText(
-      /Added 1; unchanged 0\. Member count 4\./,
-    );
-
-    const membersSection = page.locator(
-      'section[aria-labelledby="group-members-heading"]',
-    );
-    for (const peer of [peerA, peerB, peerC]) {
-      await expect(membersSection).toContainText(peer.displayName);
-    }
-    let text = await messageMainText(page);
-    for (const sub of [admin.sub, peerA.sub, peerB.sub, peerC.sub]) {
-      expect(text).not.toContain(sub);
-    }
-
-    await peerAPage.goto(`/messages/groups/${generalGroupId}`);
-    const peerMembers = peerAPage.locator(
-      'section[aria-labelledby="group-members-heading"]',
-    );
-    await expect(peerMembers).toContainText("You");
-    await expect(peerMembers).toContainText(peerB.displayName);
-    await expect(peerMembers).toContainText(peerC.displayName);
-    await expect(peerAPage.getByRole("heading", { name: "Send to group" })).toBeVisible();
+    const recipientPage = await recipientContext.newPage();
+    await signInAs(recipientPage, recipient.username, recipient.password);
+    await recipientPage.goto("/messages/settings");
+    await recipientPage.locator("#notification-email").fill(address);
+    await recipientPage.getByRole("button", { name: "Save notification address" }).click();
     await expect(
-      peerAPage.getByRole("button", { name: "Send group message" }),
-    ).toBeVisible();
-    await expect(
-      peerAPage.getByRole("heading", { name: "Manage members" }),
-    ).toHaveCount(0);
-    text = await messageMainText(peerAPage);
-    for (const sub of [admin.sub, peerA.sub]) expect(text).not.toContain(sub);
-
-    await page.goto("/messages/groups");
-    await page.getByLabel("Group label").selectOption("private");
-    await page.getByLabel("Member limit").fill("5");
-    await page.getByRole("button", { name: "Create group" }).click();
-    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
-    const privateGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    expect(privateGroupId).not.toBe("");
-    await expect(page.locator("article.message-detail")).toContainText("Private Room");
-    const privateAddForm = page
-      .locator("form")
-      .filter({ has: page.getByRole("button", { name: "Add members" }) });
-    await privateAddForm.getByLabel("Add members (usernames)").fill(peerA.username);
-    await privateAddForm.getByRole("button", { name: "Add members" }).click();
-    await expect(privateAddForm.locator(".message-status")).toHaveText(
-      /Added 1; unchanged 0\. Member count 2\./,
-    );
-    await expect(
-      page.locator('section[aria-labelledby="group-members-heading"]'),
-    ).toContainText(peerA.displayName);
-
-    await peerAPage.goto(`/messages/groups/${privateGroupId}`);
-    await expect(peerAPage.locator("article.message-detail")).toContainText("Private Room");
-    const hiddenMembers = peerAPage.locator(
-      'section[aria-labelledby="group-members-heading"]',
-    );
-    await expect(hiddenMembers).toContainText(
-      "The member directory is hidden for this group.",
-    );
-    await expect(hiddenMembers.locator(".message-detail-card")).toHaveCount(0);
-    await expect(
-      peerAPage.getByRole("button", { name: "Send group message" }),
-    ).toBeVisible();
-
-    await page.goto("/messages/groups");
-    await page.getByLabel("Group label").selectOption("announcements");
-    await page.getByLabel("Member limit").fill("5");
-    await page.getByRole("button", { name: "Create group" }).click();
-    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
-    const announcementsGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    expect(announcementsGroupId).not.toBe("");
-    await expect(page.locator("article.message-detail")).toContainText("Announcements");
-    await expect(page.locator("article.message-detail")).toContainText("List");
-    const announcementsAddForm = page
-      .locator("form")
-      .filter({ has: page.getByRole("button", { name: "Add members" }) });
-    await announcementsAddForm
-      .getByLabel("Add members (usernames)")
-      .fill(peerA.username);
-    await announcementsAddForm.getByRole("button", { name: "Add members" }).click();
-    await expect(announcementsAddForm.locator(".message-status")).toHaveText(
-      /Added 1; unchanged 0\. Member count 2\./,
-    );
-
-    await peerAPage.goto(`/messages/groups/${announcementsGroupId}`);
-    const announcementsMembers = peerAPage.locator(
-      'section[aria-labelledby="group-members-heading"]',
-    );
-    await expect(announcementsMembers).toContainText("You");
-    await expect(announcementsMembers).toContainText(admin.name);
-    await expect(
-      peerAPage.getByText("Only group owners can post in this group."),
-    ).toBeVisible();
-    await expect(
-      peerAPage.getByRole("button", { name: "Send group message" }),
-    ).toHaveCount(0);
-
-    await page.goto(`/messages/groups/${announcementsGroupId}`);
-    await expect(page.locator("article.message-detail")).toContainText("Announcements");
-    acceptDialogs(page);
-    await page.getByRole("button", { name: "Delete group" }).click();
-    await expect(page).toHaveURL(/\/messages\/groups$/);
-    await peerAPage.goto(`/messages/groups/${announcementsGroupId}`);
-    await expect(peerAPage.locator("article.message-detail")).toContainText(
-      "Announcements",
-    );
-    await expect(
-      peerAPage.getByText(
-        "This group is deleted; history stays readable and writes are disabled.",
-      ),
-    ).toBeVisible();
-    await expect(
-      peerAPage.getByRole("button", { name: "Send group message" }),
-    ).toHaveCount(0);
-
-    await page.goto(`/messages/groups/${generalGroupId}`);
-    const groupSubject = `Group hello ${runId}`;
-    const groupBody = `Group body ${runId}`;
-    const groupSend = page.locator('section[aria-labelledby="group-send-heading"]');
-    await groupSend.getByLabel("Subject").fill(groupSubject);
-    await groupSend.getByLabel("Message").fill(groupBody);
-    await groupSend.getByRole("button", { name: "Send group message" }).click();
-    await expect(groupSend.locator(".message-status")).toContainText("Message sent.");
-
-    await page.goto("/messages/outbox");
-    const sentCard = cardWithSubject(page, groupSubject);
-    await expect(sentCard).toBeVisible();
-    await sentCard.locator(".message-card-link").click();
-    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-    const outboxMessageId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    expect(outboxMessageId).not.toBe("");
-    await expect(page.getByRole("heading", { name: groupSubject })).toBeVisible();
-    await expect(page.getByRole("link", { name: "General" })).toHaveAttribute(
-      "href",
-      `/messages/groups/${generalGroupId}`,
-    );
-    const fanoutText = await waitForFanoutComplete(page, outboxMessageId, 3);
-    expect(fanoutText).toContain("Complete");
-    const deliveriesSection = page.locator(
-      'section[aria-labelledby="deliveries-heading"]',
-    );
-    for (const peer of [peerA, peerB, peerC]) {
-      await expect(deliveriesSection).toContainText(peer.displayName);
-    }
-    text = await messageMainText(page);
-    for (const sub of [admin.sub, peerA.sub, peerB.sub, peerC.sub]) {
-      expect(text).not.toContain(sub);
-    }
-    expect(text).not.toContain("idempotency");
-    await expect(page.getByRole("link", { name: "More deliveries" })).toHaveCount(0);
-
-    await peerBPage.goto("/messages");
-    const peerBCard = cardWithSubject(peerBPage, groupSubject);
-    await expect(peerBCard).toBeVisible();
-    await expect(peerBCard.locator(".message-sender")).toHaveText(admin.name);
-    await expect(peerBCard.locator(".badge-admin")).toHaveText("Admin");
-    await peerBCard.locator(".message-card-link").click();
-    await expect(
-      peerBPage.getByRole("heading", { name: groupSubject }),
-    ).toBeVisible();
-    await expect(peerBPage.getByRole("link", { name: "General" })).toHaveAttribute(
-      "href",
-      `/messages/groups/${generalGroupId}`,
-    );
-  } finally {
-    await peerAContext.close();
-    await peerBContext.close();
-    await peerCContext.close();
-    await deleteMessagePeer(peerA.sub);
-    await deleteMessagePeer(peerB.sub);
-    await deleteMessagePeer(peerC.sub);
-  }
-});
-
-test("group and standalone threads enforce delivery-filtered private replies", async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(300_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  const peerA = await createMessagePeer(`${runId}ta`);
-  const peerB = await createMessagePeer(`${runId}tb`);
-  const peerC = await createMessagePeer(`${runId}tc`);
-  const peerAContext = await browser.newContext();
-  const peerBContext = await browser.newContext();
-  const peerCContext = await browser.newContext();
-  const peerAPage = await peerAContext.newPage();
-  const peerBPage = await peerBContext.newPage();
-  const peerCPage = await peerCContext.newPage();
-  try {
-    await signInAs(peerAPage, peerA.username, peerA.password);
-    await signInAs(peerBPage, peerB.username, peerB.password);
-    await signInAs(peerCPage, peerC.username, peerC.password);
-
-    await page.goto("/messages/groups");
-    await page.getByLabel("Group label").selectOption("general");
-    await page.getByLabel("Member limit").fill("10");
-    await page.getByRole("button", { name: "Create group" }).click();
-    await expect(page).toHaveURL(/\/messages\/groups\/[0-9a-f-]+$/);
-    const threadGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    expect(threadGroupId).not.toBe("");
-    const addForm = page
-      .locator("form")
-      .filter({ has: page.getByRole("button", { name: "Add members" }) });
-    await addForm
-      .getByLabel("Add members (usernames)")
-      .fill(`${peerA.username} ${peerB.username} ${peerC.username}`);
-    await addForm.getByRole("button", { name: "Add members" }).click();
-    // The shared "general" group may already exist from earlier serial tests
-    // via create-or-get, so assert the addition without assuming a fresh group.
-    await expect(addForm.locator(".message-status")).toHaveText(
-      /Added 3; unchanged 0\. Member count \d+\./,
-    );
-
-    const rootSubject = `Thread root ${runId}`;
-    const rootBody = `Thread root body ${runId}`;
-    const groupSend = page.locator('section[aria-labelledby="group-send-heading"]');
-    await groupSend.getByLabel("Subject").fill(rootSubject);
-    await groupSend.getByLabel("Message").fill(rootBody);
-    await groupSend.getByRole("button", { name: "Send group message" }).click();
-    await expect(groupSend.locator(".message-status")).toContainText("Message sent.");
-    await page.goto("/messages/outbox");
-    const rootCard = cardWithSubject(page, rootSubject);
-    await expect(rootCard).toBeVisible();
-    await rootCard.locator(".message-card-link").click();
-    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-    const rootOutboxId = new URL(page.url()).pathname.split("/").pop() ?? "";
-    await waitForFanoutComplete(page, rootOutboxId);
-
-    await peerAPage.goto("/messages");
-    const inboxCard = cardWithSubject(peerAPage, rootSubject);
-    await expect(inboxCard).toBeVisible();
-    await inboxCard.locator(".message-card-link").click();
-    await expect(peerAPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
-    await expect(
-      peerAPage.getByRole("heading", { name: rootSubject }),
-    ).toBeVisible();
-    await expect(peerAPage.getByRole("link", { name: "General" })).toHaveAttribute(
-      "href",
-      `/messages/groups/${threadGroupId}`,
-    );
-    const startSection = peerAPage.locator(
-      'section[aria-labelledby="start-thread-heading"]',
-    );
-    await expect(startSection).toBeVisible();
-    await expect(
-      startSection.getByText(
-        "Starts a group thread; the first message is sent to the current group snapshot.",
-      ),
-    ).toBeVisible();
-    await startSection.getByLabel("Thread label").selectOption("general");
-    await startSection.getByLabel("Subject").fill(`Re: ${rootSubject}`);
-    const firstReply = `First thread reply ${runId}`;
-    await startSection.getByLabel("First reply").fill(firstReply);
-    await startSection.getByRole("button", { name: "Start thread" }).click();
-    await expect(peerAPage).toHaveURL(/\/messages\/threads\/[0-9a-f-]+$/);
-    groupThreadId = new URL(peerAPage.url()).pathname.split("/").pop() ?? "";
-    expect(groupThreadId).not.toBe("");
-    await expect(peerAPage.locator("article.message-detail")).toContainText(
-      "Group thread",
-    );
-    const groupThreadMessages = peerAPage.locator(
-      'section[aria-labelledby="thread-messages-heading"]',
-    );
-    await expect(groupThreadMessages).toContainText(rootSubject);
-    await expect(groupThreadMessages).toContainText(firstReply);
-
-    const replyForm = peerAPage.locator(
-      'section[aria-labelledby="thread-reply-heading"]',
-    );
-    const privateSubject = `Private reply ${runId}`;
-    const privateBody = `Only peer B ${runId}`;
-    await expect(
-      replyForm.getByRole("option", { name: "Reply to group" }),
-    ).toHaveCount(1);
-    await expect(
-      replyForm.getByRole("option", {
-        name: "Reply to selected members (this message only)",
-      }),
-    ).toHaveCount(1);
-    await expect(
-      replyForm.getByText(/group roster is unchanged/),
-    ).toBeVisible();
-    await replyForm.getByLabel("Recipients").selectOption("specific");
-    await expect(
-      replyForm.getByRole("group", {
-        name: "Reply to selected members (this message only)",
-      }),
-    ).toBeVisible();
-    await replyForm
-      .locator(`input[name="recipients"][value="${peerB.username}"]`)
-      .check();
-    await replyForm.getByLabel("Subject").fill(privateSubject);
-    await replyForm.getByLabel("Reply", { exact: true }).fill(privateBody);
-    const replyResponse = peerAPage.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === `/messages/threads/${groupThreadId}`,
-    );
-    await replyForm.getByRole("button", { name: "Send reply" }).click();
-    await replyResponse;
-    await peerAPage.reload();
-    await expect(
-      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
-    ).toContainText(privateSubject);
-    await expect(
-      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
-    ).toContainText(privateBody);
-
-    await peerBPage.goto(`/messages/threads/${groupThreadId}`);
-    const peerBMessages = peerBPage.locator(
-      'section[aria-labelledby="thread-messages-heading"]',
-    );
-    await expect(peerBMessages).toContainText(privateSubject);
-    await expect(peerBMessages).toContainText(privateBody);
-    for (const sub of [admin.sub, peerA.sub, peerB.sub, peerC.sub]) {
-      expect(await messageMainText(peerBPage)).not.toContain(sub);
-    }
-
-    for (const viewerPage of [peerCPage, page]) {
-      await viewerPage.goto(`/messages/threads/${groupThreadId}`);
-      const visible = viewerPage.locator(
-        'section[aria-labelledby="thread-messages-heading"]',
-      );
-      await expect(visible).toContainText(rootSubject);
-      await expect(visible).toContainText(firstReply);
-      await expect(visible).not.toContainText(privateSubject);
-      await expect(visible).not.toContainText(privateBody);
-    }
-
-    await peerCPage.goto(`/messages/groups/${threadGroupId}`);
-    const peerCGroupMessages = peerCPage.locator(
-      'section[aria-labelledby="group-messages-heading"]',
-    );
-    await expect(peerCGroupMessages).toContainText(rootSubject);
-    await expect(peerCGroupMessages).not.toContainText(privateSubject);
-
-    await peerBPage.goto("/messages");
-    await expect(cardWithSubject(peerBPage, privateSubject)).toBeVisible();
-    await peerCPage.goto("/messages");
-    await expect(cardWithSubject(peerCPage, privateSubject)).toHaveCount(0);
-    await page.goto("/messages");
-    await expect(cardWithSubject(page, privateSubject)).toHaveCount(0);
-
-    const directSubject = `Direct root ${runId}`;
-    await page.goto("/messages/new");
-    await page.getByLabel("To (username)").fill(peerA.username);
-    await page.getByLabel("Subject").fill(directSubject);
-    await page.getByLabel("Message", { exact: true }).fill(`Direct body ${runId}`);
-    await page.getByRole("button", { name: "Send message" }).click();
-    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-
-    await peerAPage.goto("/messages");
-    const directCard = cardWithSubject(peerAPage, directSubject);
-    await expect(directCard).toBeVisible();
-    await directCard.locator(".message-card-link").click();
-    await expect(peerAPage).toHaveURL(/\/messages\/[0-9a-f-]+$/);
-    const standaloneStart = peerAPage.locator(
-      'section[aria-labelledby="start-thread-heading"]',
-    );
-    await expect(standaloneStart).toBeVisible();
-    await expect(
-      standaloneStart.getByText(
-        "Starts a standalone thread with the existing participants.",
-      ),
-    ).toBeVisible();
-    await standaloneStart.getByLabel("Thread label").selectOption("general");
-    await standaloneStart.getByLabel("Subject").fill(`Re: ${directSubject}`);
-    const standaloneReply = `Standalone first reply ${runId}`;
-    await standaloneStart.getByLabel("First reply").fill(standaloneReply);
-    await standaloneStart.getByRole("button", { name: "Start thread" }).click();
-    await expect(peerAPage).toHaveURL(/\/messages\/threads\/[0-9a-f-]+$/);
-    standaloneThreadId = new URL(peerAPage.url()).pathname.split("/").pop() ?? "";
-    expect(standaloneThreadId).not.toBe("");
-    await expect(peerAPage.locator("article.message-detail")).toContainText(
-      "Standalone thread",
-    );
-    const participants = peerAPage.locator(
-      'section[aria-labelledby="thread-participants-heading"]',
-    );
-    await expect(participants).toContainText("You");
-    await expect(participants).toContainText(admin.name);
-    const standaloneMessages = peerAPage.locator(
-      'section[aria-labelledby="thread-messages-heading"]',
-    );
-    await expect(standaloneMessages).toContainText(directSubject);
-    await expect(standaloneMessages).toContainText(standaloneReply);
-
-    const standaloneReplyForm = peerAPage.locator(
-      'section[aria-labelledby="thread-reply-heading"]',
-    );
-    const standalonePrivateSubject = `Standalone private ${runId}`;
-    const standalonePrivateBody = `Only admin ${runId}`;
-    await expect(
-      standaloneReplyForm.getByRole("option", {
-        name: "Reply to thread participants",
-      }),
-    ).toHaveCount(1);
-    await expect(
-      standaloneReplyForm.getByRole("option", { name: "Add participants" }),
-    ).toHaveCount(1);
-    await expect(
-      standaloneReplyForm.getByText(/future replies to the thread include them/),
-    ).toBeVisible();
-    await standaloneReplyForm.getByLabel("Recipients").selectOption("specific");
-    await expect(
-      standaloneReplyForm.getByRole("group", { name: "Add participants" }),
-    ).toBeVisible();
-    await standaloneReplyForm
-      .locator(`input[name="recipients"][value="${ADMIN_USERNAME}"]`)
-      .check();
-    await standaloneReplyForm
-      .getByLabel("Subject")
-      .fill(standalonePrivateSubject);
-    await standaloneReplyForm
-      .getByLabel("Reply", { exact: true })
-      .fill(standalonePrivateBody);
-    const standaloneResponse = peerAPage.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname ===
-          `/messages/threads/${standaloneThreadId}`,
-    );
-    await standaloneReplyForm.getByRole("button", { name: "Send reply" }).click();
-    await standaloneResponse;
-    await peerAPage.reload();
-    await expect(
-      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
-    ).toContainText(standalonePrivateSubject);
-    await expect(
-      peerAPage.locator('section[aria-labelledby="thread-messages-heading"]'),
-    ).toContainText(standalonePrivateBody);
-
-    await page.goto(`/messages/threads/${standaloneThreadId}`);
-    const adminStandaloneMessages = page.locator(
-      'section[aria-labelledby="thread-messages-heading"]',
-    );
-    await expect(adminStandaloneMessages).toContainText(standalonePrivateSubject);
-    await expect(adminStandaloneMessages).toContainText(standalonePrivateBody);
-    await expect(
-      page.locator('section[aria-labelledby="thread-participants-heading"]'),
-    ).toContainText(peerA.displayName);
-    const adminThreadText = await messageMainText(page);
-    for (const sub of [admin.sub, peerA.sub]) {
-      expect(adminThreadText).not.toContain(sub);
+      recipientPage.locator('section[aria-labelledby="address-heading"] .message-status'),
+    ).toHaveText("Verification email sent.");
+    const verification = await waitForMail({
+      to: address,
+      subject: "Confirm your email address",
+    });
+    const confirmPage = await recipientContext.newPage();
+    try {
+      await confirmPage.goto(verification.confirm!.link);
+      await confirmPage.getByRole("button", { name: "Confirm email address" }).click();
+      await expect(confirmPage).toHaveURL(/\/messages\/settings\?verified=1$/);
+    } finally {
+      await confirmPage.close();
     }
   } finally {
-    await peerAContext.close();
-    await peerBContext.close();
-    await peerCContext.close();
-    await deleteMessagePeer(peerA.sub);
-    await deleteMessagePeer(peerB.sub);
-    await deleteMessagePeer(peerC.sub);
+    await recipientContext.close();
   }
-});
 
-test("durable all-active broadcast stays owner-only, isolates another admin's sweep, and sends once without a group", async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(300_000);
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  acceptDialogs(page);
-  const peer1 = await createMessagePeer(`${runId}b1`);
-  const peer2 = await createMessagePeer(`${runId}b2`);
-  const admin2Username = `e2eadmin2${runId}`.toLowerCase();
-  const admin2Password = `e2e-admin2-password-${runId}`;
-  const admin2DisplayName = `Second Admin ${runId}`;
-  let admin2Created = false;
-  const peer1Context = await browser.newContext();
-  const peer2Context = await browser.newContext();
-  const admin2Context = await browser.newContext();
-  const peer1Page = await peer1Context.newPage();
-  const peer2Page = await peer2Context.newPage();
-  const admin2Page = await admin2Context.newPage();
+  await clearMail();
+  await page.goto("/admin/messages/broadcast");
+  const subject = unique("Admin broadcast");
+  const body = `Broadcast body ${runId}`;
+  await page.getByLabel("Subject").fill(subject);
+  await page.getByLabel("Message", { exact: true }).fill(body);
+  await page.getByRole("button", { name: "Start new broadcast" }).click();
+  await expect(page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
+  await waitForBroadcastStatus(page, "Sent");
+
+  const outboxHref = await page
+    .getByRole("link", { name: "View outbox message and fan-out progress" })
+    .getAttribute("href");
+  const messageId = outboxHref?.split("/").pop() ?? "";
+  expect(messageId).not.toBe("");
+  await page.goto(`/messages/outbox/${messageId}`);
+  await expect(page.getByRole("heading", { name: subject })).toBeVisible();
+  await expect(page.locator(".message-body").getByText(body, { exact: true })).toBeVisible();
+  await waitForMessageFanout(messageId, "complete");
+
+  const adminSub = await getAdminSub();
+  const db = openMessageDb();
+  let recipientDeliveryId = "";
   try {
-    await signInAs(peer1Page, peer1.username, peer1.password);
-    await signInAs(peer2Page, peer2.username, peer2.password);
-
-    await page.goto("/admin/users");
-    await page.fill("#new-user-username", admin2Username);
-    await page.fill("#new-user-name", admin2DisplayName);
-    await page.fill("#new-user-password", admin2Password);
-    await page.selectOption("#new-user-role", "admin");
-    await page.getByRole("button", { name: "Create user" }).click();
-    await expect(page.locator("tr", { hasText: admin2Username })).toContainText("admin");
-    admin2Created = true;
-    const admin2Sub = await getAuthUserSub(admin2Username);
-    await signInAs(admin2Page, admin2Username, admin2Password);
-    acceptDialogs(admin2Page);
-
-    await page.goto("/admin/messages/broadcast");
-    await expect(
-      page.getByRole("heading", { name: "All-active broadcast" }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Start new broadcast" }).click();
-    await expect(page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
-    const broadcastUrl = page.url();
-    const broadcastId = new URL(broadcastUrl).searchParams.get("broadcast") ?? "";
-    expect(broadcastId).not.toBe("");
-    const current = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(current).toContainText("Scanning");
-    await expect(current).not.toContainText("bc-");
-    await expect(current.getByRole("link", { name: /broadcast group/i })).toHaveCount(0);
-    const scanningPairs = await metaPairs(current);
-    expect(scanningPairs["Status"]).toBe("Scanning");
-    expect(scanningPairs["Broadcast ID"]).toBe(broadcastId);
-    expect(scanningPairs["Explicit audience"]).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    );
-    const audienceId = scanningPairs["Explicit audience"];
-    expect(scanningPairs["Audience entries"]).toBe("0");
-
-    await page.reload();
-    const reloadedPairs = await metaPairs(
-      page.locator('section[aria-labelledby="current-broadcast-heading"]'),
-    );
-    expect(reloadedPairs["Status"]).toBe("Scanning");
-    expect(reloadedPairs["Explicit audience"]).toBe(audienceId);
-
-    // A second admin views A's broadcast read-only: metadata is visible, but
-    // no advance/abandon controls or ownership-equivalent actions exist.
-    await admin2Page.goto(broadcastUrl);
-    const admin2Current = admin2Page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(admin2Current).toContainText("Scanning");
-    expect((await metaPairs(admin2Current))["Explicit audience"]).toBe(audienceId);
-    await expect(admin2Current).toContainText(
-      "Only the admin who started this broadcast can continue or clean it up.",
-    );
-    await expect(admin2Page.getByRole("button", { name: "Scan next window" })).toHaveCount(0);
-    await expect(admin2Page.getByRole("button", { name: "Abandon broadcast" })).toHaveCount(0);
-    await expect(
-      admin2Page.locator('section[aria-labelledby="broadcast-history-heading"]'),
-    ).toContainText("Started by another admin");
-
-    // B can start and abandon their own broadcast, but that must not sweep or
-    // alter A's audience or record.
-    await admin2Page.goto("/admin/messages/broadcast");
-    await admin2Page.getByRole("button", { name: "Start new broadcast" }).click();
-    await expect(admin2Page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
-    const admin2BroadcastUrl = admin2Page.url();
-    const admin2BroadcastId = new URL(admin2BroadcastUrl).searchParams.get("broadcast") ?? "";
-    expect(admin2BroadcastId).not.toBe("");
-    expect(admin2BroadcastId).not.toBe(broadcastId);
-    const admin2OwnCurrent = admin2Page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(admin2OwnCurrent).toContainText("Scanning");
-    await expect(admin2OwnCurrent).not.toContainText(
-      "Only the admin who started this broadcast can continue or clean it up.",
-    );
-    const admin2OwnPairs = await metaPairs(admin2OwnCurrent);
-    expect(admin2OwnPairs["Explicit audience"]).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    );
-    expect(admin2OwnPairs["Explicit audience"]).not.toBe(audienceId);
-    await expect(admin2Page.getByRole("button", { name: "Scan next window" })).toBeVisible();
-    await admin2Page.getByRole("button", { name: "Abandon broadcast" }).click();
-    await waitForBroadcastStatus(admin2Page, admin2BroadcastUrl, "Abandoned");
-
-    // A's record and audience survived B's start/sweep untouched, and A
-    // resumes and sends once.
-    await page.goto(broadcastUrl);
-    const currentBeforeScan = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(currentBeforeScan).toContainText("Scanning");
-    expect((await metaPairs(currentBeforeScan))["Explicit audience"]).toBe(audienceId);
-    const scanResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/admin/messages/broadcast",
-    );
-    await page.getByRole("button", { name: "Scan next window" }).click();
-    await scanResponse;
-    await waitForBroadcastStatus(page, broadcastUrl, "Sent");
-
-    await expect(current).toContainText(
-      "This broadcast was already sent and cannot send again.",
-    );
-    await expect(page.getByRole("button", { name: "Scan next window" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Abandon broadcast" })).toHaveCount(0);
-    const sentPairs = await metaPairs(current);
-    expect(sentPairs["Explicit audience"]).toBeUndefined();
-    const eligibleScanned = Number(sentPairs["Eligible users scanned"] ?? "0");
-    const audienceEntries = Number(sentPairs["Audience entries"] ?? "0");
-    expect(eligibleScanned).toBeGreaterThanOrEqual(3);
-    expect(audienceEntries).toBe(eligibleScanned);
-
-    const outboxHref = await current
-      .getByRole("link", {
-        name: "View outbox message and fan-out progress",
-      })
-      .getAttribute("href");
-    expect(outboxHref).toMatch(/^\/messages\/outbox\/[0-9a-f-]{36}$/);
-    const broadcastMessageId = (outboxHref ?? "").split("/").pop() ?? "";
-    expect(broadcastMessageId).not.toBe("");
-
-    await page.reload();
-    const reloadedSent = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(reloadedSent).toContainText(
-      "This broadcast was already sent and cannot send again.",
-    );
-    await expect(
-      reloadedSent.getByRole("link", {
-        name: "View outbox message and fan-out progress",
-      }),
-    ).toHaveAttribute("href", outboxHref ?? "");
-    await expect(
-      page.locator('section[aria-labelledby="broadcast-history-heading"]'),
-    ).toContainText("Sent");
-
-    // The initiating admin owns the outbox view (message reads stay sender-scoped).
-    await page.goto(outboxHref ?? "");
-    await expect(
-      page.getByRole("heading", { name: "Admin broadcast" }),
-    ).toBeVisible();
-    const outboxArticle = page.locator("article.message-detail");
-    const outboxPairs = await metaPairs(outboxArticle);
-    expect(outboxPairs["Group"]).toBeUndefined();
-    expect(outboxPairs["Thread"]).toBeUndefined();
-    await expect(page.locator('a[href^="/messages/groups/"]')).toHaveCount(0);
-    const outboxText = await messageMainText(page);
-    expect(outboxText).not.toContain("bc-");
-    const outboxFanout = page.locator(
-      'section[aria-labelledby="fanout-heading"]',
-    );
-    await expect(outboxFanout).toContainText("Explicit audience");
-    await expect(outboxFanout).not.toContainText("Group snapshot");
-    const fanoutText = await waitForFanoutComplete(
-      page,
-      broadcastMessageId,
-      audienceEntries,
-    );
-    expect(fanoutText).toContain("Complete");
-    expect(fanoutText).toContain("Explicit audience");
-    const broadcastDeliveries = page.locator(
-      'section[aria-labelledby="deliveries-heading"]',
-    );
-    await expect(broadcastDeliveries).toContainText(peer1.displayName);
-    await expect(broadcastDeliveries).toContainText(peer2.displayName);
-    await expect(broadcastDeliveries).toContainText(admin2DisplayName);
-    const recipientNames = (
-      await broadcastDeliveries.locator(".message-sender").allInnerTexts()
-    ).map((name) => name.trim());
-    expect(recipientNames).not.toContain(admin.name);
-    expect(recipientNames).not.toContain("You");
-    expect(recipientNames).toContain(peer1.displayName);
-    expect(recipientNames).toContain(peer2.displayName);
-    expect(recipientNames).toContain(admin2DisplayName);
-    const afterFanoutText = await messageMainText(page);
-    for (const sub of [admin.sub, admin2Sub, peer1.sub, peer2.sub]) {
-      expect(afterFanoutText).not.toContain(sub);
-    }
-    expect(afterFanoutText).not.toContain("message_broadcasts");
-
-    await peer1Page.goto("/messages");
-    const broadcastCard = cardWithSubject(peer1Page, "Admin broadcast");
-    await expect(broadcastCard).toBeVisible();
-    await broadcastCard.locator(".message-card-link").click();
-    await expect(peer1Page).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
-    await expect(
-      peer1Page.getByRole("heading", { name: "Admin broadcast" }),
-    ).toBeVisible();
-    const recipientArticle = peer1Page.locator("article.message-detail");
-    await expect(recipientArticle).toContainText(
-      "An administrative broadcast was sent to all eligible users.",
-    );
-    const recipientPairs = await metaPairs(recipientArticle);
-    expect(recipientPairs["From"]).toContain(admin.name);
-    expect(recipientPairs["Group"]).toBeUndefined();
-    await expect(
-      recipientArticle.locator('a[href^="/messages/groups/"]'),
-    ).toHaveCount(0);
-    await expect(
-      peer1Page.locator('section[aria-labelledby="start-thread-heading"]'),
-    ).toBeVisible();
-
-    await peer2Page.goto("/messages");
-    await expect(cardWithSubject(peer2Page, "Admin broadcast")).toBeVisible();
-    await admin2Page.goto("/messages");
-    await expect(cardWithSubject(admin2Page, "Admin broadcast")).toBeVisible();
-    await page.goto("/messages");
-    await expect(cardWithSubject(page, "Admin broadcast")).toHaveCount(0);
-
-    await page.goto("/messages/groups");
-    await expect(page.getByRole("link", { name: /Admin broadcast/i })).toHaveCount(0);
-    expect(await messageMainText(page)).not.toContain("bc-");
-    await page.goto("/admin/messages/groups");
-    await expect(
-      page.getByRole("heading", { name: "Groups", exact: true }),
-    ).toBeVisible();
-    await expect(page.getByRole("link", { name: /Admin broadcast/ })).toHaveCount(0);
-    await expect(page.getByText("No failed fan-out jobs.")).toBeVisible();
+    const row = db
+      .prepare(
+        "SELECT content_protection, content_envelope, sender_kind FROM messages WHERE id = ?",
+      )
+      .get(messageId) as
+      | { content_protection: string; content_envelope: string; sender_kind: string }
+      | undefined;
+    expect(row?.content_protection).toBe("plaintext");
+    expect(row?.sender_kind).toBe("user");
+    expect(row?.content_envelope).not.toContain(subject);
+    const selfDelivery = db
+      .prepare("SELECT COUNT(*) AS count FROM deliveries WHERE message_id = ? AND recipient_auth_sub = ?")
+      .get(messageId, adminSub) as { count: number };
+    expect(selfDelivery.count).toBe(0);
+    const recipientDelivery = db
+      .prepare(
+        "SELECT d.id FROM deliveries d WHERE d.message_id = ? AND d.recipient_auth_sub = ?",
+      )
+      .get(messageId, recipient.sub) as { id?: string } | undefined;
+    expect(recipientDelivery?.id).toBeTruthy();
+    recipientDeliveryId = recipientDelivery!.id!;
   } finally {
-    await peer1Context.close();
-    await peer2Context.close();
-    await admin2Context.close();
-    if (admin2Created) {
-      await page.goto("/admin/users");
-      const row = page.locator("tr", { hasText: admin2Username });
-      if ((await row.count()) > 0) {
-        await row.getByRole("button", { name: "Remove" }).click();
-        await expect(page.locator("tr", { hasText: admin2Username })).toHaveCount(0);
-      }
-    }
-    await deleteMessagePeer(peer1.sub);
-    await deleteMessagePeer(peer2.sub);
+    db.close();
   }
+
+  const readContext = await browser.newContext();
+  try {
+    const readPage = await readContext.newPage();
+    await signInAs(readPage, recipient.username, recipient.password);
+    await readPage.goto("/messages");
+    const listText = await messageMainText(readPage);
+    expect(listText).toContain("Message — open to view");
+    expect(listText).not.toContain(subject);
+    await readPage.goto(`/messages/${recipientDeliveryId}`);
+    await expect(readPage.getByRole("heading", { name: subject })).toBeVisible();
+    await expect(readPage.locator(".message-body").getByText(body, { exact: true })).toBeVisible();
+  } finally {
+    await readContext.close();
+  }
+
+  const mail = await waitForNotificationMail(address, (candidate) =>
+    candidate.text.includes(`Open: ${appOrigin()}`),
+  );
+  expect(mail.text).toContain("Conversation: Direct message");
+  expect(mail.text).toContain("Admin");
+  expect(mail.text).not.toContain(subject);
+  expect(mail.text).not.toContain(body);
 });
 
-test("all-active broadcast with no eligible recipients reports no recipients and cleans up", async ({
+test("inbox/outbox cursor pagination keeps bounded sealed stack and invalid link recovery", async ({
   page,
 }) => {
   test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  acceptDialogs(page);
-  let deactivated: string[] = [];
-  try {
-    deactivated = await deactivateOtherAuthUsers(admin.sub);
-    await page.goto("/admin/messages/broadcast");
-    await page.getByRole("button", { name: "Start new broadcast" }).click();
-    await expect(page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
-    const broadcastUrl = page.url();
-    const broadcastId = new URL(broadcastUrl).searchParams.get("broadcast") ?? "";
-    const current = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(current).toContainText("Scanning");
-    expect((await metaPairs(current))["Explicit audience"]).toBeTruthy();
-    const scanResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/admin/messages/broadcast",
-    );
-    await page.getByRole("button", { name: "Scan next window" }).click();
-    await scanResponse;
-    await waitForBroadcastStatus(page, broadcastUrl, "No eligible recipients");
-    const terminalPairs = await metaPairs(current);
-    expect(terminalPairs["Status"]).toBe("No eligible recipients");
-    expect(terminalPairs["Audience entries"]).toBe("0");
-    expect(terminalPairs["Eligible users scanned"]).toBe("0");
-    expect(terminalPairs["Explicit audience"]).toBeUndefined();
-    await expect(current).toContainText("This broadcast found no eligible recipients.");
-    await expect(
-      current.getByRole("link", { name: "View outbox message and fan-out progress" }),
-    ).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Scan next window" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Abandon broadcast" })).toHaveCount(0);
-
-    await page.goto("/messages");
-    await expect(cardWithSubject(page, "Admin broadcast")).toHaveCount(0);
-
-    // The zero-recipient record's audience was cleaned up, so a new broadcast starts.
-    await page.goto("/admin/messages/broadcast");
-    await page.getByRole("button", { name: "Start new broadcast" }).click();
-    await expect(page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
-    const nextUrl = page.url();
-    expect(new URL(nextUrl).searchParams.get("broadcast")).not.toBe(broadcastId);
-    const nextCurrent = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(nextCurrent).toContainText("Scanning");
-    await page.getByRole("button", { name: "Abandon broadcast" }).click();
-    await waitForBroadcastStatus(page, nextUrl, "Abandoned");
-    await expect(
-      page.locator('section[aria-labelledby="current-broadcast-heading"]'),
-    ).toContainText("This broadcast was abandoned; start a new broadcast to send again.");
-  } finally {
-    await reactivateAuthUsers(deactivated);
-  }
-});
-
-test("all-active broadcast open-audience cap stops cleanly and abandon releases cleanup", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  acceptDialogs(page);
-  const capInputSelector =
-    'input[name="setting_max_open_audiences_per_principal"]';
-  let capChanged = false;
-  try {
-    await page.goto("/admin/messages");
-    const capInput = page.locator(capInputSelector);
-    await expect(capInput).toHaveValue("4");
-    await capInput.fill("1");
-    await page.getByRole("button", { name: "Save settings" }).click();
-    await expect(page.getByText("Message settings saved.")).toBeVisible();
-    capChanged = true;
-
-    await page.goto("/admin/messages/broadcast");
-    await page.getByRole("button", { name: "Start new broadcast" }).click();
-    await expect(page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
-    const firstUrl = page.url();
-    const firstId = new URL(firstUrl).searchParams.get("broadcast") ?? "";
-    const firstCurrent = page.locator(
-      'section[aria-labelledby="current-broadcast-heading"]',
-    );
-    await expect(firstCurrent).toContainText("Scanning");
-    const firstAudience = (await metaPairs(firstCurrent))["Explicit audience"] ?? "";
-    expect(firstAudience).not.toBe("");
-
-    await page.goto("/admin/messages/broadcast");
-    await page.getByRole("button", { name: "Start new broadcast" }).click();
-    const startStatus = page.locator(
-      'section[aria-labelledby="start-broadcast-heading"] .message-status',
-    );
-    await expect(startStatus).toContainText(
-      "Too many open explicit audiences are waiting",
-    );
-    await expect(startStatus).toContainText("Start a new broadcast to send again.");
-    await page.reload();
-    const history = page.locator(
-      'section[aria-labelledby="broadcast-history-heading"]',
-    );
-    await expect(
-      history.locator(".message-card").filter({ hasText: "Stopped" }).first(),
-    ).toBeVisible();
-
-    await page.goto(firstUrl);
-    await page.getByRole("button", { name: "Abandon broadcast" }).click();
-    await waitForBroadcastStatus(page, firstUrl, "Abandoned");
-    const abandonedPairs = await metaPairs(
-      page.locator('section[aria-labelledby="current-broadcast-heading"]'),
-    );
-    expect(abandonedPairs["Status"]).toBe("Abandoned");
-    expect(abandonedPairs["Explicit audience"]).toBeUndefined();
-
-    await page.goto("/admin/messages/broadcast");
-    await page.getByRole("button", { name: "Start new broadcast" }).click();
-    await expect(page).toHaveURL(/\/admin\/messages\/broadcast\?broadcast=[0-9a-f-]{36}$/);
-    const thirdUrl = page.url();
-    const nextId = new URL(thirdUrl).searchParams.get("broadcast") ?? "";
-    expect(nextId).not.toBe(firstId);
-    await expect(
-      page.locator('section[aria-labelledby="current-broadcast-heading"]'),
-    ).toContainText("Scanning");
-    await page.getByRole("button", { name: "Abandon broadcast" }).click();
-    await waitForBroadcastStatus(page, thirdUrl, "Abandoned");
-  } finally {
-    if (capChanged) {
-      await page.goto("/admin/messages");
-      const capInput = page.locator(capInputSelector);
-      await capInput.fill("4");
-      await page.getByRole("button", { name: "Save settings" }).click();
-      await expect(page.getByText("Message settings saved.")).toBeVisible();
-    }
-  }
-});
-
-test("outbox pagination keeps cursors in a bounded stack", async ({ page }) => {
-  test.setTimeout(300_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  const subjects: string[] = [];
-  for (let index = 1; index <= 21; index += 1) {
-    const subject = `Outbox page ${runId} ${index}`;
-    subjects.push(subject);
-    await page.goto("/messages/new");
-    await page.getByLabel("To (username)").fill(ADMIN_USERNAME);
-    await page.getByLabel("Subject").fill(subject);
-    await page
-      .getByLabel("Message", { exact: true })
-      .fill(`Outbox page body ${index} ${runId}`);
-    await page.getByRole("button", { name: "Send message" }).click();
-    await expect(page).toHaveURL(/\/messages\/outbox\/[0-9a-f-]+$/);
-  }
-
-  await page.goto("/messages/outbox");
-  await expect(page.getByRole("heading", { name: "Outbox" })).toBeVisible();
-  await expect(page.locator(".message-card").first()).toBeVisible();
-  expect(await page.locator(".message-card").count()).toBeLessThanOrEqual(20);
+  const peer = await createMessagePeer(`${runId}pg`);
+  const seeded = await seedInboxDeliveries(105, { recipientSub: peer.sub });
+  await signInAs(page, peer.username, peer.password);
+  await page.goto("/messages");
+  await expect(cardWithPlaceholder(page).first()).toBeVisible();
+  expect(await cardWithPlaceholder(page).count()).toBeLessThanOrEqual(20);
   await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
-  const seenSubjects: string[] = [];
-  async function collectOutboxPage(): Promise<void> {
-    const pageSubjects = await page
-      .locator(".message-card .message-subject")
-      .allInnerTexts();
-    expect(pageSubjects.length).toBeLessThanOrEqual(20);
-    seenSubjects.push(...pageSubjects);
+
+  function assertSealedCursor(url: string): void {
+    const cursor = new URL(url).searchParams.get("cursor");
+    expect(cursor).toBeTruthy();
+    const decoded = Buffer.from(cursor!, "base64url").toString("utf8");
+    expect(decoded).not.toMatch(/"(route|seq|createdAt|messageId|authSub|id)"/);
   }
-  await collectOutboxPage();
+
   await page.getByRole("link", { name: "Next" }).click();
   await page.waitForURL(/cursor=/);
   assertSealedCursor(page.url());
   await expect(page.getByRole("link", { name: "Previous" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
-  await collectOutboxPage();
-  await page.getByRole("link", { name: "Previous" }).click();
-  await page.waitForURL(
-    (url) => url.pathname === "/messages/outbox" && url.search === "",
-  );
-  await expect(page.getByRole("link", { name: "Previous" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Next" }).click();
-  await page.waitForURL(/cursor=/);
-  assertSealedCursor(page.url());
-  let pages = 1;
-  while ((await page.getByRole("link", { name: "Next" }).count()) > 0) {
-    pages += 1;
-    expect(pages).toBeLessThan(20);
-    const previousUrl = page.url();
-    await page.getByRole("link", { name: "Next" }).click();
-    await page.waitForURL((url) => url.toString() !== previousUrl);
-    assertSealedCursor(page.url());
-    await collectOutboxPage();
-  }
-  for (const subject of subjects) {
-    expect(
-      seenSubjects.filter((seen) => seen === subject),
-      `${subject} should appear exactly once across outbox pages`,
-    ).toHaveLength(1);
-  }
   await page.getByRole("link", { name: "Start over" }).click();
-  await page.waitForURL(
-    (url) => url.pathname === "/messages/outbox" && url.search === "",
-  );
-  expect(page.url()).not.toContain("cursor=");
+  await page.waitForURL((url) => url.pathname === "/messages" && url.search === "");
+
+  await page.goto("/messages?cursor=not-a-valid-cursor");
+  await expect(page.getByText("This page link is invalid.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
+  await page.getByRole("link", { name: "Start over" }).click();
+  await expect(page).toHaveURL(/\/messages$/);
+
+  await page.goto("/messages/outbox?cursor=not-a-valid-cursor");
+  await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
+  const seededIds = seeded.messageIds;
+  expect(seededIds).toHaveLength(105);
 });
 
-test("admin message settings and cleanup", async ({ page }) => {
-  test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  await page.goto("/admin/messages");
-  await expect(page.locator(".admin-main")).toBeVisible();
-  const statsSection = page.locator('section[aria-labelledby="message-stats-heading"]');
-  await expect(statsSection.getByRole("heading", { name: "Statistics" })).toBeVisible();
-  const statCards = statsSection.locator(".stat-card");
-  await expect(statCards).toHaveCount(17);
-  await expect(statCards.filter({ hasText: "Uptime" })).toHaveCount(1);
-  await expect(statCards.filter({ hasText: "Email jobs sent" })).toHaveCount(1);
-
-  const settingInputs = page.locator('.message-setting-field input[name^="setting_"]');
-  await expect(settingInputs).toHaveCount(36);
-  await expect(
-    page.getByLabel("Open explicit audiences per creator (0 = disabled) (audiences)", {
-      exact: true,
-    }),
-  ).toHaveValue("4");
-  await expect(
-    page.getByLabel("Unreferenced audience retention (days)", { exact: true }),
-  ).toHaveValue("90");
-  await expect(
-    page.getByLabel("Fan-out deliveries inserted per batch (deliveries)", {
-      exact: true,
-    }),
-  ).toHaveValue("1000");
-  await expect(
-    page.getByLabel("Failed fan-out retry retention (days)", { exact: true }),
-  ).toHaveValue("7");
-  const tombstone = page.getByLabel("Idempotency tombstone retention (days)", {
-    exact: true,
-  });
-  await expect(tombstone).toHaveValue("30");
-  await tombstone.fill("31");
-  await page.getByRole("button", { name: "Save settings" }).click();
-  await expect(page.getByText("Message settings saved.")).toBeVisible();
-  await page.reload();
-  await expect(tombstone).toHaveValue("31");
-
-  await tombstone.fill("30");
-  await page.getByRole("button", { name: "Save settings" }).click();
-  await expect(page.getByText("Message settings saved.")).toBeVisible();
-  await page.reload();
-  await expect(tombstone).toHaveValue("30");
-
-  acceptDialogs(page);
-  await page.getByRole("button", { name: "Run cleanup" }).click();
-  const result = page.locator(".message-gc-result");
-  await expect(result).toBeVisible();
-  for (const label of [
-    "Deliveries purged",
-    "Messages purged",
-    "Email jobs purged",
-    "Audiences purged",
-    "Tombstones created",
-    "Tombstones purged",
-    "Verification hashes cleared",
-  ]) {
-    await expect(
-      result.locator(".message-gc-row").filter({ hasText: label }).locator("dd"),
-    ).toHaveText("0");
+test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site_config", async () => {
+  const adminSub = await getAdminSub();
+  const db = openAppDb();
+  try {
+    db.prepare(
+      "INSERT INTO site_config (key, value) VALUES ('e2e-sentinel', 'preserve-me') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run();
+    db.prepare(
+      "INSERT INTO verified_identities (auth_sub, verified_at) VALUES (?, datetime('now')) ON CONFLICT(auth_sub) DO UPDATE SET verified_at = excluded.verified_at",
+    ).run(adminSub);
+  } finally {
+    db.close();
   }
-  await expect(page.getByRole("button", { name: /retry/i })).toHaveCount(0);
-});
 
-test("message pages fit phone widths", async ({ page }) => {
-  test.setTimeout(180_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  expect(seededDeliveryId).not.toBe("");
-  expect(adminSentMessageId).not.toBe("");
-  expect(generalGroupId).not.toBe("");
-  expect(groupThreadId).not.toBe("");
-  const routes: Array<{ path: string; expectControls: () => Promise<void> }> = [
+  execFileSync(
+    process.execPath,
+    [
+      "-e",
+      "const { wipeAuthKeyedAppData } = require('./dist/src/lib/db.js'); wipeAuthKeyedAppData();",
+    ],
     {
-      path: "/messages",
-      expectControls: async () => {
-        await expect(
-          page.getByRole("heading", { name: "Inbox", exact: true }),
-        ).toBeVisible();
-        await expect(page.locator(".message-nav")).toBeVisible();
-        await expect(page.locator(".message-card").first()).toBeVisible();
-      },
+      cwd: process.cwd(),
+      env: { ...process.env, DATABASE_URL: `file:${appDbPath()}` },
+      stdio: "pipe",
     },
-    {
-      path: `/messages/${seededDeliveryId}`,
-      expectControls: async () => {
-        await expect(page.locator(".message-nav")).toBeVisible();
-        await expect(page.locator(".message-actions")).toBeVisible();
-        await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
-      },
-    },
-    {
-      path: "/messages/outbox",
-      expectControls: async () => {
-        await expect(page.locator(".message-nav")).toBeVisible();
-        await expect(page.locator(".message-card").first()).toBeVisible();
-      },
-    },
-    {
-      path: `/messages/outbox/${adminSentMessageId}`,
-      expectControls: async () => {
-        await expect(page.locator(".message-nav")).toBeVisible();
-        await expect(
-          page.getByRole("heading", { name: "Deliveries", exact: true }),
-        ).toBeVisible();
-      },
-    },
-    {
-      path: "/messages/groups",
-      expectControls: async () => {
-        await expect(page.getByRole("heading", { name: "Your groups" })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Create group" })).toBeVisible();
-      },
-    },
-    {
-      path: `/messages/groups/${generalGroupId}`,
-      expectControls: async () => {
-        await expect(page.getByRole("heading", { name: "Send to group" })).toBeVisible();
-        await expect(
-          page.getByRole("button", { name: "Send group message" }),
-        ).toBeVisible();
-      },
-    },
-    {
-      path: `/messages/threads/${groupThreadId}`,
-      expectControls: async () => {
-        await expect(page.getByRole("heading", { name: "Reply", exact: true })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Send reply" })).toBeVisible();
-      },
-    },
-    {
-      path: "/messages/new",
-      expectControls: async () => {
-        await expect(page.getByLabel("To (username)")).toBeVisible();
-        await expect(page.getByLabel("Subject")).toBeVisible();
-        await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
-      },
-    },
-    {
-      path: "/messages/settings",
-      expectControls: async () => {
-        await expect(
-          page.getByRole("textbox", { name: "Display name" }),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("button", { name: "Save display name" }),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("heading", { name: "Email forwarding", exact: true }),
-        ).toBeVisible();
-      },
-    },
-    {
-      path: "/messages/settings/confirm?token=x",
-      expectControls: async () => {
-        await expect(
-          page.getByRole("heading", { name: "Confirm email address" }),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("button", { name: "Confirm email address" }),
-        ).toBeVisible();
-      },
-    },
-  ];
+  );
 
-  for (const width of [320, 375]) {
-    await page.setViewportSize({ width, height: 812 });
-    for (const { path, expectControls } of routes) {
-      await page.goto(path);
-      await expect(page.locator(".message-container")).toBeVisible();
-      await expect(page.locator(".message-nav")).toBeVisible();
-      await expectControls();
-      await expectNoHorizontalOverflow(page, `${path} at ${width}px`);
+  const after = openAppDb();
+  try {
+    for (const table of [
+      "user_roles",
+      "verified_identities",
+      "message_crypto_identities",
+      "message_crypto_backups",
+      "message_crypto_group_wraps",
+      "message_prepared_sends",
+    ]) {
+      const row = after.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
+        count: number;
+      };
+      expect(row.count, table).toBe(0);
     }
+    const preserved = after
+      .prepare("SELECT value FROM site_config WHERE key = 'e2e-sentinel'")
+      .get() as { value?: string } | undefined;
+    expect(preserved?.value).toBe("preserve-me");
+  } finally {
+    after.close();
   }
-});
-
-test("message forms and status regions are accessible", async ({ page }) => {
-  test.setTimeout(120_000);
-  await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  const seeded = await seedInboxDeliveries(1);
-  const detailId = seeded.deliveryIds[0];
-  if (!detailId) throw new Error("seeded inbox delivery was not created");
-
-  const navRoutes: Array<[path: string, tab: string]> = [
-    ["/messages", "Inbox"],
-    ["/messages?state=archived", "Archived"],
-    [`/messages/${detailId}`, "Inbox"],
-    ["/messages/outbox", "Outbox"],
-    ["/messages/groups", "Groups"],
-    ["/messages/new", "Send"],
-    ["/messages/settings", "Settings"],
-  ];
-  for (const [path, tab] of navRoutes) {
-    await page.goto(path);
-    await expect(
-      page.locator(".message-nav").getByRole("link", { name: tab, exact: true }),
-    ).toHaveAttribute("aria-current", "page");
-  }
-
-  await page.goto(`/messages/${detailId}`);
-  await expect(page.locator(".message-actions")).toBeVisible();
-  await expectStatusesLive(page.locator(".message-status"));
-
-  await page.goto("/messages/new");
-  await expect(page.getByLabel("To (username)")).toBeVisible();
-  await expect(page.getByLabel("Subject")).toBeVisible();
-  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
-  await expectStatusesLive(page.locator(".message-status"));
-
-  await page.goto("/messages/settings");
-  await expect(page.getByRole("textbox", { name: "Display name" })).toBeVisible();
-  await expectStatusesLive(page.locator(".message-status"));
-
-  await page.goto("/admin/messages");
-  await expectStatusesLive(page.locator(".message-status"));
-
-  await page.goto("/messages/settings/confirm?token=x");
-  await expect(page.getByRole("heading", { name: "Confirm email address" })).toBeVisible();
-  await expect(
-    page.locator(".message-nav").getByRole("link", { name: "Settings", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
-  await expectStatusesLive(page.locator(".message-status"));
-  await expect(page.locator('meta[name="referrer"]')).toHaveAttribute(
-    "content",
-    "no-referrer",
-  );
-  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
 });
