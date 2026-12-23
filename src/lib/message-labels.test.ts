@@ -19,6 +19,7 @@ import {
   isMessageLabelToken,
   parseMessageGroupNonAdminCap,
   parseMessageLabelCatalog,
+  parseMessageLabelCatalogDetailed,
   setMessageLabelConfig,
   type MessageLabelCatalog,
 } from "./message-labels";
@@ -35,7 +36,6 @@ const fullCatalog: MessageLabelCatalog = {
       postPolicy: "members",
       memberVisibility: "owners",
       createPolicy: "users",
-      defaultForwardToEmail: true,
       memberLimit: 25,
     },
   ],
@@ -43,7 +43,6 @@ const fullCatalog: MessageLabelCatalog = {
     {
       label: "topic_1",
       displayName: " Topic ",
-      defaultForwardToEmail: true,
     },
   ],
 };
@@ -58,11 +57,10 @@ function rawCatalog(overrides: Record<string, unknown> = {}): string {
         postPolicy: "members",
         memberVisibility: "members",
         createPolicy: "users",
-        defaultForwardToEmail: false,
-      },
+        },
     ],
     threads: [
-      { label: "topic", displayName: "Topic", defaultForwardToEmail: false },
+      { label: "topic", displayName: "Topic" },
     ],
     ...overrides,
   });
@@ -93,16 +91,14 @@ describe("message label catalog parsing", () => {
           postPolicy: "members",
           memberVisibility: "owners",
           createPolicy: "users",
-          defaultForwardToEmail: true,
-          memberLimit: 25,
+              memberLimit: 25,
         },
       ],
       threads: [
         {
           label: "topic_1",
           displayName: "Topic",
-          defaultForwardToEmail: true,
-        },
+            },
       ],
     });
     expect(parseMessageLabelCatalog(rawCatalog())).toEqual({
@@ -114,11 +110,10 @@ describe("message label catalog parsing", () => {
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
-          defaultForwardToEmail: false,
-        },
+            },
       ],
       threads: [
-        { label: "topic", displayName: "Topic", defaultForwardToEmail: false },
+        { label: "topic", displayName: "Topic" },
       ],
     });
   });
@@ -147,7 +142,6 @@ describe("message label catalog parsing", () => {
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
-      defaultForwardToEmail: false,
     }));
     expect(() =>
       parseMessageLabelCatalog(JSON.stringify({ groups, threads: [] })),
@@ -155,7 +149,6 @@ describe("message label catalog parsing", () => {
     const threads = Array.from({ length: 51 }, (_, index) => ({
       label: `thread${index}`,
       displayName: `Thread ${index}`,
-      defaultForwardToEmail: false,
     }));
     expect(() =>
       parseMessageLabelCatalog(JSON.stringify({ groups: [], threads })),
@@ -183,8 +176,7 @@ describe("message label catalog parsing", () => {
           {
             label: "bc-1234",
             displayName: "Not reserved",
-            defaultForwardToEmail: false,
-          },
+                },
         ],
       }),
     );
@@ -197,13 +189,12 @@ describe("message label catalog parsing", () => {
             {
               label: "BC-abc",
               displayName: "Invalid",
-              defaultForwardToEmail: false,
-            },
+                    },
           ],
         }),
       ),
     ).toThrow(MessageLabelCatalogError);
-    for (const displayName of ["", "   ", "x".repeat(81), "é".repeat(41)]) {
+    for (const displayName of ["", "   ", "x".repeat(81), "é".repeat(81)]) {
       expect(() =>
         parseMessageLabelCatalog(
           rawCatalog({
@@ -228,7 +219,6 @@ describe("message label catalog parsing", () => {
       { groups: [{ ...base.groups[0], postPolicy: "admins" }], threads: [] },
       { groups: [{ ...base.groups[0], memberVisibility: "public" }], threads: [] },
       { groups: [{ ...base.groups[0], createPolicy: "open" }], threads: [] },
-      { groups: [{ ...base.groups[0], defaultForwardToEmail: "yes" }], threads: [] },
       { groups: [{ ...base.groups[0], memberLimit: 0 }], threads: [] },
       { groups: [{ ...base.groups[0], memberLimit: 1.5 }], threads: [] },
       { groups: [{ ...base.groups[0], memberLimit: 1_000_001 }], threads: [] },
@@ -243,10 +233,6 @@ describe("message label catalog parsing", () => {
       },
       {
         groups: [],
-        threads: [{ label: "topic", displayName: "Topic" }],
-      },
-      {
-        groups: [],
         threads: [base.threads[0], base.threads[0]],
       },
     ];
@@ -255,6 +241,29 @@ describe("message label catalog parsing", () => {
         parseMessageLabelCatalog(JSON.stringify(payload)),
       ).toThrow(MessageLabelCatalogError);
     }
+  });
+
+  it("ignores removed forwarding fields with warnings on read without rewriting them", () => {
+    const legacy = JSON.stringify({
+      groups: [{ ...JSON.parse(rawCatalog()).groups[0], defaultForwardToEmail: true }],
+      threads: [{ label: "topic", displayName: "Topic", defaultForwardToEmail: true }],
+    });
+    const state = parseMessageLabelCatalogDetailed(legacy);
+    expect(state.catalog).toEqual({
+      groups: [
+        {
+          label: "team",
+          displayName: "Team",
+          kind: "room",
+          postPolicy: "members",
+          memberVisibility: "members",
+          createPolicy: "users",
+        },
+      ],
+      threads: [{ label: "topic", displayName: "Topic" }],
+    });
+    expect(state.warnings).toHaveLength(2);
+    expect(state.warnings[0]).toContain("defaultForwardToEmail");
   });
 
   it("looks up configured labels and validates tokens including bc- labels", () => {

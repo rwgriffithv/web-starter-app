@@ -4,15 +4,30 @@ import {
   MESSAGE_MAX_RECIPIENTS,
 } from "./message-contract";
 import {
+  MESSAGE_PROTECTIONS,
+  isMessageContentProtection,
+  type MessageContentProtection,
+} from "./message-crypto-protocol";
+import {
   MESSAGE_GROUP_NON_ADMIN_CAP_MAX,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
   isMessageLabelToken,
+  isReservedGroupLabel,
   type MessageLabelCatalog,
 } from "./message-labels";
-import { getMessageSettings, type GroupReadScope, type MessageSettingDefinition } from "./message-client";
+import {
+  getMessageSettings,
+  type GroupReadScope,
+  type MessageSettingDefinition,
+} from "./message-client";
+import {
+  defaultDirectGroupDisplayName,
+  validateGroupDisplayName,
+} from "./message-sender";
 
 export const MESSAGE_GROUP_BATCH_MAX = 10_000;
+export const MESSAGE_DIRECT_START_MAX_RECIPIENTS = 100;
 
 const RUNTIME_KEYS = [
   "max_group_members",
@@ -76,8 +91,9 @@ export async function getMessageRuntimeLimits(): Promise<MessageRuntimeLimits> {
   };
 }
 
+/** Only owner-scoped management exists; cross-user admin scope was removed. */
 export interface GroupManageGrantSpec {
-  scope: "owned" | "all";
+  scope: "owned";
   maxMembers: number;
 }
 
@@ -98,7 +114,7 @@ export function groupManageGrantSpec(
   limits: MessageRuntimeLimits,
 ): GroupManageGrantSpec {
   if (role === "admin") {
-    return { scope: "all", maxMembers: limits.maxGroupMembers };
+    return { scope: "owned", maxMembers: limits.maxGroupMembers };
   }
   const cap = Math.min(
     Math.max(getMessageGroupNonAdminCap(), 1),
@@ -107,7 +123,7 @@ export function groupManageGrantSpec(
   return { scope: "owned", maxMembers: cap };
 }
 
-/** Read scope for a signed-in role: admins see all metadata, others memberships. */
+/** Admin all-group read scope; unified conversations always uses member scope. */
 export function groupReadScope(role: AppRole): GroupReadScope {
   return role === "admin" ? "all" : "member";
 }
@@ -126,7 +142,7 @@ export interface GroupLabelResolution {
   config: ReturnType<typeof getMessageLabelCatalog>["groups"][number] | null;
 }
 
-/** Resolve a group/thread label for display; unknown/system labels get a safe fallback. */
+/** Resolve a catalog group label for display; unknown/system labels fall back safely. */
 export function resolveGroupLabelView(
   label: string,
   catalog: MessageLabelCatalog = getMessageLabelCatalog(),
@@ -151,27 +167,113 @@ export function resolveThreadLabelView(
   return { label, displayName: config?.displayName ?? label };
 }
 
-export interface GroupConfigValidationInput {
+export type GroupAccessMode = "owner" | "member" | "admin_read_only" | "none";
+
+/**
+ * Three-way access model: owner capability is bound to actual membership;
+ * admin role grants read-only non-member visibility, never writes or E2EE keys.
+ */
+export function groupAccessMode(input: {
+  role: AppRole;
+  membershipRole: "owner" | "member" | null;
+}): GroupAccessMode {
+  if (input.membershipRole === "owner") return "owner";
+  if (input.membershipRole === "member") return "member";
+  return input.role === "admin" ? "admin_read_only" : "none";
+}
+
+const VISIBLE_REF = /^[^\s\u0000-\u001f\u007f-\u009f]{1,128}$/;
+
+export function isVisibleAuthSub(value: unknown): value is string {
+  return typeof value === "string" && VISIBLE_REF.test(value);
+}
+
+export interface InitialMembersValidation {
+  ok: true;
+  members: string[];
+}
+
+export type InitialMembersResult =
+  | InitialMembersValidation
+  | { ok: false; error: string };
+
+/** Validate unique non-self initial group members against explicit bounds. */
+export function validateInitialMembers(input: {
+  members: readonly string[];
+  viewerSub: string;
+  maxMembers: number;
+  maxBatch: number;
+  requireNonEmpty?: boolean;
+}): InitialMembersResult {
+  if (!Array.isArray(input.members)) {
+    return { ok: false, error: "Initial members are invalid." };
+  }
+  const seen = new Set<string>();
+  const members: string[] = [];
+  for (const member of input.members) {
+    if (!isVisibleAuthSub(member)) {
+      return { ok: false, error: "Some selected members are not available." };
+    }
+    if (member === input.viewerSub) {
+      return { ok: false, error: "You cannot add yourself as an initial member." };
+    }
+    if (seen.has(member)) {
+      return { ok: false, error: "Duplicate recipients are not allowed." };
+    }
+    seen.add(member);
+    members.push(member);
+  }
+  if (input.requireNonEmpty === true && members.length === 0) {
+    return {
+      ok: false,
+      error: "Encrypted groups require at least one other initial member.",
+    };
+  }
+  if (members.length > input.maxBatch) {
+    return { ok: false, error: "Too many recipients for one group." };
+  }
+  if (members.length + 1 > input.maxMembers) {
+    return { ok: false, error: "The group member limit would be exceeded." };
+  }
+  return { ok: true, members };
+}
+
+export interface GroupCreateValidationInput {
   role: AppRole;
   label: string;
+  displayName: string;
+  contentProtection: string;
   kind: string;
   postPolicy: string;
   memberVisibility: string;
   memberLimit: number;
+  initialMembers: readonly string[];
+  viewerSub: string;
   limits: MessageRuntimeLimits;
   catalog?: MessageLabelCatalog;
 }
 
+export interface ValidatedGroupCreateInput {
+  label: string;
+  displayName: string;
+  contentProtection: MessageContentProtection;
+  kind: "list" | "room";
+  postPolicy: "members" | "owners";
+  memberVisibility: "members" | "owners";
+  memberLimit: number;
+  initialMembers: string[];
+}
+
 export type GroupConfigValidation =
-  | {
-      ok: true;
-      config: NonNullable<GroupLabelResolution["config"]>;
-    }
+  | { ok: true; config: ValidatedGroupCreateInput }
   | { ok: false; error: string };
 
-/** Validate create/patch inputs against the catalog, role create policy, and limits. */
-export function validateGroupCreateInput(input: GroupConfigValidationInput): GroupConfigValidation {
+/** Validate general group create inputs against catalog, protection, and limits. */
+export function validateGroupCreateInput(input: GroupCreateValidationInput): GroupConfigValidation {
   const catalog = input.catalog ?? getMessageLabelCatalog();
+  if (isReservedGroupLabel(input.label)) {
+    return { ok: false, error: "Use New conversation for direct conversations." };
+  }
   const config = catalog.groups.find((item) => item.label === input.label);
   if (!config) {
     return { ok: false, error: "Choose a configured group label." };
@@ -188,6 +290,14 @@ export function validateGroupCreateInput(input: GroupConfigValidationInput): Gro
   if (input.memberVisibility !== config.memberVisibility) {
     return { ok: false, error: "Member visibility does not match the label configuration." };
   }
+  if (!isMessageContentProtection(input.contentProtection)) {
+    return {
+      ok: false,
+      error: `Choose an explicit content protection mode (${MESSAGE_PROTECTIONS.join(", ")}).`,
+    };
+  }
+  const displayName = validateGroupDisplayName(input.displayName);
+  if (!displayName.ok) return displayName;
   if (
     !Number.isInteger(input.memberLimit) ||
     input.memberLimit < 1 ||
@@ -199,7 +309,109 @@ export function validateGroupCreateInput(input: GroupConfigValidationInput): Gro
   if (input.memberLimit > cap) {
     return { ok: false, error: `Member limit cannot exceed ${cap} for this account.` };
   }
-  return { ok: true, config };
+  const members = validateInitialMembers({
+    members: input.initialMembers,
+    viewerSub: input.viewerSub,
+    maxMembers: Math.min(input.memberLimit, cap),
+    maxBatch: input.limits.maxGroupBatchRecipients,
+    requireNonEmpty: input.contentProtection === "e2ee",
+  });
+  if (!members.ok) return members;
+  return {
+    ok: true,
+    config: {
+      label: config.label,
+      displayName: displayName.value,
+      contentProtection: input.contentProtection,
+      kind: config.kind,
+      postPolicy: config.postPolicy,
+      memberVisibility: config.memberVisibility,
+      memberLimit: input.memberLimit,
+      initialMembers: members.members,
+    },
+  };
+}
+
+export interface DirectGroupCreateValidationInput {
+  recipients: readonly string[];
+  displayName: string | null | undefined;
+  contentProtection: string;
+  viewerSub: string;
+  ownerDisplayName?: string | null;
+  /** Defaults to guest for user-start flows; admins use the runtime cap. */
+  role?: AppRole;
+  limits: MessageRuntimeLimits;
+}
+
+export type DirectGroupConfigValidation =
+  | {
+      ok: true;
+      config: {
+        label: "direct";
+        kind: "direct";
+        displayName: string;
+        contentProtection: MessageContentProtection;
+        postPolicy: "members";
+        memberVisibility: "members";
+        memberLimit: number;
+        initialMembers: string[];
+      };
+    }
+  | { ok: false; error: string };
+
+/** Validate a fresh direct-start group (1..N non-self recipients, fresh every time). */
+export function validateDirectGroupCreateInput(
+  input: DirectGroupCreateValidationInput,
+): DirectGroupConfigValidation {
+  if (!isMessageContentProtection(input.contentProtection)) {
+    return {
+      ok: false,
+      error: `Choose an explicit content protection mode (${MESSAGE_PROTECTIONS.join(", ")}).`,
+    };
+  }
+  if (!Array.isArray(input.recipients) || input.recipients.length < 1) {
+    return { ok: false, error: "Enter at least one recipient." };
+  }
+  if (input.recipients.length > MESSAGE_DIRECT_START_MAX_RECIPIENTS) {
+    return {
+      ok: false,
+      error: `A new conversation can include at most ${MESSAGE_DIRECT_START_MAX_RECIPIENTS} recipients.`,
+    };
+  }
+  const maxMembers = groupMemberLimitCap(input.role ?? "guest", input.limits);
+  const members = validateInitialMembers({
+    members: input.recipients,
+    viewerSub: input.viewerSub,
+    maxMembers: Math.min(input.limits.maxGroupMembers, maxMembers),
+    maxBatch: Math.min(
+      input.limits.maxGroupBatchRecipients,
+      input.limits.maxGroupRecipients,
+    ),
+    requireNonEmpty: true,
+  });
+  if (!members.ok) return members;
+  const totalParticipants = members.members.length + 1;
+  const displayName = validateGroupDisplayName(
+    input.displayName === undefined ||
+      input.displayName === null ||
+      input.displayName.trim() === ""
+      ? defaultDirectGroupDisplayName(totalParticipants, input.ownerDisplayName)
+      : input.displayName,
+  );
+  if (!displayName.ok) return displayName;
+  return {
+    ok: true,
+    config: {
+      label: "direct",
+      kind: "direct",
+      displayName: displayName.value,
+      contentProtection: input.contentProtection,
+      postPolicy: "members",
+      memberVisibility: "members",
+      memberLimit: Math.max(totalParticipants, 1),
+      initialMembers: members.members,
+    },
+  };
 }
 
 export function validateGroupCreatePolicy(
@@ -207,6 +419,7 @@ export function validateGroupCreatePolicy(
   label: string,
   catalog: MessageLabelCatalog = getMessageLabelCatalog(),
 ): boolean {
+  if (isReservedGroupLabel(label)) return false;
   const config = catalog.groups.find((item) => item.label === label);
   if (!config) return false;
   return role === "admin" || config.createPolicy === "users";
@@ -223,13 +436,16 @@ export function canViewGroupMembers(input: {
   return input.membershipRole === "member" && input.memberVisibility === "members";
 }
 
+/** Only an actual owner (including an admin who owns the group) can manage it. */
 export function canManageGroup(input: {
   role: AppRole;
   membershipRole: "owner" | "member" | null;
   memberVisibility: "members" | "owners";
   postPolicy: "members" | "owners";
 }): boolean {
-  if (input.role === "admin") return true;
+  void input.role;
+  void input.memberVisibility;
+  void input.postPolicy;
   return input.membershipRole === "owner";
 }
 
@@ -244,3 +460,8 @@ export function canPostInGroup(input: {
   if (input.postPolicy === "members") return true;
   return input.membershipRole === "owner";
 }
+
+export {
+  defaultDirectGroupDisplayName,
+  validateGroupDisplayName,
+};

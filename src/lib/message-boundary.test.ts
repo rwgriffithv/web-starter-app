@@ -14,7 +14,6 @@ import {
 } from "@/app/messages/format";
 import {
   makeDelivery,
-  makeEmailJob,
   makeMessage,
 } from "@/test/message-fixtures";
 
@@ -32,6 +31,9 @@ const SERVER_ONLY_MODULES = [
   "src/lib/message-groups.ts",
   "src/lib/message-broadcasts.ts",
   "src/lib/message-audiences.ts",
+  "src/lib/message-content-crypto.ts",
+  "src/lib/message-crypto-store.ts",
+  "src/lib/message-server.ts",
   "src/app/messages/labels.ts",
   "src/app/messages/conversation-form.ts",
 ];
@@ -141,11 +143,12 @@ describe("message client/server boundary", () => {
     expect(rels).toContain("src/app/messages/new/send-form.tsx");
     expect(rels).toContain("src/app/messages/settings/confirm/confirm-form.tsx");
     expect(rels).toContain("src/app/admin/messages/message-settings-form.tsx");
-    expect(rels).toContain("src/app/messages/groups/create-group-form.tsx");
-    expect(rels).toContain("src/app/messages/groups/[id]/member-manager.tsx");
-    expect(rels).toContain("src/app/messages/groups/[id]/group-send-form.tsx");
-    expect(rels).toContain("src/app/messages/threads/start-thread-form.tsx");
-    expect(rels).toContain("src/app/messages/threads/[id]/reply-form.tsx");
+    expect(rels).toContain("src/app/messages/conversations/create-conversation-form.tsx");
+    expect(rels).toContain("src/app/messages/crypto/secure-message-form.tsx");
+    expect(rels).toContain("src/app/messages/crypto/e2ee-message-content.tsx");
+    expect(rels).toContain("src/app/messages/crypto/e2ee-group-setup.tsx");
+    expect(rels).toContain("src/app/messages/settings/crypto-settings.tsx");
+    expect(rels).toContain("src/app/messages/settings/preferences-forms.tsx");
     expect(rels).toContain("src/app/admin/messages/broadcast/broadcast-controls.tsx");
     expect(rels).toContain("src/app/admin/messages/label-catalog-form.tsx");
   });
@@ -181,10 +184,20 @@ describe("message client/server boundary", () => {
   });
 
   it("client components never reference tokens, service config, capabilities, or internal identity fields", () => {
+    const authSubAllowlist = new Set([
+      "src/app/messages/crypto/e2ee-group-setup.tsx",
+      "src/app/messages/settings/crypto-settings.tsx",
+    ]);
     const violations: string[] = [];
     for (const file of CLIENT_FILES) {
       const source = fs.readFileSync(file, "utf8");
       for (const [pattern, label] of BANNED_CLIENT_REFERENCES) {
+        if (
+          (label === "authSub" || label === "recipientAuthSub") &&
+          authSubAllowlist.has(rel(file))
+        ) {
+          continue;
+        }
         if (pattern.test(source)) {
           violations.push(`${rel(file)} references ${label}`);
         }
@@ -226,11 +239,6 @@ describe("message client/server boundary", () => {
       idempotencyKey: "secret-idempotency-key",
     });
     const delivery = makeDelivery({ recipientAuthSub: "sub-recipient" });
-    const job = makeEmailJob({
-      authSub: "sub-secret-auth",
-      deliveryId: "secret-delivery-id",
-      leasedUntil: 123456,
-    });
     const labels = new Map([
       [
         "sub-sender",
@@ -252,14 +260,14 @@ describe("message client/server boundary", () => {
         {
           message,
           deliveries: [delivery],
-          emailJobs: [job],
           recipientLimit: 1,
           deliveriesHasMore: false,
-          emailJobsHasMore: false,
           group: {
             id: "g1",
             label: "team",
             kind: "list",
+            displayName: "Team",
+            contentProtection: "plaintext",
             postPolicy: "owners",
             memberVisibility: "owners",
           },
@@ -285,6 +293,8 @@ describe("message client/server boundary", () => {
           id: "g1",
           label: "team",
           kind: "list",
+          displayName: "Team",
+          contentProtection: "plaintext",
           postPolicy: "owners",
           memberVisibility: "owners",
           memberLimit: 10,
@@ -313,7 +323,13 @@ describe("message client/server boundary", () => {
             createdAt: 1_700_000_000,
             updatedAt: 1_700_000_000,
           },
-          thread: { id: "t1", label: "topic" },
+          thread: {
+            id: "t1",
+            label: "topic",
+            rootMessageId: message.id,
+            contentProtection: "plaintext",
+            replyCount: 1,
+          },
         },
         labels,
         { threadDisplayName: "Topic" },
@@ -349,9 +365,7 @@ describe("message client/server boundary", () => {
     const forbidden = [
       "sub-sender",
       "sub-recipient",
-      "sub-secret-auth",
       "secret-idempotency-key",
-      "secret-delivery-id",
       "senderPrincipal",
       "senderAuthSub",
       "recipientAuthSub",
@@ -385,7 +399,10 @@ describe("message client/server boundary", () => {
     );
     expect(page).toContain("<AdvanceBroadcastForm broadcastId={current.broadcastId} />");
     expect(page).toContain("<AbandonBroadcastForm broadcastId={current.broadcastId} />");
-    expect(page).not.toMatch(/<(Advance|Abandon)BroadcastForm[^>]*\b(record|authOffset|lastError|eligibleCount|label|groupId)/);
+    expect(page).not.toMatch(
+      /<(Advance|Abandon)BroadcastForm[^>]*\b(record|authCursor|layout|lastError|eligibleCount|label|groupId)/,
+    );
+    expect(page).not.toMatch(/<BroadcastAutoRunner[^>]*\b(record|authCursor|lastError|eligibleCount|label|groupId)/);
     const controls = fs.readFileSync(
       path.resolve(ROOT, "src/app/admin/messages/broadcast/broadcast-controls.tsx"),
       "utf8",

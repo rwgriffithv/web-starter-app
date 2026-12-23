@@ -156,6 +156,7 @@ export interface IdentityList {
   total: number;
   limit: number;
   offset: number;
+  nextCursor?: string;
 }
 
 export interface CountPair {
@@ -362,7 +363,9 @@ function isIdentityList(value: unknown): value is IdentityList {
     isArrayOf(value.items, isIdentityUser) &&
     isFiniteNumber(value.total) &&
     isFiniteNumber(value.limit) &&
-    isFiniteNumber(value.offset)
+    isFiniteNumber(value.offset) &&
+    (value.nextCursor === undefined ||
+      (isString(value.nextCursor) && parseAuthUserCursor(value.nextCursor) !== null))
   );
 }
 
@@ -852,6 +855,116 @@ export async function findClient(clientId: string): Promise<AuthClient | null> {
     }
     throw error;
   }
+}
+
+export interface AuthUserCursor {
+  v: 1;
+  deleted: boolean;
+  at: number;
+  sub: string;
+}
+
+const AUTH_USER_CURSOR_MAX_CHARS = 1_024;
+const AUTH_CURSOR_SUB_PATTERN = /^[^\s\u0000-\u001f\u007f-\u009f]{1,128}$/;
+
+/**
+ * Strict opaque keyset cursor validator for the auth admin users API. Returns
+ * the decoded cursor or null for malformed/canonicality-invalid input.
+ */
+export function parseAuthUserCursor(cursor: string): AuthUserCursor | null {
+  if (
+    typeof cursor !== "string" ||
+    cursor.length === 0 ||
+    cursor.length > AUTH_USER_CURSOR_MAX_CHARS ||
+    !/^[A-Za-z0-9_-]+$/.test(cursor)
+  ) {
+    return null;
+  }
+  let decoded: Buffer;
+  try {
+    decoded = Buffer.from(cursor, "base64url");
+  } catch {
+    return null;
+  }
+  if (decoded.toString("base64url") !== cursor) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const keys = Object.keys(parsed);
+  if (
+    keys.length !== 4 ||
+    !keys.every((key) => key === "v" || key === "deleted" || key === "at" || key === "sub")
+  ) {
+    return null;
+  }
+  if (
+    parsed.v !== 1 ||
+    !isBoolean(parsed.deleted) ||
+    !isFiniteNumber(parsed.at) ||
+    !Number.isSafeInteger(parsed.at) ||
+    parsed.at <= 0 ||
+    typeof parsed.sub !== "string" ||
+    !AUTH_CURSOR_SUB_PATTERN.test(parsed.sub)
+  ) {
+    return null;
+  }
+  return {
+    v: 1,
+    deleted: parsed.deleted,
+    at: parsed.at,
+    sub: parsed.sub,
+  };
+}
+
+export function isValidAuthUserCursor(
+  cursor: unknown,
+  deletedMode?: boolean,
+): cursor is string {
+  if (typeof cursor !== "string") return false;
+  const parsed = parseAuthUserCursor(cursor);
+  if (parsed === null) return false;
+  return deletedMode === undefined || parsed.deleted === deletedMode;
+}
+
+export interface ListUsersPageOptions {
+  limit?: number;
+  deleted?: boolean;
+  cursor?: string;
+  timeoutMs?: number;
+}
+
+/**
+ * Keyset-paginated admin user listing for broadcast scans. Existing offset
+ * callers stay on listUsers/listDeletedUsers; cursor mode never combines with
+ * offset or username filters.
+ */
+export function listUsersPage(options: ListUsersPageOptions = {}): Promise<IdentityList> {
+  const limit = options.limit ?? 50;
+  const deleted = options.deleted ?? false;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1_000) {
+    return Promise.reject(new AuthServiceError(0, "invalid auth user limit"));
+  }
+  const params = new URLSearchParams();
+  if (deleted) params.set("deleted", "true");
+  params.set("limit", String(limit));
+  if (options.cursor !== undefined) {
+    if (!isValidAuthUserCursor(options.cursor, deleted)) {
+      return Promise.reject(new AuthServiceError(0, "invalid cursor"));
+    }
+    params.set("cursor", options.cursor);
+  }
+  return authFetch<IdentityList>(
+    `/auth/api/v1/admin/users?${params.toString()}`,
+    {
+      service: true,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    },
+    isIdentityList,
+  );
 }
 
 export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {

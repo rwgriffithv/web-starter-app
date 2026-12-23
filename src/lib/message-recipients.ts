@@ -1,4 +1,5 @@
 import { isUsableIdentity } from "./admin-roster";
+import { getCryptoReadiness } from "./message-crypto-store";
 import {
   findDeletedUserByUsername,
   findUserByUsername,
@@ -163,4 +164,69 @@ export async function resolveMessageRecipientUsernames(
     resolved.push(result);
   }
   return { resolved, rejected };
+}
+
+export interface ReadyE2eeRecipient {
+  authSub: string;
+  identityFingerprint: string;
+  publicIdentityJson: string;
+}
+
+export interface E2eeRecipientReadiness {
+  ready: boolean;
+  readyRecipients: ReadyE2eeRecipient[];
+  /** Internal-only missing auth subjects; never render or log raw subs. */
+  missingAuthSubs: string[];
+}
+
+/**
+ * Server-only E2EE recipient preflight. Every participant (including the
+ * creator) must have a registered identity and complete backup before an E2EE
+ * group can be created or wraps generated. Callers expose only counts/copy.
+ */
+export function getE2eeRecipientReadiness(
+  authSubs: readonly string[],
+): E2eeRecipientReadiness {
+  const unique = [...new Set(authSubs)];
+  const readyRecipients: ReadyE2eeRecipient[] = [];
+  const missingAuthSubs: string[] = [];
+  for (const authSub of unique) {
+    const readiness = getCryptoReadiness(authSub);
+    if (readiness.identity === null || !readiness.ready) {
+      missingAuthSubs.push(authSub);
+      continue;
+    }
+    readyRecipients.push({
+      authSub,
+      identityFingerprint: readiness.identity.fingerprint,
+      publicIdentityJson: readiness.identity.publicIdentityJson,
+    });
+  }
+  return {
+    ready: unique.length > 0 && missingAuthSubs.length === 0,
+    readyRecipients,
+    missingAuthSubs,
+  };
+}
+
+/**
+ * Sender-initiated explicit audience selection must never include the sender
+ * auth subject in recipient notification eligibility. Group fanout already
+ * excludes the sender; this mirrors the rule for explicit audience lists.
+ */
+export function excludeSelfFromNotificationRecipients(
+  recipients: readonly string[],
+  senderAuthSub: string | null | undefined,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const recipient of recipients) {
+    if (senderAuthSub !== null && senderAuthSub !== undefined && recipient === senderAuthSub) {
+      continue;
+    }
+    if (seen.has(recipient)) continue;
+    seen.add(recipient);
+    out.push(recipient);
+  }
+  return out;
 }

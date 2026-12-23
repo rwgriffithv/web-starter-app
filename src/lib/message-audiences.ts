@@ -8,21 +8,29 @@ import {
   sendAudienceMessage,
   type AudienceEntriesResult,
   type AudienceMetadata,
-  type ConversationContentInput,
   type ConversationResult,
   type CreateAudienceInput,
   type CreateAudienceResult,
+  type MessageEnvelopeInput,
 } from "./message-client";
+import {
+  buildPlaintextEnvelope,
+  validateMessageStructuredPayload,
+  type MessageStructuredPayload,
+} from "./message-crypto-protocol";
+import { senderDisplayNameForSend } from "./message-sender";
 import {
   groupSendBudget,
   type MessageRuntimeLimits,
 } from "./message-groups";
 import {
+  MessageBroadcastStorageError,
+  broadcastIdempotencyKey,
   findBroadcastRecord,
   isBroadcastRecordOwner,
   isTerminalNonSentBroadcastStatus,
   readBroadcastRecords,
-  updateBroadcastRecord,
+  updateBroadcastRecordOutcome,
   type MessageBroadcastRecord,
 } from "./message-broadcasts";
 
@@ -65,10 +73,44 @@ export async function sealBroadcastAudience(
   return sealAudience(context.token, context.maxRecipients, audienceId);
 }
 
+export interface BroadcastEnvelopeInput {
+  broadcastId: string;
+  subject: string;
+  body: string;
+  kind?: string;
+  notificationPath?: string;
+  senderDisplayName?: string | null;
+}
+
+/**
+ * Compose the explicit plaintext envelope for one admin broadcast. Content is
+ * validated with the shared canonical Preset A payload rules before building
+ * the canonical envelope; no sender notification flag exists.
+ */
+export function composeBroadcastEnvelopeInput(
+  input: BroadcastEnvelopeInput,
+): MessageEnvelopeInput {
+  const payload: MessageStructuredPayload = validateMessageStructuredPayload({
+    kind: input.kind ?? "demo_note",
+    subject: input.subject,
+    body: input.body,
+  });
+  const displayName = senderDisplayNameForSend(input.senderDisplayName);
+  return {
+    idempotencyKey: broadcastIdempotencyKey(input.broadcastId),
+    contentProtection: "plaintext",
+    contentEnvelope: buildPlaintextEnvelope(payload),
+    ...(input.notificationPath === undefined
+      ? {}
+      : { notificationPath: input.notificationPath }),
+    ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
+  };
+}
+
 export async function sendBroadcastAudience(
   context: AudienceServiceContext,
   audienceId: string,
-  input: ConversationContentInput,
+  input: MessageEnvelopeInput,
 ): Promise<ConversationResult> {
   return sendAudienceMessage(context.token, context.maxRecipients, audienceId, input);
 }
@@ -171,8 +213,9 @@ export function reconcileBroadcastSent(
   broadcastId: string,
   audience: AudienceMetadata,
   nowSeconds: number,
+  expectedOwner?: string,
 ): MessageBroadcastRecord | null {
-  return updateBroadcastRecord(
+  const outcome = updateBroadcastRecordOutcome(
     broadcastId,
     {
       status: "sent",
@@ -181,7 +224,9 @@ export function reconcileBroadcastSent(
       messageId: audience.messageId ?? null,
     },
     nowSeconds,
+    expectedOwner === undefined ? {} : { expectedOwner },
   );
+  return outcome.ok ? outcome.record : null;
 }
 
 export type TerminalCleanupResult =
@@ -209,32 +254,52 @@ export async function cleanupTerminalBroadcastRecord(
     };
   }
   const audienceId = record.audienceId;
-  if (audienceId === undefined) {
-    return {
-      kind: "cleared",
-      record: findBroadcastRecord(record.broadcastId, readBroadcastRecords(nowSeconds)),
-    };
+  try {
+    if (audienceId === undefined) {
+      return {
+        kind: "cleared",
+        record: findBroadcastRecord(record.broadcastId, readBroadcastRecords(nowSeconds)),
+      };
+    }
+    const outcome = await deleteBroadcastAudience(context, audienceId);
+    if (outcome.kind === "deleted" || outcome.kind === "not_found") {
+      const updated = updateBroadcastRecordOutcome(
+        record.broadcastId,
+        { audienceId: null },
+        nowSeconds,
+        {
+          expectedOwner: context.authSub,
+          expectedRevision: record.revision,
+          allowedStatuses: [record.status],
+        },
+      );
+      if (!updated.ok) {
+        return {
+          kind: "retained",
+          record: updated.record ?? record,
+          error: new Error("broadcast record changed in another session"),
+        };
+      }
+      return { kind: "cleared", record: updated.record };
+    }
+    if (outcome.kind === "sent") {
+      return {
+        kind: "sent",
+        record: reconcileBroadcastSent(
+          record.broadcastId,
+          outcome.audience,
+          nowSeconds,
+          context.authSub,
+        ),
+      };
+    }
+    return { kind: "retained", record, error: outcome.error };
+  } catch (error) {
+    if (error instanceof MessageBroadcastStorageError) {
+      return { kind: "retained", record, error };
+    }
+    throw error;
   }
-  const outcome = await deleteBroadcastAudience(context, audienceId);
-  if (outcome.kind === "deleted" || outcome.kind === "not_found") {
-    const updated = updateBroadcastRecord(
-      record.broadcastId,
-      { audienceId: null },
-      nowSeconds,
-      { allowedStatuses: [record.status] },
-    );
-    return {
-      kind: "cleared",
-      record: updated ?? findBroadcastRecord(record.broadcastId, readBroadcastRecords(nowSeconds)),
-    };
-  }
-  if (outcome.kind === "sent") {
-    return {
-      kind: "sent",
-      record: reconcileBroadcastSent(record.broadcastId, outcome.audience, nowSeconds),
-    };
-  }
-  return { kind: "retained", record, error: outcome.error };
 }
 
 export type SweepResult =
@@ -251,7 +316,13 @@ export async function sweepTerminalBroadcastAudiences(
   context: AudienceServiceContext,
   nowSeconds: number = Math.floor(Date.now() / 1000),
 ): Promise<SweepResult> {
-  const records = readBroadcastRecords(nowSeconds);
+  let records: MessageBroadcastRecord[];
+  try {
+    records = readBroadcastRecords(nowSeconds);
+  } catch (error) {
+    if (error instanceof MessageBroadcastStorageError) return { ok: false, error };
+    throw error;
+  }
   let cleared = 0;
   let reconciledSent = 0;
   for (const record of records) {

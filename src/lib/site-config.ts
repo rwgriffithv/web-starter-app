@@ -53,3 +53,42 @@ export function insertSiteConfigIfAbsent(key: string, value: string): boolean {
     .run(key, value);
   return result.changes > 0;
 }
+
+export interface SiteConfigTransactionOutcome<T> {
+  result: T;
+  /**
+   * Serialized next value for the key. Omit (undefined) to abort without a
+   * write; null deletes the key. The read/verify/write runs synchronously in a
+   * single SQLite IMMEDIATE transaction.
+   */
+  next?: string | null;
+}
+
+/**
+ * Synchronous transactional compare-and-swap helper for bounded JSON records
+ * stored in site_config. The callback sees the current committed value and
+ * returns either the next serialized value or no write on a guard miss.
+ */
+export function transactSiteConfig<T>(
+  key: string,
+  mutate: (current: string | undefined) => SiteConfigTransactionOutcome<T>,
+): T {
+  const db = getDb();
+  const run = db.transaction((): T => {
+    const row = db
+      .prepare("SELECT value FROM site_config WHERE key = ?")
+      .get(key) as { value: string } | undefined;
+    const outcome = mutate(row?.value);
+    if (outcome.next === undefined) return outcome.result;
+    if (outcome.next === null) {
+      db.prepare("DELETE FROM site_config WHERE key = ?").run(key);
+    } else {
+      db.prepare(
+        `INSERT INTO site_config (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ).run(key, outcome.next);
+    }
+    return outcome.result;
+  });
+  return run.immediate();
+}

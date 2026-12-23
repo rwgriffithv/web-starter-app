@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  MESSAGE_PURPOSE_ADDRESS,
+  MESSAGE_PURPOSE_BOX,
   MESSAGE_PURPOSE_GROUP_MANAGE,
-  MESSAGE_PURPOSE_READ,
+  MESSAGE_PURPOSE_NOTIFICATIONS,
   MESSAGE_PURPOSE_SEND,
   getMessageCapabilityContract,
   messageClaimSchemasEqual,
@@ -36,7 +36,7 @@ const sendSchema = {
   properties: { max_recipients: { type: "integer", minimum: 1, maximum: 1_000_000 } },
 };
 
-const addressSchema = {
+const notificationsSchema = {
   required: ["action"],
   properties: { action: { type: "string", enum: ["manage"] } },
 };
@@ -44,17 +44,17 @@ const addressSchema = {
 const groupManageSchema = {
   required: ["scope", "max_members"],
   properties: {
-    scope: { type: "string", enum: ["owned", "all"] },
+    scope: { type: "string", enum: ["owned"] },
     max_members: { type: "integer", minimum: 1, maximum: 1_000_000 },
   },
 };
 
 const contract: MessageCapabilityContract = {
-  version: 1,
+  version: 2,
   audience: "message",
   purposes: [
     {
-      name: MESSAGE_PURPOSE_READ,
+      name: MESSAGE_PURPOSE_BOX,
       description: "Read and manage the subject's inbox and outbox.",
       audience: "message",
       defaultTtlSeconds: 600,
@@ -76,12 +76,12 @@ const contract: MessageCapabilityContract = {
       maxMintsPerMinute: 600,
     },
     {
-      name: MESSAGE_PURPOSE_ADDRESS,
-      description: "Manage the subject's forwarding address.",
+      name: MESSAGE_PURPOSE_NOTIFICATIONS,
+      description: "Manage the subject's notification address and preferences.",
       audience: "message",
       defaultTtlSeconds: 600,
       maxTtlSeconds: 3600,
-      claimSchema: addressSchema,
+      claimSchema: notificationsSchema,
       revocable: false,
       requireIntrospection: false,
       maxMintsPerMinute: 600,
@@ -179,10 +179,10 @@ describe("message capability contract", () => {
   });
 
   it("reports an unsupported contract version", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ ...contract, version: 2 }));
+    fetchMock.mockResolvedValue(jsonResponse({ ...contract, version: 3 }));
     await expect(getMessageCapabilityContract()).rejects.toMatchObject({
       name: "MessageContractError",
-      message: "unsupported message capability contract version 2; this app supports version 1",
+      message: "unsupported message capability contract version 3; this app supports version 2",
     });
   });
 
@@ -273,9 +273,9 @@ describe("message capability contract", () => {
       appClientId: "app",
       appClientKind: "first_party",
       requiredPurposes: [
-        MESSAGE_PURPOSE_READ,
+        MESSAGE_PURPOSE_BOX,
         MESSAGE_PURPOSE_SEND,
-        MESSAGE_PURPOSE_ADDRESS,
+        MESSAGE_PURPOSE_NOTIFICATIONS,
         MESSAGE_PURPOSE_GROUP_MANAGE,
       ],
       retry: { attempts: 1 },
@@ -283,9 +283,9 @@ describe("message capability contract", () => {
     expect(result).toEqual({
       skipped: false,
       created: [
-        MESSAGE_PURPOSE_READ,
+        MESSAGE_PURPOSE_BOX,
         MESSAGE_PURPOSE_SEND,
-        MESSAGE_PURPOSE_ADDRESS,
+        MESSAGE_PURPOSE_NOTIFICATIONS,
         MESSAGE_PURPOSE_GROUP_MANAGE,
       ],
       existing: [],
@@ -357,12 +357,12 @@ describe("message capability contract", () => {
     expect(result).toEqual({
       skipped: false,
       created: [],
-      existing: [MESSAGE_PURPOSE_READ],
+      existing: [MESSAGE_PURPOSE_BOX],
     });
 
     const [putUrl, putInit] = fetchMock.mock.calls[3] as [string, RequestInit];
     expect(putUrl).toBe(
-      "http://auth.test:8082/auth/api/v1/admin/capability-purposes/message_read/minters",
+      "http://auth.test:8082/auth/api/v1/admin/capability-purposes/message_box/minters",
     );
     expect(JSON.parse(String(putInit.body))).toEqual({
       sessionMinters: ["reports", "app"],
@@ -382,7 +382,7 @@ describe("message capability contract", () => {
         retry: { attempts: 1 },
       }),
     ).rejects.toThrow(
-      'message purpose "message_read" drifts from the message contract: ' +
+      'message purpose "message_box" drifts from the message contract: ' +
         'audience expected "message", got "other"',
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -395,15 +395,15 @@ describe("message capability contract", () => {
         appClientId: "app",
         appClientKind: "first_party",
         requiredPurposes: [
-          MESSAGE_PURPOSE_READ,
+          MESSAGE_PURPOSE_BOX,
           MESSAGE_PURPOSE_SEND,
-          MESSAGE_PURPOSE_ADDRESS,
+          MESSAGE_PURPOSE_NOTIFICATIONS,
           MESSAGE_PURPOSE_GROUP_MANAGE,
         ],
         retry: { attempts: 1 },
       }),
     ).rejects.toThrow(
-      "message contract is missing required purpose(s): message_send, message_address, message_group_manage",
+      "message contract is missing required purpose(s): message_send, message_notifications, message_group_manage",
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -457,7 +457,7 @@ describe("message capability contract", () => {
         appClientKind: "first_party",
         retry: { attempts: 2, delayMs: 5, sleep },
       }),
-    ).resolves.toMatchObject({ created: [MESSAGE_PURPOSE_READ] });
+    ).resolves.toMatchObject({ created: [MESSAGE_PURPOSE_BOX] });
     expect(sleep).toHaveBeenCalledWith(5);
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });

@@ -7,10 +7,10 @@ vi.mock("./auth-client", () => ({
 import { mintCapability } from "./auth-client";
 import {
   MessageCapabilityError,
-  mintMessageAddressCapability,
+  mintMessageBoxCapability,
   mintMessageGroupManageCapability,
   mintMessageGroupReadCapability,
-  mintMessageReadCapability,
+  mintMessageNotificationsCapability,
   mintMessageSendCapability,
 } from "./message-capabilities";
 
@@ -19,7 +19,7 @@ const capability = {
   token: "cap-token",
   jti: "jti",
   expiresAt: 1_900_000_000,
-  purpose: "message_read",
+  purpose: "message_box",
   audience: "message",
   sub: "user:sub-1",
 };
@@ -29,40 +29,35 @@ beforeEach(() => {
   mockMint.mockResolvedValue(capability);
 });
 
-describe("mintMessageReadCapability", () => {
-  it("mints message_read with box inbox or outbox, no TTL override, and the operation timeout", async () => {
-    const inbox = await mintMessageReadCapability("session", "inbox", { timeoutMs: 3_000 });
+describe("mintMessageBoxCapability", () => {
+  it("mints message_box for one box with no TTL override and the operation timeout", async () => {
+    const inbox = await mintMessageBoxCapability("session", "inbox", { timeoutMs: 3_000 });
     expect(inbox).toEqual(capability);
     expect(mockMint).toHaveBeenLastCalledWith(
       "session",
-      "message_read",
+      "message_box",
       { box: "inbox" },
       undefined,
       { timeoutMs: 3_000 },
     );
 
-    await mintMessageReadCapability("session", "outbox");
+    await mintMessageBoxCapability("session", "outbox");
     expect(mockMint).toHaveBeenLastCalledWith(
       "session",
-      "message_read",
+      "message_box",
       { box: "outbox" },
       undefined,
       {},
     );
   });
 
-  it("rejects box both and unknown boxes before calling auth", async () => {
-    await expect(mintMessageReadCapability("session", "both")).rejects.toBeInstanceOf(
-      MessageCapabilityError,
-    );
-    await expect(mintMessageReadCapability("session", "all")).rejects.toBeInstanceOf(
-      MessageCapabilityError,
-    );
-    expect(mockMint).not.toHaveBeenCalled();
-  });
-
-  it("rejects an empty session token before calling auth", async () => {
-    await expect(mintMessageReadCapability("   ", "inbox")).rejects.toBeInstanceOf(
+  it("rejects box both, unknown boxes, and empty session tokens before calling auth", async () => {
+    for (const box of ["both", "all", "none"]) {
+      await expect(mintMessageBoxCapability("session", box)).rejects.toBeInstanceOf(
+        MessageCapabilityError,
+      );
+    }
+    await expect(mintMessageBoxCapability("   ", "inbox")).rejects.toBeInstanceOf(
       MessageCapabilityError,
     );
     expect(mockMint).not.toHaveBeenCalled();
@@ -108,19 +103,25 @@ describe("mintMessageGroupReadCapability", () => {
     await mintMessageGroupReadCapability("session", "all", { timeoutMs: 3_000 });
     expect(mockMint).toHaveBeenLastCalledWith(
       "session",
-      "message_read",
+      "message_box",
       { box: "none", group_scope: "all" },
       undefined,
       { timeoutMs: 3_000 },
+    );
+    await mintMessageGroupReadCapability("session", "member");
+    expect(mockMint).toHaveBeenLastCalledWith(
+      "session",
+      "message_box",
+      { box: "none", group_scope: "member" },
+      undefined,
+      {},
     );
   });
 
   it("rejects unknown scopes before calling auth", async () => {
     await expect(
       mintMessageGroupReadCapability("session", "both" as "all"),
-    ).rejects.toBeInstanceOf(
-      MessageCapabilityError,
-    );
+    ).rejects.toBeInstanceOf(MessageCapabilityError);
     expect(mockMint).not.toHaveBeenCalled();
   });
 });
@@ -139,23 +140,23 @@ describe("mintMessageGroupManageCapability", () => {
 
   it("rejects unknown scopes and out-of-range member budgets before calling auth", async () => {
     await expect(
-      mintMessageGroupManageCapability("session", "member" as "owned", 20),
+      mintMessageGroupManageCapability("session", "all" as "owned", 20),
     ).rejects.toBeInstanceOf(MessageCapabilityError);
     for (const budget of [0, -1, 1.5, 1_000_001]) {
       await expect(
-        mintMessageGroupManageCapability("session", "all", budget),
+        mintMessageGroupManageCapability("session", "owned", budget),
       ).rejects.toBeInstanceOf(MessageCapabilityError);
     }
     expect(mockMint).not.toHaveBeenCalled();
   });
 });
 
-describe("mintMessageAddressCapability", () => {
-  it("mints message_address with action manage and no TTL override", async () => {
-    await mintMessageAddressCapability("session", { timeoutMs: 10_000 });
+describe("mintMessageNotificationsCapability", () => {
+  it("mints message_notifications with action manage and no TTL override", async () => {
+    await mintMessageNotificationsCapability("session", { timeoutMs: 10_000 });
     expect(mockMint).toHaveBeenCalledWith(
       "session",
-      "message_address",
+      "message_notifications",
       { action: "manage" },
       undefined,
       { timeoutMs: 10_000 },

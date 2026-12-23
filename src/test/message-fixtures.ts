@@ -1,5 +1,6 @@
 import type { AppUser } from "@/lib/auth";
 import type { IdentityUser } from "@/lib/auth-client";
+import { buildPlaintextEnvelope } from "@/lib/message-crypto-protocol";
 import type {
   Delivery,
   EmailJob,
@@ -50,9 +51,12 @@ export function makeMessage(overrides: Partial<Message> = {}): Message {
     senderPrincipal: "user:sub-sender",
     senderAuthSub: "sub-sender",
     senderKind: "user",
-    kind: "demo_note",
-    subject: "Hello there",
-    body: "Line one\nLine two",
+    contentProtection: "plaintext",
+    contentEnvelope: buildPlaintextEnvelope({
+      kind: "demo_note",
+      subject: "Hello there",
+      body: "Line one\nLine two",
+    }),
     idempotencyKey: "secret-idempotency-key",
     createdAt: 1_700_000_000,
     ...overrides,
@@ -74,7 +78,7 @@ export function makeDelivery(overrides: Partial<Delivery> = {}): Delivery {
 export function makeEmailJob(overrides: Partial<EmailJob> = {}): EmailJob {
   return {
     id: "job-secret-id",
-    purpose: "forward",
+    purpose: "notification",
     authSub: "sub-viewer",
     deliveryId: "22222222-2222-4222-8222-222222222222",
     state: "sent",
@@ -108,12 +112,9 @@ export function makeOutboxDetail(overrides: Partial<OutboxDetail> = {}): OutboxD
   return {
     message: makeMessage(),
     deliveries: [makeDelivery({ recipientAuthSub: "sub-peer" })],
-    emailJobs: [makeEmailJob()],
     recipientLimit: 1,
     deliverySummary: { unread: 1, read: 0, archived: 0, deleted: 0, total: 1 },
-    emailJobSummary: { pending: 0, sending: 0, sent: 1, failed: 0, skipped: 0, total: 1 },
     deliveriesHasMore: false,
-    emailJobsHasMore: false,
     ...overrides,
   };
 }

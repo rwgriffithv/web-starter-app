@@ -6,6 +6,11 @@ vi.mock("./site-config", () => ({
   setSiteConfig: vi.fn((key: string, value: string) => {
     state.set(key, value);
   }),
+  transactSiteConfig: vi.fn((key: string, fn: (raw: string | undefined) => unknown) => {
+    const outcome = fn(state.get(key)) as { result: unknown; next?: string };
+    if (outcome.next !== undefined) state.set(key, outcome.next);
+    return outcome.result;
+  }),
 }));
 
 vi.mock("./message-client", async (importOriginal) => {
@@ -34,6 +39,7 @@ import {
 import { groupSendBudget } from "./message-groups";
 import {
   MESSAGE_BROADCASTS_CONFIG_KEY,
+  broadcastIdempotencyKey,
   newBroadcastRecord,
   readBroadcastRecords,
   saveBroadcastRecord,
@@ -43,6 +49,7 @@ import {
   addBroadcastAudienceEntries,
   broadcastAudienceContext,
   cleanupTerminalBroadcastRecord,
+  composeBroadcastEnvelopeInput,
   createBroadcastAudience,
   deleteBroadcastAudience,
   fetchBroadcastAudience,
@@ -103,7 +110,13 @@ function storedRecord(
   overrides: Partial<MessageBroadcastRecord> = {},
 ): MessageBroadcastRecord {
   const record: MessageBroadcastRecord = {
-    ...newBroadcastRecord(broadcastId, "sub-admin", NOW),
+    ...newBroadcastRecord({
+      broadcastId,
+      excludeAuthSub: "sub-admin",
+      subject: "Subject",
+      body: "Body",
+      nowSeconds: NOW,
+    }),
     ...overrides,
   };
   saveBroadcastRecord(record, NOW);
@@ -142,16 +155,21 @@ describe("broadcast audience context and wrappers", () => {
       targetCount: 1,
       sealedAt: NOW,
     });
+    const envelope = composeBroadcastEnvelopeInput({
+      broadcastId: ID_1,
+      subject: "s",
+      body: "b",
+      senderDisplayName: "Admin",
+    });
     mockSend.mockResolvedValue({
       message: {
         id: "m1",
         sourceApp: "app",
         senderPrincipal: "service:message",
         senderKind: "service",
-        kind: "demo_note",
-        subject: "s",
-        body: "b",
-        idempotencyKey: "key-12345678",
+        contentProtection: "plaintext",
+        contentEnvelope: envelope.contentEnvelope,
+        idempotencyKey: envelope.idempotencyKey,
         createdAt: NOW,
       },
       fanout: {
@@ -169,14 +187,13 @@ describe("broadcast audience context and wrappers", () => {
     await createBroadcastAudience(derived);
     await addBroadcastAudienceEntries(derived, "aud-1", ["sub-a"]);
     await sealBroadcastAudience(derived, "aud-1");
-    await sendBroadcastAudience(derived, "aud-1", {
-      kind: "demo_note",
-      subject: "s",
-      body: "b",
-      idempotencyKey: "key-12345678",
-      forwardToEmail: false,
-    });
+    await sendBroadcastAudience(derived, "aud-1", envelope);
 
+    expect(envelope).toMatchObject({
+      idempotencyKey: broadcastIdempotencyKey(ID_1),
+      contentProtection: "plaintext",
+      senderDisplayName: "Admin",
+    });
     expect(mockCreate).toHaveBeenNthCalledWith(
       1,
       "tok",
@@ -186,13 +203,12 @@ describe("broadcast audience context and wrappers", () => {
     expect(mockCreate).toHaveBeenNthCalledWith(2, "tok", derived.maxRecipients, {});
     expect(mockAdd).toHaveBeenCalledWith("tok", derived.maxRecipients, "aud-1", ["sub-a"]);
     expect(mockSeal).toHaveBeenCalledWith("tok", derived.maxRecipients, "aud-1");
-    expect(mockSend).toHaveBeenCalledWith("tok", derived.maxRecipients, "aud-1", {
-      kind: "demo_note",
-      subject: "s",
-      body: "b",
-      idempotencyKey: "key-12345678",
-      forwardToEmail: false,
-    });
+    expect(mockSend).toHaveBeenCalledWith(
+      "tok",
+      derived.maxRecipients,
+      "aud-1",
+      envelope,
+    );
   });
 });
 

@@ -105,6 +105,25 @@ export function deleteIdentityVerification(authSub: string): void {
   getDb().prepare("DELETE FROM verified_identities WHERE auth_sub = ?").run(authSub);
 }
 
+/**
+ * Remove every auth-sub-keyed app row before an auth contract/data wipe is
+ * re-seeded. New auth subjects cannot inherit identities, backups, wraps,
+ * roles, verifications, or prepared sends from discarded accounts. Only
+ * non-auth-keyed settings (site_config) survive.
+ */
+export function wipeAuthKeyedAppData(): void {
+  const database = getDb();
+  const wipe = database.transaction(() => {
+    database.prepare("DELETE FROM message_prepared_sends").run();
+    database.prepare("DELETE FROM message_crypto_group_wraps").run();
+    database.prepare("DELETE FROM message_crypto_backups").run();
+    database.prepare("DELETE FROM message_crypto_identities").run();
+    database.prepare("DELETE FROM verified_identities").run();
+    database.prepare("DELETE FROM user_roles").run();
+  });
+  wipe();
+}
+
 /** Verifications for the identities visible on one page, not the whole table. */
 export function getVerifiedIdentities(authSubs: string[]): Record<string, string> {
   if (authSubs.length === 0) return {};

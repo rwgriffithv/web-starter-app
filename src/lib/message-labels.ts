@@ -1,4 +1,5 @@
 import { isRecord } from "./guards";
+import { validateGroupDisplayName } from "./message-sender";
 import { getSiteConfig, setSiteConfigValues } from "./site-config";
 
 /** Shared label token grammar (same pattern message-server validates). */
@@ -14,6 +15,9 @@ export const MESSAGE_LABEL_CATALOG_MAX_GROUPS = 50;
 export const MESSAGE_LABEL_CATALOG_MAX_THREADS = 50;
 export const MESSAGE_LABEL_DISPLAY_NAME_MAX = 80;
 
+/** Reserved group token owned by the direct-group route, never a catalog label. */
+export const MESSAGE_RESERVED_DIRECT_LABEL = "direct";
+
 export type MessageGroupKind = "list" | "room";
 export type MessagePostPolicy = "members" | "owners";
 export type MessageMemberVisibility = "members" | "owners";
@@ -26,19 +30,23 @@ export interface MessageGroupLabelConfig {
   postPolicy: MessagePostPolicy;
   memberVisibility: MessageMemberVisibility;
   createPolicy: MessageGroupCreatePolicy;
-  defaultForwardToEmail: boolean;
   memberLimit?: number;
 }
 
 export interface MessageThreadLabelConfig {
   label: string;
   displayName: string;
-  defaultForwardToEmail: boolean;
 }
 
 export interface MessageLabelCatalog {
   groups: MessageGroupLabelConfig[];
   threads: MessageThreadLabelConfig[];
+}
+
+export interface MessageLabelCatalogState {
+  catalog: MessageLabelCatalog;
+  warnings: string[];
+  readable: boolean;
 }
 
 export class MessageLabelCatalogError extends Error {
@@ -57,7 +65,6 @@ export const DEFAULT_MESSAGE_LABEL_CATALOG: MessageLabelCatalog = {
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
-      defaultForwardToEmail: false,
     },
     {
       label: "announcements",
@@ -66,10 +73,9 @@ export const DEFAULT_MESSAGE_LABEL_CATALOG: MessageLabelCatalog = {
       postPolicy: "owners",
       memberVisibility: "members",
       createPolicy: "admin",
-      defaultForwardToEmail: false,
     },
   ],
-  threads: [{ label: "general", displayName: "General", defaultForwardToEmail: false }],
+  threads: [{ label: "general", displayName: "General" }],
 };
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: Set<string>): boolean {
@@ -77,17 +83,24 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: Set<string>): bool
 }
 
 function isDisplayName(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const trimmed = value.trim();
-  const bytes = Buffer.byteLength(trimmed, "utf8");
-  return trimmed.length > 0 && bytes <= MESSAGE_LABEL_DISPLAY_NAME_MAX;
+  return validateGroupDisplayName(value).ok;
 }
 
 export function isMessageLabelToken(value: string): boolean {
   return MESSAGE_LABEL_PATTERN.test(value);
 }
 
-function parseGroupConfig(value: unknown, index: number): MessageGroupLabelConfig {
+export function isReservedGroupLabel(label: string): boolean {
+  return label === MESSAGE_RESERVED_DIRECT_LABEL;
+}
+
+const REMOVED_FIELDS = ["defaultForwardToEmail"] as const;
+
+function parseGroupConfig(
+  value: unknown,
+  index: number,
+  warnings: string[],
+): MessageGroupLabelConfig | null {
   const allowed = new Set([
     "label",
     "displayName",
@@ -95,18 +108,31 @@ function parseGroupConfig(value: unknown, index: number): MessageGroupLabelConfi
     "postPolicy",
     "memberVisibility",
     "createPolicy",
-    "defaultForwardToEmail",
     "memberLimit",
+    ...REMOVED_FIELDS,
   ]);
   if (!isRecord(value) || !hasOnlyKeys(value, allowed)) {
     throw new MessageLabelCatalogError(`groups[${index}] must be an object with known fields`);
   }
+  for (const removed of REMOVED_FIELDS) {
+    if (Object.hasOwn(value, removed)) {
+      warnings.push(
+        `groups[${index}].${removed} was removed by the notification-preferences update and is ignored until you re-save the catalog.`,
+      );
+    }
+  }
   if (typeof value.label !== "string" || !MESSAGE_LABEL_PATTERN.test(value.label)) {
     throw new MessageLabelCatalogError(`groups[${index}].label must be a lowercase label token`);
   }
+  if (isReservedGroupLabel(value.label)) {
+    warnings.push(
+      `groups[${index}] uses reserved label "${MESSAGE_RESERVED_DIRECT_LABEL}" and is not offered as a general group label.`,
+    );
+    return null;
+  }
   if (!isDisplayName(value.displayName)) {
     throw new MessageLabelCatalogError(
-      `groups[${index}].displayName must be 1–${MESSAGE_LABEL_DISPLAY_NAME_MAX} bytes`,
+      `groups[${index}].displayName must be 1–${MESSAGE_LABEL_DISPLAY_NAME_MAX} characters`,
     );
   }
   if (value.kind !== "list" && value.kind !== "room") {
@@ -123,11 +149,6 @@ function parseGroupConfig(value: unknown, index: number): MessageGroupLabelConfi
   if (value.createPolicy !== "admin" && value.createPolicy !== "users") {
     throw new MessageLabelCatalogError(`groups[${index}].createPolicy must be admin or users`);
   }
-  if (typeof value.defaultForwardToEmail !== "boolean") {
-    throw new MessageLabelCatalogError(
-      `groups[${index}].defaultForwardToEmail must be a boolean`,
-    );
-  }
   let memberLimit: number | undefined;
   if (value.memberLimit !== undefined) {
     if (
@@ -142,47 +163,58 @@ function parseGroupConfig(value: unknown, index: number): MessageGroupLabelConfi
     }
     memberLimit = value.memberLimit;
   }
+  const displayName = validateGroupDisplayName(value.displayName);
+  if (!displayName.ok) {
+    throw new MessageLabelCatalogError(`groups[${index}].displayName is invalid`);
+  }
+  const label = value.label;
   return {
-    label: value.label,
-    displayName: value.displayName.trim(),
+    label,
+    displayName: displayName.value,
     kind: value.kind,
     postPolicy: value.postPolicy,
     memberVisibility: value.memberVisibility,
     createPolicy: value.createPolicy,
-    defaultForwardToEmail: value.defaultForwardToEmail,
     ...(memberLimit === undefined ? {} : { memberLimit }),
   };
 }
 
-function parseThreadConfig(value: unknown, index: number): MessageThreadLabelConfig {
-  const allowed = new Set(["label", "displayName", "defaultForwardToEmail"]);
+function parseThreadConfig(value: unknown, index: number, warnings: string[]): MessageThreadLabelConfig {
+  const allowed = new Set(["label", "displayName", ...REMOVED_FIELDS]);
   if (!isRecord(value) || !hasOnlyKeys(value, allowed)) {
     throw new MessageLabelCatalogError(`threads[${index}] must be an object with known fields`);
+  }
+  for (const removed of REMOVED_FIELDS) {
+    if (Object.hasOwn(value, removed)) {
+      warnings.push(
+        `threads[${index}].${removed} was removed by the notification-preferences update and is ignored until you re-save the catalog.`,
+      );
+    }
   }
   if (typeof value.label !== "string" || !MESSAGE_LABEL_PATTERN.test(value.label)) {
     throw new MessageLabelCatalogError(`threads[${index}].label must be a lowercase label token`);
   }
   if (!isDisplayName(value.displayName)) {
     throw new MessageLabelCatalogError(
-      `threads[${index}].displayName must be 1–${MESSAGE_LABEL_DISPLAY_NAME_MAX} bytes`,
+      `threads[${index}].displayName must be 1–${MESSAGE_LABEL_DISPLAY_NAME_MAX} characters`,
     );
   }
-  if (typeof value.defaultForwardToEmail !== "boolean") {
-    throw new MessageLabelCatalogError(
-      `threads[${index}].defaultForwardToEmail must be a boolean`,
-    );
+  const displayName = validateGroupDisplayName(value.displayName);
+  if (!displayName.ok) {
+    throw new MessageLabelCatalogError(`threads[${index}].displayName is invalid`);
   }
-  return {
-    label: value.label,
-    displayName: value.displayName.trim(),
-    defaultForwardToEmail: value.defaultForwardToEmail,
-  };
+  return { label: value.label, displayName: displayName.value };
 }
 
-/** Parse and validate the bounded JSON label catalog (unknown fields rejected). */
-export function parseMessageLabelCatalog(raw: string | null | undefined): MessageLabelCatalog {
+/**
+ * Parse and validate the bounded label catalog. Legacy removed fields are
+ * normalized away with warnings; no automatic stored rewrite is performed.
+ */
+export function parseMessageLabelCatalogDetailed(
+  raw: string | null | undefined,
+): MessageLabelCatalogState {
   if (raw === null || raw === undefined || raw.trim() === "") {
-    return cloneCatalog(DEFAULT_MESSAGE_LABEL_CATALOG);
+    return { catalog: cloneCatalog(DEFAULT_MESSAGE_LABEL_CATALOG), warnings: [], readable: true };
   }
   if (raw.length > 64 * 1024) {
     throw new MessageLabelCatalogError("label catalog is too large");
@@ -205,8 +237,15 @@ export function parseMessageLabelCatalog(raw: string | null | undefined): Messag
   ) {
     throw new MessageLabelCatalogError("label catalog has too many entries");
   }
-  const groups = parsed.groups.map(parseGroupConfig);
-  const threads = parsed.threads.map(parseThreadConfig);
+  const warnings: string[] = [];
+  const groups: MessageGroupLabelConfig[] = [];
+  parsed.groups.forEach((entry, index) => {
+    const parsedGroup = parseGroupConfig(entry, index, warnings);
+    if (parsedGroup !== null) groups.push(parsedGroup);
+  });
+  const threads = parsed.threads.map((entry, index) =>
+    parseThreadConfig(entry, index, warnings),
+  );
   const seenGroups = new Set<string>();
   for (const group of groups) {
     if (seenGroups.has(group.label)) {
@@ -221,7 +260,12 @@ export function parseMessageLabelCatalog(raw: string | null | undefined): Messag
     }
     seenThreads.add(thread.label);
   }
-  return { groups, threads };
+  return { catalog: { groups, threads }, warnings, readable: true };
+}
+
+/** Parse and validate the bounded JSON label catalog (unknown fields rejected). */
+export function parseMessageLabelCatalog(raw: string | null | undefined): MessageLabelCatalog {
+  return parseMessageLabelCatalogDetailed(raw).catalog;
 }
 
 function cloneCatalog(catalog: MessageLabelCatalog): MessageLabelCatalog {
@@ -231,13 +275,27 @@ function cloneCatalog(catalog: MessageLabelCatalog): MessageLabelCatalog {
   };
 }
 
+/**
+ * Read the stored catalog with warnings. Malformed stored data falls back to
+ * defaults with an admin-visible warning; it is never automatically rewritten.
+ */
+export function getMessageLabelCatalogState(): MessageLabelCatalogState {
+  try {
+    return parseMessageLabelCatalogDetailed(getSiteConfig(MESSAGE_LABELS_CONFIG_KEY));
+  } catch {
+    return {
+      catalog: cloneCatalog(DEFAULT_MESSAGE_LABEL_CATALOG),
+      warnings: [
+        "The stored label catalog could not be read; built-in defaults are shown. Re-save the catalog to replace it.",
+      ],
+      readable: false,
+    };
+  }
+}
+
 /** Read the stored catalog; malformed stored data falls back safely to defaults. */
 export function getMessageLabelCatalog(): MessageLabelCatalog {
-  try {
-    return parseMessageLabelCatalog(getSiteConfig(MESSAGE_LABELS_CONFIG_KEY));
-  } catch {
-    return cloneCatalog(DEFAULT_MESSAGE_LABEL_CATALOG);
-  }
+  return getMessageLabelCatalogState().catalog;
 }
 
 export function findGroupLabelConfig(
@@ -275,7 +333,7 @@ export function getMessageGroupNonAdminCap(): number {
   }
 }
 
-/** Validate and atomically persist the label catalog and non-admin cap together. */
+/** Validate and atomically persist the normalized catalog and non-admin cap together. */
 export function setMessageLabelConfig(
   catalog: MessageLabelCatalog,
   nonAdminCap: number | string,

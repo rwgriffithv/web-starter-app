@@ -153,7 +153,7 @@ describe("checkConfiguration", () => {
     writeFixture(
       root,
       "web-deploy-env/templates/.env.example",
-      "DOMAIN=\nTUNNEL_TOKEN=\n# MESSAGE_API_TOKEN=\n",
+      "# MESSAGE_CONTENT_KEY=<openssl rand -hex 32>\nDOMAIN=\nTUNNEL_TOKEN=\n# MESSAGE_API_TOKEN=\n",
     );
     writeFixture(
       root,
@@ -217,7 +217,8 @@ describe("checkConfiguration", () => {
         "  app:",
         "    environment:",
         '      DOMAIN: "${DOMAIN}"',
-        '      TUNNEL_TOKEN: "${TUNNEL_TOKEN}"',
+        "      TUNNEL_TOKEN: \"${TUNNEL_TOKEN}\"",
+        "      - MESSAGE_CONTENT_KEY=${MESSAGE_CONTENT_KEY:-}",
         "",
       ].join("\n"),
     );
@@ -262,6 +263,124 @@ describe("checkConfiguration", () => {
       errors: [],
       warnings: [],
     });
+  });
+
+  it("accepts an exact 64-hex MESSAGE_CONTENT_KEY in .env only", () => {
+    writeFixture(
+      root,
+      ".env",
+      "DOMAIN=example.test\nTUNNEL_TOKEN=token\nMESSAGE_CONTENT_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+      0o600,
+    );
+
+    expect(errorsFor(root)).toEqual([]);
+  });
+
+  it("rejects a malformed MESSAGE_CONTENT_KEY in .env", () => {
+    for (const value of [
+      "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef",
+      "0123456789abcdef",
+      "g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    ]) {
+      writeFixture(
+        root,
+        ".env",
+        `DOMAIN=example.test\nTUNNEL_TOKEN=token\nMESSAGE_CONTENT_KEY=${value}\n`,
+        0o600,
+      );
+      expect(errorsFor(root)).toContain(
+        ".env: MESSAGE_CONTENT_KEY must be exactly 64 lowercase hex characters (32 bytes)",
+      );
+    }
+  });
+
+  it("requires MESSAGE_CONTENT_KEY in .env when not allowing incomplete config", () => {
+    writeFixture(
+      root,
+      ".env",
+      "DOMAIN=example.test\nTUNNEL_TOKEN=token\n",
+      0o600,
+    );
+
+    expect(checkConfiguration({ root, allowIncomplete: false }).errors).toContain(
+      ".env: required key MESSAGE_CONTENT_KEY is missing or empty in .env",
+    );
+  });
+
+  it("rejects MESSAGE_CONTENT_KEY outside .env", () => {
+    writeFixture(
+      root,
+      ".env.media",
+      "MESSAGE_CONTENT_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+      0o600,
+    );
+    expect(errorsFor(root)).toContain(
+      ".env.media: MESSAGE_CONTENT_KEY must live only in .env (server-only app content key); remove it from .env.media",
+    );
+
+    writeFixture(
+      root,
+      ".env.app",
+      "MESSAGE_CONTENT_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+      0o600,
+    );
+    expect(errorsFor(root)).toContain(
+      ".env.app: MESSAGE_CONTENT_KEY must live only in .env (server-only app content key); remove it from .env.app",
+    );
+  });
+
+  it("rejects MESSAGE_CONTENT_KEY documentation or assignment in service examples", () => {
+    for (const file of [
+      "web-deploy-env/templates/.env.app.example",
+      "web-deploy-env/templates/.env.seed.example",
+      "web-deploy-env/templates/.env.message.example",
+    ]) {
+      writeFixture(root, file, "# MESSAGE_CONTENT_KEY=secret\n");
+      expect(errorsFor(root)).toContain(
+        `${file}: must not document or assign MESSAGE_CONTENT_KEY (app-only .env key)`,
+      );
+    }
+  });
+
+  it("requires MESSAGE_CONTENT_KEY to be forwarded once and only to the app service", () => {
+    writeFixture(
+      root,
+      "web-deploy-env/templates/docker-compose.yml",
+      [
+        "services:",
+        "  app:",
+        "    environment:",
+        '      DOMAIN: "${DOMAIN}"',
+        '      TUNNEL_TOKEN: "${TUNNEL_TOKEN}"',
+        "      - MESSAGE_CONTENT_KEY=${MESSAGE_CONTENT_KEY:-}",
+        "  message:",
+        "    environment:",
+        "      - MESSAGE_CONTENT_KEY=${MESSAGE_CONTENT_KEY:-}",
+        "",
+      ].join("\n"),
+    );
+    expect(errorsFor(root)).toContain(
+      "primary Compose: MESSAGE_CONTENT_KEY must be forwarded exactly once and only to the app service",
+    );
+
+    writeFixture(
+      root,
+      "web-deploy-env/templates/docker-compose.yml",
+      [
+        "services:",
+        "  app:",
+        "    environment:",
+        '      DOMAIN: "${DOMAIN}"',
+        '      TUNNEL_TOKEN: "${TUNNEL_TOKEN}"',
+        "  message:",
+        "    environment:",
+        "      - MESSAGE_CONTENT_KEY=${MESSAGE_CONTENT_KEY:-}",
+        "",
+      ].join("\n"),
+    );
+    expect(errorsFor(root)).toContain(
+      "primary Compose: MESSAGE_CONTENT_KEY must be forwarded exactly once and only to the app service",
+    );
   });
 
   it("rejects a non-empty active template value", () => {

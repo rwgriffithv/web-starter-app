@@ -6,9 +6,9 @@ import {
 import {
   MESSAGE_MAX_GROUP_MEMBERS,
   MESSAGE_MAX_RECIPIENTS,
-  MESSAGE_PURPOSE_ADDRESS,
+  MESSAGE_PURPOSE_BOX,
   MESSAGE_PURPOSE_GROUP_MANAGE,
-  MESSAGE_PURPOSE_READ,
+  MESSAGE_PURPOSE_NOTIFICATIONS,
   MESSAGE_PURPOSE_SEND,
 } from "./message-contract";
 import type { JsonRecord } from "./guards";
@@ -35,22 +35,23 @@ function requireSessionToken(sessionToken: string): void {
 }
 
 /**
- * Request a least-privilege read capability for one mailbox only. "both" is
- * rejected: each route mints the single box it needs.
+ * Request a least-privilege box capability for one mailbox only. "both" is
+ * rejected here: each route mints the single box it needs (sender retry uses
+ * `outbox`).
  */
-export async function mintMessageReadCapability(
+export async function mintMessageBoxCapability(
   sessionToken: string,
   box: string,
   options: MessageCapabilityOptions = {},
 ): Promise<CapabilityResult> {
   requireSessionToken(sessionToken);
   if (box !== "inbox" && box !== "outbox") {
-    throw new MessageCapabilityError("invalid message read box");
+    throw new MessageCapabilityError("invalid message box");
   }
   const claims: JsonRecord = { box };
   return mintCapability(
     sessionToken,
-    MESSAGE_PURPOSE_READ,
+    MESSAGE_PURPOSE_BOX,
     claims,
     undefined,
     mintOptions(options),
@@ -59,8 +60,9 @@ export async function mintMessageReadCapability(
 
 /**
  * Request a read-only capability for durable groups/threads. Direct mailbox
- * reads keep mintMessageReadCapability; group/thread routes require
+ * reads keep mintMessageBoxCapability; group/thread routes require
  * `group_scope` and use `box: "none"` so the grant cannot read mailboxes.
+ * Admin read-all additionally sets `group_scope: "all"`; writes never use it.
  */
 export async function mintMessageGroupReadCapability(
   sessionToken: string,
@@ -74,7 +76,7 @@ export async function mintMessageGroupReadCapability(
   const claims: JsonRecord = { box: "none", group_scope: scope };
   return mintCapability(
     sessionToken,
-    MESSAGE_PURPOSE_READ,
+    MESSAGE_PURPOSE_BOX,
     claims,
     undefined,
     mintOptions(options),
@@ -109,15 +111,18 @@ export async function mintMessageSendCapability(
   );
 }
 
-/** Request group create/update/delete/membership management. */
+/**
+ * Request group create/update/delete/membership management. Only `owned`
+ * scope exists; cross-user admin management was removed by the P17-B reset.
+ */
 export async function mintMessageGroupManageCapability(
   sessionToken: string,
-  scope: "owned" | "all",
+  scope: "owned",
   maxMembers: number,
   options: MessageCapabilityOptions = {},
 ): Promise<CapabilityResult> {
   requireSessionToken(sessionToken);
-  if (scope !== "owned" && scope !== "all") {
+  if (scope !== "owned") {
     throw new MessageCapabilityError("invalid message group manage scope");
   }
   if (
@@ -137,8 +142,8 @@ export async function mintMessageGroupManageCapability(
   );
 }
 
-/** Request forwarding address/preference management for the signed-in user. */
-export async function mintMessageAddressCapability(
+/** Request notification address/preference management for the signed-in user. */
+export async function mintMessageNotificationsCapability(
   sessionToken: string,
   options: MessageCapabilityOptions = {},
 ): Promise<CapabilityResult> {
@@ -146,7 +151,7 @@ export async function mintMessageAddressCapability(
   const claims: JsonRecord = { action: "manage" };
   return mintCapability(
     sessionToken,
-    MESSAGE_PURPOSE_ADDRESS,
+    MESSAGE_PURPOSE_NOTIFICATIONS,
     claims,
     undefined,
     mintOptions(options),

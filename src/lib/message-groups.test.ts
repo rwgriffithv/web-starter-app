@@ -31,6 +31,7 @@ import {
   groupSendBudget,
   resolveGroupLabelView,
   resolveThreadLabelView,
+  validateDirectGroupCreateInput,
   validateGroupCreateInput,
   validateGroupCreatePolicy,
 } from "./message-groups";
@@ -49,7 +50,6 @@ const catalog: MessageLabelCatalog = {
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
-      defaultForwardToEmail: false,
     },
     {
       label: "announce",
@@ -58,12 +58,11 @@ const catalog: MessageLabelCatalog = {
       postPolicy: "owners",
       memberVisibility: "owners",
       createPolicy: "admin",
-      defaultForwardToEmail: true,
       memberLimit: 50,
     },
   ],
   threads: [
-    { label: "topic", displayName: "Topic Thread", defaultForwardToEmail: true },
+    { label: "topic", displayName: "Topic Thread" },
   ],
 };
 
@@ -161,7 +160,7 @@ describe("role caps and grants", () => {
       maxGroupBatchRecipients: 300,
       maxSyncRecipients: 40,
     };
-    expect(groupManageGrantSpec("admin", limits)).toEqual({ scope: "all", maxMembers: 500 });
+    expect(groupManageGrantSpec("admin", limits)).toEqual({ scope: "owned", maxMembers: 500 });
     expect(groupManageGrantSpec("guest", limits)).toEqual({ scope: "owned", maxMembers: 20 });
     mockGetCap.mockReturnValue(1_500);
     expect(groupManageGrantSpec("guest", limits)).toEqual({
@@ -185,10 +184,14 @@ describe("group policy validation and helpers", () => {
     const valid = validateGroupCreateInput({
       role: "guest",
       label: "team",
+      displayName: "Team",
+      contentProtection: "plaintext",
       kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       memberLimit: 20,
+      initialMembers: [],
+      viewerSub: "sub-viewer",
       limits: baseLimits,
       catalog,
     });
@@ -198,10 +201,14 @@ describe("group policy validation and helpers", () => {
     const adminOnly = validateGroupCreateInput({
       role: "guest",
       label: "announce",
+      displayName: "Announcements",
+      contentProtection: "plaintext",
       kind: "list",
       postPolicy: "owners",
       memberVisibility: "owners",
       memberLimit: 1,
+      initialMembers: [],
+      viewerSub: "sub-viewer",
       limits: baseLimits,
       catalog,
     });
@@ -213,10 +220,14 @@ describe("group policy validation and helpers", () => {
       validateGroupCreateInput({
         role: "admin",
         label: "announce",
+        displayName: "Announcements",
+        contentProtection: "plaintext",
         kind: "list",
         postPolicy: "owners",
         memberVisibility: "owners",
         memberLimit: 100,
+        initialMembers: [],
+        viewerSub: "sub-viewer",
         limits: baseLimits,
         catalog,
       }).ok,
@@ -236,10 +247,14 @@ describe("group policy validation and helpers", () => {
         validateGroupCreateInput({
           role: "guest",
           label: "team",
+          displayName: "Team",
+          contentProtection: "plaintext",
           kind: "room",
           postPolicy: "members",
           memberVisibility: "members",
           memberLimit: 20,
+          initialMembers: [],
+          viewerSub: "sub-viewer",
           limits: baseLimits,
           catalog,
           ...mismatch,
@@ -309,7 +324,7 @@ describe("group policy validation and helpers", () => {
         memberVisibility: "owners",
         postPolicy: "owners",
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       canPostInGroup({
@@ -395,5 +410,90 @@ describe("label resolution helpers", () => {
       label: "general",
       displayName: "General",
     });
+  });
+});
+
+describe("direct group and protection validation", () => {
+  const limits = {
+    maxGroupMembers: 100,
+    maxGroupRecipients: 200,
+    maxGroupBatchRecipients: 300,
+    maxSyncRecipients: 40,
+  };
+
+  it("creates fresh direct groups for one or many recipients with default titles", () => {
+    const one = validateDirectGroupCreateInput({
+      recipients: ["sub-peer"],
+      displayName: null,
+      contentProtection: "plaintext",
+      viewerSub: "sub-viewer",
+      ownerDisplayName: "Viewer",
+      limits,
+    });
+    expect(one.ok).toBe(true);
+    if (one.ok) {
+      expect(one.config).toMatchObject({
+        label: "direct",
+        kind: "direct",
+        displayName: "Direct conversation",
+        contentProtection: "plaintext",
+        memberLimit: 2,
+        initialMembers: ["sub-peer"],
+      });
+    }
+    const many = validateDirectGroupCreateInput({
+      recipients: ["sub-a", "sub-b"],
+      displayName: "  Planning  ",
+      contentProtection: "e2ee",
+      viewerSub: "sub-viewer",
+      limits,
+    });
+    expect(many).toMatchObject({
+      ok: true,
+      config: { displayName: "Planning", initialMembers: ["sub-a", "sub-b"] },
+    });
+  });
+
+  it("rejects self, duplicate, invalid, empty, and oversized recipients or invalid protection", () => {
+    const base = {
+      recipients: ["sub-peer"],
+      displayName: null,
+      contentProtection: "plaintext",
+      viewerSub: "sub-viewer",
+      limits,
+    };
+    expect(validateDirectGroupCreateInput({ ...base, recipients: [] }).ok).toBe(false);
+    expect(validateDirectGroupCreateInput({ ...base, recipients: ["sub-viewer"] }).ok).toBe(false);
+    expect(
+      validateDirectGroupCreateInput({ ...base, recipients: ["sub-peer", "sub-peer"] }).ok,
+    ).toBe(false);
+    expect(validateDirectGroupCreateInput({ ...base, contentProtection: "unknown" }).ok).toBe(
+      false,
+    );
+    expect(
+      validateDirectGroupCreateInput({
+        ...base,
+        recipients: Array.from({ length: 101 }, (_, index) => `sub-${index}`),
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("requires an initial non-self member for E2EE groups", () => {
+    expect(
+      validateGroupCreateInput({
+        role: "guest",
+        label: "team",
+        displayName: "Team",
+        contentProtection: "e2ee",
+        kind: "room",
+        postPolicy: "members",
+        memberVisibility: "members",
+        memberLimit: 20,
+        initialMembers: [],
+        viewerSub: "sub-viewer",
+        limits,
+        catalog,
+      }),
+    ).toMatchObject({ ok: false, error: "Encrypted groups require at least one other initial member." });
   });
 });

@@ -3,27 +3,46 @@ import {
   isArrayOf,
   isBoolean,
   isFiniteNumber,
-  isNullableString,
   isRecord,
   isString,
 } from "./guards";
 import {
   MessageCapabilityError,
-  mintMessageAddressCapability,
   mintMessageGroupManageCapability,
   mintMessageGroupReadCapability,
-  mintMessageReadCapability,
+  mintMessageNotificationsCapability,
+  mintMessageBoxCapability,
   mintMessageSendCapability,
 } from "./message-capabilities";
+import {
+  MESSAGE_ENVELOPE_DECODED_MAX_BYTES,
+  MESSAGE_ENVELOPE_ENCODED_MAX_CHARS,
+  MessageProtocolError,
+  canonicalStringArray,
+  decodeBase64UrlStrict,
+  decodeContentEnvelope,
+  isMessageContentProtection,
+  validateNotificationPath,
+  validateWrapFields,
+  type MessageContentProtection,
+  type MessageStructuredPayload,
+  type MessageWrapFields,
+} from "./message-crypto-protocol";
+
+export type {
+  MessageContentProtection,
+  MessageStructuredPayload,
+  MessageWrapFields,
+};
 
 /** Interactive reads (lists, details, address, admin stats/settings). */
 export const MESSAGE_READ_TIMEOUT_MS = 3_000;
-
 /** Ordinary mutations (send, inbox transitions, address/preferences). */
 export const MESSAGE_MUTATION_TIMEOUT_MS = 10_000;
-
 /** Below the message server's 15 s WriteTimeout; a timed-out GC may be partial. */
 export const MESSAGE_GC_TIMEOUT_MS = 12_000;
+
+export const MESSAGE_PREFERENCES_MAX_MUTES = 500;
 
 export type MessageErrorSource = "auth" | "message" | "config";
 
@@ -37,10 +56,6 @@ export interface MessageServiceErrorInit {
 
 const SAFE_CODE = /^[a-z0-9_]+$/;
 
-/**
- * The single normalized error exposed to message pages and actions. It never
- * carries a response body, token, address, subject, or message content.
- */
 export class MessageServiceError extends Error {
   readonly source: MessageErrorSource;
   readonly status: number;
@@ -71,12 +86,10 @@ export interface Message {
   senderPrincipal: string;
   senderAuthSub?: string;
   senderKind: MessageSenderKind;
-  kind: string;
-  subject: string;
-  body: string;
-  data?: unknown;
-  actionUrl?: string;
-  sourceRef?: string;
+  contentProtection: MessageContentProtection;
+  /** Omitted from metadata-only list projections (`includeContent=false`). */
+  contentEnvelope?: string;
+  notificationPath?: string;
   idempotencyKey: string;
   createdAt: number;
   groupId?: string;
@@ -96,6 +109,7 @@ export interface Delivery {
   updatedAt: number;
 }
 
+/** Legacy shape retained only for admin fanout discovery/retry result wire. */
 export interface EmailJob {
   id: string;
   purpose: string;
@@ -110,12 +124,6 @@ export interface EmailJob {
   lastError?: string;
   createdAt: number;
   updatedAt: number;
-}
-
-export interface SendResult {
-  message: Message;
-  deliveries: Delivery[];
-  idempotentReplay: boolean;
 }
 
 export interface InboxItemResponse {
@@ -138,11 +146,11 @@ export interface InboxDetail {
   message: Message;
 }
 
-export type GroupKind = "list" | "room";
+export type GroupKind = "list" | "room" | "direct";
 export type PostPolicy = "members" | "owners";
 export type MemberVisibility = "members" | "owners";
 export type GroupRole = "owner" | "member";
-export type GroupManageScope = "owned" | "all";
+export type GroupManageScope = "owned";
 export type GroupReadScope = "member" | "all";
 export type FanoutState = "pending" | "sending" | "complete" | "failed";
 export type AudienceKind = "group" | "explicit";
@@ -152,6 +160,8 @@ export interface MessageGroup {
   id: string;
   label: string;
   kind: GroupKind;
+  displayName: string;
+  contentProtection: MessageContentProtection;
   postPolicy: PostPolicy;
   memberVisibility: MemberVisibility;
   memberLimit: number;
@@ -167,6 +177,8 @@ export interface GroupRef {
   id: string;
   label: string;
   kind: GroupKind;
+  displayName: string;
+  contentProtection: MessageContentProtection;
   postPolicy: PostPolicy;
   memberVisibility: MemberVisibility;
 }
@@ -181,7 +193,8 @@ export interface Thread {
   id: string;
   groupId?: string;
   label?: string;
-  rootMessageId?: string;
+  rootMessageId: string;
+  contentProtection?: MessageContentProtection;
   createdAt: number;
   updatedAt: number;
 }
@@ -190,6 +203,8 @@ export interface ThreadSummary {
   id: string;
   label?: string;
   rootMessageId?: string;
+  contentProtection?: MessageContentProtection;
+  replyCount?: number;
 }
 
 export interface ThreadParticipant {
@@ -250,11 +265,6 @@ export interface GroupMessagesList {
 
 export interface ThreadResult {
   thread: Thread;
-  /**
-   * Standalone threads only: whether the caller is in the participant set.
-   * Group-bound threads omit it because reply eligibility follows group
-   * membership and posting policy instead.
-   */
   callerIsParticipant?: boolean;
 }
 
@@ -307,15 +317,6 @@ export interface DeliverySummary {
   total: number;
 }
 
-export interface EmailJobSummary {
-  pending: number;
-  sending: number;
-  sent: number;
-  failed: number;
-  skipped: number;
-  total: number;
-}
-
 export interface FanoutAdminJob {
   messageId: string;
   audienceKind: AudienceKind;
@@ -344,17 +345,13 @@ export interface FanoutRetryResult {
 export interface OutboxDetail {
   message: Message;
   deliveries: Delivery[];
-  emailJobs: EmailJob[];
   group?: GroupRef;
   thread?: ThreadSummary;
   fanout?: OutboxFanout;
   recipientLimit: number;
   deliverySummary?: DeliverySummary;
-  emailJobSummary?: EmailJobSummary;
   nextDeliveriesCursor?: string;
-  nextEmailJobsCursor?: string;
   deliveriesHasMore: boolean;
-  emailJobsHasMore: boolean;
 }
 
 export interface DeliveryUpdate {
@@ -364,12 +361,20 @@ export interface DeliveryUpdate {
 export interface AddressState {
   address: string | null;
   verified: boolean;
-  forwardToEmail: boolean;
+}
+
+export interface NotificationPreferences {
+  direct: boolean;
+  group: boolean;
+  thread: boolean;
+  mutedDirect: string[];
+  mutedGroup: string[];
+  mutedThread: string[];
 }
 
 export interface PreferencesResult {
   success: boolean;
-  forwardToEmail: boolean;
+  preferences: NotificationPreferences;
 }
 
 export interface SuccessResult {
@@ -479,25 +484,103 @@ function optionalInteger(value: unknown): boolean {
   return value === undefined || isInteger(value);
 }
 
+function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly string[]): boolean {
+  const set = new Set(allowed);
+  return Object.keys(record).every((key) => set.has(key));
+}
+
+const LEGACY_MESSAGE_KEYS = [
+  "kind",
+  "subject",
+  "body",
+  "data",
+  "actionUrl",
+  "sourceRef",
+  "contentDigest",
+  "senderDisplayName",
+  "forwardToEmail",
+  "notifyByEmail",
+  "threadLabel",
+];
+
+const MESSAGE_KEYS = [
+  "id",
+  "sourceApp",
+  "senderPrincipal",
+  "senderAuthSub",
+  "senderKind",
+  "contentProtection",
+  "contentEnvelope",
+  "notificationPath",
+  "idempotencyKey",
+  "createdAt",
+  "groupId",
+  "threadId",
+  "replyToMessageId",
+] as const;
+
+function isValidEnvelopeForProtection(
+  envelope: string,
+  protection: MessageContentProtection,
+): boolean {
+  if (
+    envelope.length < 1 ||
+    envelope.length > MESSAGE_ENVELOPE_ENCODED_MAX_CHARS ||
+    !/^[A-Za-z0-9_-]+$/.test(envelope)
+  ) {
+    return false;
+  }
+  try {
+    const bytes = decodeBase64UrlStrict(envelope, "invalid_envelope");
+    if (bytes.length > MESSAGE_ENVELOPE_DECODED_MAX_BYTES) return false;
+    const decoded = decodeContentEnvelope(envelope);
+    if (decoded.body.protection !== protection) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidNotificationPathValue(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    return validateNotificationPath(value) === value;
+  } catch {
+    return false;
+  }
+}
+
+/** Validate one Message wire object; legacy content/notification fields reject. */
 export function isMessage(value: unknown): value is Message {
   if (!isRecord(value)) return false;
+  if (!hasOnlyKeys(value, MESSAGE_KEYS)) return false;
+  for (const legacy of LEGACY_MESSAGE_KEYS) {
+    if (Object.hasOwn(value, legacy)) return false;
+  }
   if (
     !isString(value.id) ||
     !isString(value.sourceApp) ||
     !isString(value.senderPrincipal) ||
     !optionalString(value.senderAuthSub) ||
     (value.senderKind !== "user" && value.senderKind !== "service") ||
-    !isString(value.kind) ||
-    !isString(value.subject) ||
-    !isString(value.body) ||
-    !optionalString(value.actionUrl) ||
-    !optionalString(value.sourceRef) ||
+    !isMessageContentProtection(value.contentProtection) ||
     !isString(value.idempotencyKey) ||
     !isFiniteNumber(value.createdAt) ||
     !optionalString(value.groupId) ||
     !optionalString(value.threadId) ||
     !optionalString(value.replyToMessageId)
   ) {
+    return false;
+  }
+  if (value.contentEnvelope !== undefined) {
+    if (
+      !isString(value.contentEnvelope) ||
+      !isValidEnvelopeForProtection(value.contentEnvelope, value.contentProtection)
+    ) {
+      return false;
+    }
+  }
+  if (value.notificationPath !== undefined && !isValidNotificationPathValue(value.notificationPath)) {
     return false;
   }
   return true;
@@ -546,7 +629,8 @@ export function isEmailJob(value: unknown): value is EmailJob {
   );
 }
 
-export function isSendResult(value: unknown): value is SendResult {
+/** Legacy point-to-point service result shape is no longer part of user sends. */
+export function isSendResult(value: unknown): boolean {
   return (
     isRecord(value) &&
     isMessage(value.message) &&
@@ -580,7 +664,7 @@ export function isInboxDetail(value: unknown): value is InboxDetail {
 }
 
 function isGroupKind(value: unknown): value is GroupKind {
-  return value === "list" || value === "room";
+  return value === "list" || value === "room" || value === "direct";
 }
 
 function isPostPolicy(value: unknown): value is PostPolicy {
@@ -597,114 +681,99 @@ function isGroupRole(value: unknown): value is GroupRole {
 
 function isFanoutState(value: unknown): value is FanoutState {
   return (
-    value === "pending" || value === "sending" || value === "complete" || value === "failed"
+    value === "pending" ||
+    value === "sending" ||
+    value === "complete" ||
+    value === "failed"
   );
+}
+
+function isAudienceKind(value: unknown): value is AudienceKind {
+  return value === "group" || value === "explicit";
 }
 
 function isAudienceState(value: unknown): value is AudienceState {
   return value === "collecting" || value === "sealed" || value === "sent";
 }
 
-function isNonNegativeInteger(value: unknown): value is number {
-  return isInteger(value) && value >= 0;
+function isCreatedCursor(value: unknown): boolean {
+  return value === undefined || isString(value);
 }
 
-function isPositiveInteger(value: unknown): value is number {
-  return isInteger(value) && value >= 1;
-}
-
-function isExplicitAudienceMetadata(value: unknown): value is AudienceMetadata {
+export function isAudienceMetadata(value: unknown): value is AudienceMetadata {
   if (!isRecord(value)) return false;
-  if (
-    value.kind !== "explicit" ||
-    !isString(value.id) ||
-    !isAudienceState(value.state) ||
-    !isNonNegativeInteger(value.entryCount) ||
-    !isFiniteNumber(value.createdAt) ||
-    value.groupId !== undefined ||
-    value.membershipVersion !== undefined
-  ) {
-    return false;
-  }
-  if (value.state === "collecting") {
-    return (
-      value.targetCount === undefined &&
-      value.sealedAt === undefined &&
-      value.sentAt === undefined &&
-      value.messageId === undefined
-    );
-  }
-  if (!isNonNegativeInteger(value.targetCount) || !isInteger(value.sealedAt)) {
-    return false;
-  }
-  if (value.state === "sealed") {
-    return value.sentAt === undefined && value.messageId === undefined;
-  }
   return (
-    isPositiveInteger(value.targetCount) &&
-    isInteger(value.sentAt) &&
+    isString(value.id) &&
+    isAudienceKind(value.kind) &&
+    isAudienceState(value.state) &&
+    (value.entryCount === undefined || isInteger(value.entryCount)) &&
+    optionalString(value.groupId) &&
+    optionalInteger(value.membershipVersion) &&
+    optionalInteger(value.targetCount) &&
+    isFiniteNumber(value.createdAt) &&
+    optionalInteger(value.sealedAt) &&
+    optionalInteger(value.sentAt) &&
     optionalString(value.messageId)
   );
 }
 
-function isGroupAudienceMetadata(value: unknown): value is AudienceMetadata {
-  if (!isRecord(value)) return false;
-  return (
-    value.kind === "group" &&
-    value.state === "sent" &&
-    isString(value.id) &&
-    isString(value.groupId) &&
-    isPositiveInteger(value.membershipVersion) &&
-    isPositiveInteger(value.targetCount) &&
-    isFiniteNumber(value.createdAt) &&
-    isInteger(value.sealedAt) &&
-    isInteger(value.sentAt) &&
-    optionalString(value.messageId) &&
-    value.entryCount === undefined
-  );
-}
-
-export function isAudienceMetadata(value: unknown): value is AudienceMetadata {
-  return isExplicitAudienceMetadata(value) || isGroupAudienceMetadata(value);
-}
-
 export function isCreateAudienceResult(value: unknown): value is CreateAudienceResult {
-  return (
-    isRecord(value) &&
-    isExplicitAudienceMetadata(value.audience) &&
-    isBoolean(value.created)
-  );
+  return isRecord(value) && isAudienceMetadata(value.audience) && isBoolean(value.created);
 }
 
 export function isAudienceEntriesResult(value: unknown): value is AudienceEntriesResult {
   return (
     isRecord(value) &&
-    isNonNegativeInteger(value.added) &&
-    isNonNegativeInteger(value.unchanged) &&
-    isNonNegativeInteger(value.entryCount)
+    isInteger(value.added) &&
+    isInteger(value.unchanged) &&
+    isInteger(value.entryCount)
   );
 }
 
 export function isGroupRef(value: unknown): value is GroupRef {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isString(value.id) &&
     isString(value.label) &&
     isGroupKind(value.kind) &&
+    typeof value.displayName === "string" &&
+    isMessageContentProtection(value.contentProtection) &&
     isPostPolicy(value.postPolicy) &&
     isMemberVisibility(value.memberVisibility)
   );
 }
 
+const GROUP_KEYS = [
+  "id",
+  "label",
+  "kind",
+  "displayName",
+  "contentProtection",
+  "postPolicy",
+  "memberVisibility",
+  "memberLimit",
+  "memberCount",
+  "membershipVersion",
+  "role",
+  "createdAt",
+  "updatedAt",
+  "deletedAt",
+] as const;
+
 export function isMessageGroup(value: unknown): value is MessageGroup {
+  if (!isRecord(value)) return false;
+  if (!hasOnlyKeys(value, GROUP_KEYS)) return false;
   return (
-    isRecord(value) &&
     isString(value.id) &&
     isString(value.label) &&
     isGroupKind(value.kind) &&
+    typeof value.displayName === "string" &&
+    value.displayName.length > 0 &&
+    isMessageContentProtection(value.contentProtection) &&
     isPostPolicy(value.postPolicy) &&
     isMemberVisibility(value.memberVisibility) &&
     isInteger(value.memberLimit) &&
+    value.memberLimit >= 1 &&
     (value.memberCount === undefined || isInteger(value.memberCount)) &&
     isInteger(value.membershipVersion) &&
     (value.role === null || isGroupRole(value.role)) &&
@@ -715,38 +784,39 @@ export function isMessageGroup(value: unknown): value is MessageGroup {
 }
 
 export function isGroupMember(value: unknown): value is GroupMember {
-  return (
-    isRecord(value) &&
-    isString(value.authSub) &&
-    isGroupRole(value.role) &&
-    isFiniteNumber(value.addedAt)
-  );
+  if (!isRecord(value)) return false;
+  return isString(value.authSub) && isGroupRole(value.role) && isFiniteNumber(value.addedAt);
 }
 
 export function isThread(value: unknown): value is Thread {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isString(value.id) &&
     optionalString(value.groupId) &&
     optionalString(value.label) &&
-    optionalString(value.rootMessageId) &&
+    isString(value.rootMessageId) &&
+    (value.contentProtection === undefined ||
+      isMessageContentProtection(value.contentProtection)) &&
     isFiniteNumber(value.createdAt) &&
     isFiniteNumber(value.updatedAt)
   );
 }
 
 export function isThreadSummary(value: unknown): value is ThreadSummary {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isString(value.id) &&
     optionalString(value.label) &&
-    optionalString(value.rootMessageId)
+    (value.rootMessageId === undefined || isString(value.rootMessageId)) &&
+    (value.contentProtection === undefined ||
+      isMessageContentProtection(value.contentProtection)) &&
+    (value.replyCount === undefined || isInteger(value.replyCount))
   );
 }
 
 export function isDeliveryProjection(value: unknown): value is DeliveryProjection {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isString(value.id) &&
     (value.state === "unread" || value.state === "read" || value.state === "archived") &&
     optionalInteger(value.readAt) &&
@@ -757,8 +827,8 @@ export function isDeliveryProjection(value: unknown): value is DeliveryProjectio
 }
 
 export function isMessageListItem(value: unknown): value is MessageListItem {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isMessage(value.message) &&
     (value.delivery === undefined || isDeliveryProjection(value.delivery)) &&
     (value.thread === undefined || isThreadSummary(value.thread))
@@ -769,7 +839,7 @@ export function isGroupList(value: unknown): value is GroupList {
   return (
     isRecord(value) &&
     isArrayOf(value.groups, isMessageGroup) &&
-    optionalString(value.nextCursor)
+    isCreatedCursor(value.nextCursor)
   );
 }
 
@@ -789,7 +859,7 @@ export function isGroupMembersList(value: unknown): value is GroupMembersList {
   return (
     isRecord(value) &&
     isArrayOf(value.members, isGroupMember) &&
-    optionalString(value.nextCursor)
+    isCreatedCursor(value.nextCursor)
   );
 }
 
@@ -808,7 +878,7 @@ export function isGroupMessagesList(value: unknown): value is GroupMessagesList 
   return (
     isRecord(value) &&
     isArrayOf(value.messages, isMessageListItem) &&
-    optionalString(value.nextCursor)
+    isCreatedCursor(value.nextCursor)
   );
 }
 
@@ -824,7 +894,7 @@ export function isThreadMessagesList(value: unknown): value is ThreadMessagesLis
   return (
     isRecord(value) &&
     isArrayOf(value.messages, isMessageListItem) &&
-    optionalString(value.nextCursor)
+    isCreatedCursor(value.nextCursor)
   );
 }
 
@@ -836,35 +906,27 @@ export function isThreadParticipantsList(value: unknown): value is ThreadPartici
       (item): item is ThreadParticipant =>
         isRecord(item) && isString(item.authSub) && isFiniteNumber(item.addedAt),
     ) &&
-    optionalString(value.nextCursor)
+    isCreatedCursor(value.nextCursor)
   );
 }
 
-function isFanoutAudienceShape(value: Record<string, unknown>): boolean {
-  if (value.audienceKind === "group") {
-    return isString(value.groupId) && isInteger(value.membershipVersion);
-  }
-  if (value.audienceKind === "explicit") {
-    return value.groupId === undefined && value.membershipVersion === undefined;
-  }
-  return false;
-}
-
 export function isFanoutView(value: unknown): value is FanoutView {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isFanoutState(value.state) &&
-    isFanoutAudienceShape(value) &&
-    isNonNegativeInteger(value.recipientLimit) &&
-    isNonNegativeInteger(value.targetCount) &&
-    isNonNegativeInteger(value.deliveredCount) &&
-    isNonNegativeInteger(value.attempts)
+    isAudienceKind(value.audienceKind) &&
+    optionalString(value.groupId) &&
+    optionalInteger(value.membershipVersion) &&
+    isInteger(value.recipientLimit) &&
+    isInteger(value.targetCount) &&
+    isInteger(value.deliveredCount) &&
+    isInteger(value.attempts)
   );
 }
 
 export function isConversationResult(value: unknown): value is ConversationResult {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isMessage(value.message) &&
     (value.thread === undefined || isThread(value.thread)) &&
     (value.fanout === undefined || isFanoutView(value.fanout)) &&
@@ -880,70 +942,60 @@ export function isAsyncConversationResult(value: unknown): value is Conversation
   return isConversationResult(value) && value.fanout !== undefined;
 }
 
-export function isGroupSnapshotConversationResult(
-  value: unknown,
-): value is ConversationResult {
+export function isGroupSnapshotConversationResult(value: unknown): value is ConversationResult {
   return (
-    isAsyncConversationResult(value) &&
-    value.fanout?.audienceKind === "group"
+    isConversationResult(value) &&
+    value.fanout !== undefined &&
+    value.fanout.audienceKind === "group"
   );
 }
 
-export function isStagedAudienceConversationResult(
-  value: unknown,
-): value is ConversationResult {
+export function isStagedAudienceConversationResult(value: unknown): value is ConversationResult {
   return (
-    isAsyncConversationResult(value) &&
-    value.fanout?.audienceKind === "explicit"
+    isConversationResult(value) &&
+    value.fanout !== undefined &&
+    value.fanout.audienceKind === "explicit"
   );
 }
 
 export function isOutboxFanout(value: unknown): value is OutboxFanout {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isFanoutState(value.state) &&
-    isFanoutAudienceShape(value) &&
-    isNonNegativeInteger(value.recipientLimit) &&
-    isNonNegativeInteger(value.targetCount) &&
-    isNonNegativeInteger(value.deliveredCount) &&
-    isNonNegativeInteger(value.attempts) &&
+    isAudienceKind(value.audienceKind) &&
+    optionalString(value.groupId) &&
+    optionalInteger(value.membershipVersion) &&
+    isInteger(value.recipientLimit) &&
+    isInteger(value.targetCount) &&
+    isInteger(value.deliveredCount) &&
+    isInteger(value.attempts) &&
     optionalString(value.lastError) &&
     optionalInteger(value.failedAt)
   );
 }
 
 export function isDeliverySummary(value: unknown): value is DeliverySummary {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
-    isNonNegativeInteger(value.unread) &&
-    isNonNegativeInteger(value.read) &&
-    isNonNegativeInteger(value.archived) &&
-    isNonNegativeInteger(value.deleted) &&
-    isNonNegativeInteger(value.total)
-  );
-}
-
-export function isEmailJobSummary(value: unknown): value is EmailJobSummary {
-  return (
-    isRecord(value) &&
-    isNonNegativeInteger(value.pending) &&
-    isNonNegativeInteger(value.sending) &&
-    isNonNegativeInteger(value.sent) &&
-    isNonNegativeInteger(value.failed) &&
-    isNonNegativeInteger(value.skipped) &&
-    isNonNegativeInteger(value.total)
+    isInteger(value.unread) &&
+    isInteger(value.read) &&
+    isInteger(value.archived) &&
+    isInteger(value.deleted) &&
+    isInteger(value.total)
   );
 }
 
 export function isFanoutAdminJob(value: unknown): value is FanoutAdminJob {
+  if (!isRecord(value)) return false;
   return (
-    isRecord(value) &&
     isString(value.messageId) &&
-    isFanoutAudienceShape(value) &&
+    isAudienceKind(value.audienceKind) &&
+    optionalString(value.groupId) &&
     isFanoutState(value.state) &&
-    isNonNegativeInteger(value.targetCount) &&
-    isNonNegativeInteger(value.deliveredCount) &&
-    isNonNegativeInteger(value.attempts) &&
+    optionalInteger(value.membershipVersion) &&
+    isInteger(value.targetCount) &&
+    isInteger(value.deliveredCount) &&
+    isInteger(value.attempts) &&
     optionalString(value.lastError) &&
     optionalInteger(value.failedAt) &&
     isFiniteNumber(value.createdAt) &&
@@ -955,7 +1007,7 @@ export function isFanoutJobsList(value: unknown): value is FanoutJobsList {
   return (
     isRecord(value) &&
     isArrayOf(value.jobs, isFanoutAdminJob) &&
-    optionalString(value.nextCursor)
+    isCreatedCursor(value.nextCursor)
   );
 }
 
@@ -963,58 +1015,112 @@ export function isFanoutRetryResult(value: unknown): value is FanoutRetryResult 
   return isRecord(value) && isBoolean(value.success) && isFanoutAdminJob(value.job);
 }
 
+const OUTBOX_DETAIL_ALLOWED = new Set([
+  "message",
+  "deliveries",
+  "group",
+  "thread",
+  "fanout",
+  "recipientLimit",
+  "deliverySummary",
+  "nextDeliveriesCursor",
+  "deliveriesHasMore",
+]);
+
 export function isOutboxDetail(value: unknown): value is OutboxDetail {
+  if (!isRecord(value)) return false;
+  // Sender outbox never exposes notification email jobs, skip reasons, or
+  // recipient preference outcomes.
+  if (!hasOnlyKeys(value, [...OUTBOX_DETAIL_ALLOWED])) return false;
   return (
-    isRecord(value) &&
     isMessage(value.message) &&
     isArrayOf(value.deliveries, isDelivery) &&
-    isArrayOf(value.emailJobs, isEmailJob) &&
     (value.group === undefined || isGroupRef(value.group)) &&
     (value.thread === undefined || isThreadSummary(value.thread)) &&
     (value.fanout === undefined || isOutboxFanout(value.fanout)) &&
     isInteger(value.recipientLimit) &&
     (value.deliverySummary === undefined || isDeliverySummary(value.deliverySummary)) &&
-    (value.emailJobSummary === undefined || isEmailJobSummary(value.emailJobSummary)) &&
     optionalString(value.nextDeliveriesCursor) &&
-    optionalString(value.nextEmailJobsCursor) &&
-    isBoolean(value.deliveriesHasMore) &&
-    isBoolean(value.emailJobsHasMore)
+    isBoolean(value.deliveriesHasMore)
   );
 }
 
-function isDeliveryUpdate(value: unknown): value is DeliveryUpdate {
+export function isDeliveryUpdate(value: unknown): value is DeliveryUpdate {
   return isRecord(value) && isDelivery(value.delivery);
 }
 
 export function isAddressState(value: unknown): value is AddressState {
   return (
     isRecord(value) &&
-    isNullableString(value.address) &&
+    (value.address === null || isString(value.address)) &&
     isBoolean(value.verified) &&
-    isBoolean(value.forwardToEmail)
+    !Object.hasOwn(value, "forwardToEmail")
   );
 }
 
-function isPreferencesResult(value: unknown): value is PreferencesResult {
+function isMuteArray(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length > MESSAGE_PREFERENCES_MAX_MUTES) return false;
+  if (
+    !value.every(
+      (item) =>
+        typeof item === "string" &&
+        item.length >= 1 &&
+        item.length <= 128 &&
+        /^[^\s\u0000-\u001f\u007f-\u009f]+$/.test(item),
+    )
+  ) {
+    return false;
+  }
+  const canonical = canonicalStringArray(value as string[]);
+  if (canonical.length !== value.length) return false;
+  return canonical.every((item, index) => item === value[index]);
+}
+
+export function isNotificationPreferences(value: unknown): value is NotificationPreferences {
+  if (!isRecord(value)) return false;
+  if (
+    !hasOnlyKeys(value, [
+      "direct",
+      "group",
+      "thread",
+      "mutedDirect",
+      "mutedGroup",
+      "mutedThread",
+    ])
+  ) {
+    return false;
+  }
+  return (
+    isBoolean(value.direct) &&
+    isBoolean(value.group) &&
+    isBoolean(value.thread) &&
+    isMuteArray(value.mutedDirect) &&
+    isMuteArray(value.mutedGroup) &&
+    isMuteArray(value.mutedThread)
+  );
+}
+
+export function isPreferencesResult(value: unknown): value is PreferencesResult {
   return (
     isRecord(value) &&
     isBoolean(value.success) &&
-    isBoolean(value.forwardToEmail)
+    !Object.hasOwn(value, "forwardToEmail") &&
+    isNotificationPreferences(value.preferences)
   );
 }
 
-function isSuccessResult(value: unknown): value is SuccessResult {
+export function isSuccessResult(value: unknown): value is SuccessResult {
   return isRecord(value) && isBoolean(value.success);
 }
 
-function isMessageSettingDefinition(value: unknown): value is MessageSettingDefinition {
+function isSettingDefinition(value: unknown): value is MessageSettingDefinition {
   if (!isRecord(value)) return false;
   return (
     isString(value.key) &&
     isString(value.label) &&
-    isInteger(value.default) &&
-    isInteger(value.min) &&
-    isInteger(value.max) &&
+    isFiniteNumber(value.default) &&
+    isFiniteNumber(value.min) &&
+    isFiniteNumber(value.max) &&
     (value.unit === undefined || isString(value.unit))
   );
 }
@@ -1023,11 +1129,11 @@ export function isMessageSettings(value: unknown): value is MessageSettings {
   return (
     isRecord(value) &&
     isIntegerRecord(value.settings) &&
-    isArrayOf(value.definitions, isMessageSettingDefinition)
+    isArrayOf(value.definitions, isSettingDefinition)
   );
 }
 
-function isMessageSettingsUpdate(value: unknown): value is MessageSettingsUpdate {
+export function isMessageSettingsUpdate(value: unknown): value is MessageSettingsUpdate {
   return isRecord(value) && isIntegerRecord(value.settings);
 }
 
@@ -1036,11 +1142,12 @@ export function isMessageStats(value: unknown): value is MessageStats {
   const counters = value.counters;
   const storage = value.storage;
   const emailJobs = value.emailJobs;
-  if (!isRecord(counters) || !isRecord(storage) || !isRecord(emailJobs)) return false;
   return (
     isFiniteNumber(value.uptimeSeconds) &&
+    isRecord(counters) &&
     isFiniteNumber(counters.requests) &&
     isFiniteNumber(counters.rateLimited) &&
+    isRecord(storage) &&
     isFiniteNumber(storage.messages) &&
     isFiniteNumber(storage.deliveries) &&
     isFiniteNumber(storage.unread) &&
@@ -1050,6 +1157,7 @@ export function isMessageStats(value: unknown): value is MessageStats {
     isFiniteNumber(storage.addresses) &&
     isFiniteNumber(storage.tombstones) &&
     isFiniteNumber(storage.preferences) &&
+    isRecord(emailJobs) &&
     isFiniteNumber(emailJobs.pending) &&
     isFiniteNumber(emailJobs.sending) &&
     isFiniteNumber(emailJobs.sent) &&
@@ -1085,7 +1193,6 @@ function configuredServiceToken(): string | null {
   return value ? value : null;
 }
 
-/** User routes need only the service URL; admin routes also need the token. */
 export function isMessageConfigured(): boolean {
   return configuredServiceUrl() !== null;
 }
@@ -1193,7 +1300,7 @@ async function messageFetch<T>(
     try {
       text = await response.text();
     } catch {
-      // Keep the status-derived code when the error body cannot be read.
+      // Keep status-derived code when body cannot be read.
     }
     const retryAfter = parseRetryAfter(response.headers);
     throw new MessageServiceError({
@@ -1207,7 +1314,6 @@ async function messageFetch<T>(
   try {
     text = await response.text();
   } catch (error) {
-    // A mid-body transport failure is a transport error (relevant to GC).
     throw transportError(error);
   }
   let payload: unknown;
@@ -1228,17 +1334,10 @@ function authErrorCode(error: AuthServiceError): string | null {
   return SAFE_CODE.test(error.message) ? error.message : null;
 }
 
-function authMessageError(
-  status: number,
-  code: string,
-): MessageServiceError {
+function authMessageError(status: number, code: string): MessageServiceError {
   return new MessageServiceError({ source: "auth", status, code });
 }
 
-/**
- * Normalize AuthServiceError by credential/operation so a contract drift or a
- * management lookup failure is never reported as an expired user session.
- */
 export function normalizeAuthError(
   error: unknown,
   operation: AuthErrorOperation,
@@ -1272,13 +1371,13 @@ export function normalizeAuthError(
   return authMessageError(status, "auth_unavailable");
 }
 
-async function mintRead(
+async function mintBox(
   sessionToken: string,
   box: "inbox" | "outbox",
   timeoutMs: number,
 ): Promise<string> {
   try {
-    const capability = await mintMessageReadCapability(sessionToken, box, { timeoutMs });
+    const capability = await mintMessageBoxCapability(sessionToken, box, { timeoutMs });
     return capability.token;
   } catch (error) {
     if (error instanceof MessageCapabilityError) {
@@ -1288,13 +1387,13 @@ async function mintRead(
   }
 }
 
-async function mintSend(sessionToken: string, timeoutMs: number, maxRecipients = 1): Promise<string> {
+async function mintSend(
+  sessionToken: string,
+  timeoutMs: number,
+  maxRecipients = 1,
+): Promise<string> {
   try {
-    const capability = await mintMessageSendCapability(
-      sessionToken,
-      maxRecipients,
-      { timeoutMs },
-    );
+    const capability = await mintMessageSendCapability(sessionToken, maxRecipients, { timeoutMs });
     return capability.token;
   } catch (error) {
     if (error instanceof MessageCapabilityError) {
@@ -1322,7 +1421,7 @@ async function mintGroupRead(
 
 async function mintGroupManage(
   sessionToken: string,
-  grant: { scope: "owned" | "all"; maxMembers: number },
+  grant: { scope: GroupManageScope; maxMembers: number },
   timeoutMs: number,
 ): Promise<string> {
   try {
@@ -1341,9 +1440,9 @@ async function mintGroupManage(
   }
 }
 
-async function mintAddress(sessionToken: string, timeoutMs: number): Promise<string> {
+async function mintNotifications(sessionToken: string, timeoutMs: number): Promise<string> {
   try {
-    const capability = await mintMessageAddressCapability(sessionToken, { timeoutMs });
+    const capability = await mintMessageNotificationsCapability(sessionToken, { timeoutMs });
     return capability.token;
   } catch (error) {
     if (error instanceof MessageCapabilityError) {
@@ -1357,10 +1456,77 @@ function capabilityAuth(token: string): { kind: "capability"; token: string } {
   return { kind: "capability", token };
 }
 
+function invalidContentError(error: unknown): MessageServiceError {
+  if (error instanceof MessageProtocolError) {
+    return new MessageServiceError({
+      source: "message",
+      status: 0,
+      code:
+        error.code === "envelope_too_large"
+          ? "envelope_too_large"
+          : "invalid_content_envelope",
+    });
+  }
+  return new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+}
+
+function displayNamePart(value: string | undefined): Record<string, unknown> {
+  return value === undefined ? {} : { senderDisplayName: value };
+}
+
+function validateEnvelopeInput(input: MessageEnvelopeInput): void {
+  if (!isMessageContentProtection(input.contentProtection)) {
+    throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+  }
+  if (!isString(input.contentEnvelope) || !isString(input.idempotencyKey)) {
+    throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+  }
+  if (input.notificationPath !== undefined) {
+    try {
+      validateNotificationPath(input.notificationPath);
+    } catch (error) {
+      throw invalidContentError(error);
+    }
+  }
+  if (!isValidEnvelopeForProtection(input.contentEnvelope, input.contentProtection)) {
+    throw new MessageServiceError({
+      source: "message",
+      status: 0,
+      code: "invalid_content_envelope",
+    });
+  }
+}
+
+export interface MessageEnvelopeInput {
+  idempotencyKey: string;
+  contentProtection: MessageContentProtection;
+  contentEnvelope: string;
+  notificationPath?: string;
+  senderDisplayName?: string;
+}
+
+function envelopeBody(
+  input: MessageEnvelopeInput,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  validateEnvelopeInput(input);
+  return {
+    ...extra,
+    idempotencyKey: input.idempotencyKey,
+    contentProtection: input.contentProtection,
+    contentEnvelope: input.contentEnvelope,
+    ...(input.notificationPath === undefined
+      ? {}
+      : { notificationPath: input.notificationPath }),
+    ...displayNamePart(input.senderDisplayName),
+  };
+}
+
 export interface ListInboxOptions {
   state: "active" | "archived";
   limit: number;
   cursor?: string;
+  includeContent?: boolean;
 }
 
 export async function listInbox(
@@ -1368,10 +1534,11 @@ export async function listInbox(
   options: ListInboxOptions,
 ): Promise<InboxList> {
   const url = requireServiceUrl();
-  const capability = await mintRead(sessionToken, "inbox", MESSAGE_READ_TIMEOUT_MS);
+  const capability = await mintBox(sessionToken, "inbox", MESSAGE_READ_TIMEOUT_MS);
   const params = new URLSearchParams({
     state: options.state,
     limit: String(options.limit),
+    includeContent: options.includeContent === true ? "true" : "false",
   });
   if (options.cursor !== undefined) params.set("cursor", options.cursor);
   return messageFetch(
@@ -1387,7 +1554,7 @@ export async function getInboxItem(
   id: string,
 ): Promise<InboxDetail> {
   const url = requireServiceUrl();
-  const capability = await mintRead(sessionToken, "inbox", MESSAGE_READ_TIMEOUT_MS);
+  const capability = await mintBox(sessionToken, "inbox", MESSAGE_READ_TIMEOUT_MS);
   return messageFetch(
     url,
     `/message/api/v1/inbox/${encodeURIComponent(id)}`,
@@ -1402,7 +1569,7 @@ export async function updateInboxState(
   state: DeliveryState,
 ): Promise<DeliveryUpdate> {
   const url = requireServiceUrl();
-  const capability = await mintRead(sessionToken, "inbox", MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintBox(sessionToken, "inbox", MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
     `/message/api/v1/inbox/${encodeURIComponent(id)}`,
@@ -1421,7 +1588,7 @@ export async function deleteInboxItem(
   id: string,
 ): Promise<SuccessResult> {
   const url = requireServiceUrl();
-  const capability = await mintRead(sessionToken, "inbox", MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintBox(sessionToken, "inbox", MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
     `/message/api/v1/inbox/${encodeURIComponent(id)}`,
@@ -1437,6 +1604,7 @@ export async function deleteInboxItem(
 export interface ListOutboxOptions {
   limit: number;
   cursor?: string;
+  includeContent?: boolean;
 }
 
 export async function listOutbox(
@@ -1444,8 +1612,11 @@ export async function listOutbox(
   options: ListOutboxOptions,
 ): Promise<OutboxList> {
   const url = requireServiceUrl();
-  const capability = await mintRead(sessionToken, "outbox", MESSAGE_READ_TIMEOUT_MS);
-  const params = new URLSearchParams({ limit: String(options.limit) });
+  const capability = await mintBox(sessionToken, "outbox", MESSAGE_READ_TIMEOUT_MS);
+  const params = new URLSearchParams({
+    limit: String(options.limit),
+    includeContent: options.includeContent === true ? "true" : "false",
+  });
   if (options.cursor !== undefined) params.set("cursor", options.cursor);
   return messageFetch(
     url,
@@ -1458,8 +1629,6 @@ export async function listOutbox(
 export interface OutboxDetailOptions {
   deliveriesLimit?: number;
   deliveriesCursor?: string;
-  emailJobsLimit?: number;
-  emailJobsCursor?: string;
 }
 
 export async function getOutboxItem(
@@ -1468,19 +1637,13 @@ export async function getOutboxItem(
   options: OutboxDetailOptions = {},
 ): Promise<OutboxDetail> {
   const url = requireServiceUrl();
-  const capability = await mintRead(sessionToken, "outbox", MESSAGE_READ_TIMEOUT_MS);
+  const capability = await mintBox(sessionToken, "outbox", MESSAGE_READ_TIMEOUT_MS);
   const params = new URLSearchParams();
   if (options.deliveriesLimit !== undefined) {
     params.set("deliveriesLimit", String(options.deliveriesLimit));
   }
   if (options.deliveriesCursor !== undefined) {
     params.set("deliveriesCursor", options.deliveriesCursor);
-  }
-  if (options.emailJobsLimit !== undefined) {
-    params.set("emailJobsLimit", String(options.emailJobsLimit));
-  }
-  if (options.emailJobsCursor !== undefined) {
-    params.set("emailJobsCursor", options.emailJobsCursor);
   }
   const query = params.toString();
   return messageFetch(
@@ -1491,47 +1654,28 @@ export async function getOutboxItem(
   );
 }
 
-export interface SendMessageInput {
-  subject: string;
-  body: string;
-  idempotencyKey: string;
-  forwardToEmail: boolean;
-}
-
-/**
- * Send one point-to-point message from the signed-in human (including admins).
- * `sourceApp` is never sent: the service derives it from the capability.
- */
-export async function sendMessage(
+/** Sender-only retry for the caller's own failed fanout on an outbox message. */
+export async function retryOutboxFanout(
   sessionToken: string,
-  recipientSub: string,
-  input: SendMessageInput,
-): Promise<SendResult> {
+  messageId: string,
+): Promise<FanoutRetryResult> {
   const url = requireServiceUrl();
-  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintBox(sessionToken, "outbox", MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
-    "/message/api/v1/messages",
+    `/message/api/v1/outbox/${encodeURIComponent(messageId)}/fanout/retry`,
     {
       method: "POST",
-      body: {
-        recipients: [recipientSub],
-        kind: "demo_note",
-        subject: input.subject,
-        body: input.body,
-        idempotencyKey: input.idempotencyKey,
-        forwardToEmail: input.forwardToEmail,
-      },
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
-    isSendResult,
+    isFanoutRetryResult,
   );
 }
 
 export async function getAddress(sessionToken: string): Promise<AddressState> {
   const url = requireServiceUrl();
-  const capability = await mintAddress(sessionToken, MESSAGE_READ_TIMEOUT_MS);
+  const capability = await mintNotifications(sessionToken, MESSAGE_READ_TIMEOUT_MS);
   return messageFetch(
     url,
     "/message/api/v1/addresses",
@@ -1550,7 +1694,7 @@ export async function putAddress(
   input: PutAddressInput,
 ): Promise<SuccessResult> {
   const url = requireServiceUrl();
-  const capability = await mintAddress(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintNotifications(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
     "/message/api/v1/addresses",
@@ -1569,7 +1713,7 @@ export async function confirmAddress(
   token: string,
 ): Promise<SuccessResult> {
   const url = requireServiceUrl();
-  const capability = await mintAddress(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintNotifications(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
     "/message/api/v1/addresses/confirm",
@@ -1585,7 +1729,7 @@ export async function confirmAddress(
 
 export async function deleteAddress(sessionToken: string): Promise<SuccessResult> {
   const url = requireServiceUrl();
-  const capability = await mintAddress(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintNotifications(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
     "/message/api/v1/addresses",
@@ -1598,18 +1742,40 @@ export async function deleteAddress(sessionToken: string): Promise<SuccessResult
   );
 }
 
-export async function setForwarding(
-  sessionToken: string,
-  forwardToEmail: boolean,
-): Promise<PreferencesResult> {
+export async function getPreferences(sessionToken: string): Promise<PreferencesResult> {
   const url = requireServiceUrl();
-  const capability = await mintAddress(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
+  const capability = await mintNotifications(sessionToken, MESSAGE_READ_TIMEOUT_MS);
+  return messageFetch(
+    url,
+    "/message/api/v1/preferences",
+    { auth: capabilityAuth(capability), timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    isPreferencesResult,
+  );
+}
+
+/** Full-replacement preferences write; all six fields are required. */
+export async function putPreferences(
+  sessionToken: string,
+  preferences: NotificationPreferences,
+): Promise<PreferencesResult> {
+  if (!isNotificationPreferences(preferences)) {
+    throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+  }
+  const url = requireServiceUrl();
+  const capability = await mintNotifications(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
   return messageFetch(
     url,
     "/message/api/v1/preferences",
     {
-      method: "PATCH",
-      body: { forwardToEmail },
+      method: "PUT",
+      body: {
+        direct: preferences.direct,
+        group: preferences.group,
+        thread: preferences.thread,
+        mutedDirect: preferences.mutedDirect,
+        mutedGroup: preferences.mutedGroup,
+        mutedThread: preferences.mutedThread,
+      },
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
@@ -1622,6 +1788,7 @@ export interface GroupListOptions {
   limit: number;
   cursor?: string;
   includeDeleted?: boolean;
+  includeContent?: boolean;
 }
 
 export async function listGroups(
@@ -1661,9 +1828,13 @@ export async function getGroup(
 export interface GroupCreateInput {
   label: string;
   kind: string;
+  displayName: string;
+  contentProtection: MessageContentProtection;
   postPolicy: string;
   memberVisibility: string;
   memberLimit: number;
+  initialMembers?: string[];
+  clientKey?: string;
 }
 
 export interface GroupManageGrant {
@@ -1691,7 +1862,39 @@ export async function createGroup(
   );
 }
 
+export interface DirectGroupCreateInput {
+  recipients: string[];
+  displayName: string;
+  contentProtection: MessageContentProtection;
+  clientKey?: string;
+}
+
+/** Fresh direct-start group creation (N=1 or N>1; group-only). */
+export async function createDirectGroup(
+  sessionToken: string,
+  maxRecipients: number,
+  input: DirectGroupCreateInput,
+): Promise<CreateGroupResult> {
+  if (!Array.isArray(input.recipients) || input.recipients.length === 0) {
+    throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+  }
+  const url = requireServiceUrl();
+  const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
+  return messageFetch(
+    url,
+    "/message/api/v1/direct-groups",
+    {
+      method: "POST",
+      body: input,
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isCreateGroupResult,
+  );
+}
+
 export interface GroupPatchInput {
+  displayName?: string;
   postPolicy?: string;
   memberLimit?: number;
 }
@@ -1813,6 +2016,7 @@ export async function updateGroupMemberRole(
 export interface GroupMessagesOptions {
   limit: number;
   cursor?: string;
+  includeContent?: boolean;
 }
 
 export async function listGroupMessages(
@@ -1823,7 +2027,10 @@ export async function listGroupMessages(
 ): Promise<GroupMessagesList> {
   const url = requireServiceUrl();
   const capability = await mintGroupRead(sessionToken, scope, MESSAGE_READ_TIMEOUT_MS);
-  const params = new URLSearchParams({ limit: String(options.limit) });
+  const params = new URLSearchParams({
+    limit: String(options.limit),
+    includeContent: options.includeContent === true ? "true" : "false",
+  });
   if (options.cursor !== undefined) params.set("cursor", options.cursor);
   return messageFetch(
     url,
@@ -1856,7 +2063,10 @@ export async function listThreadMessages(
 ): Promise<ThreadMessagesList> {
   const url = requireServiceUrl();
   const capability = await mintGroupRead(sessionToken, scope, MESSAGE_READ_TIMEOUT_MS);
-  const params = new URLSearchParams({ limit: String(options.limit) });
+  const params = new URLSearchParams({
+    limit: String(options.limit),
+    includeContent: options.includeContent === true ? "true" : "false",
+  });
   if (options.cursor !== undefined) params.set("cursor", options.cursor);
   return messageFetch(
     url,
@@ -1884,55 +2094,21 @@ export async function listThreadParticipants(
   );
 }
 
-export interface ConversationContentInput {
-  kind: string;
-  subject: string;
-  body: string;
-  data?: unknown;
-  actionUrl?: string;
-  sourceRef?: string;
-  idempotencyKey: string;
-  forwardToEmail: boolean;
-}
-
-function conversationBody(input: ConversationContentInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    ...extra,
-    kind: input.kind,
-    subject: input.subject,
-    body: input.body,
-    ...(input.data === undefined ? {} : { data: input.data }),
-    ...(input.actionUrl === undefined ? {} : { actionUrl: input.actionUrl }),
-    ...(input.sourceRef === undefined ? {} : { sourceRef: input.sourceRef }),
-    idempotencyKey: input.idempotencyKey,
-    forwardToEmail: input.forwardToEmail,
-  };
-}
-
-export interface SendGroupSnapshotMessageInput extends ConversationContentInput {
-  threadLabel?: string;
-}
-
-function clientInvalidRequest(): MessageServiceError {
-  return new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
-}
-
-export async function sendGroupSnapshotMessage(
+export async function sendGroupMessage(
   sessionToken: string,
   maxRecipients: number,
   groupId: string,
-  input: SendGroupSnapshotMessageInput,
+  input: MessageEnvelopeInput,
 ): Promise<ConversationResult> {
   const url = requireServiceUrl();
+  const body = envelopeBody(input);
   const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
   return messageFetch(
     url,
     `/message/api/v1/groups/${encodeURIComponent(groupId)}/messages`,
     {
       method: "POST",
-      body: conversationBody(input, {
-        ...(input.threadLabel === undefined ? {} : { threadLabel: input.threadLabel }),
-      }),
+      body,
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
@@ -1940,166 +2116,72 @@ export async function sendGroupSnapshotMessage(
   );
 }
 
-export interface CreateThreadInput extends ConversationContentInput {
-  rootMessageId?: string;
+export interface CreateThreadInput extends MessageEnvelopeInput {
+  rootMessageId: string;
   label?: string;
-  recipients?: string[];
+  replyToMessageId?: string;
 }
 
-async function createThreadRequest(
+/** Create a thread with its first reply to an existing visible root. */
+export async function createThread(
   sessionToken: string,
   maxRecipients: number,
   input: CreateThreadInput,
-  guard: (value: unknown) => value is ConversationResult,
 ): Promise<ConversationResult> {
+  if (!isString(input.rootMessageId) || input.rootMessageId.length === 0) {
+    throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+  }
   const url = requireServiceUrl();
+  const body = envelopeBody(input, {
+    rootMessageId: input.rootMessageId,
+    ...(input.label === undefined ? {} : { label: input.label }),
+    ...(input.replyToMessageId === undefined
+      ? {}
+      : { replyToMessageId: input.replyToMessageId }),
+  });
   const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
   return messageFetch(
     url,
     "/message/api/v1/threads",
     {
       method: "POST",
-      body: conversationBody(input, {
-        ...(input.rootMessageId === undefined ? {} : { rootMessageId: input.rootMessageId }),
-        ...(input.label === undefined ? {} : { label: input.label }),
-        ...(input.recipients === undefined ? {} : { recipients: input.recipients }),
-      }),
+      body,
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
-    guard,
+    isConversationResult,
   );
 }
 
-/** Immediate standalone thread create or standalone root-message attach. */
-export async function createStandaloneThread(
-  sessionToken: string,
-  maxRecipients: number,
-  input: CreateThreadInput,
-): Promise<ConversationResult> {
-  if (input.recipients !== undefined && input.recipients.length === 0) {
-    throw clientInvalidRequest();
-  }
-  if (input.rootMessageId === undefined && input.recipients === undefined) {
-    throw clientInvalidRequest();
-  }
-  return createThreadRequest(sessionToken, maxRecipients, input, isImmediateConversationResult);
-}
-
-/** Async group-snapshot thread root attach (group-bound, recipients omitted). */
-export async function createGroupThreadSnapshot(
-  sessionToken: string,
-  maxRecipients: number,
-  input: CreateThreadInput,
-): Promise<ConversationResult> {
-  if (input.rootMessageId === undefined || input.recipients !== undefined) {
-    throw clientInvalidRequest();
-  }
-  return createThreadRequest(sessionToken, maxRecipients, input, isGroupSnapshotConversationResult);
-}
-
-/** Immediate group-thread root attach to selected active members for this message only. */
-export async function createGroupThreadSelectedSubset(
-  sessionToken: string,
-  maxRecipients: number,
-  input: CreateThreadInput,
-): Promise<ConversationResult> {
-  if (
-    input.rootMessageId === undefined ||
-    input.recipients === undefined ||
-    input.recipients.length === 0
-  ) {
-    throw clientInvalidRequest();
-  }
-  return createThreadRequest(sessionToken, maxRecipients, input, isImmediateConversationResult);
-}
-
-export interface SendThreadReplyInput extends ConversationContentInput {
+export interface SendThreadReplyInput extends MessageEnvelopeInput {
   replyToMessageId?: string;
   recipients?: string[];
 }
 
-async function sendThreadReplyRequest(
+export async function sendThreadReply(
   sessionToken: string,
   maxRecipients: number,
   threadId: string,
   input: SendThreadReplyInput,
-  guard: (value: unknown) => value is ConversationResult,
 ): Promise<ConversationResult> {
   const url = requireServiceUrl();
+  const body = envelopeBody(input, {
+    ...(input.replyToMessageId === undefined
+      ? {}
+      : { replyToMessageId: input.replyToMessageId }),
+    ...(input.recipients === undefined ? {} : { recipients: input.recipients }),
+  });
   const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
   return messageFetch(
     url,
     `/message/api/v1/threads/${encodeURIComponent(threadId)}/messages`,
     {
       method: "POST",
-      body: conversationBody(input, {
-        ...(input.replyToMessageId === undefined
-          ? {}
-          : { replyToMessageId: input.replyToMessageId }),
-        ...(input.recipients === undefined ? {} : { recipients: input.recipients }),
-      }),
+      body,
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
-    guard,
-  );
-}
-
-/** Immediate standalone thread reply; supplied recipients extend thread participants. */
-export async function sendStandaloneThreadReply(
-  sessionToken: string,
-  maxRecipients: number,
-  threadId: string,
-  input: SendThreadReplyInput,
-): Promise<ConversationResult> {
-  if (input.recipients !== undefined && input.recipients.length === 0) {
-    throw clientInvalidRequest();
-  }
-  return sendThreadReplyRequest(
-    sessionToken,
-    maxRecipients,
-    threadId,
-    input,
-    isImmediateConversationResult,
-  );
-}
-
-/** Immediate group-thread reply to selected active members for this message only. */
-export async function sendGroupThreadSelectedSubset(
-  sessionToken: string,
-  maxRecipients: number,
-  threadId: string,
-  input: SendThreadReplyInput,
-): Promise<ConversationResult> {
-  if (input.recipients === undefined || input.recipients.length === 0) {
-    throw clientInvalidRequest();
-  }
-  return sendThreadReplyRequest(
-    sessionToken,
-    maxRecipients,
-    threadId,
-    input,
-    isImmediateConversationResult,
-  );
-}
-
-/** Async group-snapshot group-thread reply (recipients omitted). */
-export async function sendGroupThreadSnapshotReply(
-  sessionToken: string,
-  maxRecipients: number,
-  threadId: string,
-  input: SendThreadReplyInput,
-): Promise<ConversationResult> {
-  if (input.recipients !== undefined) {
-    throw clientInvalidRequest();
-  }
-  return sendThreadReplyRequest(
-    sessionToken,
-    maxRecipients,
-    threadId,
-    input,
-    isGroupSnapshotConversationResult,
+    isConversationResult,
   );
 }
 
@@ -2202,16 +2284,17 @@ export async function sendAudienceMessage(
   sessionToken: string,
   maxRecipients: number,
   audienceId: string,
-  input: ConversationContentInput,
+  input: MessageEnvelopeInput,
 ): Promise<ConversationResult> {
   const url = requireServiceUrl();
+  const body = envelopeBody(input);
   const capability = await mintSend(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS, maxRecipients);
   return messageFetch(
     url,
     `/message/api/v1/audiences/${encodeURIComponent(audienceId)}/messages`,
     {
       method: "POST",
-      body: conversationBody(input),
+      body,
       auth: capabilityAuth(capability),
       timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
     },
@@ -2242,20 +2325,6 @@ export async function listFanoutJobs(
       timeoutMs: MESSAGE_READ_TIMEOUT_MS,
     },
     isFanoutJobsList,
-  );
-}
-
-export async function retryFanoutJob(messageId: string): Promise<FanoutRetryResult> {
-  const { url, token } = requireAdminConfig();
-  return messageFetch(
-    url,
-    `/message/api/v1/admin/fanout/${encodeURIComponent(messageId)}/retry`,
-    {
-      method: "POST",
-      auth: { kind: "service", token },
-      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
-    },
-    isFanoutRetryResult,
   );
 }
 
@@ -2344,3 +2413,6 @@ export function logMessageFailure(operation: string, error: unknown): void {
   const name = error instanceof Error ? error.name : "UnknownError";
   console.warn(`[server] ${operation} failed: ${name}`);
 }
+
+// Keep errors module-internal helper available for action callers.
+void validateWrapFields;
