@@ -116,7 +116,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
       <main className="page">
         <div className="container message-container">
           <h1>Sent message</h1>
-          <MessageNav active="outbox" />
+          <MessageNav back />
           <p>{INVALID_PAGE_LINK_MESSAGE}</p>
           <Link href={basePath}>Start over</Link>
         </div>
@@ -151,7 +151,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
         <main className="page">
           <div className="container message-container">
             <h1>Sent message</h1>
-            <MessageNav active="outbox" />
+            <MessageNav back />
             <p>{INVALID_PAGE_LINK_MESSAGE}</p>
             <Link href={basePath}>Start over</Link>
           </div>
@@ -229,7 +229,7 @@ export default async function OutboxDetailPage({ params, searchParams }: OutboxD
   return (
     <main className="page">
       <div className="container message-container">
-        <MessageNav active="outbox" />
+        <MessageNav back />
         <p className="message-back">
           <Link href="/messages/outbox">← Back to outbox</Link>
         </p>

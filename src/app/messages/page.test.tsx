@@ -159,9 +159,13 @@ describe("ConversationsPage", () => {
       scope: "member",
       limit: 20,
     });
-    expect(screen.getByRole("link", { name: "Conversations" })).toHaveAttribute(
-      "aria-current",
-      "page",
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/messages/settings",
+    );
+    expect(screen.getByRole("link", { name: "Flat inbox" })).toHaveAttribute(
+      "href",
+      "/messages/inbox",
     );
     expect(screen.getByText(/New creates a new conversation/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "New conversation" })).toHaveAttribute(

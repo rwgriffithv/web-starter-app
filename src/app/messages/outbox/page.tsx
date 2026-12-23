@@ -54,7 +54,7 @@ export default async function OutboxPage({ searchParams }: OutboxPageProps) {
       <main className="page">
         <div className="container message-container">
           <h1>Outbox</h1>
-          <MessageNav active="outbox" />
+          <MessageNav back />
           <p>Messages are not configured for this deployment.</p>
         </div>
       </main>
@@ -66,7 +66,7 @@ export default async function OutboxPage({ searchParams }: OutboxPageProps) {
       <main className="page">
         <div className="container message-container">
           <h1>Outbox</h1>
-          <MessageNav active="outbox" />
+          <MessageNav back />
           <p>{INVALID_PAGE_LINK_MESSAGE}</p>
           <Link href={startOverHrefFor("/messages/outbox", "active")}>Start over</Link>
         </div>
@@ -102,7 +102,7 @@ export default async function OutboxPage({ searchParams }: OutboxPageProps) {
         <main className="page">
           <div className="container message-container">
             <h1>Outbox</h1>
-            <MessageNav active="outbox" />
+            <MessageNav back />
             <p>{INVALID_PAGE_LINK_MESSAGE}</p>
             <Link href={startOverHrefFor("/messages/outbox", "active")}>Start over</Link>
           </div>
@@ -114,7 +114,7 @@ export default async function OutboxPage({ searchParams }: OutboxPageProps) {
       <main className="page">
         <div className="container message-container">
           <h1>Outbox</h1>
-          <MessageNav active="outbox" />
+          <MessageNav back />
           <p>Messages are unavailable right now.</p>
           <Link href={outboxHref(parsed.stack)}>Reload</Link>
         </div>
@@ -131,7 +131,7 @@ export default async function OutboxPage({ searchParams }: OutboxPageProps) {
     <main className="page">
       <div className="container message-container">
         <h1>Outbox</h1>
-        <MessageNav active="outbox" />
+        <MessageNav back />
         <section aria-labelledby="outbox-heading" className="message-section">
           <h2 id="outbox-heading">Sent messages</h2>
           {rows.length === 0 ? (

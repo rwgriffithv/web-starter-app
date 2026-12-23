@@ -66,7 +66,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
       <main className="page">
         <div className="container message-container">
           <h1>Messages</h1>
-          <MessageNav active="conversations" />
+          <MessageNav />
           <p>Messages are not configured for this deployment.</p>
         </div>
       </main>
@@ -77,7 +77,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
       <main className="page">
         <div className="container message-container">
           <h1>Messages</h1>
-          <MessageNav active="conversations" />
+          <MessageNav />
           <p>{INVALID_PAGE_LINK_MESSAGE}</p>
           <Link href="/messages">Start over</Link>
         </div>
@@ -98,7 +98,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
         <main className="page">
           <div className="container message-container">
             <h1>Messages</h1>
-            <MessageNav active="conversations" />
+            <MessageNav />
             <p>{INVALID_PAGE_LINK_MESSAGE}</p>
             <Link href="/messages">Start over</Link>
           </div>
@@ -110,7 +110,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
       <main className="page">
         <div className="container message-container">
           <h1>Messages</h1>
-          <MessageNav active="conversations" />
+          <MessageNav />
           <p>{messageActionErrorMessage(error)}</p>
         </div>
       </main>
@@ -129,7 +129,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
     <main className="page">
       <div className="container message-container">
         <h1>Messages</h1>
-        <MessageNav active="conversations" />
+        <MessageNav />
         <p className="message-help">
           New creates a new conversation; open an existing conversation to continue it.
           Duplicate direct conversations with the same participants are separate conversations.

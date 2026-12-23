@@ -63,8 +63,8 @@ describe("ConfirmAddressPage", () => {
       screen.getByRole("button", { name: "Confirm email address" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
-      "aria-current",
-      "page",
+      "href",
+      "/messages/settings",
     );
     expect(document.body.textContent).not.toContain("secret-token");
   });

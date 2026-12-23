@@ -228,8 +228,8 @@ describe("OutboxDetailPage", () => {
       { sub: VIEWER.sub, username: VIEWER.username },
     );
     expect(screen.getByRole("link", { name: "Outbox" })).toHaveAttribute(
-      "aria-current",
-      "page",
+      "href",
+      "/messages/outbox",
     );
     expect(screen.getByRole("heading", { name: "Sent subject" })).toBeInTheDocument();
     expect(screen.getByText("Line one Line two")).toBeInTheDocument();

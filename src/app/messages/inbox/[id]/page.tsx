@@ -169,7 +169,6 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
     username: user.username,
   });
   const view = toInboxDetailView(detail, labels, content);
-  const active = "inbox";
 
   let groupDisplayName: string | undefined;
   let effectiveProtection = content.protection;
@@ -237,7 +236,7 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
   return (
     <main className="page">
       <div className="container message-container">
-        <MessageNav active={active} />
+        <MessageNav back />
         <p className="message-back">
           <Link href={view.state === "archived" ? "/messages/inbox?state=archived" : "/messages/inbox"}>
             ← Back to {view.state === "archived" ? "archived" : "inbox"}

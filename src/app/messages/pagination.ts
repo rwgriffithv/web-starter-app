@@ -3,15 +3,6 @@ export const MAX_CURSOR_STACK = 20;
 
 export type MessageListState = "active" | "archived";
 export type MessageListPath = "/messages/inbox" | "/messages/outbox";
-export type MessageTabKey = "inbox" | "outbox" | "conversations" | "send" | "settings";
-
-export const MESSAGE_TAB_HREFS: Record<MessageTabKey, string> = {
-  conversations: "/messages",
-  inbox: "/messages/inbox",
-  outbox: "/messages/outbox",
-  send: "/messages/new",
-  settings: "/messages/settings",
-};
 
 /**
  * Only a single string `state=archived` selects archived. Service-valid `all`,

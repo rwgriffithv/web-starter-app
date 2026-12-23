@@ -282,7 +282,10 @@ describe("InboxDetailPage", () => {
     );
     expect(screen.getByRole("link", { name: "Open link" })).toHaveAttribute("target", "_blank");
     expect(screen.getByText(/"ticket": 42/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "← Messages" })).toHaveAttribute(
+      "href",
+      "/messages",
+    );
     expect(screen.getByRole("link", { name: "← Back to inbox" })).toHaveAttribute(
       "href",
       "/messages/inbox",

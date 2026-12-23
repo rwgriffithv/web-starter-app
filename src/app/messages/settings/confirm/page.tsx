@@ -40,7 +40,7 @@ export default async function ConfirmAddressPage({ searchParams }: ConfirmPagePr
     <main className="page">
       <div className="container message-container">
         <h1>Confirm email address</h1>
-        <MessageNav active="settings" />
+        <MessageNav back />
         {token === null ? (
           <>
             <p>{INVALID_VERIFICATION_MESSAGE}</p>

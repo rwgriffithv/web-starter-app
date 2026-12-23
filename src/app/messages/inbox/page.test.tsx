@@ -70,7 +70,10 @@ describe("MessagesInboxPage", () => {
 
   it("renders the empty active inbox and marks Inbox as the active tab", async () => {
     render(await renderPage());
-    expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Flat inbox" })).toHaveAttribute(
+      "href",
+      "/messages/inbox",
+    );
     expect(screen.getByText("No messages.")).toBeInTheDocument();
     expect(mockListInbox).toHaveBeenCalledWith("session-token", {
       state: "active",
@@ -172,9 +175,9 @@ describe("MessagesInboxPage", () => {
         state: "active",
         limit: 20,
       });
-      expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute(
-        "aria-current",
-        "page",
+      expect(screen.getByRole("link", { name: "Flat inbox" })).toHaveAttribute(
+        "href",
+        "/messages/inbox",
       );
     },
   );

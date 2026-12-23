@@ -356,7 +356,7 @@ export default async function ThreadPage({ params, searchParams }: ThreadPagePro
   return (
     <main className="page">
       <div className="container message-container">
-        <MessageNav active={thread.groupId ? "conversations" : "inbox"} />
+        <MessageNav back />
         <p className="message-back">
           {thread.groupId ? (
             <Link href={`/messages/${encodeURIComponent(thread.groupId)}`}>

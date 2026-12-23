@@ -34,16 +34,16 @@ interface InboxPageProps {
 
 function PageFrame({
   children,
-  active,
+  nav,
 }: {
   children: React.ReactNode;
-  active?: "inbox";
+  nav?: boolean;
 }) {
   return (
     <main className="page">
       <div className="container message-container">
         <h1>Messages</h1>
-        {active ? <MessageNav active={active} /> : null}
+        {nav ? <MessageNav back /> : null}
         {children}
       </div>
     </main>
@@ -53,8 +53,7 @@ function PageFrame({
 export default async function MessagesInboxPage({ searchParams }: InboxPageProps) {
   const params = await searchParams;
   const state = normalizeInboxState(params.state);
-  const active = "inbox";
-  const parsed = parseCursorStack(params.cursor);
+    const parsed = parseCursorStack(params.cursor);
 
   const user = await getCurrentUser();
   if (!user) {
@@ -70,7 +69,7 @@ export default async function MessagesInboxPage({ searchParams }: InboxPageProps
 
   if (!isMessageConfigured()) {
     return (
-      <PageFrame active={active}>
+      <PageFrame nav>
         <p>Messages are not configured for this deployment.</p>
       </PageFrame>
     );
@@ -78,7 +77,7 @@ export default async function MessagesInboxPage({ searchParams }: InboxPageProps
 
   if (!parsed.valid) {
     return (
-      <PageFrame active={active}>
+      <PageFrame nav>
         <p>{INVALID_PAGE_LINK_MESSAGE}</p>
         <Link href={startOverHrefFor("/messages/inbox", state)}>Start over</Link>
       </PageFrame>
@@ -108,7 +107,7 @@ export default async function MessagesInboxPage({ searchParams }: InboxPageProps
   } catch (error) {
     if (error instanceof MessageServiceError && error.code === "invalid_cursor") {
       return (
-        <PageFrame active={active}>
+        <PageFrame nav>
           <p>{INVALID_PAGE_LINK_MESSAGE}</p>
           <Link href={startOverHrefFor("/messages/inbox", state)}>Start over</Link>
         </PageFrame>
@@ -116,7 +115,7 @@ export default async function MessagesInboxPage({ searchParams }: InboxPageProps
     }
     logMessageFailure("inbox list", error);
     return (
-      <PageFrame active={active}>
+      <PageFrame nav>
         <p>Messages are unavailable right now.</p>
         <Link href={inboxHref(state, parsed.stack)}>Reload</Link>
       </PageFrame>
@@ -139,7 +138,7 @@ export default async function MessagesInboxPage({ searchParams }: InboxPageProps
   const startOverHref = startOverHrefFor("/messages/inbox", state);
 
   return (
-    <PageFrame active={active}>
+    <PageFrame nav>
       <section aria-labelledby="inbox-heading" className="message-section">
         <h2 id="inbox-heading">{state === "archived" ? "Archived" : "Inbox"}</h2>
         <p className="message-help">

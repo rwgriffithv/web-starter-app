@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CURSOR_STACK,
   MESSAGE_PAGE_LIMIT,
-  MESSAGE_TAB_HREFS,
   cursorStackHref,
   inboxHref,
   nextCursorHref,
@@ -96,18 +95,8 @@ describe("list hrefs", () => {
     expect(startOverHrefFor("/messages/outbox", "active")).toBe("/messages/outbox");
   });
 
-  it("keeps tabs cursor-free and limits pages to 20", () => {
+  it("limits pages to 20", () => {
     expect(MESSAGE_PAGE_LIMIT).toBe(20);
-    expect(MESSAGE_TAB_HREFS).toEqual({
-      conversations: "/messages",
-      inbox: "/messages/inbox",
-      outbox: "/messages/outbox",
-      send: "/messages/new",
-      settings: "/messages/settings",
-    });
-    for (const href of Object.values(MESSAGE_TAB_HREFS)) {
-      expect(href).not.toContain("cursor=");
-    }
   });
 });
 

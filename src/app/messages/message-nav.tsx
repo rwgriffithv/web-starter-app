@@ -1,32 +1,19 @@
 import Link from "next/link";
-import { MESSAGE_TAB_HREFS, type MessageTabKey } from "./pagination";
 
-export type MessageNavActive = MessageTabKey;
-
-const TABS: Array<{ key: MessageTabKey; label: string }> = [
-  { key: "conversations", label: "Conversations" },
-  { key: "inbox", label: "Inbox" },
-  { key: "outbox", label: "Outbox" },
-  { key: "send", label: "Send" },
-  { key: "settings", label: "Settings" },
-];
-
-export function MessageNav({ active }: { active: MessageNavActive }) {
+/**
+ * Secondary message shortcuts. The conversation list at `/messages` is the
+ * primary UI; the flat inbox/outbox/send service views stay available as a
+ * deliberately low-key "under the hood" entry point instead of peer tabs.
+ */
+export function MessageNav({ back = false }: { back?: boolean }) {
   return (
-    <nav className="message-nav" aria-label="Message sections">
-      {TABS.map((tab) => {
-        const isActive = tab.key === active;
-        return (
-          <Link
-            key={tab.key}
-            href={MESSAGE_TAB_HREFS[tab.key]}
-            className={isActive ? "message-nav-link is-active" : "message-nav-link"}
-            aria-current={isActive ? "page" : undefined}
-          >
-            {tab.label}
-          </Link>
-        );
-      })}
+    <nav className="message-shortcuts" aria-label="Message shortcuts">
+      {back ? <Link href="/messages">← Messages</Link> : null}
+      <Link href="/messages/settings">Settings</Link>
+      <span className="message-shortcuts-label">Under the hood:</span>
+      <Link href="/messages/inbox">Flat inbox</Link>
+      <Link href="/messages/outbox">Outbox</Link>
+      <Link href="/messages/new">Send form</Link>
     </nav>
   );
 }

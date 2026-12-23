@@ -190,7 +190,10 @@ describe("MessageSettingsPage", () => {
   it("shows the verified notice only for a single string verified=1", async () => {
     const { unmount } = render(await renderPage({ verified: "1" }));
     expect(screen.getByText("Email address verified.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/messages/settings",
+    );
     unmount();
 
     const { unmount: unmountArray } = render(await renderPage({ verified: ["1", "1"] }));

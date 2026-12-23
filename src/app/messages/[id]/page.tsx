@@ -320,7 +320,7 @@ export default async function ConversationDetailPage({
   return (
     <main className="page">
       <div className="container message-container">
-        <MessageNav active="conversations" />
+        <MessageNav back />
         <p className="message-back">
           <Link href="/messages">← Back to conversations</Link>
         </p>

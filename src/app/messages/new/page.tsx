@@ -30,7 +30,7 @@ export default async function NewConversationPage() {
       <main className="page">
         <div className="container message-container">
           <h1>New conversation</h1>
-          <MessageNav active="send" />
+          <MessageNav back />
           <p>Messages are not configured for this deployment.</p>
         </div>
       </main>
@@ -41,7 +41,7 @@ export default async function NewConversationPage() {
     <main className="page">
       <div className="container message-container">
         <h1>New conversation</h1>
-        <MessageNav active="send" />
+        <MessageNav back />
         <p className="message-help">
           New creates a fresh direct conversation every time; open an existing conversation to
           continue it. Duplicate conversations with the same recipients remain separate.

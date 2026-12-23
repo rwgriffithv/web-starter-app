@@ -69,7 +69,10 @@ describe("OutboxPage", () => {
       limit: 20,
       cursor: "cursor-1",
     });
-    expect(screen.getByRole("link", { name: "Outbox" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Outbox" })).toHaveAttribute(
+      "href",
+      "/messages/outbox",
+    );
     const first = screen.getByRole("link", { name: /Message — open to view/ });
     const second = screen.getByRole("link", { name: /Encrypted message — open to view/ });
     expect(first).toHaveAttribute("href", "/messages/outbox/msg-1");

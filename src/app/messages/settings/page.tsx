@@ -100,7 +100,7 @@ export default async function MessageSettingsPage({ searchParams }: SettingsPage
       <main className="page">
         <div className="container message-container">
           <h1>Message settings</h1>
-          <MessageNav active="settings" />
+          <MessageNav back />
           {verifiedNotice ? (
             <p className="message-notice" role="status">
               Email address verified.
@@ -183,7 +183,7 @@ export default async function MessageSettingsPage({ searchParams }: SettingsPage
     <main className="page">
       <div className="container message-container">
         <h1>Message settings</h1>
-        <MessageNav active="settings" />
+        <MessageNav back />
         {verifiedNotice ? (
           <p className="message-notice" role="status">
             Email address verified.
