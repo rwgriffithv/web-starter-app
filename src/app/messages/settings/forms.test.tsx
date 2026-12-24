@@ -52,11 +52,30 @@ describe("DisplayNameForm", () => {
     const formData = mockSaveName.mock.calls[0]?.[1] as FormData;
     expect(formData.get("name")).toBe("  Saved Name  ");
     await waitFor(() => expect(input).toHaveValue("Saved Name"));
-    expect(screen.getByText("Display name saved.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Display name saved.")).toBeInTheDocument());
     expect(screen.getByText("Display name saved.").closest("[aria-live]")).toHaveAttribute(
       "aria-live",
       "polite",
     );
+  });
+
+  it("keeps editing after a successful save and sends the new draft", async () => {
+    mockSaveName
+      .mockResolvedValueOnce({ success: true, data: { name: "Saved Name" } })
+      .mockResolvedValueOnce({ success: true, data: { name: "Next Name" } });
+    render(<DisplayNameForm currentName="Viewer User" />);
+    const input = screen.getByLabelText("Display name");
+    fireEvent.change(input, { target: { value: "  Saved Name  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save display name" }));
+    await waitFor(() => expect(input).toHaveValue("Saved Name"));
+    await waitFor(() => expect(screen.getByText("Display name saved.")).toBeInTheDocument());
+
+    fireEvent.change(input, { target: { value: "  Next Name  " } });
+    expect(input).toHaveValue("  Next Name  ");
+    fireEvent.click(screen.getByRole("button", { name: "Save display name" }));
+    await waitFor(() => expect(mockSaveName).toHaveBeenCalledTimes(2));
+    expect((mockSaveName.mock.calls[1]?.[1] as FormData).get("name")).toBe("  Next Name  ");
+    await waitFor(() => expect(input).toHaveValue("Next Name"));
   });
 
   it("shows action errors in an aria-live region", async () => {

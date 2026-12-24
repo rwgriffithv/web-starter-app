@@ -3,18 +3,22 @@
 import { useActionState, useState } from "react";
 import { saveDisplayNameAction, type DisplayNameActionState } from "./actions";
 
+interface DisplayNameDraft {
+  value: string;
+  actionState: DisplayNameActionState | null;
+}
+
 export function DisplayNameForm({ currentName }: { currentName: string }) {
-  const [name, setName] = useState(currentName);
   const [state, formAction, pending] = useActionState<DisplayNameActionState | null, FormData>(
-    async (previousState, formData) => {
-      const result = await saveDisplayNameAction(previousState, formData);
-      if (result.success && result.data?.name !== undefined) {
-        setName(result.data.name);
-      }
-      return result;
-    },
+    saveDisplayNameAction,
     null,
   );
+  const [draft, setDraft] = useState<DisplayNameDraft>({ value: currentName, actionState: state });
+  const savedName =
+    state?.success && state.data?.name !== undefined ? state.data.name : undefined;
+  // Keep the draft visible while its action state is current; a newer successful
+  // result replaces it with the server-normalized name in the same commit.
+  const name = draft.actionState === state || savedName === undefined ? draft.value : savedName;
 
   return (
     <form action={formAction} className="message-form">
@@ -25,7 +29,7 @@ export function DisplayNameForm({ currentName }: { currentName: string }) {
           name="name"
           type="text"
           value={name}
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => setDraft({ value: event.target.value, actionState: state })}
           aria-describedby="display-name-help"
         />
         <p id="display-name-help" className="message-help">
