@@ -1788,7 +1788,6 @@ export interface GroupListOptions {
   limit: number;
   cursor?: string;
   includeDeleted?: boolean;
-  includeContent?: boolean;
 }
 
 export async function listGroups(
