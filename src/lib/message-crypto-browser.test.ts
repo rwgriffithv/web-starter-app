@@ -92,7 +92,9 @@ describe("browser crypto support and identity creation", () => {
     const generated = await createBrowserIdentity();
     const tampered = {
       ...generated.publicDocument,
-      signature: generated.publicDocument.signature.slice(0, -2) + "AA",
+      signature:
+        (generated.publicDocument.signature.startsWith("A") ? "B" : "A") +
+        generated.publicDocument.signature.slice(1),
     };
     await expect(verifyPublicIdentityDocument(tampered)).rejects.toBeInstanceOf(
       MessageProtocolError,
