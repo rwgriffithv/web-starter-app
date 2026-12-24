@@ -122,6 +122,8 @@ describe("POST /api/admin/media/upload-capability", () => {
     expect((await POST(request({ maxBytes: 10 }))).status).toBe(400);
     expect((await POST(request({ visibility: "secret" }))).status).toBe(400);
     expect((await POST(request({ visibility: "private", maxBytes: 1.5 }))).status).toBe(400);
+    expect((await POST(request({ visibility: "private", ttl: 60.5 }))).status).toBe(400);
+    expect((await POST(request({ visibility: "private", ttl: "900" }))).status).toBe(400);
     expect((await POST(request({ visibility: "private", kind: "other" }))).status).toBe(400);
     expect(mockSettings).not.toHaveBeenCalled();
   });

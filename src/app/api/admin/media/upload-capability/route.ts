@@ -36,8 +36,10 @@ function parseBody(raw: unknown): UploadCapabilityBody | null {
     body.kind = raw.kind as MediaKind;
   }
   if (raw.ttl !== undefined) {
-    if (!isFiniteNumber(raw.ttl) || raw.ttl < 1) return null;
-    body.ttl = Math.floor(raw.ttl);
+    if (!isFiniteNumber(raw.ttl) || !Number.isInteger(raw.ttl) || raw.ttl < 1) {
+      return null;
+    }
+    body.ttl = raw.ttl;
   }
   return body;
 }

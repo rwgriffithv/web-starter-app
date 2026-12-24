@@ -268,8 +268,9 @@ The uploader requests
 `kind` for MP4/WebM/MOV containers so the media service probe classifies video
 versus audio-only. The route uses the live `max_upload_mb` when `maxBytes` is
 omitted, clamps a supplied value to that cap, and clamps TTL to 60–3600 s and
-`upload_grant_max_ttl`. A settings read failure fails closed instead of minting
-a token media may reject.
+`upload_grant_max_ttl`. Supplied `maxBytes` and `ttl` values must be positive
+integers; malformed bodies return `400`. A settings read failure fails closed
+instead of minting a token media may reject.
 
 ## Media Server Limits form
 
