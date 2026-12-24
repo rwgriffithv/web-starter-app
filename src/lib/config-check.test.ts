@@ -546,19 +546,19 @@ describe("checkConfiguration", () => {
     expect(errorsFor(root)).toEqual([]);
   });
 
-  it("rejects a removed media signing-secret keys with a removal instruction", () => {
+  it("rejects MEDIA_SIGNING_SECRET as an unknown key", () => {
     writeFixture(root, ".env.media", "MEDIA_SIGNING_SECRET=old\n", 0o600);
 
     expect(errorsFor(root)).toContain(
-      ".env.media: MEDIA_SIGNING_SECRET is removed; delete it from .env.media. Media verifies auth-issued capabilities and has no signing secret.",
+      ".env.media: unknown key MEDIA_SIGNING_SECRET in .env.media",
     );
   });
 
-  it("rejects the removed MEDIA_POSTER_QUALITY key with a removal instruction", () => {
+  it("rejects MEDIA_POSTER_QUALITY as an unknown key", () => {
     writeFixture(root, ".env.media", "MEDIA_POSTER_QUALITY=80\n", 0o600);
 
     expect(errorsFor(root)).toContain(
-      ".env.media: MEDIA_POSTER_QUALITY is removed; delete it from .env.media. Poster quality is a fixed code-owned preset; use MEDIA_POSTER_WIDTH and MEDIA_POSTER_SEEK_MS instead.",
+      ".env.media: unknown key MEDIA_POSTER_QUALITY in .env.media",
     );
   });
 

@@ -23,7 +23,7 @@ describe("LabelCatalogForm", () => {
     );
     expect(screen.getByLabelText("Non-admin group member limit cap")).toHaveValue(20);
     fireEvent.change(screen.getByLabelText("Label catalog JSON"), {
-      target: { value: '{"groups":[],"threads":[{"label":"topic","displayName":"Topic","defaultForwardToEmail":false}]}' },
+      target: { value: '{"groups":[],"threads":[{"label":"topic","displayName":"Topic"}]}' },
     });
     fireEvent.change(screen.getByLabelText("Non-admin group member limit cap"), {
       target: { value: "35" },

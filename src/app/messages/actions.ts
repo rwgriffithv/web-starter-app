@@ -61,7 +61,6 @@ import {
   actionFailure,
 } from "@/app/messages/error-message";
 import {
-  hasLegacyMessageFields,
   isVisibleIdempotencyKey,
   parseConversationContentForm,
   parseUsernameList,
@@ -147,9 +146,6 @@ export async function createConversationAction(
 ): Promise<MessageFormActionState> {
   const session = await requireSession();
   if (!session.ok) return session.state;
-  if (hasLegacyMessageFields(formData)) {
-    return { success: false, error: REQUEST_REJECTED_MESSAGE };
-  }
   const label = singleFormString(formData, "label");
   const displayName = singleFormString(formData, "displayName");
   const contentProtection = singleFormString(formData, "contentProtection");
@@ -242,9 +238,6 @@ export async function sendConversationMessageAction(
   const groupId = singleFormString(formData, "groupId");
   if (groupId === null || groupId.length === 0) {
     return { success: false, error: "Conversation is required." };
-  }
-  if (hasLegacyMessageFields(formData)) {
-    return { success: false, error: REQUEST_REJECTED_MESSAGE };
   }
   const parsed = parseConversationContentForm(formData);
   if (!parsed.ok) return { success: false, error: parsed.error };

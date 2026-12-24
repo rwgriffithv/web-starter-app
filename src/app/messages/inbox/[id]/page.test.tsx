@@ -164,10 +164,9 @@ beforeEach(() => {
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
-          defaultForwardToEmail: false,
         },
       ],
-      threads: [{ label: "topic", displayName: "Topic Thread", defaultForwardToEmail: false }],
+      threads: [{ label: "topic", displayName: "Topic Thread" }],
     }),
   );
   mockUser.mockResolvedValue(makeAppUser());

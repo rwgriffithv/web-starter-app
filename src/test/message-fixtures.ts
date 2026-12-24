@@ -3,7 +3,6 @@ import type { IdentityUser } from "@/lib/auth-client";
 import { buildPlaintextEnvelope } from "@/lib/message-crypto-protocol";
 import type {
   Delivery,
-  EmailJob,
   InboxDetail,
   Message,
   MessageSettingDefinition,
@@ -71,22 +70,6 @@ export function makeDelivery(overrides: Partial<Delivery> = {}): Delivery {
     state: "unread",
     createdAt: 1_700_000_000,
     updatedAt: 1_700_000_000,
-    ...overrides,
-  };
-}
-
-export function makeEmailJob(overrides: Partial<EmailJob> = {}): EmailJob {
-  return {
-    id: "job-secret-id",
-    purpose: "notification",
-    authSub: "sub-viewer",
-    deliveryId: "22222222-2222-4222-8222-222222222222",
-    state: "sent",
-    attempts: 1,
-    leasedUntil: 1_700_000_025,
-    sentAt: 1_700_000_040,
-    createdAt: 1_700_000_000,
-    updatedAt: 1_700_000_040,
     ...overrides,
   };
 }

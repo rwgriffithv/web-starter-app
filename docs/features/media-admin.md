@@ -4,15 +4,13 @@
 - **Scope:** How `web-starter-app` uses the shared media service (`web-deploy-env/media-server`) for image, video, and audio delivery.
 - **Reference:** [web-deploy-env/docs/media-server.md](../../web-deploy-env/docs/media-server.md) documents the media server's authentication model, API, schema, manifest contract, and integration patterns. This page only covers the app-specific wiring.
 
-## Fresh data requirement
+## Data initialization
 
-This revision replaces the old `variants`/single-file media model with a
-manifest-driven image/video/audio derivative pipeline. At startup the media
-service validates the exact current user-table set (with no schema-version
-tracking) and refuses old or unknown media databases with no migration or
-compatibility mode. Start with a fresh media data directory (or restore a
-backup created in the new shape) before deploying the app and media service
-together.
+The media service initializes its current schema itself at startup (current
+schema DDL with `IF NOT EXISTS`). Schema, storage, and startup shape details
+live in the [media service docs](../../web-deploy-env/docs/media-server.md#storage-layout).
+If a breaking schema change makes existing data unsupported, start with a
+fresh media data directory (or restore a backup created in the current shape).
 
 ## What the admin can do
 

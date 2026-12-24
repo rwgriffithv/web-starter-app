@@ -192,7 +192,7 @@ beforeEach(() => {
     MESSAGE_LABELS_CONFIG_KEY,
     JSON.stringify({
       groups: [],
-      threads: [{ label: "topic", displayName: "Topic Thread", defaultForwardToEmail: false }],
+      threads: [{ label: "topic", displayName: "Topic Thread" }],
     }),
   );
   mockUser.mockResolvedValue(makeAppUser());
@@ -257,18 +257,12 @@ beforeEach(() => {
 });
 
 describe("createThreadAction", () => {
-  it("requires a session and rejects legacy or malformed input", async () => {
+  it("requires a session and rejects malformed input", async () => {
     mockUser.mockResolvedValueOnce(null);
     expect(await createThreadAction(null, createForm())).toEqual({
       success: false,
       error: SESSION_EXPIRED_MESSAGE,
     });
-    for (const field of ["forwardToEmail", "notifyByEmail", "threadLabel", "threadScope"]) {
-      expect(await createThreadAction(null, createForm([[field, "on"]]))).toEqual({
-        success: false,
-        error: REQUEST_REJECTED_MESSAGE,
-      });
-    }
     for (const [key, value] of [
       ["rootMessageId", ""],
       ["rootMessageId", ["a", "b"]],
@@ -612,10 +606,6 @@ describe("sendThreadReplyAction", () => {
     expect(await sendThreadReplyAction(null, replyForm())).toEqual({
       success: false,
       error: SESSION_EXPIRED_MESSAGE,
-    });
-    expect(await sendThreadReplyAction(null, replyForm([["forwardToEmail", "on"]]))).toEqual({
-      success: false,
-      error: REQUEST_REJECTED_MESSAGE,
     });
     expect(await sendThreadReplyAction(null, replyForm([["threadId", ""]]))).toEqual({
       success: false,

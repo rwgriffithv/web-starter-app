@@ -129,11 +129,3 @@ export function parseUsernameList(raw: string): string[] {
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
 }
-
-/** Reject legacy sender notification/thread fields in new forms. */
-export function hasLegacyMessageFields(formData: FormData): boolean {
-  for (const field of ["forwardToEmail", "notifyByEmail", "threadLabel", "threadScope"]) {
-    if (formData.has(field)) return true;
-  }
-  return false;
-}

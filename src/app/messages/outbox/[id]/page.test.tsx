@@ -119,10 +119,9 @@ beforeEach(() => {
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
-          defaultForwardToEmail: false,
         },
       ],
-      threads: [{ label: "topic", displayName: "Topic Thread", defaultForwardToEmail: false }],
+      threads: [{ label: "topic", displayName: "Topic Thread" }],
     }),
   );
   mockUser.mockResolvedValue(makeAppUser());
@@ -306,7 +305,6 @@ describe("OutboxDetailPage", () => {
       "sub-sender",
       "secret-idempotency-key",
       "emailJob",
-      "forwardToEmail",
     ]) {
       expect(html).not.toContain(forbidden);
     }

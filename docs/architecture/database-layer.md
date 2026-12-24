@@ -122,14 +122,14 @@ STT/TTS and requested phrase detection available.
 
 Other `site_config` keys are app-owned message policy and server-only
 operation records: `message_labels` (label catalog; defaults apply when
-absent; removed `defaultForwardToEmail`/reserved `direct` tokens are
-normalized/warned and never rewritten until an admin saves),
+absent; unknown stored fields are rejected and malformed stored catalogs
+fall back to defaults with a warning, never rewritten until an admin saves),
 `message_group_max_non_admin_members`, `message_broadcasts` (bounded
 owner/status/revision CAS records; plaintext composer subject/body plus
 `authCursor`, `audienceId`, counts, and terminal status; 50-record/16 MiB
 budget), and `speech_interrupt_profile`.
 
-### Message crypto and prepared-send tables (additive, app-owned)
+### Message crypto and prepared-send tables (app-owned)
 
 E2EE self-custody metadata and the idempotent send cache live in the app
 database; no private key, group key, recovery code, or plaintext E2EE content
@@ -246,7 +246,7 @@ const count = db.prepare("SELECT COUNT(*) as count FROM user_roles WHERE role = 
 
 ## Seeding
 
-Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initialization is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`, `src/lib/media-contract.ts`, `src/lib/speech-contract.ts`, `src/lib/message-contract.ts`, and `src/lib/speech-active-profile.ts`): `deploy.sh` runs it after auth, media, speech, and message health and before the new app release starts, it registers the first-party client and media/speech/message capability contracts (message contract version 2: `message_box`, `message_send`, `message_notifications`, and owned-only `message_group_manage`), creates the env-configured admin and its app role when auth is empty, enforces that named account on later runs, and inserts the optional active interrupt profile when `site_config.speech_interrupt_profile` is absent. A failed seed stops the new release; a previously running release keeps serving. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`. The app-only `MESSAGE_CONTENT_KEY` in `.env` encrypts/decrypts managed envelopes and validates plaintext envelopes without putting content plaintext into SQLite for managed/E2EE modes; an auth contract/data reset requires deleting every `auth_sub`-keyed app row (or resetting the DB) and creating fresh test users.
+Tables are auto-created on first database connection by `getDb()` in `src/lib/db.ts`. Initialization is seeded by `dist/scripts/seed.js` (compiled from `scripts/seed.ts`, which reuses `src/lib/initial-admin.ts`, `src/lib/media-contract.ts`, `src/lib/speech-contract.ts`, `src/lib/message-contract.ts`, and `src/lib/speech-active-profile.ts`): `deploy.sh` runs it after the present backend services are healthy and before the new app release starts, it registers the first-party client and the present services' capability contracts (`message_box`, `message_send`, `message_notifications`, and owned-only `message_group_manage`), creates the env-configured admin and its app role when auth is empty, enforces that named account on later runs, and inserts the optional active interrupt profile when `site_config.speech_interrupt_profile` is absent. A failed seed stops the new release; a previously running release keeps serving. The long-running app does not receive the admin password; `npm run dev` keeps a dev-only startup fallback. Additional accounts are created from `/admin/users` or the auth management API. This is initialization, not migration; see `agent-dev-env/rules/seeding-standards.md`. The app-only `MESSAGE_CONTENT_KEY` in `.env` encrypts/decrypts managed envelopes and validates plaintext envelopes without putting content plaintext into SQLite for managed/E2EE modes; an auth contract/data reset requires deleting every `auth_sub`-keyed app row (or resetting the DB) and creating fresh test users.
 
 ## Data Directory
 
@@ -260,7 +260,7 @@ The `data/` directory contains:
 | `data/media/` | Media service storage (files + `db/media.db`) | Ignored |
 | `data/auth/` | Auth service storage (`db/auth.db` and signing keys) | Ignored |
 | `data/speech/` | Speech service config storage (`db/speech.db`: settings and phrase profiles only; no audio, transcripts, or TTS output) | Ignored |
-| `data/message/` | Message service storage (`db/message.db`, fresh overwritten schema version 1: opaque-envelope messages, deliveries, groups including direct with required bounded display names, flat threads with retained `root_message_id`, recipient `email_preferences`, email addresses/jobs with purpose `notification`, settings, and idempotency tombstones) | Ignored |
+| `data/message/` | Message service storage (`db/message.db`: opaque-envelope messages, deliveries, groups including direct with required bounded display names, flat threads with retained `root_message_id`, recipient `email_preferences`, email addresses/jobs with purpose `notification`, settings, and idempotency tombstones) | Ignored |
 
 Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, default `./backups`), outside the data root, and are gitignored.
 

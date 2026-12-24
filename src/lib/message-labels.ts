@@ -4,7 +4,7 @@ import { getSiteConfig, setSiteConfigValues } from "./site-config";
 
 /** Shared label token grammar (same pattern message-server validates). */
 export const MESSAGE_LABEL_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/;
-/** Config keys the message UI owns (no schema migration). */
+/** Config key the message UI owns. */
 export const MESSAGE_LABELS_CONFIG_KEY = "message_labels";
 export const MESSAGE_GROUP_NON_ADMIN_CAP_KEY = "message_group_max_non_admin_members";
 export const MESSAGE_GROUP_NON_ADMIN_CAP_DEFAULT = 20;
@@ -94,8 +94,6 @@ export function isReservedGroupLabel(label: string): boolean {
   return label === MESSAGE_RESERVED_DIRECT_LABEL;
 }
 
-const REMOVED_FIELDS = ["defaultForwardToEmail"] as const;
-
 function parseGroupConfig(
   value: unknown,
   index: number,
@@ -109,17 +107,9 @@ function parseGroupConfig(
     "memberVisibility",
     "createPolicy",
     "memberLimit",
-    ...REMOVED_FIELDS,
   ]);
   if (!isRecord(value) || !hasOnlyKeys(value, allowed)) {
     throw new MessageLabelCatalogError(`groups[${index}] must be an object with known fields`);
-  }
-  for (const removed of REMOVED_FIELDS) {
-    if (Object.hasOwn(value, removed)) {
-      warnings.push(
-        `groups[${index}].${removed} was removed by the notification-preferences update and is ignored until you re-save the catalog.`,
-      );
-    }
   }
   if (typeof value.label !== "string" || !MESSAGE_LABEL_PATTERN.test(value.label)) {
     throw new MessageLabelCatalogError(`groups[${index}].label must be a lowercase label token`);
@@ -179,17 +169,10 @@ function parseGroupConfig(
   };
 }
 
-function parseThreadConfig(value: unknown, index: number, warnings: string[]): MessageThreadLabelConfig {
-  const allowed = new Set(["label", "displayName", ...REMOVED_FIELDS]);
+function parseThreadConfig(value: unknown, index: number): MessageThreadLabelConfig {
+  const allowed = new Set(["label", "displayName"]);
   if (!isRecord(value) || !hasOnlyKeys(value, allowed)) {
     throw new MessageLabelCatalogError(`threads[${index}] must be an object with known fields`);
-  }
-  for (const removed of REMOVED_FIELDS) {
-    if (Object.hasOwn(value, removed)) {
-      warnings.push(
-        `threads[${index}].${removed} was removed by the notification-preferences update and is ignored until you re-save the catalog.`,
-      );
-    }
   }
   if (typeof value.label !== "string" || !MESSAGE_LABEL_PATTERN.test(value.label)) {
     throw new MessageLabelCatalogError(`threads[${index}].label must be a lowercase label token`);
@@ -207,8 +190,8 @@ function parseThreadConfig(value: unknown, index: number, warnings: string[]): M
 }
 
 /**
- * Parse and validate the bounded label catalog. Legacy removed fields are
- * normalized away with warnings; no automatic stored rewrite is performed.
+ * Parse and validate the bounded label catalog. Unknown fields are rejected;
+ * no automatic stored rewrite is performed.
  */
 export function parseMessageLabelCatalogDetailed(
   raw: string | null | undefined,
@@ -243,9 +226,7 @@ export function parseMessageLabelCatalogDetailed(
     const parsedGroup = parseGroupConfig(entry, index, warnings);
     if (parsedGroup !== null) groups.push(parsedGroup);
   });
-  const threads = parsed.threads.map((entry, index) =>
-    parseThreadConfig(entry, index, warnings),
-  );
+  const threads = parsed.threads.map((entry, index) => parseThreadConfig(entry, index));
   const seenGroups = new Set<string>();
   for (const group of groups) {
     if (seenGroups.has(group.label)) {

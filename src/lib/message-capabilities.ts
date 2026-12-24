@@ -113,7 +113,7 @@ export async function mintMessageSendCapability(
 
 /**
  * Request group create/update/delete/membership management. Only `owned`
- * scope exists; cross-user admin management was removed by the P17-B reset.
+ * scope exists.
  */
 export async function mintMessageGroupManageCapability(
   sessionToken: string,

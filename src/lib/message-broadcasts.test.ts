@@ -217,7 +217,7 @@ describe("broadcast records", () => {
     const valid = makeRecord(ID_1);
     const malformed = [
       { ...valid, broadcastId: "bad" },
-      { ...valid, label: "bc-legacy" },
+      { ...valid, unexpected: true },
       { ...valid, groupId: "group-1" },
       { ...valid, status: "paused" },
       { ...valid, revision: 0 },
@@ -234,7 +234,16 @@ describe("broadcast records", () => {
       null,
       [],
     ];
-    state.set(MESSAGE_BROADCASTS_CONFIG_KEY, JSON.stringify([...malformed, valid, { ...valid }]));
+    for (const bad of malformed) {
+      state.set(MESSAGE_BROADCASTS_CONFIG_KEY, JSON.stringify([bad]));
+      expect(() => readBroadcastRecords(NOW)).toThrow(MessageBroadcastStorageError);
+    }
+    state.set(MESSAGE_BROADCASTS_CONFIG_KEY, JSON.stringify([valid, { ...valid }]));
+    expect(() => readBroadcastRecords(NOW)).toThrow(MessageBroadcastStorageError);
+    expect(() => startOrResumeBroadcastRecord(newRecordInput({ nowSeconds: NOW }))).toThrow(
+      MessageBroadcastStorageError,
+    );
+    state.set(MESSAGE_BROADCASTS_CONFIG_KEY, JSON.stringify([valid]));
     expect(readBroadcastRecords(NOW)).toEqual([valid]);
   });
 

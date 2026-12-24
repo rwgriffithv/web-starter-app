@@ -5,7 +5,6 @@ import {
   CONVERSATION_SUBJECT_BODY_ERROR,
   codePointLength,
   explicitContentProtection,
-  hasLegacyMessageFields,
   isVisibleIdempotencyKey,
   optionalFormString,
   parseConversationContentForm,
@@ -115,13 +114,6 @@ describe("conversation content form parsing", () => {
         validForm([["idempotencyKey", "a"], ["idempotencyKey", "b"]]),
       ),
     ).toEqual({ ok: false, error: CONVERSATION_KEY_ERROR });
-  });
-
-  it("rejects legacy forwarding/thread fields when present", () => {
-    expect(hasLegacyMessageFields(validForm())).toBe(false);
-    for (const field of ["forwardToEmail", "notifyByEmail", "threadLabel", "threadScope"]) {
-      expect(hasLegacyMessageFields(validForm([[field, "on"]]))).toBe(true);
-    }
   });
 
   it("parses payload inputs and optional form strings strictly", () => {

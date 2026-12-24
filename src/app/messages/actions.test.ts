@@ -347,15 +347,12 @@ beforeEach(() => {
 });
 
 describe("createConversationAction", () => {
-  it("requires a session, rejects legacy/duplicate fields, and validates catalog/clientKey", async () => {
+  it("requires a session, rejects duplicate fields, and validates catalog/clientKey", async () => {
     mockUser.mockResolvedValueOnce(null);
     expect(await createConversationAction(null, createForm())).toEqual({
       success: false,
       error: SESSION_EXPIRED_MESSAGE,
     });
-    expect(
-      await createConversationAction(null, createForm({ forwardToEmail: "on" })),
-    ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
     expect(
       await createConversationAction(null, createForm({ label: ["team", "team"] })),
     ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
@@ -487,7 +484,7 @@ describe("createConversationAction", () => {
 });
 
 describe("sendConversationMessageAction", () => {
-  it("requires a session, group id, and valid content form and rejects legacy fields", async () => {
+  it("requires a session, group id, and valid content form", async () => {
     mockUser.mockResolvedValueOnce(null);
     expect(await sendConversationMessageAction(null, sendForm())).toEqual({
       success: false,
@@ -507,11 +504,6 @@ describe("sendConversationMessageAction", () => {
     expect(
       await sendConversationMessageAction(null, sendForm({ idempotencyKey: "short" })),
     ).toEqual({ success: false, error: CONVERSATION_KEY_ERROR });
-    for (const legacy of ["forwardToEmail", "notifyByEmail", "threadLabel", "threadScope"]) {
-      expect(
-        await sendConversationMessageAction(null, sendForm({ [legacy]: "on" })),
-      ).toEqual({ success: false, error: REQUEST_REJECTED_MESSAGE });
-    }
     expect(mockGetGroup).not.toHaveBeenCalled();
   });
 

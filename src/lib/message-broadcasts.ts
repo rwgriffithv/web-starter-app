@@ -317,7 +317,16 @@ export function pruneBroadcastRecords(
     }
   }
   // Always return a fresh validated copy.
-  return bounded.map((record) => parseRecord(record)).filter((item): item is MessageBroadcastRecord => item !== null);
+  return bounded.map((record) => {
+    const validated = parseRecord(record);
+    if (!validated) {
+      throw new MessageBroadcastStorageError(
+        "unreadable",
+        "stored broadcast data contains an invalid record",
+      );
+    }
+    return validated;
+  });
 }
 
 function parseStoredRaw(
@@ -351,15 +360,25 @@ function parseStoredRaw(
   const seen = new Set<string>();
   for (const item of parsed) {
     const record = parseRecord(item);
-    // Old-shape/corrupt individual records are dropped, never migrated.
-    if (!record || seen.has(record.broadcastId)) continue;
+    if (!record) {
+      throw new MessageBroadcastStorageError(
+        "unreadable",
+        "stored broadcast data contains an invalid record",
+      );
+    }
+    if (seen.has(record.broadcastId)) {
+      throw new MessageBroadcastStorageError(
+        "unreadable",
+        `stored broadcast data contains duplicate broadcast id "${record.broadcastId}"`,
+      );
+    }
     seen.add(record.broadcastId);
     records.push(record);
   }
   return options.prune ? pruneBroadcastRecords(records, nowSeconds) : records;
 }
 
-/** Read the bounded operational list; corrupt/oversized storage fails closed. */
+/** Read the bounded operational list; invalid, duplicate, corrupt, or oversized storage fails closed. */
 export function readBroadcastRecords(
   nowSeconds: number = Math.floor(Date.now() / 1000),
 ): MessageBroadcastRecord[] {

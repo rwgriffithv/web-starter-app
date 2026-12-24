@@ -71,9 +71,8 @@ actual configuration surface.
 The one structured media value (`MEDIA_VARIANTS`) is already parsed and
 validated (duplicate names/widths and the reserved `poster` name are rejected),
 and auth/media/speech/message policy is structured in SQLite. Fixed code-owned media
-presets replace per-env quality values; `MEDIA_POSTER_QUALITY` was removed and
-is rejected by `npm run config:check` if left in a real `.env.media`. There is no
-current need for a structured runtime file.
+presets replace per-env quality values. There is no current need for a
+structured runtime file.
 
 ### Compose is topology, not a configuration store
 
@@ -106,20 +105,21 @@ are seeded on first boot from `.env.message`, then the service SQLite database
 is authoritative (definitions and schema validation are owned by
 [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)).
 The app owns consumer-side operational policy in `site_config` — the label
-catalog (`message_labels`, defaults applied when absent; removed
-`defaultForwardToEmail` and reserved `direct` tokens are strictly normalized
-without automatic rewrite), the non-admin group member cap
+catalog (`message_labels`, defaults applied when absent; unknown stored
+fields are rejected and malformed stored catalogs fall back to defaults with
+a warning, never auto-rewritten), the non-admin group member cap
 (`message_group_max_non_admin_members`), and server-only broadcast operation
 records (`message_broadcasts`, plaintext subject/body composer records with
 owner/status/revision CAS that reference staged explicit audiences by
 `audienceId` and hold no group or label) — edited through `/admin/messages`
-and `/admin/messages/broadcast`. No schema migration is added; the message
-service schema is fresh-data-only (overwritten schema version 1 exact shape),
-so an existing or mutated message data directory must be wiped and recreated,
+and `/admin/messages/broadcast`. The message service schema is initialized
+with `IF NOT EXISTS` by its owning service; an existing or mutated message
+data directory must be wiped and recreated for a breaking schema change,
 with no backup/restore or compatibility path. Auth purpose definitions are
-owned by version 2 of the message contract (`message_box`, `message_send`,
-`message_notifications`, `message_group_manage` owned-only); the renames and
-removed `all` scope also require the destructive auth contract/data reset; see
+owned by the message contract (`message_box`, `message_send`,
+`message_notifications`, `message_group_manage` owned-only); breaking
+message/auth contract changes also require the destructive auth
+contract/data reset; see
 [`web-deploy-env/docs/message-server.md#purpose-registration`](../../web-deploy-env/docs/message-server.md#purpose-registration)
 and [`auth-initialization.md`](auth-initialization.md).
 
@@ -172,7 +172,7 @@ process.
 | `web-deploy-env/templates/.env.media.example` | Media runtime and first-boot seeds |
 | `web-deploy-env/templates/.env.auth.example` | Auth runtime, signing, first-boot seeds |
 | `web-deploy-env/templates/.env.speech.example` | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile |
-| `web-deploy-env/templates/.env.message.example` | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds (schema-reset note) |
+| `web-deploy-env/templates/.env.message.example` | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values |
 | `web-deploy-env/templates/docker-compose.yml` | Primary service topology and explicit forwarding |
 | `agent-dev-env/remote-dev/docker-compose.yml` | Remote-dev topology |
@@ -181,7 +181,7 @@ process.
 | `web-deploy-env/scripts/lib/env.sh` | Shell env parser and writer helpers |
 | `web-deploy-env/scripts/deploy.sh` | Deploy lifecycle, including the seed stage |
 | `.github/workflows/ci.yml` | Config contract and primary Compose validation |
-| `.github/workflows/remote-dev.yml` | Remote-dev shell regression, blank-value init/validate, and Compose validation |
+| `.github/workflows/remote-dev.yml` | Remote-dev shell regression, verbatim env copy/validate, and Compose validation |
 
 `setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
 parent `.env.seed.example` active keys to `.env.seed` after the toolkit
@@ -277,13 +277,13 @@ Project-specific consequences:
   both `.env.app` and `.env.seed`.
 - [x] `MEDIA_MAX_UPLOAD_MB` documents its two scopes and lower-of-two behavior.
 - [x] Removed media keys (`MEDIA_POSTER_QUALITY`, `MEDIA_SIGNING_SECRET`) are
-  rejected by `config:check` with removal instructions; new transcode/limit
-  seeds are documented in `.env.media.example` and match Go source reads.
-- [x] Fresh-data media schema (exact current-table-set validation, no
-  schema-version tracking) requirement is documented in the media service docs,
-  README, and app media docs.
-- [x] Fresh-data message schema (exact overwritten version 1 shape with
-  destructive reset), required `MESSAGE_API_TOKEN` and `MESSAGE_CURSOR_KEY`
+  reported as unknown keys by `config:check`; new transcode/limit seeds are
+  documented in `.env.media.example` and match Go source reads.
+- [x] The media service initializes its current schema itself; schema
+  details are documented in the media service docs, README, and app media
+  docs.
+- [x] The message service initializes its current schema with
+  `IF NOT EXISTS`; required `MESSAGE_API_TOKEN` and `MESSAGE_CURSOR_KEY`
   startup failure, explicit envelope/protection contract, app-only
   `MESSAGE_CONTENT_KEY` (64 lowercase hex in `.env`, Compose app-only, bootstrap
   generated, redacted checks), owner-only broadcast composer/runner workflow,

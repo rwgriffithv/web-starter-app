@@ -16,10 +16,10 @@ import {
   findGroupLabelConfig,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalog,
+  getMessageLabelCatalogState,
   isMessageLabelToken,
   parseMessageGroupNonAdminCap,
   parseMessageLabelCatalog,
-  parseMessageLabelCatalogDetailed,
   setMessageLabelConfig,
   type MessageLabelCatalog,
 } from "./message-labels";
@@ -243,27 +243,24 @@ describe("message label catalog parsing", () => {
     }
   });
 
-  it("ignores removed forwarding fields with warnings on read without rewriting them", () => {
-    const legacy = JSON.stringify({
-      groups: [{ ...JSON.parse(rawCatalog()).groups[0], defaultForwardToEmail: true }],
-      threads: [{ label: "topic", displayName: "Topic", defaultForwardToEmail: true }],
+  it("rejects unknown fields and falls back to defaults for stored catalogs with unknown fields", () => {
+    const base = JSON.parse(rawCatalog());
+    const unknownGroup = JSON.stringify({
+      groups: [{ ...base.groups[0], unexpected: true }],
+      threads: [],
     });
-    const state = parseMessageLabelCatalogDetailed(legacy);
-    expect(state.catalog).toEqual({
-      groups: [
-        {
-          label: "team",
-          displayName: "Team",
-          kind: "room",
-          postPolicy: "members",
-          memberVisibility: "members",
-          createPolicy: "users",
-        },
-      ],
-      threads: [{ label: "topic", displayName: "Topic" }],
+    const unknownThread = JSON.stringify({
+      groups: [],
+      threads: [{ ...base.threads[0], unexpected: true }],
     });
-    expect(state.warnings).toHaveLength(2);
-    expect(state.warnings[0]).toContain("defaultForwardToEmail");
+    expect(() => parseMessageLabelCatalog(unknownGroup)).toThrow(MessageLabelCatalogError);
+    expect(() => parseMessageLabelCatalog(unknownThread)).toThrow(MessageLabelCatalogError);
+    mockGet.mockReturnValueOnce(unknownGroup);
+    const state = getMessageLabelCatalogState();
+    expect(state.catalog).toEqual(DEFAULT_MESSAGE_LABEL_CATALOG);
+    expect(state.readable).toBe(false);
+    expect(state.warnings).toHaveLength(1);
+    expect(state.warnings[0]).toContain("could not be read");
   });
 
   it("looks up configured labels and validates tokens including bc- labels", () => {

@@ -39,7 +39,6 @@ import {
   actionFailure,
 } from "@/app/messages/error-message";
 import {
-  hasLegacyMessageFields,
   optionalFormString,
   parseConversationContentForm,
   singleFormString,
@@ -125,9 +124,6 @@ export async function createThreadAction(
 ): Promise<MessageFormActionState> {
   const session = await requireSession();
   if (!session.ok) return session.state;
-  if (hasLegacyMessageFields(formData)) {
-    return { success: false, error: REQUEST_REJECTED_MESSAGE };
-  }
   const rootMessageId = singleFormString(formData, "rootMessageId");
   const surface = singleFormString(formData, "surface");
   const reference = singleFormString(formData, "reference");
@@ -356,9 +352,6 @@ export async function sendThreadReplyAction(
 ): Promise<MessageFormActionState> {
   const session = await requireSession();
   if (!session.ok) return session.state;
-  if (hasLegacyMessageFields(formData)) {
-    return { success: false, error: REQUEST_REJECTED_MESSAGE };
-  }
   const threadId = singleFormString(formData, "threadId");
   if (threadId === null || threadId.length === 0) {
     return { success: false, error: "Thread is required." };

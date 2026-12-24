@@ -171,20 +171,13 @@ beforeEach(() => {
 });
 
 describe("sendDirectMessageAction", () => {
-  it("requires a session and rejects legacy form fields", async () => {
+  it("requires a session", async () => {
     mockUser.mockResolvedValueOnce(null);
     expect(await sendDirectMessageAction(null, formData())).toEqual({
       success: false,
       error: SESSION_EXPIRED_MESSAGE,
     });
     expect(mockCreateDirect).not.toHaveBeenCalled();
-
-    for (const field of ["forwardToEmail", "notifyByEmail", "threadLabel", "threadScope"]) {
-      expect(await sendDirectMessageAction(null, formData({ [field]: "on" }))).toEqual({
-        success: false,
-        error: REQUEST_REJECTED_MESSAGE,
-      });
-    }
   });
 
   it("validates recipients, content, explicit protection, and optional fields", async () => {

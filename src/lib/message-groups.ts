@@ -91,7 +91,7 @@ export async function getMessageRuntimeLimits(): Promise<MessageRuntimeLimits> {
   };
 }
 
-/** Only owner-scoped management exists; cross-user admin scope was removed. */
+/** Group management grants are owner-scoped only. */
 export interface GroupManageGrantSpec {
   scope: "owned";
   maxMembers: number;

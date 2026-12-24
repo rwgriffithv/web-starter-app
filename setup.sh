@@ -239,16 +239,10 @@ source "web-deploy-env/scripts/lib/env.sh"
 source "web-deploy-env/scripts/lib/env-init.sh"
 
 # MESSAGE_CONTENT_KEY is generated in .env and forwarded only to the app
-# container by Compose. Never append it to .env.app (the seed job loads the
-# app file too). Filter any active copy defensively before the additive step.
-filtered_app_example="$(mktemp "${TMPDIR:-/tmp}/web-starter-app-env.XXXXXX")"
-trap 'rm -f "$filtered_app_example"' EXIT
-grep -vE '^[[:space:]]*(export[[:space:]]+)?MESSAGE_CONTENT_KEY=' "$APP_ENV_EXAMPLE" \
-    >"$filtered_app_example" || true
-
-append_missing_env_keys "$filtered_app_example" "$APP_ENV_FILE"
-rm -f "$filtered_app_example"
-trap - EXIT
+# container by Compose. Never make it an active key in .env.example: this
+# additive step reads only active keys, and config-check rejects the key
+# outside .env.
+append_missing_env_keys "$APP_ENV_EXAMPLE" "$APP_ENV_FILE"
 append_missing_env_keys "$SEED_ENV_EXAMPLE" "$SEED_ENV_FILE"
 
 # The seed job loads .env.app then .env.seed. A key in both files would shadow

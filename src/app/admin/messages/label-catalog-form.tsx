@@ -34,8 +34,7 @@ export function LabelCatalogForm({
           Groups: label, displayName, kind (list/room), postPolicy (members/owners),
           memberVisibility (members/owners), createPolicy (admin/users), optional memberLimit.
           Threads: label, displayName. Labels must be lowercase tokens; reserved group token
-          &quot;direct&quot; is rejected. Removed defaultForwardToEmail fields are ignored with a
-          warning on read and normalized away only when you re-save.
+          &quot;direct&quot; is rejected. Unknown fields are rejected.
         </p>
       </div>
       <div className="form-group">

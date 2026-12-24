@@ -511,7 +511,7 @@ describe("authorized server-side decoding", () => {
     expect(contentEnvelope).toBeTruthy();
   });
 
-  it("keeps E2EE opaque and returns metadata for fields-only legacy rows", async () => {
+  it("keeps E2EE opaque and returns metadata for metadata-only projections", async () => {
     const e2eeEnvelope = encodeContentEnvelope(
       buildEncryptedEnvelopeBody({
         protection: "e2ee",

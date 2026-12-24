@@ -143,8 +143,8 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 | `npm run check:node` | Verify `.nvmrc`, `engines`, `.npmrc`, `@types/node`, the base-image pin, and the running Node version |
 | `./deploy.sh` | Build, run the one-shot seed job, and deploy via Docker |
 | `./down.sh` | Stop all services |
-| `./backup.sh` | Back up app, media, auth, speech config, and message data |
-| `./restore.sh` | Restore a backup (services must be stopped; data dirs empty) |
+| `./backup.sh` | Back up the data directories of the data-owning services present in the current Compose model |
+| `./restore.sh` | Restore a same-shape backup (the archive's data paths must match the present services; services must be stopped; data dirs empty) |
 
 ---
 
@@ -168,15 +168,16 @@ user-initiated media playback is active (decorative autoplaying backgrounds
 keep refreshing so they adopt the ready source set).
 Private pages share one short-lived capability per page/scope (capped at 600 s;
 a page left open longer needs a reload), and reference payloads are opaque `{}`.
-The media schema is fresh-data only (startup validates the exact current
-user-table set with no schema-version tracking): wipe `data/media` or restore a
-matching backup when upgrading across this revision. See
-[Media in the Admin Panel](docs/features/media-admin.md) and
+The media service initializes its current schema itself at startup (current
+schema DDL with `IF NOT EXISTS`); schema details live in
 [web-deploy-env/docs/media-server.md](web-deploy-env/docs/media-server.md).
+If a breaking schema change makes existing data unsupported, wipe `data/media`
+or restore a backup created in the current shape. See
+[Media in the Admin Panel](docs/features/media-admin.md).
 
 ### Deployment
 
-The application runs as the `app` service alongside `media`, `auth`, `speech`, `message`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. The message service is backend-only (no Caddy route and no browser client) and stores only bounded opaque envelopes; E2EE content is encrypted/decrypted in the browser with self-custodied keys, managed content uses the app-only `MESSAGE_CONTENT_KEY`, and the parent app provides `/messages` and `/admin/messages` through server-side clients with app-owned label/cap/crypto/broadcast state in SQLite. The overwritten message schema version 1 and the renamed message capabilities require a destructive message + auth data reset and cleanup of all `auth_sub`-keyed app rows before redeploy; see [auth initialization](docs/architecture/auth-initialization.md) and [Messages](docs/features/messages.md), [web-deploy-env/docs/message-server.md](web-deploy-env/docs/message-server.md), and [web-deploy-env/README.md](web-deploy-env/README.md) for the contract, schema, configuration, reset, architecture, networks, and hardening. Host verification of the deployed stack remains operator-run; the implementation handoff is in the plan's host-verification section.
+The application runs as the `app` service alongside `media`, `auth`, `speech`, `message`, `caddy`, and `tunnel`, plus the one-shot `seed` job run by `deploy.sh`, all managed by the `web-deploy-env` toolkit. The message service is backend-only (no Caddy route and no browser client) and stores only bounded opaque envelopes; E2EE content is encrypted/decrypted in the browser with self-custodied keys, managed content uses the app-only `MESSAGE_CONTENT_KEY`, and the parent app provides `/messages` and `/admin/messages` through server-side clients with app-owned label/cap/crypto/broadcast state in SQLite. Breaking message and auth contract changes require a destructive message + auth data reset and cleanup of all `auth_sub`-keyed app rows before redeploy; see [auth initialization](docs/architecture/auth-initialization.md) and [Messages](docs/features/messages.md), [web-deploy-env/docs/message-server.md](web-deploy-env/docs/message-server.md), and [web-deploy-env/README.md](web-deploy-env/README.md) for the contract, schema, configuration, reset, architecture, networks, and hardening. Host verification of the deployed stack remains operator-run; the implementation handoff is in the plan's host-verification section.
 
 Each project directory is one deployment; `./deploy.sh` derives and persists a deployment-scoped name so one host can run several deployments without collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md) for the naming, assumptions, and isolation rules, and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md) for the procedure.
 
@@ -208,7 +209,7 @@ This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `src/` with your application code.
 2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md).
-3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after auth, media, speech, and message are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
+3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after the present backend services are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 

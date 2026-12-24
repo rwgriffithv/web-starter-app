@@ -496,12 +496,12 @@ describe("media-client", () => {
     await expect(getMediaStats()).rejects.toThrow("invalid media service response");
   });
 
-  it("rejects old stats shapes without derivative status counts", async () => {
-    const legacy = {
+  it("rejects stats without derivative status counts", async () => {
+    const missingDerivatives = {
       ...stats,
       storage: { bytes: 100, media: 2, assets: 3, variants: 4 },
     };
-    fetchMock.mockResolvedValue(jsonResponse(legacy));
+    fetchMock.mockResolvedValue(jsonResponse(missingDerivatives));
     await expect(getMediaStats()).rejects.toThrow("invalid media service response");
 
     const missingCount = {

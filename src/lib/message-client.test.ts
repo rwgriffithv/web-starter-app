@@ -270,10 +270,12 @@ describe("configuration and guards", () => {
     );
     expect(isOutboxDetail({ ...detail, group: { id: "g1" } })).toBe(false);
     expect(isAddressState({ address: "a@example.test", verified: true })).toBe(true);
-    expect(isAddressState({ address: null, verified: false, forwardToEmail: true })).toBe(false);
+    expect(isAddressState({ address: null, verified: false })).toBe(true);
+    expect(isAddressState({ address: null, verified: false, extra: true })).toBe(false);
     expect(isNotificationPreferences(preferences)).toBe(true);
     expect(isNotificationPreferences({ ...preferences, extra: true })).toBe(false);
     expect(isPreferencesResult({ success: true, preferences })).toBe(true);
+    expect(isPreferencesResult({ success: true, preferences, extra: true })).toBe(false);
     expect(
       isPreferencesResult({ success: true, preferences: { ...preferences, mutedDirect: [1] } }),
     ).toBe(false);

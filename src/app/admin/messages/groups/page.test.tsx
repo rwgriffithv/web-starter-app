@@ -98,7 +98,6 @@ beforeEach(() => {
           postPolicy: "owners",
           memberVisibility: "owners",
           createPolicy: "users",
-          defaultForwardToEmail: false,
         },
       ],
       threads: [],

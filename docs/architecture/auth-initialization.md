@@ -9,7 +9,7 @@
 The demo app originally seeded accounts at startup from `.env.app`, which kept
 `ADMIN_PASSWORD` in the long-running web process and treated a seed failure as
 a warning. It now uses a one-shot `seed` job with fail-closed ordering, after
-auth, media, speech, and message are healthy and before the new app release
+the present backend services are healthy and before the new app release
 serves.
 
 The auth service owns identities and credentials; the app owns its roles. The
@@ -27,10 +27,10 @@ documentation; see
    settings rows from `.env.auth`, and serve health. An empty directory is
    valid.
 3. **Initialize the account and resource contracts (one-shot seed job):** after
-   auth, media, speech, and message are healthy and before the new app release
+   the present backend services are healthy and before the new app release
    serves, create the app's first-party client if it is absent, reconcile only
    the env-configured account through the auth management API, then register
-   the media-, speech-, and message-owned capability contracts and add this app
+   the present services' capability contracts and add this app
    as a minter.
    The seed also seeds its optional active interrupt profile selection from
    `.env.seed` when the app database has no selection yet, and writes its
@@ -43,9 +43,9 @@ documentation; see
 ### One-shot init job, same image
 
 The app uses a one-shot job from the app release, run with
-`docker compose --profile seed run --rm`. `deploy.sh` starts auth, media,
-speech, and message, waits for health, runs the seed, and only then starts (or
-restarts) the app. A failed seed stops the new release; a previously running
+`docker compose --profile seed run --rm`. `deploy.sh` starts the present
+backend services, waits for their health, runs the seed when the seed service
+is present, and only then starts (or restarts) the app. A failed seed stops the new release; a previously running
 release keeps serving. No stopped seed container remains for the health wait.
 Compose health is the primary gate; the seed also re-checks `/healthz` with a
 bounded retry before account work. The job is compiled from `scripts/seed.ts`
@@ -69,7 +69,7 @@ The seed stages are independent on purpose:
    first; invalid, missing, or disabled values fail the seed and write nothing.
    An existing selection is never read from the env or rewritten.
 6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
-   fetch the message contract (version 2), require `message_box`,
+   fetch the message contract, require `message_box`,
    `message_send`, `message_notifications`, and `message_group_manage`, fail
    closed on message-owned drift, create absent purposes, and union in this
    app. An unset URL skips message registration cleanly. A fresh auth database
@@ -155,8 +155,8 @@ seed job fails closed.
 
 ### Message capability contract
 
-- Message owns the contract at `GET /message/api/v1/capability-contract`
-  (version **2**). When `MESSAGE_SERVICE_URL` is configured, the seed fetches
+- Message owns the contract at `GET /message/api/v1/capability-contract`.
+  When `MESSAGE_SERVICE_URL` is configured, the seed fetches
   it with `MESSAGE_API_TOKEN`, requires `message_box`, `message_send`,
   `message_notifications`, and `message_group_manage`, validates the
   version/shape/audience, and registers each absent purpose through auth's
@@ -164,9 +164,7 @@ seed job fails closed.
   optional `group_scope` `member|all`; `message_send` accepts
   `max_recipients` 1–1,000,000; `message_notifications` stays exact
   (`action: "manage"`); `message_group_manage` requires `scope` `owned` only
-  and `max_members` 1–1,000,000. The previous `message_read` and
-  `message_address` purposes and the `message_group_manage` `all` scope are
-  removed, with no alias or compatibility path.
+  and `max_members` 1–1,000,000. There is no alias or compatibility path.
 - Message-owned fields use the same fail-closed drift comparison as media and
   speech; drift reports the purpose, field, expected value, and actual value
   without rewriting the operator's purpose. Existing extra minters are
@@ -175,14 +173,13 @@ seed job fails closed.
   `npm run dev` points the app and message service at loopback, and Compose
   supplies the URL and token to the production seed.
 
-### Destructive auth data/contract reset (P17-B) and E2EE cleanup
+### Destructive auth data/contract reset and E2EE cleanup
 
-The renamed message purposes and removed group-manage `all` scope require a
-one-time **destructive auth data reset**: stop services, wipe
+Breaking message and auth contract changes require a one-time
+**destructive auth data reset**: stop services, wipe
 `HOST_AUTH_DATA_DIR` (users, sessions, signing keys, and contract registry),
-and wipe `HOST_MESSAGE_DATA_DIR` for the overwritten message schema v1 shape.
-There is no migration, backup/restore, or compatibility path for these
-binaries. Before re-seeding, delete every `auth_sub`-keyed app row —
+and wipe `HOST_MESSAGE_DATA_DIR`. There is no migration, backup/restore, or
+compatibility path for these binaries. Before re-seeding, delete every `auth_sub`-keyed app row —
 `user_roles`, `verified_identities`, `message_crypto_identities`,
 `message_crypto_backups`, `message_crypto_group_wraps`, and
 `message_prepared_sends` — or reset the app database; preserve only
@@ -195,9 +192,9 @@ roles, and create explicit non-admin test users A/B through the normal admin
 account flow. Each user establishes their own E2EE identity and recovery
 backup in their own browser. Record the new `auth_sub` values; do not assume
 the seed creates A/B or that old app rows match the new identities. If the
-preserved label catalog still contains removed `defaultForwardToEmail` or the
-reserved `direct` token, reads/validations surface a warning and never rewrite
-the stored value until an admin explicitly re-saves it.
+preserved label catalog is malformed, reads/validations fall back to the
+built-in defaults with a warning and never rewrite the stored value until an
+admin explicitly re-saves it.
 
 Deleted auth accounts leave group membership rows inert (P20): there is no
 cross-service deletion hook, self-promotion, or admin membership override.
@@ -243,7 +240,7 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
-| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract (version 2), require its four purposes (`message_box`, `message_send`, `message_notifications`, `message_group_manage`), fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
+| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract, require its four purposes (`message_box`, `message_send`, `message_notifications`, `message_group_manage`), fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
 | `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes (including `speech_phrases`), and union the app minter; also the server-only management client for the capability BFF, requested-profile verification, and `/admin/speech` reads/writes. |
 | `src/lib/speech-active-profile.ts` | App-owned active **interrupt** profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. Phrase-detection profiles are request-scoped and have no app key. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
@@ -268,7 +265,7 @@ env defaults.
   account.
 - [x] Bans and tombstones fail with instructions; inactive accounts enforce the
   password, then reactivate; password is enforced before role.
-- [x] Seed runs after auth, media, speech, and message health and before the
+- [x] Seed runs after the present backend services are healthy and before the
   new app release; failure stops the new release and leaves any previous
   release running.
 - [x] Long-running app loads only `.env.app`; the seed job also loads

@@ -34,7 +34,6 @@ import {
   actionFailure,
 } from "@/app/messages/error-message";
 import {
-  hasLegacyMessageFields,
   isVisibleIdempotencyKey,
   optionalFormString,
   parseConversationContentForm,
@@ -55,9 +54,6 @@ export async function sendDirectMessageAction(
   const user = await getCurrentUser();
   const token = await getSessionToken();
   if (!user || !token) return { success: false, error: SESSION_EXPIRED_MESSAGE };
-  if (hasLegacyMessageFields(formData)) {
-    return { success: false, error: REQUEST_REJECTED_MESSAGE };
-  }
   const recipientsRaw = singleFormString(formData, "recipients");
   if (recipientsRaw === null) return { success: false, error: "Enter at least one recipient." };
   const usernames = parseUsernameList(recipientsRaw);

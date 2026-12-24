@@ -293,11 +293,10 @@ describe("label catalog action", () => {
         postPolicy: "members",
         memberVisibility: "members",
         createPolicy: "users",
-        defaultForwardToEmail: false,
         memberLimit: 25,
       },
     ],
-    threads: [{ label: "topic", displayName: "Topic", defaultForwardToEmail: true }],
+    threads: [{ label: "topic", displayName: "Topic" }],
   });
 
   it("requires an admin before parsing or writing", async () => {
@@ -344,7 +343,6 @@ describe("label catalog action", () => {
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
-          defaultForwardToEmail: false,
         },
       ],
       threads: [],

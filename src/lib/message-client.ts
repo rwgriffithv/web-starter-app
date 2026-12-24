@@ -78,7 +78,6 @@ export class MessageServiceError extends Error {
 
 export type MessageSenderKind = "user" | "service";
 export type DeliveryState = "unread" | "read" | "archived";
-export type EmailJobState = "pending" | "sending" | "sent" | "failed" | "skipped";
 
 export interface Message {
   id: string;
@@ -105,23 +104,6 @@ export interface Delivery {
   readAt?: number;
   archivedAt?: number;
   deletedAt?: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-/** Legacy shape retained only for admin fanout discovery/retry result wire. */
-export interface EmailJob {
-  id: string;
-  purpose: string;
-  authSub: string;
-  deliveryId?: string;
-  state: EmailJobState;
-  skipReason?: string;
-  attempts: number;
-  nextAttemptAt?: number;
-  leasedUntil?: number;
-  sentAt?: number;
-  lastError?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -489,20 +471,6 @@ function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly string[]
   return Object.keys(record).every((key) => set.has(key));
 }
 
-const LEGACY_MESSAGE_KEYS = [
-  "kind",
-  "subject",
-  "body",
-  "data",
-  "actionUrl",
-  "sourceRef",
-  "contentDigest",
-  "senderDisplayName",
-  "forwardToEmail",
-  "notifyByEmail",
-  "threadLabel",
-];
-
 const MESSAGE_KEYS = [
   "id",
   "sourceApp",
@@ -550,13 +518,10 @@ function isValidNotificationPathValue(value: unknown): value is string {
   }
 }
 
-/** Validate one Message wire object; legacy content/notification fields reject. */
+/** Validate one Message wire object; unknown content/notification fields reject. */
 export function isMessage(value: unknown): value is Message {
   if (!isRecord(value)) return false;
   if (!hasOnlyKeys(value, MESSAGE_KEYS)) return false;
-  for (const legacy of LEGACY_MESSAGE_KEYS) {
-    if (Object.hasOwn(value, legacy)) return false;
-  }
   if (
     !isString(value.id) ||
     !isString(value.sourceApp) ||
@@ -598,44 +563,6 @@ export function isDelivery(value: unknown): value is Delivery {
     optionalInteger(value.deletedAt) &&
     isFiniteNumber(value.createdAt) &&
     isFiniteNumber(value.updatedAt)
-  );
-}
-
-const EMAIL_JOB_STATES: readonly EmailJobState[] = [
-  "pending",
-  "sending",
-  "sent",
-  "failed",
-  "skipped",
-];
-
-export function isEmailJob(value: unknown): value is EmailJob {
-  if (!isRecord(value)) return false;
-  return (
-    isString(value.id) &&
-    isString(value.purpose) &&
-    isString(value.authSub) &&
-    optionalString(value.deliveryId) &&
-    isString(value.state) &&
-    EMAIL_JOB_STATES.includes(value.state as EmailJobState) &&
-    optionalString(value.skipReason) &&
-    isInteger(value.attempts) &&
-    optionalInteger(value.nextAttemptAt) &&
-    optionalInteger(value.leasedUntil) &&
-    optionalInteger(value.sentAt) &&
-    optionalString(value.lastError) &&
-    isFiniteNumber(value.createdAt) &&
-    isFiniteNumber(value.updatedAt)
-  );
-}
-
-/** Legacy point-to-point service result shape is no longer part of user sends. */
-export function isSendResult(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    isMessage(value.message) &&
-    isArrayOf(value.deliveries, isDelivery) &&
-    isBoolean(value.idempotentReplay)
   );
 }
 
@@ -1052,9 +979,9 @@ export function isDeliveryUpdate(value: unknown): value is DeliveryUpdate {
 export function isAddressState(value: unknown): value is AddressState {
   return (
     isRecord(value) &&
+    hasOnlyKeys(value, ["address", "verified"]) &&
     (value.address === null || isString(value.address)) &&
-    isBoolean(value.verified) &&
-    !Object.hasOwn(value, "forwardToEmail")
+    isBoolean(value.verified)
   );
 }
 
@@ -1103,8 +1030,8 @@ export function isNotificationPreferences(value: unknown): value is Notification
 export function isPreferencesResult(value: unknown): value is PreferencesResult {
   return (
     isRecord(value) &&
+    hasOnlyKeys(value, ["success", "preferences"]) &&
     isBoolean(value.success) &&
-    !Object.hasOwn(value, "forwardToEmail") &&
     isNotificationPreferences(value.preferences)
   );
 }
