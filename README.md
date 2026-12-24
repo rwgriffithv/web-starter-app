@@ -115,7 +115,7 @@ The command exits non-zero on `unavailable`; `skipped-no-password` and `skipped-
 
 ### Configuration
 
-Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, `.env.speech`, `.env.message`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
+Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`, `.env.media`, `.env.auth`, `.env.speech`, `.env.message`, and `.env.remote-dev`. The `.env*.example` files are the authoritative key lists; [Configuration Architecture](docs/architecture/configuration.md) owns the ownership model, precedence, and the media upload-cap behavior. After toolkit bootstrap, `setup.sh` appends the parent's active `.env.example` keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively. Lifecycle scripts and Compose do not preflight consumer-owned configuration; each consuming process validates its own values and reports its own error, while `deploy.sh` checks only that `DOMAIN` is non-empty to derive the deployment identity.
 
 Validate the contract before deploying:
 

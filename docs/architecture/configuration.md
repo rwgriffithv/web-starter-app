@@ -28,7 +28,7 @@ The chosen model is layered:
 | `.env.message` | Message runtime, service-only cursor key, optional SMTP for verification/notification email, and first-boot settings seeds (definitions owned by [`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)); never the app content key | App, auth, or other service values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs, and the shared `PUBLIC_ORIGIN` | Application defaults or secrets |
-| Service code | Defaults, type/range validation, first-boot seeding | Deployment identity or host paths |
+| Service code | Defaults, validation and error reporting for its configuration, first-boot seeding | Deployment identity or host paths |
 | SQLite settings | Live, structured policy after first boot | Initial deployment secrets |
 
 The authoritative variable names, defaults, and comments are the
@@ -41,6 +41,21 @@ submodule-owned configuration references: [`auth-server.md`](../../web-deploy-en
 [`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention), and the
 [`remote-dev` README](../../agent-dev-env/remote-dev/README.md#configuration).
 It does not duplicate key lists or service-specific setting behavior.
+
+Validation ownership follows the layered rules rather than being duplicated in
+lifecycle scripts. The consuming process owns its required-value, format, range,
+semantic, and secret checks and reports its own error
+([`config-standards.md` §7.1](../../agent-dev-env/rules/config-standards.md#71-validation-ownership)).
+Lifecycle scripts pass consumer-owned configuration through and retain only
+script-logic, host-safety, and deployment/project identity or path guards
+([`scripting-standards.md` §9.2](../../agent-dev-env/rules/scripting-standards.md#92-consumer-configuration-pass-through));
+`deploy.sh` requires only a non-empty `DOMAIN` to derive `DEPLOYMENT_NAME`, and
+`remote-dev.sh up` requires only a non-empty `REMOTE_DEV_DOMAIN` to derive
+`REMOTE_DEV_PROJECT_NAME`. Required template values ship empty
+([`env-standards.md` §4](../../agent-dev-env/rules/env-standards.md#4-required-optional-generated-and-first-boot)),
+and Compose forwards consumer values empty while reserving `:?` for
+script-owned invariants
+([`container-standards.md` §4](../../agent-dev-env/rules/container-standards.md#4-environment-variables)).
 
 ## Design Decisions
 
@@ -141,7 +156,9 @@ parent-owned `.env.app` and `.env.seed`, rejects the same key in both parent
 files, checks Compose interpolation and source readers, and compares the shell
 and Node parsers on a shared fixture. CI runs it with `--allow-incomplete`
 because a fresh checkout has no operator env files; a fully configured host
-runs it without that flag.
+runs it without that flag. It is a development/CI contract check, not a
+deployment preflight: runtime values are still validated by their consuming
+process.
 
 ## Blueprint
 
@@ -164,6 +181,7 @@ runs it without that flag.
 | `web-deploy-env/scripts/lib/env.sh` | Shell env parser and writer helpers |
 | `web-deploy-env/scripts/deploy.sh` | Deploy lifecycle, including the seed stage |
 | `.github/workflows/ci.yml` | Config contract and primary Compose validation |
+| `.github/workflows/remote-dev.yml` | Remote-dev shell regression, blank-value init/validate, and Compose validation |
 
 `setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
 parent `.env.seed.example` active keys to `.env.seed` after the toolkit
@@ -181,7 +199,14 @@ applied to env files by
 Project-specific consequences:
 
 - `deploy.sh` and `remote-dev.sh` persist generated values in the owning env
-  file.
+  file. A shell export is a per-invocation override, never persisted or
+  rejected for differing from the file; lifecycle scripts pass the effective
+  value through and consumers validate it (`env-standards.md` §7).
+- `deploy.sh` requires a non-empty `DOMAIN` only to derive `DEPLOYMENT_NAME`;
+  `remote-dev.sh up` requires a non-empty `REMOTE_DEV_DOMAIN` only to derive
+  `REMOTE_DEV_PROJECT_NAME`. Other missing or invalid deployment values are not
+  preflighted by lifecycle scripts or Compose; the app, seed, services, and
+  cloudflared report their own configuration errors.
 - For local development, each process merges the shell, then its env files,
   then dev-only defaults. Next.js and the E2E wrapper load `.env` + `.env.app` +
   `.env.seed` (the seed file feeds the dev-only first-admin fallback); the media
@@ -240,6 +265,10 @@ Project-specific consequences:
 - [x] Secrets stay out of images, Compose, templates, and version control.
 - [x] Real env files are mode `600` and gitignored.
 - [x] Required values ship empty; optional/generated values are commented.
+- [x] Lifecycle scripts and Compose pass consumer-owned configuration through;
+  scripts keep only script-owned identity/path guards, each consuming process
+  owns validation and its error, and `config:check` remains a CI contract check
+  rather than a deploy preflight.
 - [x] `setup.sh` appends the parent's active `.env.example` keys to `.env.app`
   and `.env.seed.example` keys to `.env.seed`; the toolkit bootstrap remains
   copy-on-create.
