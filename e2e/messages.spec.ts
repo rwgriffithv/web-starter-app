@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { buildPlaintextEnvelope } from "../src/lib/message-crypto-protocol";
+import { DDL } from "../src/lib/schema";
 import { adminCredentials } from "./credentials";
 import {
   acceptDialogs,
-  appDbPath,
   appOrigin,
   clearMail,
   createMessagePeer,
@@ -467,8 +471,8 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   });
   const secondGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
   expect(secondGroupId).not.toBe(firstGroupId);
-
-  expect(secondGroupId).not.toBe(firstGroupId);
+  await waitForGroupDeliveries(firstGroupId, recipient.sub, 1);
+  await waitForGroupDeliveries(secondGroupId, recipient.sub, 1);
 
   await page.goto("/messages/new");
   await page.getByLabel("Recipients (usernames)").fill(sender.username);
@@ -1638,53 +1642,94 @@ test("inbox/outbox cursor pagination keeps bounded sealed stack and invalid link
   expect(seededIds).toHaveLength(105);
 });
 
-test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site_config", async () => {
-  const adminSub = await getAdminSub();
-  const db = openAppDb();
+test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site_config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "e2e-auth-wipe-"));
+  const dbPath = join(dir, "app.db");
+  const authSub = "e2e-wipe-admin";
+  const fingerprint = "a".repeat(64);
+  const base64url22 = "A".repeat(22);
   try {
-    db.prepare(
-      "INSERT INTO site_config (key, value) VALUES ('e2e-sentinel', 'preserve-me') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    ).run();
-    db.prepare(
-      "INSERT INTO verified_identities (auth_sub, verified_at) VALUES (?, datetime('now')) ON CONFLICT(auth_sub) DO UPDATE SET verified_at = excluded.verified_at",
-    ).run(adminSub);
-  } finally {
-    db.close();
-  }
-
-  execFileSync(
-    process.execPath,
-    [
-      "-e",
-      "const { wipeAuthKeyedAppData } = require('./dist/src/lib/db.js'); wipeAuthKeyedAppData();",
-    ],
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DATABASE_URL: `file:${appDbPath()}` },
-      stdio: "pipe",
-    },
-  );
-
-  const after = openAppDb();
-  try {
-    for (const table of [
-      "user_roles",
-      "verified_identities",
-      "message_crypto_identities",
-      "message_crypto_backups",
-      "message_crypto_group_wraps",
-      "message_prepared_sends",
-    ]) {
-      const row = after.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
-        count: number;
-      };
-      expect(row.count, table).toBe(0);
+    const seed = new DatabaseSync(dbPath);
+    try {
+      seed.exec(DDL);
+      seed.prepare("INSERT INTO user_roles (auth_sub, role) VALUES (?, 'admin')").run(authSub);
+      seed.prepare("INSERT INTO verified_identities (auth_sub) VALUES (?)").run(authSub);
+      seed
+        .prepare("INSERT INTO site_config (key, value) VALUES ('e2e-sentinel', 'preserve-me')")
+        .run();
+      seed
+        .prepare(
+          `INSERT INTO message_crypto_identities
+           (auth_sub, public_identity_json, fingerprint, suite, created_at)
+           VALUES (?, '{}', ?, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 1)`,
+        )
+        .run(authSub, fingerprint);
+      seed
+        .prepare(
+          `INSERT INTO message_crypto_backups
+           (auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
+            ciphertext, version, updated_at)
+           VALUES (?, ?, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 'PBKDF2-SHA-256',
+            600000, ?, ?, 'A', 1, 1)`,
+        )
+        .run(authSub, fingerprint, base64url22, "A".repeat(16));
+      seed
+        .prepare(
+          `INSERT INTO message_crypto_group_wraps
+           (group_id, recipient_auth_sub, suite, recipient_fingerprint,
+            ephemeral_public_key, nonce, wrapped_key, created_by_auth_sub, created_at)
+           VALUES ('g1', ?, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', ?,
+            ?, ?, ?, ?, 1)`,
+        )
+        .run(authSub, fingerprint, "A".repeat(43), "A".repeat(16), "A".repeat(64), authSub);
+      seed
+        .prepare(
+          `INSERT INTO message_prepared_sends
+           (auth_sub, route, idempotency_key, request_hash, content_protection,
+            content_envelope, created_at, expires_at)
+           VALUES (?, 'message.group.send', 'wipe-key', ?, 'plaintext', 'AAAA', 1, 2)`,
+        )
+        .run(authSub, fingerprint);
+    } finally {
+      seed.close();
     }
-    const preserved = after
-      .prepare("SELECT value FROM site_config WHERE key = 'e2e-sentinel'")
-      .get() as { value?: string } | undefined;
-    expect(preserved?.value).toBe("preserve-me");
+
+    execFileSync(
+      process.execPath,
+      [
+        "-e",
+        "const { wipeAuthKeyedAppData } = require('./dist/src/lib/db.js'); wipeAuthKeyedAppData();",
+      ],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
+        stdio: "pipe",
+      },
+    );
+
+    const after = new DatabaseSync(dbPath);
+    try {
+      for (const table of [
+        "user_roles",
+        "verified_identities",
+        "message_crypto_identities",
+        "message_crypto_backups",
+        "message_crypto_group_wraps",
+        "message_prepared_sends",
+      ]) {
+        const row = after.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
+          count: number;
+        };
+        expect(row.count, table).toBe(0);
+      }
+      const preserved = after
+        .prepare("SELECT value FROM site_config WHERE key = 'e2e-sentinel'")
+        .get() as { value?: string } | undefined;
+      expect(preserved?.value).toBe("preserve-me");
+    } finally {
+      after.close();
+    }
   } finally {
-    after.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
