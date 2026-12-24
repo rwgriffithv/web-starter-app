@@ -69,6 +69,8 @@ jobs:
           shellcheck agent-dev-env/remote-dev/entrypoint.sh \
             web-deploy-env/scripts/lib/*.sh \
             web-deploy-env/scripts/deploy.sh
+      - name: Remote-dev validation regression tests
+        run: bash agent-dev-env/scripts/tests/remote-dev_test.sh
       - name: Init env and validate the Compose model with blank required values
         run: |
           rm -f .env.remote-dev
