@@ -51,11 +51,12 @@ the details.
 - **Service tokens and signing secrets stay server-side.** The media, auth,
   and speech management APIs are backend-only; Caddy does not expose them, and
   speech recognition/synthesis routes remain capability-gated.
-- **No migrations, data-seeding scripts, or compatibility shims in the app
-  lifecycle.** Idempotent first-account initialization from env is not a
-  migration: it is a one-shot job governed by
-  `agent-dev-env/rules/seeding-standards.md`. The parent project owns migration
-  tooling; see `agent-dev-env/rules/migration-standards.md`.
+- **No migration, version-safety, or compatibility logic in the app lifecycle.** Breaking
+  schema, API, and data changes are normal and encouraged when they improve design; record
+  them and update everything to the current shape
+  (`agent-dev-env/rules/migration-standards.md`). Idempotent first-account initialization
+  from env is a one-shot job governed by `agent-dev-env/rules/seeding-standards.md`, not a
+  migration.
 
 ## Submodules
 
