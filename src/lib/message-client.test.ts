@@ -226,7 +226,7 @@ describe("configuration and guards", () => {
 
   it("validates message, inbox/outbox, preference, group/thread, and admin wire shapes", () => {
     expect(isMessage(message)).toBe(true);
-    expect(isMessage({ ...message, kind: "legacy" })).toBe(false);
+    expect(isMessage({ ...message, kind: "unexpected" })).toBe(false);
     expect(isMessage({ ...message, contentEnvelope: undefined, contentProtection: "e2ee" })).toBe(
       true,
     );
