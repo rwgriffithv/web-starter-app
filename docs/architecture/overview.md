@@ -70,13 +70,16 @@ The config is at `.devcontainer/base/devcontainer.json` (symlinked from
 `configure.sh` checks are documented in
 [`agent-dev-env/README.md`](../../agent-dev-env/README.md).
 
-### 3. Start Development Server
+### 3. Install Dependencies and Start Development Server
 
-From inside the devcontainer:
+From inside the devcontainer, install the locked dependencies once, then start the local stack:
 
 ```bash
+npm ci
 npm run dev
 ```
+
+Local development and the isolated Playwright E2E stack run as native processes inside the devcontainer; they do not require host Docker or a host deployment.
 
 This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081), the auth server on `AUTH_PORT` (default 8082), and the message server on `MESSAGE_PORT` (default 8084) when their dependencies are installed (`npm run dev:app` starts only Next.js; `npm run message:dev` starts only the message service). In `all` mode the Go services start and are health-waited before Next.js so dev contract registration succeeds on a cold build; a missing `go.mod` is skipped with a warning and a health failure aborts before Next starts. Local dev supplies a loopback `MESSAGE_SERVICE_URL`, a shared `MESSAGE_API_TOKEN`, a service-only `MESSAGE_CURSOR_KEY`, and a default `PUBLIC_ORIGIN` of `http://localhost:${PORT}`; message SMTP is disabled unless `.env.message` configures it. The speech service is not part of the local dev runner; speech runs in the deployed Docker/Caddy stack and behind the E2E fixture. The dev server supports hot module replacement and displays errors in-browser.
 
@@ -124,8 +127,10 @@ flow. Real microphone, AEC, Opus, WSS, TTS, and live SMTP verification stay on
 the deployed Docker/Caddy stack. The suite never attaches to the developer
 `.next` or `data/` directories.
 
-Both suites run inside the devcontainer. Playwright's Chromium cache is warmed
-by `npm run e2e:install` or automatically by the wrapper; see
+Both suites run inside the devcontainer. Local development and browser E2E run as
+native processes without host Docker; only a host deployment uses the Docker
+Compose stack. Playwright's Chromium cache is warmed by `npm run e2e:install` or
+automatically by the wrapper; see
 [`agent-dev-env/README.md`](../../agent-dev-env/README.md).
 
 ### 5. Build and Type Check

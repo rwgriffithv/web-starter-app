@@ -55,7 +55,9 @@ git submodule update --init --recursive
 $EDITOR .env .env.seed
 
 # 4. Open in VS Code → Reopen in Dev Container
-# 5. Start developing (the dev-only startup fallback creates the first admin
+# 5. Install project dependencies inside the devcontainer
+npm ci
+# 6. Start developing (the dev-only startup fallback creates the first admin
 #    from .env.seed credentials; production uses the one-shot seed job)
 npm run dev
 ```
@@ -83,10 +85,13 @@ wrong major because `engines.node` is enforced by `.npmrc`. Run
 `npm run check:node` to verify the host, CI, and container pins agree.
 
 ```bash
+npm ci             # install locked dependencies inside the devcontainer
 npm run dev        # Next.js dev server (PORT, default 3000, HMR)
 npm test           # Vitest unit tests
 npm run test:e2e   # Playwright headless E2E tests
 ```
+
+Local development and browser E2E run as native processes inside the devcontainer and do not require host Docker; host setup, deployment, backup, and restore remain host-only commands.
 
 `npm run dev` also starts the shared media, auth, and message servers when their `go.mod` is present (the Go toolchain must be on `PATH`; `npm run message:dev` starts only the message service and `npm run dev:app` starts only Next.js). In the default `all` mode the Go services start and are health-waited before Next.js so dev contract registration succeeds on a cold build; a health failure aborts before Next starts. Local dev supplies a loopback `PUBLIC_ORIGIN` (`http://localhost:${PORT}`), resolves an app-only `MESSAGE_CONTENT_KEY` from the shell/`.env` or a dev-only generated default (stripped from media/auth/message/seed children), and runs message with SMTP disabled unless `.env.message` configures it. For browser tests, `npm run test:e2e` starts its own disposable stack instead of attaching to the developer server: it builds the seed and Go services, starts auth, media, message, Next.js, a test-only speech fixture (management routes plus a scripted recognition WebSocket; no browser client or synthesis), and a test-only loopback fake SMTP/HTTP sink for address verification and notification-email capture, and keeps all state under `.cache/e2e`. It never reads or deletes `data/` or `.next/`.
 
