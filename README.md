@@ -221,12 +221,33 @@ See the deployment checklist in [web-deploy-env/README.md](web-deploy-env/README
 
 ### Dependency Updates
 
-- **Security advisories:** apply immediately. Run `npm audit --omit=dev` and patch the affected chain.
-- **Patch/minor:** refresh monthly. Run `npm outdated`, update compatible versions, then verify.
-- **Majors:** evaluate quarterly (or when required by a security fix) and upgrade one package at a time.
-- After any update, run the full verification matrix: `npm run check:node`, `npm run lint`, `npm run typecheck`, `npm run typecheck:test`, `npm test`, `npm run build`, `npm run build:seed && npm run test:seed`, `npm audit --omit=dev`, and `npm run test:e2e` when UI behavior is affected.
-- TypeScript is pinned to `6.0.3`: the installed `eslint-config-next` / `typescript-eslint` chain requires `<6.1.0`, and TypeScript 7.0 has no compiler API for ESLint. Revisit TypeScript 7 when the lint chain and compiler API support it; do not add a side-by-side alias first.
-- When shell scripts change, also run `shellcheck -x` on them (provided by the devcontainer; enforced in the toolkit CI).
+Use the shared [`update-dependencies`](agent-dev-env/skills/update-dependencies/SKILL.md)
+workflow for audits and updates; it owns the approval gates, report format,
+multi-repository commit/push order, and report-only treatment of external data
+artifacts. This section records parent-specific cadence, owners, and verification
+commands; version values stay in the owning files.
+
+| Pin class | Authoritative owner(s) | Mirrors / references |
+|---|---|---|
+| npm code/dev dependencies | `package.json`, `package-lock.json` | `README.md`; `AGENTS.md`; `docs/architecture/node-runtime.md` references (TypeScript pin and ESLint-chain constraint) |
+| Node host/CI pin | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict` guard); `web-deploy-env/Dockerfile.ts-base` (container pin; see the web-deploy map) | `scripts/check-node-version.mjs` (`npm run check:node`) verifies pin agreement; `.github/workflows/*.yml` read `.nvmrc`; `README.md`, `AGENTS.md`, `docs/architecture/node-runtime.md`, `docs/architecture/overview.md`, and `docs/architecture/project-structure.md` references |
+| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml` | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in the workflow files |
+| Submodule gitlinks | `agent-dev-env`, `web-deploy-env` | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run |
+
+Project-specific cadence: apply security advisories immediately; refresh patch/minor
+updates monthly; evaluate majors quarterly or when required by a security fix,
+following the shared workflow's approval gates. After a parent dependency update,
+run `npm run check:node`, `npm run lint`, `npm run typecheck`,
+`npm run typecheck:test`, `npm test`, `npm run build`,
+`npm run build:seed && npm run test:seed`, `npm audit --omit=dev`, and
+`npm run test:e2e` when UI behavior is affected. When shell scripts change, run
+`shellcheck -x` (provided by the devcontainer; enforced in the toolkit CI).
+
+TypeScript is exact-pinned in `package.json`; the installed `eslint-config-next` /
+`typescript-eslint` chain requires `<6.1.0`, and TypeScript 7.0 has no compiler API
+for ESLint. Revisit TypeScript 7 when the lint chain and compiler API support it;
+do not add a side-by-side alias first. See
+[`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md).
 
 ### Submodule Updates
 
