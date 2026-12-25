@@ -44,6 +44,12 @@ export async function login(prevState: LoginState | null, formData: FormData): P
       if (error.status === 429) {
         return { error: "Too many sign-in attempts. Please try again shortly." };
       }
+      if (error.status === 503 && error.message === "password_busy") {
+        return { error: "Sign-in is busy right now. Please try again shortly." };
+      }
+      if (error.status === 400 && error.message === "password_too_long") {
+        return { error: "That password is too long. Please enter a shorter password." };
+      }
       if (error instanceof BannedLoginError) {
         return { error: bannedLoginMessage(error.bannedUntil) };
       }

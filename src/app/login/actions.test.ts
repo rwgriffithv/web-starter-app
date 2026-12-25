@@ -115,6 +115,33 @@ describe("login action", () => {
     });
   });
 
+  it("maps a 400 password_too_long to a clear message", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(400, "password_too_long"));
+    expect(await login(null, formData({ username: "admin", password: "a".repeat(1025) }))).toEqual({
+      error: "That password is too long. Please enter a shorter password.",
+    });
+    expect(mockSetSessionCookie).not.toHaveBeenCalled();
+  });
+
+  it("maps a 503 password_busy to a retry message", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(503, "password_busy"));
+    expect(await login(null, formData({ username: "admin", password: "password123" }))).toEqual({
+      error: "Sign-in is busy right now. Please try again shortly.",
+    });
+    expect(mockSetSessionCookie).not.toHaveBeenCalled();
+  });
+
+  it("keeps other 400 and 503 failures on the generic fallback", async () => {
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(400, "invalid_request"));
+    expect(await login(null, formData({ username: "admin", password: "password123" }))).toEqual({
+      error: "Sign-in is unavailable right now. Please try again later.",
+    });
+    mockAuthLogin.mockRejectedValue(new AuthServiceError(503, "service_unavailable"));
+    expect(await login(null, formData({ username: "admin", password: "password123" }))).toEqual({
+      error: "Sign-in is unavailable right now. Please try again later.",
+    });
+  });
+
   it("maps an account_banned 403 to a banned message", async () => {
     mockAuthLogin.mockRejectedValue(new AuthServiceError(403, "account_banned"));
     expect(await login(null, formData({ username: "laura", password: "password123" }))).toEqual({

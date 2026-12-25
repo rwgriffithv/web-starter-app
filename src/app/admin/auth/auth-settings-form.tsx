@@ -20,9 +20,15 @@ const GROUP_MATCHERS: { title: string; description: string; match: (key: string)
     match: (key) => key.endsWith("_ttl_seconds"),
   },
   {
+    title: "Password work capacity",
+    description:
+      "Bounds concurrent password hashing and verification plus the waiting-request queue; full capacity returns password_busy.",
+    match: (key) => key === "password_concurrency" || key === "password_queue",
+  },
+  {
     title: "Password policy",
     description: "Enforced on creation and password changes.",
-    match: (key) => key.startsWith("password_"),
+    match: (key) => key === "password_min_length",
   },
   {
     title: "Rate limits",
