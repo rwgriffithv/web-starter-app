@@ -18,6 +18,7 @@ const RECOGNITION_KEYS = new Set([
 function groupTitle(definition: SpeechSettingDefinition): string {
   if (definition.key.startsWith("interrupt_")) return "Interrupt detection";
   if (definition.key.startsWith("tts_")) return "Text to speech";
+  if (definition.key.startsWith("rate_limit_")) return "Rate limits";
   if (definition.key.startsWith("asr_") || RECOGNITION_KEYS.has(definition.key)) {
     return "Recognition and sessions";
   }
@@ -28,7 +29,13 @@ function groupTitle(definition: SpeechSettingDefinition): string {
 export function groupSpeechSettings(
   definitions: readonly SpeechSettingDefinition[],
 ): SpeechSettingGroup[] {
-  const order = ["Interrupt detection", "Recognition and sessions", "Text to speech", "Other"];
+  const order = [
+    "Interrupt detection",
+    "Recognition and sessions",
+    "Text to speech",
+    "Rate limits",
+    "Other",
+  ];
   const groups = new Map<string, SpeechSettingDefinition[]>();
   for (const definition of definitions) {
     const title = groupTitle(definition);
