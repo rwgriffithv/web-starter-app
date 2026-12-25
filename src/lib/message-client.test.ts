@@ -715,6 +715,21 @@ describe("errors and logging", () => {
     });
   });
 
+  it("keeps parsed 503 shared-capacity errors without a retry delay", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "fanout_capacity_exhausted" }), {
+        status: 503,
+      }),
+    );
+    const failure = listInbox("session", { state: "active", limit: 1 });
+    await expect(failure).rejects.toMatchObject({
+      source: "message",
+      status: 503,
+      code: "fanout_capacity_exhausted",
+    });
+    await expect(failure).rejects.not.toHaveProperty("retryAfterSeconds");
+  });
+
   it("maps timeout and transport GC failures to gc_partial", async () => {
     fetchMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
     await expect(runMessageGc()).rejects.toMatchObject({ code: "gc_partial", timedOut: true });

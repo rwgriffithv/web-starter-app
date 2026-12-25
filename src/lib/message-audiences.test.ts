@@ -237,6 +237,7 @@ describe("broadcast error classification", () => {
       serviceError("timeout", 0),
       serviceError("rate_limited", 429),
       serviceError("fanout_backlog_full", 429),
+      serviceError("fanout_capacity_exhausted", 503),
       serviceError("unavailable", 503),
       serviceError("invalid_response", 200),
       serviceError("auth_unavailable", 503, "auth"),

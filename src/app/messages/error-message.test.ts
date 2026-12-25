@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { MessageServiceError } from "@/lib/message-client";
 import {
   FANOUT_BACKLOG_FULL_MESSAGE,
+  FANOUT_CAPACITY_EXHAUSTED_MESSAGE,
   FANOUT_NOT_RETRYABLE_MESSAGE,
+  MESSAGE_UNAVAILABLE_MESSAGE,
   GROUP_DIRECTORY_FORBIDDEN_MESSAGE,
   GROUP_LABEL_TAKEN_MESSAGE,
   GROUP_MEMBER_LIMIT_MESSAGE,
@@ -66,6 +68,18 @@ describe("message error messages", () => {
         serviceError("fanout_backlog_full", { source: "message", status: 429 }),
       ),
     ).toBe(FANOUT_BACKLOG_FULL_MESSAGE);
+  });
+
+  it("maps fanout_capacity_exhausted ahead of generic 5xx handling", () => {
+    expect(
+      messageActionErrorMessage(serviceError("fanout_capacity_exhausted", { status: 503 })),
+    ).toBe(FANOUT_CAPACITY_EXHAUSTED_MESSAGE);
+    expect(messageActionErrorMessage(serviceError("unavailable", { status: 503 }))).toBe(
+      MESSAGE_UNAVAILABLE_MESSAGE,
+    );
+    expect(
+      actionFailure("send", serviceError("fanout_capacity_exhausted", { status: 503 }), "send"),
+    ).toEqual({ success: false, error: FANOUT_CAPACITY_EXHAUSTED_MESSAGE });
   });
 
   it("maps invalid payload errors and prioritizes credential/admin context", () => {

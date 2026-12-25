@@ -69,6 +69,8 @@ export const THREAD_EXISTS_MESSAGE = "This message already has a thread.";
 export const THREAD_PARTICIPANT_LIMIT_MESSAGE = "There are too many participants in this thread.";
 export const FANOUT_NOT_RETRYABLE_MESSAGE = "This fan-out job cannot be retried.";
 export const FANOUT_BACKLOG_FULL_MESSAGE = "The message queue is busy. Try again shortly.";
+export const FANOUT_CAPACITY_EXHAUSTED_MESSAGE =
+  "The message service is at shared delivery capacity. Try again shortly.";
 export const AUDIENCE_LIMIT_MESSAGE =
   "Too many open explicit audiences are waiting. Finish or clean up an existing broadcast, then try again.";
 
@@ -115,6 +117,7 @@ export function messageActionErrorMessage(
     }
   }
 
+  if (error.code === "fanout_capacity_exhausted") return FANOUT_CAPACITY_EXHAUSTED_MESSAGE;
   if (error.code === "audience_limit") return AUDIENCE_LIMIT_MESSAGE;
   if (error.code === "fanout_backlog_full") return FANOUT_BACKLOG_FULL_MESSAGE;
   if (error.code === "rate_limited" || error.status === 429) {
