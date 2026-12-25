@@ -39,7 +39,7 @@ Every send explicitly declares one protection mode; the service never assumes a 
 - Root/top-level messages remain group-level with `messages.thread_id` null. Starting a thread uses `POST /threads` with the existing visible `rootMessageId` and creates the thread plus its first reply atomically; the first reply may carry an optional thread catalog `label`.
 - Replies are stored flat with a parent edge: `threads.root_message_id` is `NOT NULL UNIQUE`, immutable, and retained even after the root message is purged. Later replies use the thread reply route with optional `replyToMessageId` only referencing a root/reply in the same thread and `sourceApp`; the parent edge is the tree structure.
 - The thread page renders that edge as a nested tree: each reply is indented under its parent (siblings oldest-first), indentation is capped at display depth 6 (deeper replies stay at the cap with a notice), and a reply whose parent is on an earlier page or was purged by GC renders at the top level with an orphan note instead of disappearing. Each reply links to a prefilled reply target (`?replyTo=<id>#reply-form`). The message service does not enforce a depth limit; the cap is UI-only.
-- There is no rootless thread creation, recipient-array thread create, nested thread object/route, top-level thread selector, or inline `threadLabel` on group sends; only replies nest within one thread. Thread protection is derived from the owning group → root message → earliest surviving reply and must agree (unknown rejects replies). Group-less root threads allow only explicit `managed`/`plaintext` matching the root; `e2ee` is rejected.
+- There is no rootless thread creation, recipient-array thread create, nested thread object/route, top-level thread selector, or inline thread label on group sends; only replies nest within one thread. Thread protection is derived from the owning group → root message → earliest surviving reply and must agree (unknown rejects replies). Group-less root threads allow only explicit `managed`/`plaintext` matching the root; `e2ee` is rejected.
 - Reply payload/wrap AAD binds the known `rootMessageId`, not the server-generated thread id. The thread page shows the oldest-first timeline and reply form; inbox/delivery outbox/conversation surfaces gate “Reply in thread” from fetched metadata and preserve surface/cursor state.
 - **Public board demonstration:** a plaintext `kind='list'` general group can act as a community board with top-level root posts, first replies via `POST /threads`, and flat replies. There are no board-specific tables, routes, or UI; membership is snapshot-based, so later-added members cannot see older messages (no backfill), and anonymous public access is out of scope.
 
@@ -72,7 +72,7 @@ Every send explicitly declares one protection mode; the service never assumes a 
 
 - Message lists use route-bound sealed opaque cursors keyed by the single required service-only `MESSAGE_CURSOR_KEY`; `seq` ordering is used for group/thread message routes, and rotating the key invalidates outstanding cursors (`invalid_cursor`). The app keeps a bounded cursor stack in links (`?cursor=a&cursor=b`) using `parseCursorStack`/`topCursor` for previous/next navigation; malformed or rejected cursor links show a friendly message with **Start over**, never an error loop.
 - Inbox/outbox/conversation/thread message and delivery lists cap pages (≤1 MiB page bound in the service; UI limits 20/50). Metadata-only list projection (`includeContent=false`) omits envelopes; detail/selected views request content.
-- Auth admin-user listing supports additive keyset pagination (optional opaque `cursor`, `nextCursor`, strict validation, offset compatibility unchanged) used by bounded broadcast scans; existing offset admin UI continues to work. Unified roster composition is deferred (A11) and is not claimed by this feature.
+- Auth admin-user listing supports keyset pagination via optional opaque `cursor` and `nextCursor` fields (strictly validated) alongside offset pagination, used by bounded broadcast scans; the offset admin UI continues to work. Unified roster composition is deferred (A11) and is not claimed by this feature.
 
 ## Routes and Access
 
@@ -93,7 +93,7 @@ Every send explicitly declares one protection mode; the service never assumes a 
 | `/admin/messages/groups` | Admin | Read-only all-group list including direct/expanded/deleted and failed-fan-out discovery; links to conversation read-only views; no retry/manage controls. |
 | `/admin/messages/broadcast` | Admin | Plaintext composer, creator-only start/auto-runner/advance/abandon/cleanup CAS flow, and durable history. |
 
-Signed-out visits show a sign-in prompt and fetch no message data; signed-out Server Actions return an authorization error. The `/messages/groups` pages and `/messages/groups/[id]` route are removed (the single-segment path no longer serves group UI and nested paths are 404). `/admin/messages` is protected by the existing admin layout.
+Signed-out visits show a sign-in prompt and fetch no message data; signed-out Server Actions return an authorization error. Group administration lives under `/admin/messages/groups`. `/admin/messages` is protected by the existing admin layout.
 
 ## Server Modules and Boundaries
 

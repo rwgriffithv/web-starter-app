@@ -144,7 +144,7 @@ The same name appears in two files by design: `.env` is the Caddy edge cap for
 `max_upload_mb` seed. The settings are independent and the lower effective
 limit applies; Caddy's value is not forwarded to the media service. The
 [media service configuration reference](../../web-deploy-env/docs/media-server.md#configuration)
-owns the service-side behavior; the name was kept to avoid a breaking rename.
+owns the service-side behavior.
 
 ### The config checker validates the contract
 
@@ -276,9 +276,9 @@ Project-specific consequences:
   app service never loads `.env.seed`, and the checker rejects a key defined in
   both `.env.app` and `.env.seed`.
 - [x] `MEDIA_MAX_UPLOAD_MB` documents its two scopes and lower-of-two behavior.
-- [x] Removed media keys (`MEDIA_POSTER_QUALITY`, `MEDIA_SIGNING_SECRET`) are
-  reported as unknown keys by `config:check`; new transcode/limit seeds are
-  documented in `.env.media.example` and match Go source reads.
+- [x] Unknown media keys are reported by `config:check` like any other unknown
+  key; current transcode/limit seeds are documented in `.env.media.example` and
+  match Go source reads.
 - [x] The media service initializes its current schema itself; schema
   details are documented in the media service docs, README, and app media
   docs.
@@ -295,5 +295,5 @@ Project-specific consequences:
 - [x] The config checker validates templates, real files, Compose
   interpolation, source readers, and parser agreement.
 - [x] CI validates the primary and remote-dev Compose models.
-- [x] No JSON/YAML runtime parser, no Compose-only migration, and no
-  compatibility alias was added.
+- [x] No JSON/YAML runtime parser, Compose-only migration, or compatibility
+  alias exists.

@@ -185,8 +185,6 @@ A missing `Origin` is allowed so server-to-server calls work; a foreign, `null`,
 | CSRF | Server Actions' same-origin default, the `SameSite=Lax` `__Host-` cookie, and an explicit same-host `Origin` check on cookie-authenticated POST route handlers (see [Same-origin API checks](#same-origin-api-checks)) | Keep the Origin check on any new cookie-authenticated API route |
 | Account lifecycle | Accounts are managed via the auth management API / admin UI; no public sign-up | Keep it that way unless the product needs self-service registration |
 
-## Breaking Change Note
+## Reset
 
-Accounts and sessions from the previous in-app auth (`prod.db.users`, `SESSION_SECRET`) and from the previous refresh-token auth service do not carry over. The operator resets the auth data and key directory, then the one-shot seed re-registers this app's first-party client and reconciles the admin. Per `migration-standards.md`, no migration or compatibility shim runs in the app/bootstrap/container lifecycle.
-
-Breaking message and auth contract changes likewise require a destructive auth contract/data reset with no compatibility path: wipe auth and message data, delete every `auth_sub`-keyed app row (`user_roles`, `verified_identities`, message crypto/prepared tables) or reset the app DB, then redeploy and reinitialize first account/roles, contracts, and test users. E2EE identities/backups cannot survive the auth wipe; see [auth-initialization.md](../architecture/auth-initialization.md) and [`web-deploy-env/docs/auth-server.md`](../../web-deploy-env/docs/auth-server.md).
+Breaking auth or message contract/data changes require a destructive reset rather than a migration; see [auth-initialization.md](../architecture/auth-initialization.md#destructive-auth-datacontract-reset-and-e2ee-cleanup) and [`web-deploy-env/docs/auth-server.md`](../../web-deploy-env/docs/auth-server.md#destructive-reset) for the reset procedure. E2EE identities and backups cannot survive an auth wipe.

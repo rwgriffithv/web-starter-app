@@ -6,11 +6,10 @@
 
 ## Context
 
-The demo app originally seeded accounts at startup from `.env.app`, which kept
-`ADMIN_PASSWORD` in the long-running web process and treated a seed failure as
-a warning. It now uses a one-shot `seed` job with fail-closed ordering, after
-the present backend services are healthy and before the new app release
-serves.
+The demo app initializes accounts with a one-shot `seed` job with fail-closed
+ordering, after the present backend services are healthy and before the new app
+release serves. The long-running web process never loads `.env.seed` or
+receives `ADMIN_PASSWORD`; a seed failure stops the new release.
 
 The auth service owns identities and credentials; the app owns its roles. The
 `agent-dev-env/remote-dev` stack owns its own initialization and storage
