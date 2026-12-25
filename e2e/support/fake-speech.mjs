@@ -29,7 +29,13 @@ const definitions = [
   { key: "mode_switches_per_minute", label: "Mode switches per session per minute", type: "int", default: 30, min: 1, max: 600 },
   { key: "tts_speed", label: "TTS speaking speed", type: "float", default: 1.0, min: 0.5, max: 2.0 },
   { key: "tts_max_chars", label: "Maximum TTS characters per request", type: "int", default: 1000, min: 1, max: 4000 },
-  { key: "tts_requests_per_minute", label: "TTS requests per JTI per minute", type: "int", default: 30, min: 1, max: 600 },
+  { key: "tts_max_requests", label: "Live ceiling on TTS requests per capability", type: "int", default: 100, min: 1, max: 1000 },
+  { key: "tts_requests_per_minute_per_subject", label: "TTS requests per subject per minute", type: "int", default: 30, min: 1, max: 600 },
+  { key: "rate_limit_assets_per_ip", label: "Client asset requests per IP", type: "int", default: 240, min: 1, max: 100000, unit: "req/window" },
+  { key: "rate_limit_recognition_per_ip", label: "Recognition requests per IP", type: "int", default: 30, min: 1, max: 100000, unit: "req/window" },
+  { key: "rate_limit_synthesis_per_ip", label: "Synthesis requests per IP", type: "int", default: 60, min: 1, max: 100000, unit: "req/window" },
+  { key: "rate_limit_window_seconds", label: "Per-IP rate-limit window", type: "int", default: 60, min: 1, max: 3600, unit: "seconds" },
+  { key: "rate_limit_max_entries", label: "Rate-limit tracked entries per map", type: "int", default: 10000, min: 100, max: 1000000 },
 ];
 const definitionsByKey = new Map(definitions.map((definition) => [definition.key, definition]));
 const settings = Object.fromEntries(definitions.map((definition) => [definition.key, definition.default]));

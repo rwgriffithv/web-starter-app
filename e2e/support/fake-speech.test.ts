@@ -73,8 +73,17 @@ describe("fake speech fixture parity", () => {
     const payload: unknown = await response.json();
     expect(isSpeechSettings(payload)).toBe(true);
     if (isSpeechSettings(payload)) {
-      expect(payload.definitions).toHaveLength(16);
+      expect(payload.definitions).toHaveLength(22);
       expect(payload.definitions.some((definition) => definition.unit === undefined)).toBe(true);
+      const keys = payload.definitions.map((definition) => definition.key);
+      expect(keys).toContain("tts_max_requests");
+      expect(keys).toContain("tts_requests_per_minute_per_subject");
+      expect(keys).toContain("rate_limit_assets_per_ip");
+      expect(keys).toContain("rate_limit_recognition_per_ip");
+      expect(keys).toContain("rate_limit_synthesis_per_ip");
+      expect(keys).toContain("rate_limit_window_seconds");
+      expect(keys).toContain("rate_limit_max_entries");
+      expect(keys).not.toContain("tts_requests_per_minute");
     }
   });
 
