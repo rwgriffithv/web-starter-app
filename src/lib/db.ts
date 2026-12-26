@@ -10,6 +10,9 @@ let db: Database.Database | null = null;
 
 export function getDb(): Database.Database {
   if (!db) {
+    // Keep app-owned SQLite files no-world-bit (README runtime permission
+    // policy); bootstrap/restore repair pre-existing host paths only.
+    process.umask(0o007);
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     db = new Database(DB_PATH);
     db.pragma("journal_mode = WAL");

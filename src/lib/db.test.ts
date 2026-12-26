@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import Database from "better-sqlite3";
+import os from "os";
 import path from "path";
 import fs from "fs";
 import { DDL } from "./schema";
@@ -51,6 +52,37 @@ describe("db", () => {
     expect(() => {
       db.prepare("INSERT INTO verified_identities (auth_sub) VALUES (?)").run("sub-1");
     }).toThrow();
+  });
+
+  it("creates the DB directory and SQLite files without world bits", async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "app-db-permissions-"));
+    const tempDb = path.join(tempRoot, "sqlite", "permissions.db");
+    const previousUmask = process.umask();
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    try {
+      process.umask(0o022);
+      process.env.DATABASE_URL = `file:${tempDb}`;
+      vi.resetModules();
+      const { getDb, setUserRole } = await import("./db");
+      const appDb = getDb();
+      setUserRole("umask-test", "guest");
+
+      const dbDir = path.dirname(tempDb);
+      expect(fs.statSync(dbDir).mode & 0o777).toBe(0o770);
+      expect(fs.statSync(tempDb).mode & 0o007).toBe(0);
+      for (const suffix of ["-wal", "-shm"]) {
+        const sidecar = `${tempDb}${suffix}`;
+        expect(fs.existsSync(sidecar)).toBe(true);
+        expect(fs.statSync(sidecar).mode & 0o007).toBe(0);
+      }
+      appDb.close();
+    } finally {
+      process.umask(previousUmask);
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+      vi.resetModules();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   afterAll(() => {

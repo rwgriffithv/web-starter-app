@@ -639,6 +639,42 @@ describe("media-client", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("omits x-allowed-kinds when allowedKinds is empty or absent", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(metadata()))
+      .mockResolvedValueOnce(jsonResponse(metadata()));
+    await uploadMedia(new ReadableStream(), {
+      filename: "x.png",
+      contentType: "image/png",
+      visibility: "public",
+    });
+    await uploadMedia(new ReadableStream(), {
+      filename: "x.png",
+      contentType: "image/png",
+      visibility: "public",
+      allowedKinds: [],
+    });
+
+    for (const [, init] of fetchMock.mock.calls as [string, RequestInit][]) {
+      const headers = init.headers as Record<string, string>;
+      expect(headers["x-allowed-kinds"]).toBeUndefined();
+    }
+  });
+
+  it("sends x-allowed-kinds when allowedKinds is non-empty", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(metadata()));
+    await uploadMedia(new ReadableStream(), {
+      filename: "x.png",
+      contentType: "image/png",
+      visibility: "public",
+      allowedKinds: ["image", "video"],
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-allowed-kinds"]).toBe("image,video");
+  });
+
   it("reads a reference with encoded path segments", async () => {
     fetchMock.mockResolvedValue(jsonResponse(referenceResponse()));
     const result = await getMediaReference("my app", "home/background");

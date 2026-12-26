@@ -626,7 +626,7 @@ export function uploadMedia(
       // through the app/Go boundary without relying on proxy charset handling.
       "x-filename-b64": Buffer.from(uploadOptions.filename, "utf8").toString("base64url"),
       "x-visibility": uploadOptions.visibility,
-      ...(uploadOptions.allowedKinds
+      ...(uploadOptions.allowedKinds && uploadOptions.allowedKinds.length > 0
         ? { "x-allowed-kinds": uploadOptions.allowedKinds.join(",") }
         : {}),
     },
