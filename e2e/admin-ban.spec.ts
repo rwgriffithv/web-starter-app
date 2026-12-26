@@ -30,7 +30,7 @@ test("admin bans a user (timed), the user cannot sign in, and unban restores acc
 
   // Timed ban (1 hour) via the row's duration select.
   await row.locator("select[name=durationSeconds]").selectOption("3600");
-  await row.getByRole("button", { name: "Ban" }).click();
+  await row.getByRole("button", { name: "Ban", exact: true }).click();
   await expect(row).toContainText("Banned until");
 
   // The banned user gets the banned message at sign-in.
@@ -40,7 +40,7 @@ test("admin bans a user (timed), the user cannot sign in, and unban restores acc
   await banned.close();
 
   // Unban restores sign-in (guest lands back on the login form, no error).
-  await row.getByRole("button", { name: "Unban" }).click();
+  await row.getByRole("button", { name: "Unban", exact: true }).click();
   await expect(row).not.toContainText("Banned until");
 
   const unbanned = await browser.newPage();

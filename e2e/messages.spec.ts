@@ -343,6 +343,111 @@ function preferencesOf(body: unknown): Record<string, unknown> {
   return (body as { preferences: Record<string, unknown> }).preferences;
 }
 
+const CONTENT_BLOCKED_ERROR =
+  "This message contains content blocked by the messaging moderation rules. Edit it and try again.";
+const MESSAGING_BANNED_ERROR =
+  "Messaging is restricted for your account while the ban is active. You can still read messages and manage notification settings.";
+const SENSITIVE_WORD_WARNING_REASON = "Content violates the messaging policy.";
+
+function apiErrorCode(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null || !("error" in body)) return undefined;
+  const code = (body as { error?: unknown }).error;
+  return typeof code === "string" ? code : undefined;
+}
+
+function messageCountInGroup(groupId: string): number {
+  const db = openMessageDb();
+  try {
+    const row = db
+      .prepare("SELECT COUNT(*) AS count FROM messages WHERE group_id = ?")
+      .get(groupId) as { count?: number } | undefined;
+    return row?.count ?? 0;
+  } finally {
+    db.close();
+  }
+}
+
+interface ModerationWarningDbRow {
+  reason: string;
+  source: string;
+  matched_term: string | null;
+  message_id: string | null;
+}
+
+function moderationWarningsFor(authSub: string): ModerationWarningDbRow[] {
+  const db = openMessageDb();
+  try {
+    return db
+      .prepare(
+        `SELECT reason, source, matched_term, message_id
+         FROM moderation_warnings WHERE auth_sub = ?
+         ORDER BY created_at ASC, id ASC`,
+      )
+      .all(authSub) as unknown as ModerationWarningDbRow[];
+  } finally {
+    db.close();
+  }
+}
+
+function normalizedModerationVariant(term: string): string {
+  // Exercise NFKC/case-fold plus format-character stripping while keeping
+  // ASCII word boundaries around the matched term.
+  const upper = term.toUpperCase();
+  return `${upper.slice(0, 4)}\u200b${upper.slice(4)}`;
+}
+
+async function findAdminUserRow(page: Page, username: string): Promise<Locator> {
+  await page.goto("/admin/users");
+  const summary = (await page.getByText(/Page \d+ of \d+/).textContent()) ?? "";
+  const match = /of (\d+)/.exec(summary);
+  const totalPages = match ? Math.max(1, Number(match[1])) : 1;
+  for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+    if (pageNumber > 1) await page.goto(`/admin/users?page=${pageNumber}`);
+    const row = page.locator("tr", { hasText: username });
+    if ((await row.count()) > 0) {
+      await expect(row.first()).toBeVisible();
+      return row.first();
+    }
+  }
+  throw new Error(`admin user row not found for ${username}`);
+}
+
+async function fillConversationSend(
+  page: Page,
+  subject: string,
+  body: string,
+): Promise<Locator> {
+  const section = page.locator('section[aria-labelledby="send-heading"]');
+  await section.getByLabel("Subject", { exact: true }).fill(subject);
+  await section.getByLabel("Message", { exact: true }).fill(body);
+  return section;
+}
+
+async function attemptBlockedSend(
+  page: Page,
+  subject: string,
+  body: string,
+): Promise<void> {
+  const section = await fillConversationSend(page, subject, body);
+  await section.getByRole("button", { name: "Send message" }).click();
+  const alert = section.getByRole("alert");
+  await expect(alert).toHaveText(CONTENT_BLOCKED_ERROR, { timeout: 20_000 });
+  await expect(alert).not.toContainText(subject);
+  await expect(page.locator(".message-list").getByText(subject, { exact: true })).toHaveCount(0);
+}
+
+async function attemptBannedSend(
+  page: Page,
+  subject: string,
+  body: string,
+): Promise<void> {
+  const section = await fillConversationSend(page, subject, body);
+  await section.getByRole("button", { name: "Send message" }).click();
+  const alert = section.getByRole("alert");
+  await expect(alert).toHaveText(MESSAGING_BANNED_ERROR, { timeout: 20_000 });
+  await expect(page.locator(".message-list").getByText(subject, { exact: true })).toHaveCount(0);
+}
+
 test("capability contract, signed-out gates, admin read-only surfaces, and old route removal", async ({
   page,
 }) => {
@@ -400,6 +505,11 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
     (purpose) => purpose.name === "message_notifications",
   );
   expect(JSON.stringify(claimSchemaRecord(notifications?.claimSchema))).toContain('"manage"');
+  const moderation = contract.purposes.find((purpose) => purpose.name === "message_moderation");
+  const moderationClaimSchema = JSON.stringify(claimSchemaRecord(moderation?.claimSchema));
+  expect(moderationClaimSchema).toContain('"action"');
+  expect(moderationClaimSchema).toContain('"status"');
+  expect(moderationClaimSchema).toContain('"acknowledge"');
 
   const adminSub = await getAdminSub();
   const appDb = openAppDb();
@@ -419,6 +529,14 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   expect(await page.locator('input[name^="setting_"]').count()).toBe(38);
   await expect(page.getByLabel("Label catalog JSON")).toBeVisible();
   await expect(page.getByLabel("Non-admin group member limit cap")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Content moderation and bans →" }),
+  ).toBeVisible();
+
+  await page.goto("/admin/messages/moderation");
+  await expect(page.getByRole("heading", { name: "Message Moderation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sensitive-word lexicon" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent moderation audit events" })).toBeVisible();
 
   await page.goto("/admin/messages/groups");
   await expect(page.getByRole("heading", { name: "Groups", exact: true })).toBeVisible();
@@ -437,6 +555,9 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   await page.waitForURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
   await page.goto("/admin/messages/broadcast");
+  await page.waitForURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
+  await page.goto("/admin/messages/moderation");
   await page.waitForURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
 });
@@ -1404,7 +1525,7 @@ test("P19 board-style list group with flat first-reply threads, group-less plain
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
       )
       .all() as Array<{ name: string }>;
-    expect(tables).toHaveLength(14);
+    expect(tables).toHaveLength(19);
     const tableNames = tables.map((row) => row.name);
     expect(tableNames.some((name) => /board|conversation|nested/i.test(name))).toBe(false);
     const root = msgDb
@@ -1641,6 +1762,463 @@ test("inbox/outbox cursor pagination keeps bounded sealed stack and invalid link
   await expect(page.getByRole("link", { name: "Start over" })).toBeVisible();
   const seededIds = seeded.messageIds;
   expect(seededIds).toHaveLength(105);
+});
+
+test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", async ({
+  page: adminPage,
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  acceptDialogs(adminPage);
+
+  const initialLexiconResponse = await messageApiRaw(
+    "/message/api/v1/admin/moderation/lexicon",
+    { service: true },
+  );
+  expect(initialLexiconResponse.status).toBe(200);
+  const initialLexicon = initialLexiconResponse.body as {
+    revision?: unknown;
+    terms?: unknown;
+  } | null;
+  if (
+    initialLexicon === null ||
+    typeof initialLexicon.revision !== "number" ||
+    !Array.isArray(initialLexicon.terms)
+  ) {
+    throw new Error("initial moderation lexicon response was malformed");
+  }
+  const originalRevision = initialLexicon.revision;
+  const originalTerms = initialLexicon.terms as Array<{ term: string; action: string }>;
+
+  const state = sharedE2ee;
+  if (state === null) throw new Error("E2EE setup test must run first");
+
+  const plainSender = await createMessagePeer(`${runId}mps`);
+  const plainRecipient = await createMessagePeer(`${runId}mpr`);
+  const managedSender = await createMessagePeer(`${runId}mms`);
+  const managedRecipient = await createMessagePeer(`${runId}mmr`);
+  const target = await createMessagePeer(`${runId}mt`);
+  const targetPeer = await createMessagePeer(`${runId}mtp`);
+
+  const suffix = `${runId}${Date.now().toString(36)}`;
+  const blockTerm = `blockword${suffix}`;
+  const warnTerm = `warnword${suffix}`;
+  let lexiconChanged = false;
+  let activeError: unknown = null;
+
+  try {
+    await signInAs(adminPage, ADMIN_USERNAME, ADMIN_PASSWORD);
+    await adminPage.goto("/admin/messages/moderation");
+    await expect(adminPage.getByLabel("Moderation lexicon JSON")).toBeVisible();
+    const displayedRevision = await adminPage
+      .locator('input[name="expectedRevision"]')
+      .inputValue();
+    expect(displayedRevision).toBe(String(originalRevision));
+
+    const nextTerms = [
+      ...originalTerms,
+      { term: blockTerm, action: "block" },
+      { term: warnTerm, action: "warn" },
+    ];
+    await adminPage
+      .getByLabel("Moderation lexicon JSON")
+      .fill(JSON.stringify(nextTerms, null, 2));
+    lexiconChanged = true;
+    await adminPage.getByRole("button", { name: "Save lexicon" }).click();
+    const nextRevision = originalRevision + 1;
+    await expect(
+      adminPage.getByText(new RegExp(`Revision ${nextRevision} ·`)),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(adminPage.getByLabel("Moderation lexicon JSON")).toHaveValue(
+      new RegExp(blockTerm),
+    );
+    await expect(adminPage.getByLabel("Moderation lexicon JSON")).toHaveValue(
+      new RegExp(warnTerm),
+    );
+
+    // Plaintext: normalized block rejects without persistence; warn creates
+    // the message and one automatic warning shown in and dismissed from /messages.
+    const plainContext = await browser.newContext();
+    try {
+      const plainPage = await plainContext.newPage();
+      await signInAs(plainPage, plainSender.username, plainSender.password);
+      const plainInitialSubject = unique("Plain moderation seed");
+      await createDirectConversation(plainPage, {
+        recipients: plainRecipient.username,
+        protection: "plaintext",
+        subject: plainInitialSubject,
+        body: `Plain moderation seed body ${runId}`,
+      });
+      const plainGroupId = new URL(plainPage.url()).pathname.split("/").pop() ?? "";
+      expect(plainGroupId).not.toBe("");
+      expect(messageCountInGroup(plainGroupId)).toBe(1);
+
+      await attemptBlockedSend(
+        plainPage,
+        unique("Plain blocked"),
+        `This plaintext mentions ${normalizedModerationVariant(blockTerm)} now.`,
+      );
+      expect(messageCountInGroup(plainGroupId)).toBe(1);
+      expect(moderationWarningsFor(plainSender.sub)).toHaveLength(0);
+
+      await plainPage.reload();
+      await sendInConversation(
+        plainPage,
+        unique("Plain warned"),
+        `This plaintext mentions ${normalizedModerationVariant(warnTerm)} now.`,
+      );
+      expect(messageCountInGroup(plainGroupId)).toBe(2);
+      const plainWarnings = moderationWarningsFor(plainSender.sub);
+      expect(plainWarnings).toHaveLength(1);
+      expect(plainWarnings[0]).toMatchObject({
+        reason: SENSITIVE_WORD_WARNING_REASON,
+        source: "sensitive_word",
+        matched_term: warnTerm,
+      });
+      expect(plainWarnings[0]?.message_id).toBeTruthy();
+
+      await plainPage.goto("/messages");
+      const banner = plainPage.locator(".moderation-banner");
+      await expect(banner.getByRole("heading", { name: "Messaging moderation" })).toBeVisible();
+      await expect(banner.getByText(SENSITIVE_WORD_WARNING_REASON)).toBeVisible();
+      await banner.getByRole("button", { name: "Dismiss warning" }).click();
+      await expect(plainPage.locator(".moderation-warning-item")).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await expect(banner.getByRole("heading", { name: "Messaging moderation" })).toHaveCount(0);
+      await plainPage.reload();
+      await expect(plainPage.getByRole("heading", { name: "Messaging moderation" })).toHaveCount(0);
+      expect(moderationWarningsFor(plainSender.sub)).toHaveLength(1);
+    } finally {
+      await plainContext.close();
+    }
+
+    // Managed: same block/warn coverage through the app-held managed key path.
+    const managedContext = await browser.newContext();
+    try {
+      const managedPage = await managedContext.newPage();
+      await signInAs(managedPage, managedSender.username, managedSender.password);
+      const managedInitialBody = `Managed moderation seed body ${runId}`;
+      await createDirectConversation(managedPage, {
+        recipients: managedRecipient.username,
+        protection: "managed",
+        subject: unique("Managed moderation seed"),
+        body: managedInitialBody,
+      });
+      const managedGroupId = new URL(managedPage.url()).pathname.split("/").pop() ?? "";
+      expect(managedGroupId).not.toBe("");
+      await expect(
+        managedPage.locator(".message-body").getByText(managedInitialBody, { exact: true }),
+      ).toBeVisible();
+      expect(messageCountInGroup(managedGroupId)).toBe(1);
+
+      await attemptBlockedSend(
+        managedPage,
+        unique("Managed blocked"),
+        `This managed message mentions ${normalizedModerationVariant(blockTerm)} now.`,
+      );
+      expect(messageCountInGroup(managedGroupId)).toBe(1);
+      expect(moderationWarningsFor(managedSender.sub)).toHaveLength(0);
+
+      await managedPage.reload();
+      await sendInConversation(
+        managedPage,
+        unique("Managed warned"),
+        `This managed message mentions ${normalizedModerationVariant(warnTerm)} now.`,
+      );
+      expect(messageCountInGroup(managedGroupId)).toBe(2);
+      const managedWarnings = moderationWarningsFor(managedSender.sub);
+      expect(managedWarnings).toHaveLength(1);
+      expect(managedWarnings[0]).toMatchObject({
+        reason: SENSITIVE_WORD_WARNING_REASON,
+        source: "sensitive_word",
+        matched_term: warnTerm,
+      });
+      expect(managedWarnings[0]?.message_id).toBeTruthy();
+
+      await managedPage.goto("/messages");
+      await expect(
+        managedPage.locator(".moderation-banner").getByText(SENSITIVE_WORD_WARNING_REASON),
+      ).toBeVisible();
+      await managedPage
+        .locator(".moderation-banner")
+        .getByRole("button", { name: "Dismiss warning" })
+        .click();
+      await expect(managedPage.locator(".moderation-warning-item")).toHaveCount(0, {
+        timeout: 20_000,
+      });
+    } finally {
+      await managedContext.close();
+    }
+
+    // Admin controls on target: manual warning revoke, then messaging ban
+    // independent of auth account ban and target read-only access.
+    const targetContext = await browser.newContext();
+    try {
+      const targetPage = await targetContext.newPage();
+      await signInAs(targetPage, target.username, target.password);
+      const targetInitialSubject = unique("Target initial");
+      const targetInitialBody = `Target initial body ${runId}`;
+      await createDirectConversation(targetPage, {
+        recipients: targetPeer.username,
+        protection: "plaintext",
+        subject: targetInitialSubject,
+        body: targetInitialBody,
+      });
+      const targetGroupId = new URL(targetPage.url()).pathname.split("/").pop() ?? "";
+      expect(targetGroupId).not.toBe("");
+      await expect(
+        targetPage.locator(".message-body").getByText(targetInitialBody, { exact: true }),
+      ).toBeVisible();
+
+      const selfRow = await findAdminUserRow(adminPage, ADMIN_USERNAME);
+      await expect(selfRow.getByRole("button", { name: "Warn", exact: true })).toBeDisabled();
+      await expect(
+        selfRow.getByRole("button", { name: "Ban from messaging", exact: true }),
+      ).toBeDisabled();
+      await expect(
+        selfRow.getByText("You cannot issue a messaging moderation warning to your own account."),
+      ).toBeVisible();
+      await expect(
+        selfRow.getByText(
+          "You cannot ban your own account from messaging. Another admin must do it if needed.",
+        ),
+      ).toBeVisible();
+
+      const adminUserRow = await findAdminUserRow(adminPage, target.username);
+      await expect(adminUserRow).toContainText("Messaging moderation (web app remains available)");
+      await expect(adminUserRow).toContainText("No active messaging ban");
+      const manualReason = `Manual moderation warning ${runId}`;
+      await adminUserRow
+        .getByLabel(`Warning reason for ${target.username}`)
+        .fill(manualReason);
+      await adminUserRow.getByRole("button", { name: "Warn", exact: true }).click();
+      await expect(adminUserRow).toContainText("1 unacknowledged / 1 warning", {
+        timeout: 20_000,
+      });
+
+      await adminPage.goto("/admin/messages/moderation");
+      await adminPage.getByLabel("User auth sub").fill(target.sub);
+      await adminPage.getByRole("button", { name: "View user" }).click();
+      await expect(adminPage).toHaveURL(/\/admin\/messages\/moderation\?user=/);
+      const detail = adminPage.locator(".message-moderation-detail");
+      await expect(detail).toContainText("1 active, 0 acknowledged, 0 revoked, 1 total.");
+      const manualWarningRow = detail.locator("tr", { hasText: manualReason });
+      await expect(manualWarningRow).toBeVisible();
+      await expect(manualWarningRow).toContainText("Admin");
+      await expect(manualWarningRow).toContainText("Active");
+      await manualWarningRow.getByRole("button", { name: "Revoke warning" }).click();
+      await expect(manualWarningRow).toContainText("Revoked", { timeout: 20_000 });
+      await expect(detail).toContainText("0 active, 0 acknowledged, 1 revoked, 1 total.");
+      await expect(manualWarningRow.getByRole("button", { name: "Revoke warning" })).toHaveCount(0);
+      await expect(
+        adminPage.getByRole("cell", { name: "warning_revoked", exact: true }),
+      ).toBeVisible();
+      await expect(
+        adminPage.getByRole("cell", { name: "lexicon_replaced", exact: true }).first(),
+      ).toBeVisible();
+
+      const banRow = await findAdminUserRow(adminPage, target.username);
+      const banReason = `Messaging ban reason ${runId}`;
+      await banRow.locator('select[name="messagingBanDurationSeconds"]').selectOption("3600");
+      await banRow
+        .getByLabel(`Messaging ban reason for ${target.username} (optional)`)
+        .fill(banReason);
+      await banRow.getByRole("button", { name: "Ban from messaging", exact: true }).click();
+      await expect(banRow).toContainText("Messaging banned until", { timeout: 20_000 });
+      await expect(banRow.getByRole("button", { name: "Unban messaging" })).toBeVisible();
+      await expect(banRow.getByRole("button", { name: "Ban", exact: true })).toBeVisible();
+      await expect(banRow.getByRole("button", { name: "Unban", exact: true })).toHaveCount(0);
+
+      // A messaging-banned user can still sign in, use app settings, and read
+      // existing conversations, while send mutations return messaging_banned.
+      await signInAs(targetPage, target.username, target.password);
+      await expect(targetPage).toHaveURL(/\/$/);
+      await targetPage.goto("/messages");
+      const targetBanner = targetPage.locator(".moderation-banner");
+      await expect(
+        targetBanner.getByRole("heading", { name: "Messaging moderation" }),
+      ).toBeVisible();
+      const banNotice = targetBanner.locator(".moderation-ban-notice");
+      await expect(banNotice).toContainText("Messaging is restricted for your account until");
+      await expect(banNotice).toContainText(`Reason: ${banReason}`);
+      await expect(targetPage.getByText("Unacknowledged warnings")).toHaveCount(0);
+
+      await targetPage.goto("/messages/settings");
+      await expect(targetPage.getByRole("heading", { name: "Message settings" })).toBeVisible();
+
+      await targetPage.goto(`/messages/${targetGroupId}`);
+      await expect(
+        targetPage.locator(".message-list").getByText(targetInitialSubject, { exact: true }).first(),
+      ).toBeVisible();
+      await expect(
+        targetPage.locator(".message-body").getByText(targetInitialBody, { exact: true }),
+      ).toBeVisible();
+      await attemptBannedSend(
+        targetPage,
+        unique("Banned target send"),
+        "This send must be blocked by the active messaging ban.",
+      );
+      expect(messageCountInGroup(targetGroupId)).toBe(1);
+
+      // Auth account ban is separate: applying it revokes auth access while
+      // leaving the messaging ban stored; lifting it does not lift messaging.
+      const authBanRow = await findAdminUserRow(adminPage, target.username);
+      await authBanRow.locator('select[name="durationSeconds"]').selectOption("3600");
+      await authBanRow.getByRole("button", { name: "Ban", exact: true }).click();
+      await expect(authBanRow).toContainText("Banned until", { timeout: 20_000 });
+      await expect(authBanRow.getByRole("button", { name: "Unban", exact: true })).toBeVisible();
+      await expect(authBanRow).toContainText("Messaging banned until");
+      await expect(authBanRow.getByRole("button", { name: "Unban messaging" })).toBeVisible();
+
+      const authBannedContext = await browser.newContext();
+      try {
+        const authBannedPage = await authBannedContext.newPage();
+        await authBannedPage.goto("/login");
+        await authBannedPage.fill("input[name=username]", target.username);
+        await authBannedPage.fill("input[name=password]", target.password);
+        await authBannedPage.getByRole("button", { name: "Sign In" }).click();
+        await expect(authBannedPage.getByText(/This account is banned/)).toBeVisible();
+      } finally {
+        await authBannedContext.close();
+      }
+
+      await authBanRow.getByRole("button", { name: "Unban", exact: true }).click();
+      await expect(authBanRow.getByRole("button", { name: "Unban", exact: true })).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await expect(authBanRow.getByRole("button", { name: "Ban", exact: true })).toBeVisible();
+      await expect(authBanRow).toContainText("Messaging banned until");
+      await expect(authBanRow.getByRole("button", { name: "Unban messaging" })).toBeVisible();
+
+      await signInAs(targetPage, target.username, target.password);
+      await expect(targetPage).toHaveURL(/\/$/);
+      await targetPage.goto(`/messages/${targetGroupId}`);
+      await attemptBannedSend(
+        targetPage,
+        unique("Still banned target send"),
+        "The auth unban must not lift the messaging ban.",
+      );
+      expect(messageCountInGroup(targetGroupId)).toBe(1);
+
+      const unbanRow = await findAdminUserRow(adminPage, target.username);
+      await unbanRow.getByRole("button", { name: "Unban messaging" }).click();
+      await expect(unbanRow).toContainText("No active messaging ban", { timeout: 20_000 });
+      await expect(
+        unbanRow.getByRole("button", { name: "Ban from messaging", exact: true }),
+      ).toBeVisible();
+      await expect(unbanRow.getByRole("button", { name: "Unban messaging" })).toHaveCount(0);
+      await expect(unbanRow.getByRole("button", { name: "Ban", exact: true })).toBeVisible();
+
+      await targetPage.goto(`/messages/${targetGroupId}`);
+      const recoveredBody = `Target recovered body ${runId}`;
+      await sendInConversation(targetPage, unique("Target recovered"), recoveredBody);
+      expect(messageCountInGroup(targetGroupId)).toBe(2);
+      await expect(
+        targetPage.locator(".message-body").getByText(recoveredBody, { exact: true }),
+      ).toBeVisible();
+      await targetPage.goto("/messages");
+      await expect(
+        targetPage.getByRole("heading", { name: "Messaging moderation" }),
+      ).toHaveCount(0);
+
+      await adminPage.goto("/admin/messages/moderation");
+      await expect(
+        adminPage.getByRole("cell", { name: "ban_issued", exact: true }),
+      ).toBeVisible();
+      await expect(
+        adminPage.getByRole("cell", { name: "ban_lifted", exact: true }),
+      ).toBeVisible();
+    } finally {
+      await targetContext.close();
+    }
+
+    // E2EE: opaque content is never keyword-scanned; moderationText is
+    // forbidden on e2ee sends and omitted from the accepted request.
+    const e2eeEnvelopeSeed = `AAAA${blockTerm}AAAA${warnTerm}`;
+    const e2eePadding = "A".repeat((4 - (e2eeEnvelopeSeed.length % 4)) % 4);
+    const e2eeEnvelope = `${e2eeEnvelopeSeed}${e2eePadding}`;
+    expect(e2eeEnvelope).toContain(blockTerm);
+    const e2eeGroupId = state.groupId;
+    const beforeE2eeMessages = messageCountInGroup(e2eeGroupId);
+    const beforeE2eeWarnings = moderationWarningsFor(state.sender.sub).length;
+    const senderSession = await loginAuthUser(state.sender.username, state.sender.password);
+    const sendCapability = await mintMessageCapability(senderSession.sessionToken, "message_send", {
+      max_recipients: 10,
+    });
+    const e2eePath = `/message/api/v1/groups/${encodeURIComponent(e2eeGroupId)}/messages`;
+    const e2eeAccepted = await messageApiRaw(e2eePath, {
+      method: "POST",
+      capability: sendCapability.token,
+      body: {
+        idempotencyKey: `e2ee-moderation-${suffix}-plain`,
+        contentProtection: "e2ee",
+        contentEnvelope: e2eeEnvelope,
+      },
+    });
+    expect(e2eeAccepted.status, e2eeAccepted.text).toBe(201);
+    expect(messageCountInGroup(e2eeGroupId)).toBe(beforeE2eeMessages + 1);
+    expect(moderationWarningsFor(state.sender.sub)).toHaveLength(beforeE2eeWarnings);
+    const e2eeDb = openMessageDb();
+    try {
+      const row = e2eeDb
+        .prepare(
+          `SELECT content_protection, content_envelope FROM messages
+           WHERE group_id = ? ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(e2eeGroupId) as
+        | { content_protection: string; content_envelope: string }
+        | undefined;
+      expect(row?.content_protection).toBe("e2ee");
+      expect(row?.content_envelope).toBe(e2eeEnvelope);
+    } finally {
+      e2eeDb.close();
+    }
+
+    const e2eeRejected = await messageApiRaw(e2eePath, {
+      method: "POST",
+      capability: sendCapability.token,
+      body: {
+        idempotencyKey: `e2ee-moderation-${suffix}-with-field`,
+        contentProtection: "e2ee",
+        contentEnvelope: e2eeEnvelope,
+        moderationText: "clean app-readable text",
+      },
+    });
+    expect(e2eeRejected.status).toBe(400);
+    expect(apiErrorCode(e2eeRejected.body)).toBe("invalid_request");
+    expect(messageCountInGroup(e2eeGroupId)).toBe(beforeE2eeMessages + 1);
+  } catch (error) {
+    activeError = error;
+    throw error;
+  } finally {
+    if (lexiconChanged) {
+      try {
+        const currentResponse = await messageApiRaw(
+          "/message/api/v1/admin/moderation/lexicon",
+          { service: true },
+        );
+        const currentBody = currentResponse.body as { revision?: unknown } | null;
+        if (currentResponse.status !== 200 || typeof currentBody?.revision !== "number") {
+          throw new Error("could not read current lexicon for restore");
+        }
+        const restored = await messageApiRaw("/message/api/v1/admin/moderation/lexicon", {
+          method: "PUT",
+          service: true,
+          body: {
+            expectedRevision: currentBody.revision,
+            terms: originalTerms.map(({ term, action }) => ({ term, action })),
+          },
+        });
+        if (restored.status !== 200) {
+          throw new Error(`lexicon restore failed with HTTP ${restored.status}`);
+        }
+      } catch (restoreError) {
+        if (activeError === null) throw restoreError;
+        console.error("[e2e] moderation lexicon restore failed after test error", restoreError);
+      }
+    }
+  }
 });
 
 test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site_config", () => {

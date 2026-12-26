@@ -17,6 +17,7 @@ const ADMIN_ROUTES = [
   "/admin/messages",
   "/admin/messages/groups",
   "/admin/messages/broadcast",
+  "/admin/messages/moderation",
 ] as const;
 
 async function signInAsAdmin(page: Page): Promise<void> {
