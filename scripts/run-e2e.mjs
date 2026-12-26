@@ -139,12 +139,13 @@ if (seed.status !== 0) fail(`seed build failed (exit ${seed.status ?? "unknown"}
 const binDir = path.join(root, ".cache", "e2e", "bin");
 fs.mkdirSync(binDir, { recursive: true });
 
+// The services are standalone Go modules (web-deploy-env commits no workspace).
 function buildGo(label, dir, output) {
   return new Promise((resolve, reject) => {
     console.log(`[e2e] building ${label}...`);
     const child = spawn("go", ["build", "-o", output, "./cmd/server"], {
       cwd: path.join(root, dir),
-      env: process.env,
+      env: { ...process.env, GOWORK: "off" },
       stdio: "inherit",
     });
     child.on("error", (error) => reject(new Error(`${label} build failed: ${error.message}`)));

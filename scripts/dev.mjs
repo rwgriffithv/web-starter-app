@@ -229,7 +229,8 @@ function startGoService(label, dir, env, binaryName) {
     console.log(`[dev] building ${label}...`);
     const build = spawnSync("go", ["build", "-o", binary, "./cmd/server"], {
       cwd: dir,
-      env,
+      // Services are standalone modules (web-deploy-env commits no workspace).
+      env: { ...env, GOWORK: "off" },
       stdio: "inherit",
     });
     if (build.error) {
