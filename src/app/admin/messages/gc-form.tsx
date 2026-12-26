@@ -11,6 +11,8 @@ const GC_COUNT_FIELDS = [
   { key: "tombstonesCreated", label: "Tombstones created" },
   { key: "tombstonesPurged", label: "Tombstones purged" },
   { key: "verificationHashesCleared", label: "Verification hashes cleared" },
+  { key: "moderationWarningsPurged", label: "Moderation warnings purged" },
+  { key: "moderationEventsPurged", label: "Moderation events purged" },
 ] as const;
 
 export function GcForm() {

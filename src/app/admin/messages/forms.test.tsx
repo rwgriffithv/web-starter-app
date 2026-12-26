@@ -80,6 +80,8 @@ describe("GcForm", () => {
         tombstonesCreated: 4,
         tombstonesPurged: 5,
         verificationHashesCleared: 6,
+        moderationWarningsPurged: 7,
+        moderationEventsPurged: 8,
       },
     });
     render(<GcForm />);
@@ -101,6 +103,8 @@ describe("GcForm", () => {
       ["Tombstones created", "4"],
       ["Tombstones purged", "5"],
       ["Verification hashes cleared", "6"],
+      ["Moderation warnings purged", "7"],
+      ["Moderation events purged", "8"],
     ];
     for (const [label, value] of pairs) {
       const row = screen.getByText(label).closest(".message-gc-row");

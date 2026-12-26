@@ -4,7 +4,20 @@ import { getAuthConfig, listUsers } from "@/lib/auth-client";
 import { getCurrentUser } from "@/lib/auth";
 import { logServerFailure } from "@/lib/observability";
 import { Header } from "@/components/header";
-import { BanControls, CreateUserForm, RemoveUserForm, VerificationLinkForm } from "./user-forms";
+import {
+  BanControls,
+  CreateUserForm,
+  MessageModerationControls,
+  RemoveUserForm,
+  VerificationLinkForm,
+} from "./user-forms";
+import {
+  getModerationSummaries,
+  isMessageConfigured,
+  logMessageFailure,
+  type ModerationUserSummary,
+} from "@/lib/message-client";
+import { messageActionErrorMessage } from "@/app/messages/error-message";
 import { PaginationNav } from "@/components/pagination-nav";
 import { clampPage, offsetForPage, pageCount, parsePageParam, USERS_PAGE_SIZE } from "./pagination";
 
@@ -26,6 +39,18 @@ export default async function AdminUsersPage({
   const visibleSubs = users.items.map((user) => user.sub);
   const roles = getUserRoles(visibleSubs);
   const verified = getVerifiedIdentities(visibleSubs);
+  const messageConfigured = isMessageConfigured();
+  let moderationBySub = new Map<string, ModerationUserSummary>();
+  let moderationError: string | null = null;
+  if (messageConfigured && visibleSubs.length > 0) {
+    try {
+      const result = await getModerationSummaries(visibleSubs);
+      moderationBySub = new Map(result.users.map((summary) => [summary.authSub, summary]));
+    } catch (error) {
+      logMessageFailure("admin moderation summaries", error);
+      moderationError = messageActionErrorMessage(error, "admin");
+    }
+  }
   const totalPages = pageCount(total);
   const from = total === 0 ? 0 : offsetForPage(page) + 1;
   const to = offsetForPage(page) + users.items.length;
@@ -45,6 +70,11 @@ export default async function AdminUsersPage({
         <Link href="/admin/users/deleted">Deleted accounts →</Link>
       </p>
       <CreateUserForm passwordMinLength={passwordMinLength} />
+      {moderationError ? (
+        <p className="message-error" role="alert">
+          {moderationError}
+        </p>
+      ) : null}
       <div className="table-wrap">
         <table>
           <thead>
@@ -62,6 +92,7 @@ export default async function AdminUsersPage({
               const isSelf = u.sub === currentUser?.sub;
               // eslint-disable-next-line react-hooks/purity -- server component renders once per request
               const isBanned = u.bannedUntil !== null && u.bannedUntil > Math.floor(Date.now() / 1000);
+              const moderation = moderationBySub.get(u.sub);
               return (
                 <tr key={u.sub}>
                   <td data-label="Username">
@@ -72,7 +103,34 @@ export default async function AdminUsersPage({
                       </span>
                     )}
                   </td>
-                  <td data-label="Name">{u.name}</td>
+                  <td data-label="Name">
+                    {u.name}
+                    {moderation?.activeBan || (moderation?.unacknowledgedWarnings ?? 0) > 0 ? (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "0.3rem",
+                          marginTop: "0.25rem",
+                        }}
+                      >
+                        {moderation?.activeBan ? (
+                          <span
+                            className="badge"
+                            style={{ background: "#fef3c7", color: "#92400e" }}
+                          >
+                            Messaging restricted
+                          </span>
+                        ) : null}
+                        {(moderation?.unacknowledgedWarnings ?? 0) > 0 ? (
+                          <span className="badge badge-guest">
+                            {moderation?.unacknowledgedWarnings} unacknowledged warning
+                            {(moderation?.unacknowledgedWarnings ?? 0) === 1 ? "" : "s"}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </td>
                   <td data-label="Role"><span className={`badge badge-${role}`}>{role}</span></td>
                   <td data-label="Joined">{new Date(u.createdAt).toLocaleDateString()}</td>
                   <td data-label="Actions">
@@ -90,6 +148,16 @@ export default async function AdminUsersPage({
                         isBanned={isBanned}
                         isSelf={isSelf}
                       />
+                      {messageConfigured ? (
+                        <MessageModerationControls
+                          sub={u.sub}
+                          username={u.username}
+                          activeBan={moderation?.activeBan ?? null}
+                          unacknowledgedWarnings={moderation?.unacknowledgedWarnings ?? 0}
+                          totalWarnings={moderation?.totalWarnings ?? 0}
+                          isSelf={isSelf}
+                        />
+                      ) : null}
                       <VerificationLinkForm sub={u.sub} />
                       <RemoveUserForm sub={u.sub} username={u.username} isSelf={isSelf} />
                     </div>

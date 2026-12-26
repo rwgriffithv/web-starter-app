@@ -32,6 +32,15 @@ vi.mock("@/lib/db", () => ({
   deleteIdentityVerification: vi.fn(),
   getUserRole: vi.fn(),
 }));
+vi.mock("@/lib/message-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-client")>();
+  return {
+    ...actual,
+    banUserFromMessaging: vi.fn(),
+    createModerationWarning: vi.fn(),
+    unbanUserFromMessaging: vi.fn(),
+  };
+});
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { getCurrentUser, type AppUser } from "@/lib/auth";
@@ -47,15 +56,31 @@ import {
   type IdentityUser,
   unbanUser,
 } from "@/lib/auth-client";
+import { revalidatePath } from "next/cache";
 import { countUsableAdmins } from "@/lib/admin-roster";
 import { deleteIdentityVerification, deleteUserRole, getUserRole, setUserRole } from "@/lib/db";
 import {
+  MessageServiceError,
+  banUserFromMessaging,
+  createModerationWarning,
+  unbanUserFromMessaging,
+} from "@/lib/message-client";
+import {
+  INVALID_BAN_DURATION_MESSAGE,
+  INVALID_MODERATION_REASON_MESSAGE,
+  MUTATION_TIMEOUT_MESSAGE,
+  USER_NOT_BANNED_MESSAGE,
+} from "@/app/messages/error-message";
+import {
   banUserAction,
+  banUserFromMessagingAction,
   createUserAction,
   createVerificationLinkAction,
   deleteUserAction,
   purgeUserAction,
   unbanUserAction,
+  unbanUserFromMessagingAction,
+  warnUserFromMessagingAction,
 } from "./actions";
 
 const mockGetCurrentUser = vi.mocked(getCurrentUser);
@@ -72,6 +97,10 @@ const mockSetUserRole = vi.mocked(setUserRole);
 const mockDeleteUserRole = vi.mocked(deleteUserRole);
 const mockGetUserRole = vi.mocked(getUserRole);
 const mockCountUsableAdmins = vi.mocked(countUsableAdmins);
+const mockCreateModerationWarning = vi.mocked(createModerationWarning);
+const mockBanUserFromMessaging = vi.mocked(banUserFromMessaging);
+const mockUnbanUserFromMessaging = vi.mocked(unbanUserFromMessaging);
+const mockRevalidatePath = vi.mocked(revalidatePath);
 
 const adminActor: AppUser = {
   sub: "admin-sub",
@@ -426,5 +455,217 @@ describe("admin user actions", () => {
     mockUnbanUser.mockResolvedValue(identity());
     expect(await unbanUserAction(null, formData({ sub: "target-sub" }))).toEqual({ success: true });
     expect(mockUnbanUser).toHaveBeenCalledWith("target-sub");
+  });
+});
+
+describe("admin messaging moderation actions", () => {
+  it("rejects guests and anonymous callers for all messaging moderation actions", async () => {
+    const unauthorized = { success: false, error: "Unauthorized." };
+    for (const actor of [guestActor, null]) {
+      mockGetCurrentUser.mockResolvedValue(actor);
+      expect(
+        await warnUserFromMessagingAction(null, formData({ sub: "target-sub", warningReason: "x" })),
+      ).toEqual(unauthorized);
+      expect(
+        await banUserFromMessagingAction(
+          null,
+          formData({ sub: "target-sub", messagingBanDurationSeconds: "60" }),
+        ),
+      ).toEqual(unauthorized);
+      expect(
+        await unbanUserFromMessagingAction(null, formData({ sub: "target-sub" })),
+      ).toEqual(unauthorized);
+    }
+    expect(mockCreateModerationWarning).not.toHaveBeenCalled();
+    expect(mockBanUserFromMessaging).not.toHaveBeenCalled();
+    expect(mockUnbanUserFromMessaging).not.toHaveBeenCalled();
+  });
+
+  it("warns a user from messaging and validates target and reason", async () => {
+    expect(await warnUserFromMessagingAction(null, formData({}))).toEqual({
+      success: false,
+      error: "Missing user.",
+    });
+    expect(
+      await warnUserFromMessagingAction(null, formData({ sub: "admin-sub", warningReason: "x" })),
+    ).toEqual({
+      success: false,
+      error: "You cannot issue a messaging moderation warning to your own account.",
+    });
+    for (const reason of ["", "   ", "line\nbreak", "a".repeat(257)]) {
+      expect(
+        await warnUserFromMessagingAction(
+          null,
+          formData({ sub: "target-sub", warningReason: reason }),
+        ),
+      ).toEqual({ success: false, error: INVALID_MODERATION_REASON_MESSAGE });
+    }
+    expect(
+      await warnUserFromMessagingAction(
+        null,
+        formData({ sub: "target-sub", warningReason: new File(["x"], "reason.txt") as unknown as string }),
+      ),
+    ).toEqual({ success: false, error: INVALID_MODERATION_REASON_MESSAGE });
+    expect(mockCreateModerationWarning).not.toHaveBeenCalled();
+
+    mockCreateModerationWarning.mockResolvedValueOnce({
+      warning: {
+        id: "warning-1",
+        reason: "Repeated spam",
+        source: "admin",
+        issuedBy: "admin:admin-sub",
+        createdAt: 1_700_000_000,
+      },
+    });
+    expect(
+      await warnUserFromMessagingAction(
+        null,
+        formData({ sub: "target-sub", warningReason: "  Repeated spam  " }),
+      ),
+    ).toEqual({ success: true });
+    expect(mockCreateModerationWarning).toHaveBeenCalledWith("target-sub", {
+      reason: "Repeated spam",
+      actorAuthSub: "admin-sub",
+    });
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/users");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/messages/moderation");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/messages", "layout");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin");
+  });
+
+  it("bans and unbans users from messaging with distinct validation and error mapping", async () => {
+    expect(await banUserFromMessagingAction(null, formData({}))).toEqual({
+      success: false,
+      error: "Missing user.",
+    });
+    expect(
+      await banUserFromMessagingAction(
+        null,
+        formData({ sub: "admin-sub", messagingBanDurationSeconds: "60" }),
+      ),
+    ).toEqual({
+      success: false,
+      error: "You cannot ban your own account from messaging.",
+    });
+    for (const duration of ["", "0", "-1", "1.5", "abc", "315360001"]) {
+      expect(
+        await banUserFromMessagingAction(
+          null,
+          formData({ sub: "target-sub", messagingBanDurationSeconds: duration }),
+        ),
+      ).toEqual({ success: false, error: INVALID_BAN_DURATION_MESSAGE });
+    }
+    expect(
+      await banUserFromMessagingAction(
+        null,
+        formData({
+          sub: "target-sub",
+          messagingBanDurationSeconds: "60",
+          messagingBanReason: "bad\nreason",
+        }),
+      ),
+    ).toEqual({ success: false, error: INVALID_MODERATION_REASON_MESSAGE });
+    expect(mockBanUserFromMessaging).not.toHaveBeenCalled();
+
+    mockBanUserFromMessaging.mockResolvedValueOnce({
+      ban: {
+        bannedUntil: 1_700_000_060,
+        issuedBy: "admin:admin-sub",
+        issuedAt: 1_700_000_000,
+        updatedAt: 1_700_000_000,
+      },
+    });
+    expect(
+      await banUserFromMessagingAction(
+        null,
+        formData({
+          sub: "target-sub",
+          messagingBanDurationSeconds: "60",
+          messagingBanReason: "  Spam wave  ",
+        }),
+      ),
+    ).toEqual({ success: true });
+    expect(mockBanUserFromMessaging).toHaveBeenCalledWith("target-sub", {
+      durationSeconds: 60,
+      reason: "Spam wave",
+      actorAuthSub: "admin-sub",
+    });
+
+    mockBanUserFromMessaging.mockClear();
+    mockBanUserFromMessaging.mockResolvedValueOnce({
+      ban: {
+        bannedUntil: 1_700_086_400,
+        issuedBy: "admin:admin-sub",
+        issuedAt: 1_700_000_000,
+        updatedAt: 1_700_000_000,
+      },
+    });
+    expect(
+      await banUserFromMessagingAction(
+        null,
+        formData({
+          sub: "target-sub",
+          messagingBanDurationSeconds: "86400",
+          messagingBanReason: "   ",
+        }),
+      ),
+    ).toEqual({ success: true });
+    expect(mockBanUserFromMessaging).toHaveBeenCalledWith("target-sub", {
+      durationSeconds: 86400,
+      actorAuthSub: "admin-sub",
+    });
+
+    expect(await unbanUserFromMessagingAction(null, formData({}))).toEqual({
+      success: false,
+      error: "Missing user.",
+    });
+    mockUnbanUserFromMessaging.mockResolvedValueOnce({ success: true });
+    expect(
+      await unbanUserFromMessagingAction(null, formData({ sub: "target-sub" })),
+    ).toEqual({ success: true });
+    expect(mockUnbanUserFromMessaging).toHaveBeenCalledWith("target-sub", {
+      actorAuthSub: "admin-sub",
+    });
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/messages", "layout");
+  });
+
+  it("maps messaging moderation service errors to reviewed messages and logs metadata", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockCreateModerationWarning.mockRejectedValueOnce(
+      new MessageServiceError({
+        source: "message",
+        status: 429,
+        code: "rate_limited",
+        retryAfterSeconds: 4,
+      }),
+    );
+    expect(
+      await warnUserFromMessagingAction(
+        null,
+        formData({ sub: "target-sub", warningReason: "Repeated spam" }),
+      ),
+    ).toEqual({ success: false, error: "Too many requests. Try again in 4 seconds." });
+
+    mockBanUserFromMessaging.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 0, code: "timeout", timedOut: true }),
+    );
+    expect(
+      await banUserFromMessagingAction(
+        null,
+        formData({ sub: "target-sub", messagingBanDurationSeconds: "60" }),
+      ),
+    ).toEqual({ success: false, error: MUTATION_TIMEOUT_MESSAGE });
+
+    mockUnbanUserFromMessaging.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 409, code: "user_not_banned" }),
+    );
+    expect(
+      await unbanUserFromMessagingAction(null, formData({ sub: "target-sub" })),
+    ).toEqual({ success: false, error: USER_NOT_BANNED_MESSAGE });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("messaging moderation warning failed: source=message status=429 code=rate_limited"),
+    );
+    expect(mockRevalidatePath).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

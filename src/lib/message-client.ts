@@ -10,6 +10,8 @@ import {
   MessageCapabilityError,
   mintMessageGroupManageCapability,
   mintMessageGroupReadCapability,
+  mintMessageModerationAcknowledgeCapability,
+  mintMessageModerationStatusCapability,
   mintMessageNotificationsCapability,
   mintMessageBoxCapability,
   mintMessageSendCapability,
@@ -28,7 +30,13 @@ import {
   type MessageStructuredPayload,
   type MessageWrapFields,
 } from "./message-crypto-protocol";
-import { isModerationText } from "./message-moderation";
+import {
+  MESSAGE_MODERATION_MAX_BAN_DURATION_SECONDS,
+  MESSAGE_MODERATION_MAX_EVENT_PAGE,
+  MESSAGE_MODERATION_MAX_LEXICON_TERMS,
+  MESSAGE_MODERATION_MAX_SUMMARIES,
+  isModerationText,
+} from "./message-moderation";
 
 export type {
   MessageContentProtection,
@@ -416,6 +424,8 @@ export interface GcResult {
   tombstonesCreated: number;
   tombstonesPurged: number;
   verificationHashesCleared: number;
+  moderationWarningsPurged: number;
+  moderationEventsPurged: number;
 }
 
 export interface AudienceMetadata {
@@ -449,6 +459,134 @@ export interface AudienceEntriesResult {
 
 export interface GcResponse {
   result: GcResult;
+}
+
+export type ModerationAction = "warn" | "block";
+export type ModerationWarningSource = "admin" | "sensitive_word";
+export type ModerationEventKind =
+  | "warning_issued"
+  | "warning_revoked"
+  | "ban_issued"
+  | "ban_lifted"
+  | "lexicon_replaced";
+
+export interface ModerationActiveBan {
+  bannedUntil: number;
+  reason?: string;
+}
+
+export interface ModerationUserWarning {
+  id: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface ModerationStatus {
+  activeBan: ModerationActiveBan | null;
+  warnings: ModerationUserWarning[];
+}
+
+export interface ModerationLexiconTerm {
+  term: string;
+  action: ModerationAction;
+}
+
+export interface ModerationLexicon {
+  revision: number;
+  updatedAt: number;
+  terms: ModerationLexiconTerm[];
+}
+
+export interface ModerationAdminBan {
+  bannedUntil: number;
+  reason?: string;
+  issuedBy: string;
+  issuedAt: number;
+  updatedAt: number;
+}
+
+export interface ModerationAdminWarning {
+  id: string;
+  reason: string;
+  source: ModerationWarningSource;
+  matchedTerm?: string;
+  messageId?: string;
+  issuedBy: string;
+  createdAt: number;
+  acknowledgedAt?: number;
+  revokedAt?: number;
+  revokedBy?: string;
+}
+
+export interface ModerationWarningSummary {
+  active: number;
+  acknowledged: number;
+  revoked: number;
+  total: number;
+}
+
+export interface ModerationUserDetail {
+  authSub: string;
+  activeBan: ModerationAdminBan | null;
+  warningSummary: ModerationWarningSummary;
+  warnings: ModerationAdminWarning[];
+}
+
+export interface ModerationUserSummary {
+  authSub: string;
+  activeBan: ModerationAdminBan | null;
+  unacknowledgedWarnings: number;
+  totalWarnings: number;
+}
+
+export interface ModerationSummaries {
+  users: ModerationUserSummary[];
+}
+
+export interface ModerationWarningResult {
+  warning: ModerationAdminWarning;
+}
+
+export interface ModerationBanResult {
+  ban: ModerationAdminBan;
+}
+
+export interface ModerationEvent {
+  seq: number;
+  kind: ModerationEventKind;
+  authSub?: string;
+  actor: string;
+  detail?: string;
+  createdAt: number;
+}
+
+export interface ModerationEventsList {
+  events: ModerationEvent[];
+  nextCursor?: string;
+}
+
+export interface ReplaceModerationLexiconInput {
+  expectedRevision: number;
+  terms: ModerationLexiconTerm[];
+  actorAuthSub?: string;
+}
+
+export interface ModerationActorInput {
+  actorAuthSub?: string;
+}
+
+export interface CreateModerationWarningInput extends ModerationActorInput {
+  reason: string;
+}
+
+export interface BanUserFromMessagingInput extends ModerationActorInput {
+  durationSeconds: number;
+  reason?: string;
+}
+
+export interface ListModerationEventsOptions {
+  limit?: number;
+  cursor?: string;
 }
 
 function isInteger(value: unknown): value is number {
@@ -1103,12 +1241,200 @@ function isGcResult(value: unknown): value is GcResult {
     isInteger(value.audiencesPurged) &&
     isInteger(value.tombstonesCreated) &&
     isInteger(value.tombstonesPurged) &&
-    isInteger(value.verificationHashesCleared)
+    isInteger(value.verificationHashesCleared) &&
+    isInteger(value.moderationWarningsPurged) &&
+    isInteger(value.moderationEventsPurged)
   );
 }
 
 export function isGcResponse(value: unknown): value is GcResponse {
   return isRecord(value) && isGcResult(value.result);
+}
+
+function isModerationAction(value: unknown): value is ModerationAction {
+  return value === "warn" || value === "block";
+}
+
+function isModerationWarningSource(value: unknown): value is ModerationWarningSource {
+  return value === "admin" || value === "sensitive_word";
+}
+
+function isModerationEventKind(value: unknown): value is ModerationEventKind {
+  return (
+    value === "warning_issued" ||
+    value === "warning_revoked" ||
+    value === "ban_issued" ||
+    value === "ban_lifted" ||
+    value === "lexicon_replaced"
+  );
+}
+
+function isModerationActiveBan(value: unknown): value is ModerationActiveBan {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["bannedUntil", "reason"]) &&
+    isInteger(value.bannedUntil) &&
+    optionalString(value.reason)
+  );
+}
+
+function isModerationUserWarning(value: unknown): value is ModerationUserWarning {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["id", "reason", "createdAt"]) &&
+    isString(value.id) &&
+    isString(value.reason) &&
+    isInteger(value.createdAt)
+  );
+}
+
+export function isModerationStatus(value: unknown): value is ModerationStatus {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["activeBan", "warnings"]) &&
+    (value.activeBan === null || isModerationActiveBan(value.activeBan)) &&
+    isArrayOf(value.warnings, isModerationUserWarning)
+  );
+}
+
+export function isModerationLexiconTerm(value: unknown): value is ModerationLexiconTerm {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["term", "action"]) &&
+    isString(value.term) &&
+    isModerationAction(value.action)
+  );
+}
+
+export function isModerationLexicon(value: unknown): value is ModerationLexicon {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["revision", "updatedAt", "terms"]) &&
+    isInteger(value.revision) &&
+    value.revision >= 1 &&
+    isInteger(value.updatedAt) &&
+    isArrayOf(value.terms, isModerationLexiconTerm)
+  );
+}
+
+export function isModerationAdminBan(value: unknown): value is ModerationAdminBan {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["bannedUntil", "reason", "issuedBy", "issuedAt", "updatedAt"]) &&
+    isInteger(value.bannedUntil) &&
+    optionalString(value.reason) &&
+    isString(value.issuedBy) &&
+    isInteger(value.issuedAt) &&
+    isInteger(value.updatedAt)
+  );
+}
+
+export function isModerationAdminWarning(value: unknown): value is ModerationAdminWarning {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, [
+      "id",
+      "reason",
+      "source",
+      "matchedTerm",
+      "messageId",
+      "issuedBy",
+      "createdAt",
+      "acknowledgedAt",
+      "revokedAt",
+      "revokedBy",
+    ]) &&
+    isString(value.id) &&
+    isString(value.reason) &&
+    isModerationWarningSource(value.source) &&
+    optionalString(value.matchedTerm) &&
+    optionalString(value.messageId) &&
+    isString(value.issuedBy) &&
+    isInteger(value.createdAt) &&
+    optionalInteger(value.acknowledgedAt) &&
+    optionalInteger(value.revokedAt) &&
+    optionalString(value.revokedBy)
+  );
+}
+
+export function isModerationWarningSummary(value: unknown): value is ModerationWarningSummary {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["active", "acknowledged", "revoked", "total"]) &&
+    isInteger(value.active) &&
+    isInteger(value.acknowledged) &&
+    isInteger(value.revoked) &&
+    isInteger(value.total)
+  );
+}
+
+export function isModerationUserDetail(value: unknown): value is ModerationUserDetail {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["authSub", "activeBan", "warningSummary", "warnings"]) &&
+    isString(value.authSub) &&
+    (value.activeBan === null || isModerationAdminBan(value.activeBan)) &&
+    isModerationWarningSummary(value.warningSummary) &&
+    isArrayOf(value.warnings, isModerationAdminWarning)
+  );
+}
+
+export function isModerationUserSummary(value: unknown): value is ModerationUserSummary {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, [
+      "authSub",
+      "activeBan",
+      "unacknowledgedWarnings",
+      "totalWarnings",
+    ]) &&
+    isString(value.authSub) &&
+    (value.activeBan === null || isModerationAdminBan(value.activeBan)) &&
+    isInteger(value.unacknowledgedWarnings) &&
+    isInteger(value.totalWarnings)
+  );
+}
+
+export function isModerationSummaries(value: unknown): value is ModerationSummaries {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["users"]) &&
+    isArrayOf(value.users, isModerationUserSummary)
+  );
+}
+
+export function isModerationWarningResult(value: unknown): value is ModerationWarningResult {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["warning"]) &&
+    isModerationAdminWarning(value.warning)
+  );
+}
+
+export function isModerationBanResult(value: unknown): value is ModerationBanResult {
+  return isRecord(value) && hasOnlyKeys(value, ["ban"]) && isModerationAdminBan(value.ban);
+}
+
+export function isModerationEvent(value: unknown): value is ModerationEvent {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["seq", "kind", "authSub", "actor", "detail", "createdAt"]) &&
+    isInteger(value.seq) &&
+    isModerationEventKind(value.kind) &&
+    optionalString(value.authSub) &&
+    isString(value.actor) &&
+    optionalString(value.detail) &&
+    isInteger(value.createdAt)
+  );
+}
+
+export function isModerationEventsList(value: unknown): value is ModerationEventsList {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["events", "nextCursor"]) &&
+    isArrayOf(value.events, isModerationEvent) &&
+    optionalString(value.nextCursor)
+  );
 }
 
 function configuredServiceUrl(): string | null {
@@ -1371,6 +1697,35 @@ async function mintGroupManage(
 async function mintNotifications(sessionToken: string, timeoutMs: number): Promise<string> {
   try {
     const capability = await mintMessageNotificationsCapability(sessionToken, { timeoutMs });
+    return capability.token;
+  } catch (error) {
+    if (error instanceof MessageCapabilityError) {
+      throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+    }
+    throw normalizeAuthError(error, "mint");
+  }
+}
+
+async function mintModerationStatus(sessionToken: string, timeoutMs: number): Promise<string> {
+  try {
+    const capability = await mintMessageModerationStatusCapability(sessionToken, { timeoutMs });
+    return capability.token;
+  } catch (error) {
+    if (error instanceof MessageCapabilityError) {
+      throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+    }
+    throw normalizeAuthError(error, "mint");
+  }
+}
+
+async function mintModerationAcknowledge(
+  sessionToken: string,
+  timeoutMs: number,
+): Promise<string> {
+  try {
+    const capability = await mintMessageModerationAcknowledgeCapability(sessionToken, {
+      timeoutMs,
+    });
     return capability.token;
   } catch (error) {
     if (error instanceof MessageCapabilityError) {
@@ -1740,6 +2095,40 @@ export interface GroupListOptions {
   limit: number;
   cursor?: string;
   includeDeleted?: boolean;
+}
+
+/** Read the signed-in user's active messaging ban and unacknowledged warnings. */
+export async function getModerationStatus(sessionToken: string): Promise<ModerationStatus> {
+  const url = requireServiceUrl();
+  const capability = await mintModerationStatus(sessionToken, MESSAGE_READ_TIMEOUT_MS);
+  return messageFetch(
+    url,
+    "/message/api/v1/moderation/status",
+    { auth: capabilityAuth(capability), timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    isModerationStatus,
+  );
+}
+
+/** Acknowledge one of the signed-in user's own active warnings. */
+export async function acknowledgeModerationWarning(
+  sessionToken: string,
+  warningId: string,
+): Promise<SuccessResult> {
+  if (!isString(warningId) || warningId.length === 0) {
+    throw new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+  }
+  const url = requireServiceUrl();
+  const capability = await mintModerationAcknowledge(sessionToken, MESSAGE_MUTATION_TIMEOUT_MS);
+  return messageFetch(
+    url,
+    `/message/api/v1/moderation/warnings/${encodeURIComponent(warningId)}/acknowledge`,
+    {
+      method: "POST",
+      auth: capabilityAuth(capability),
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isSuccessResult,
+  );
 }
 
 export async function listGroups(
@@ -2351,6 +2740,218 @@ export async function runMessageGc(): Promise<GcResult> {
     }
     throw error;
   }
+}
+
+function invalidModerationRequest(): MessageServiceError {
+  return new MessageServiceError({ source: "message", status: 0, code: "invalid_request" });
+}
+
+function requireModerationSegment(value: unknown): string {
+  if (!isString(value) || value.length === 0 || value.length > 128) {
+    throw invalidModerationRequest();
+  }
+  return encodeURIComponent(value);
+}
+
+function moderationActorBody(actorAuthSub: string | undefined): { actorAuthSub?: string } {
+  if (actorAuthSub === undefined) return {};
+  if (!isString(actorAuthSub) || actorAuthSub.length === 0 || actorAuthSub.length > 128) {
+    throw invalidModerationRequest();
+  }
+  return { actorAuthSub };
+}
+
+export async function getModerationLexicon(): Promise<ModerationLexicon> {
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    "/message/api/v1/admin/moderation/lexicon",
+    { auth: { kind: "service", token }, timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    isModerationLexicon,
+  );
+}
+
+export async function replaceModerationLexicon(
+  input: ReplaceModerationLexiconInput,
+): Promise<ModerationLexicon> {
+  if (
+    !Number.isInteger(input.expectedRevision) ||
+    input.expectedRevision < 1 ||
+    !Array.isArray(input.terms) ||
+    input.terms.length > MESSAGE_MODERATION_MAX_LEXICON_TERMS ||
+    !input.terms.every(isModerationLexiconTerm)
+  ) {
+    throw invalidModerationRequest();
+  }
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    "/message/api/v1/admin/moderation/lexicon",
+    {
+      method: "PUT",
+      body: {
+        expectedRevision: input.expectedRevision,
+        terms: input.terms.map((term) => ({ term: term.term, action: term.action })),
+        ...moderationActorBody(input.actorAuthSub),
+      },
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isModerationLexicon,
+  );
+}
+
+export async function getModerationUser(authSub: string): Promise<ModerationUserDetail> {
+  const segment = requireModerationSegment(authSub);
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    `/message/api/v1/admin/moderation/users/${segment}`,
+    { auth: { kind: "service", token }, timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    isModerationUserDetail,
+  );
+}
+
+export async function getModerationSummaries(
+  authSubs: string[],
+): Promise<ModerationSummaries> {
+  if (
+    !Array.isArray(authSubs) ||
+    authSubs.length > MESSAGE_MODERATION_MAX_SUMMARIES ||
+    !authSubs.every((authSub) => isString(authSub) && authSub.length > 0 && authSub.length <= 128)
+  ) {
+    throw invalidModerationRequest();
+  }
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    "/message/api/v1/admin/moderation/users/summaries",
+    {
+      method: "POST",
+      body: { authSubs },
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_READ_TIMEOUT_MS,
+    },
+    isModerationSummaries,
+  );
+}
+
+export async function createModerationWarning(
+  authSub: string,
+  input: CreateModerationWarningInput,
+): Promise<ModerationWarningResult> {
+  if (!isString(input.reason)) throw invalidModerationRequest();
+  const segment = requireModerationSegment(authSub);
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    `/message/api/v1/admin/moderation/users/${segment}/warnings`,
+    {
+      method: "POST",
+      body: { reason: input.reason, ...moderationActorBody(input.actorAuthSub) },
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isModerationWarningResult,
+  );
+}
+
+export async function revokeModerationWarning(
+  authSub: string,
+  warningId: string,
+  input: ModerationActorInput = {},
+): Promise<ModerationWarningResult> {
+  const userSegment = requireModerationSegment(authSub);
+  const warningSegment = requireModerationSegment(warningId);
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    `/message/api/v1/admin/moderation/users/${userSegment}/warnings/${warningSegment}/revoke`,
+    {
+      method: "POST",
+      body: moderationActorBody(input.actorAuthSub),
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isModerationWarningResult,
+  );
+}
+
+export async function banUserFromMessaging(
+  authSub: string,
+  input: BanUserFromMessagingInput,
+): Promise<ModerationBanResult> {
+  if (
+    !Number.isInteger(input.durationSeconds) ||
+    input.durationSeconds < 1 ||
+    input.durationSeconds > MESSAGE_MODERATION_MAX_BAN_DURATION_SECONDS ||
+    (input.reason !== undefined && !isString(input.reason))
+  ) {
+    throw invalidModerationRequest();
+  }
+  const segment = requireModerationSegment(authSub);
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    `/message/api/v1/admin/moderation/users/${segment}/ban`,
+    {
+      method: "POST",
+      body: {
+        durationSeconds: input.durationSeconds,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...moderationActorBody(input.actorAuthSub),
+      },
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isModerationBanResult,
+  );
+}
+
+export async function unbanUserFromMessaging(
+  authSub: string,
+  input: ModerationActorInput = {},
+): Promise<SuccessResult> {
+  const segment = requireModerationSegment(authSub);
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    `/message/api/v1/admin/moderation/users/${segment}/unban`,
+    {
+      method: "POST",
+      body: moderationActorBody(input.actorAuthSub),
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS,
+    },
+    isSuccessResult,
+  );
+}
+
+export async function listModerationEvents(
+  options: ListModerationEventsOptions = {},
+): Promise<ModerationEventsList> {
+  if (
+    options.limit !== undefined &&
+    (!Number.isInteger(options.limit) ||
+      options.limit < 1 ||
+      options.limit > MESSAGE_MODERATION_MAX_EVENT_PAGE)
+  ) {
+    throw invalidModerationRequest();
+  }
+  if (options.cursor !== undefined && !isString(options.cursor)) {
+    throw invalidModerationRequest();
+  }
+  const { url, token } = requireAdminConfig();
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.cursor !== undefined) params.set("cursor", options.cursor);
+  const query = params.toString();
+  return messageFetch(
+    url,
+    `/message/api/v1/admin/moderation/events${query === "" ? "" : `?${query}`}`,
+    { auth: { kind: "service", token }, timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    isModerationEventsList,
+  );
 }
 
 /** Log only operation + sanitized metadata; never bodies, tokens, or content. */

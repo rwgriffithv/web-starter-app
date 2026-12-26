@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MessageServiceError } from "@/lib/message-client";
 import {
+  ADMIN_CREDENTIALS_MESSAGE,
+  CONTENT_BLOCKED_MESSAGE,
   FANOUT_BACKLOG_FULL_MESSAGE,
   FANOUT_CAPACITY_EXHAUSTED_MESSAGE,
   FANOUT_NOT_RETRYABLE_MESSAGE,
@@ -10,12 +12,19 @@ import {
   GROUP_MEMBER_LIMIT_MESSAGE,
   GROUP_OWNER_REQUIRED_MESSAGE,
   GROUP_POST_FORBIDDEN_MESSAGE,
+  INVALID_BAN_DURATION_MESSAGE,
+  INVALID_LEXICON_MESSAGE,
+  INVALID_MODERATION_REASON_MESSAGE,
+  LEXICON_CONFLICT_MESSAGE,
+  MESSAGING_BANNED_MESSAGE,
   NO_RECIPIENTS_MESSAGE,
   RECIPIENT_LIMIT_MESSAGE,
   RECIPIENT_NOT_MEMBER_MESSAGE,
   REQUEST_REJECTED_MESSAGE,
   THREAD_EXISTS_MESSAGE,
   THREAD_PARTICIPANT_LIMIT_MESSAGE,
+  USER_NOT_BANNED_MESSAGE,
+  WARNING_NOT_ACTIVE_MESSAGE,
   actionFailure,
   messageActionErrorMessage,
 } from "./error-message";
@@ -51,6 +60,37 @@ describe("message error messages", () => {
     ];
     for (const [code, expected, status] of cases) {
       expect(messageActionErrorMessage(serviceError(code, { status })), code).toBe(expected);
+    }
+  });
+
+  it("maps messaging moderation blocks and bans ahead of generic 403/admin fallbacks", () => {
+    for (const context of ["default", "send", "admin"] as const) {
+      expect(
+        messageActionErrorMessage(serviceError("content_blocked", { status: 403 }), context),
+      ).toBe(CONTENT_BLOCKED_MESSAGE);
+      expect(
+        messageActionErrorMessage(serviceError("messaging_banned", { status: 403 }), context),
+      ).toBe(MESSAGING_BANNED_MESSAGE);
+    }
+    expect(messageActionErrorMessage(serviceError("forbidden", { status: 403 }), "admin")).toBe(
+      ADMIN_CREDENTIALS_MESSAGE,
+    );
+  });
+
+  it("maps moderation admin validation and conflict errors", () => {
+    const cases: Array<[string, string, number]> = [
+      ["invalid_lexicon", INVALID_LEXICON_MESSAGE, 400],
+      ["lexicon_conflict", LEXICON_CONFLICT_MESSAGE, 409],
+      ["invalid_reason", INVALID_MODERATION_REASON_MESSAGE, 400],
+      ["invalid_duration", INVALID_BAN_DURATION_MESSAGE, 400],
+      ["warning_not_active", WARNING_NOT_ACTIVE_MESSAGE, 409],
+      ["user_not_banned", USER_NOT_BANNED_MESSAGE, 409],
+    ];
+    for (const [code, expected, status] of cases) {
+      expect(
+        messageActionErrorMessage(serviceError(code, { status }), "admin"),
+        code,
+      ).toBe(expected);
     }
   });
 

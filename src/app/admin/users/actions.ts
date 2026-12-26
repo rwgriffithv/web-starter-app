@@ -25,6 +25,22 @@ import {
   type AppRole,
 } from "@/lib/db";
 import { banError, removalError } from "@/lib/user-rules";
+import {
+  banUserFromMessaging as banUserFromMessagingClient,
+  createModerationWarning as createModerationWarningClient,
+  unbanUserFromMessaging as unbanUserFromMessagingClient,
+} from "@/lib/message-client";
+import {
+  INVALID_BAN_DURATION_MESSAGE,
+  INVALID_MODERATION_REASON_MESSAGE,
+  actionFailure,
+} from "@/app/messages/error-message";
+import {
+  moderationBanSelfError,
+  moderationWarningSelfError,
+  parseModerationBanDurationInput,
+  parseModerationReasonInput,
+} from "@/lib/message-moderation";
 
 export interface UserActionState {
   success: boolean;
@@ -322,4 +338,120 @@ export async function unbanUserAction(
     }
     return { success: false, error: authErrorMessage(error, "Failed to unban the user.", null) };
   }
+}
+
+export interface MessageModerationActionState {
+  success: boolean;
+  error?: string;
+}
+
+const MODERATION_UNAUTHORIZED: MessageModerationActionState = {
+  success: false,
+  error: "Unauthorized.",
+};
+
+function revalidateMessageModeration() {
+  revalidatePath("/admin/users");
+  revalidatePath("/admin/messages/moderation");
+  revalidatePath("/messages", "layout");
+  revalidatePath("/admin");
+}
+
+function moderationTargetSub(formData: FormData): string | null {
+  const sub = String(formData.get("sub") ?? "").trim();
+  if (!sub || sub.length > 128) return null;
+  return sub;
+}
+
+export async function warnUserFromMessagingAction(
+  _prevState: MessageModerationActionState | null,
+  formData: FormData,
+): Promise<MessageModerationActionState> {
+  const actor = await getCurrentUser();
+  if (actor?.role !== "admin") return MODERATION_UNAUTHORIZED;
+
+  const sub = moderationTargetSub(formData);
+  if (!sub) return { success: false, error: "Missing user." };
+  const selfError = moderationWarningSelfError(actor.sub, sub);
+  if (selfError) return { success: false, error: selfError };
+
+  const rawReason = formData.get("warningReason");
+  if (typeof rawReason !== "string") {
+    return { success: false, error: INVALID_MODERATION_REASON_MESSAGE };
+  }
+  const reason = parseModerationReasonInput(rawReason);
+  if (reason === null) {
+    return { success: false, error: INVALID_MODERATION_REASON_MESSAGE };
+  }
+
+  try {
+    await createModerationWarningClient(sub, { reason, actorAuthSub: actor.sub });
+  } catch (error) {
+    return actionFailure("messaging moderation warning", error, "admin");
+  }
+  revalidateMessageModeration();
+  return { success: true };
+}
+
+export async function banUserFromMessagingAction(
+  _prevState: MessageModerationActionState | null,
+  formData: FormData,
+): Promise<MessageModerationActionState> {
+  const actor = await getCurrentUser();
+  if (actor?.role !== "admin") return MODERATION_UNAUTHORIZED;
+
+  const sub = moderationTargetSub(formData);
+  if (!sub) return { success: false, error: "Missing user." };
+  const selfError = moderationBanSelfError(actor.sub, sub);
+  if (selfError) return { success: false, error: selfError };
+
+  const rawDuration = formData.get("messagingBanDurationSeconds");
+  const durationSeconds =
+    typeof rawDuration === "string"
+      ? parseModerationBanDurationInput(rawDuration)
+      : null;
+  if (durationSeconds === null) {
+    return { success: false, error: INVALID_BAN_DURATION_MESSAGE };
+  }
+
+  const rawReasonValue = formData.get("messagingBanReason");
+  let reason: string | undefined;
+  if (typeof rawReasonValue === "string" && rawReasonValue.trim() !== "") {
+    const parsed = parseModerationReasonInput(rawReasonValue);
+    if (parsed === null) {
+      return { success: false, error: INVALID_MODERATION_REASON_MESSAGE };
+    }
+    reason = parsed;
+  }
+
+  try {
+    await banUserFromMessagingClient(sub, {
+      durationSeconds,
+      ...(reason === undefined ? {} : { reason }),
+      actorAuthSub: actor.sub,
+    });
+  } catch (error) {
+    return actionFailure("messaging moderation ban", error, "admin");
+  }
+  revalidateMessageModeration();
+  return { success: true };
+}
+
+export async function unbanUserFromMessagingAction(
+  _prevState: MessageModerationActionState | null,
+  formData: FormData,
+): Promise<MessageModerationActionState> {
+  const actor = await getCurrentUser();
+  if (actor?.role !== "admin") return MODERATION_UNAUTHORIZED;
+
+  const sub = moderationTargetSub(formData);
+  if (!sub) return { success: false, error: "Missing user." };
+
+  try {
+    await unbanUserFromMessagingClient(sub, { actorAuthSub: actor.sub });
+  } catch (error) {
+    return actionFailure("messaging moderation unban", error, "admin");
+  }
+  revalidateMessageModeration();
+  return { success: true };
 }

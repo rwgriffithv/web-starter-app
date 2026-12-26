@@ -479,3 +479,24 @@ footer { border-top: 1px solid var(--color-border); padding: 2rem 0; text-align:
 @media (prefers-reduced-motion: reduce) {
   .btn, .media-video-poster, .admin-sidebar { transition: none; }
 }
+
+.moderation-banner-wrap { padding-top: 1rem; }
+.moderation-banner {
+  border: 1px solid #fcd34d; border-radius: var(--radius);
+  background: #fffbeb; color: #78350f; padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+}
+.moderation-banner h2 { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
+.moderation-banner h3 { font-size: 0.9rem; font-weight: 600; margin: 0.5rem 0 0.25rem; }
+.moderation-ban-notice {
+  border-left: 3px solid #b45309; padding-left: 0.75rem; margin-bottom: 0.5rem;
+}
+.moderation-ban-reason { margin-top: 0.25rem; font-weight: 500; }
+.moderation-warning-list { list-style: none; display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+.moderation-warning-item {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem 1rem; padding: 0.5rem 0.75rem; border-radius: var(--radius);
+  background: var(--color-surface); border: 1px solid var(--color-border);
+}
+.moderation-warning-reason { font-weight: 500; }
+.moderation-warning-item .message-error { flex-basis: 100%; }

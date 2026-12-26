@@ -64,6 +64,8 @@ const GC_RESULT = {
   tombstonesCreated: 4,
   tombstonesPurged: 5,
   verificationHashesCleared: 6,
+  moderationWarningsPurged: 7,
+  moderationEventsPurged: 8,
 };
 
 function formData(entries: Array<[string, string] | [string, File]> = []): FormData {

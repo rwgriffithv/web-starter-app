@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   MessageServiceError,
+  acknowledgeModerationWarning,
   batchGroupMembers,
   createGroup,
   deleteGroup,
@@ -59,6 +60,7 @@ import {
   GROUP_MEMBERS_IMMUTABLE_MESSAGE,
   REQUEST_REJECTED_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
+  WARNING_NOT_ACTIVE_MESSAGE,
   actionFailure,
 } from "@/app/messages/error-message";
 import {
@@ -691,4 +693,34 @@ export async function submitWrapRepairsAction(input: {
     }
     return { ok: false, error: "Encryption key repair could not be saved right now." };
   }
+}
+
+export interface ModerationWarningDismissState {
+  success: boolean;
+  error?: string;
+}
+
+export async function dismissModerationWarningAction(
+  _prevState: ModerationWarningDismissState | null,
+  formData: FormData,
+): Promise<ModerationWarningDismissState> {
+  const session = await requireSession();
+  if (!session.ok) {
+    return { success: false, error: session.state.error ?? SESSION_EXPIRED_MESSAGE };
+  }
+  const warningId = singleFormString(formData, "warningId");
+  if (warningId === null || warningId.length === 0 || warningId.length > 128) {
+    return { success: false, error: WARNING_NOT_ACTIVE_MESSAGE };
+  }
+  try {
+    await acknowledgeModerationWarning(session.token, warningId);
+  } catch (error) {
+    const failure = actionFailure("moderation warning acknowledge", error);
+    if (error instanceof MessageServiceError && error.code === "not_found") {
+      return { success: false, error: WARNING_NOT_ACTIVE_MESSAGE };
+    }
+    return { success: false, error: failure.error };
+  }
+  revalidatePath("/messages", "layout");
+  return { success: true };
 }

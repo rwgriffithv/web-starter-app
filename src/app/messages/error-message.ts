@@ -71,6 +71,19 @@ export const FANOUT_NOT_RETRYABLE_MESSAGE = "This fan-out job cannot be retried.
 export const FANOUT_BACKLOG_FULL_MESSAGE = "The message queue is busy. Try again shortly.";
 export const FANOUT_CAPACITY_EXHAUSTED_MESSAGE =
   "The message service is at shared delivery capacity. Try again shortly.";
+export const CONTENT_BLOCKED_MESSAGE =
+  "This message contains content blocked by the messaging moderation rules. Edit it and try again.";
+export const MESSAGING_BANNED_MESSAGE =
+  "Messaging is restricted for your account while the ban is active. You can still read messages and manage notification settings.";
+export const INVALID_LEXICON_MESSAGE =
+  "The moderation lexicon is invalid. Check each term and action and try again.";
+export const LEXICON_CONFLICT_MESSAGE =
+  "The moderation lexicon changed since it was loaded. Reload and review before saving.";
+export const INVALID_MODERATION_REASON_MESSAGE =
+  "Enter a moderation reason of 1–256 bytes with no control characters.";
+export const INVALID_BAN_DURATION_MESSAGE = "Choose a valid messaging-ban duration.";
+export const WARNING_NOT_ACTIVE_MESSAGE = "That warning is no longer active.";
+export const USER_NOT_BANNED_MESSAGE = "That user does not have an active messaging ban.";
 export const AUDIENCE_LIMIT_MESSAGE =
   "Too many open explicit audiences are waiting. Finish or clean up an existing broadcast, then try again.";
 
@@ -120,6 +133,14 @@ export function messageActionErrorMessage(
   if (error.code === "fanout_capacity_exhausted") return FANOUT_CAPACITY_EXHAUSTED_MESSAGE;
   if (error.code === "audience_limit") return AUDIENCE_LIMIT_MESSAGE;
   if (error.code === "fanout_backlog_full") return FANOUT_BACKLOG_FULL_MESSAGE;
+  if (error.code === "content_blocked") return CONTENT_BLOCKED_MESSAGE;
+  if (error.code === "messaging_banned") return MESSAGING_BANNED_MESSAGE;
+  if (error.code === "invalid_lexicon") return INVALID_LEXICON_MESSAGE;
+  if (error.code === "lexicon_conflict") return LEXICON_CONFLICT_MESSAGE;
+  if (error.code === "invalid_reason") return INVALID_MODERATION_REASON_MESSAGE;
+  if (error.code === "invalid_duration") return INVALID_BAN_DURATION_MESSAGE;
+  if (error.code === "warning_not_active") return WARNING_NOT_ACTIVE_MESSAGE;
+  if (error.code === "user_not_banned") return USER_NOT_BANNED_MESSAGE;
   if (error.code === "rate_limited" || error.status === 429) {
     return rateLimitedMessage(error.retryAfterSeconds);
   }

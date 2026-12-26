@@ -2,17 +2,23 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { ActionMessage } from "@/components/admin/form";
+import { ActionMessage, inputStyle } from "@/components/admin/form";
 import {
   banUserAction,
+  banUserFromMessagingAction,
   createUserAction,
   createVerificationLinkAction,
   deleteUserAction,
   purgeUserAction,
   unbanUserAction,
+  unbanUserFromMessagingAction,
+  warnUserFromMessagingAction,
+  type MessageModerationActionState,
   type UserActionState,
   type VerificationLinkState,
 } from "./actions";
+import type { ModerationAdminBan } from "@/lib/message-client";
+import { formatUtcTimestamp } from "@/app/messages/format";
 
 const initialState: UserActionState | null = null;
 
@@ -242,4 +248,210 @@ export function BanControls({
     return <UnbanUserForm sub={sub} username={username} bannedUntil={bannedUntil} />;
   }
   return <BanUserForm sub={sub} username={username} isSelf={isSelf} />;
+}
+
+const warningInitialState: MessageModerationActionState | null = null;
+
+function MessageWarningForm({
+  sub,
+  username,
+  isSelf,
+}: {
+  sub: string;
+  username: string;
+  isSelf: boolean;
+}) {
+  const [state, action, pending] = useActionState(warnUserFromMessagingAction, warningInitialState);
+  return (
+    <form
+      action={action}
+      onSubmit={(event) => {
+        if (isSelf) {
+          event.preventDefault();
+          return;
+        }
+        if (!window.confirm(`Send a messaging moderation warning to "${username}"?`)) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <input type="hidden" name="sub" value={sub} />
+      <input
+        type="text"
+        name="warningReason"
+        aria-label={`Warning reason for ${username}`}
+        placeholder="Warning reason"
+        maxLength={256}
+        required
+        style={{ ...inputStyle, width: "auto", padding: "0.4rem 0.5rem" }}
+      />{" "}
+      <button
+        type="submit"
+        className="btn btn-outline"
+        disabled={pending || isSelf}
+        title={isSelf ? "You cannot warn your own account." : `Warn ${username} from messaging`}
+      >
+        {pending ? "Warning..." : "Warn"}
+      </button>
+      {isSelf && (
+        <p style={hintStyle}>
+          You cannot issue a messaging moderation warning to your own account.
+        </p>
+      )}
+      <ActionMessage state={state} successText="Warning issued." />
+    </form>
+  );
+}
+
+function MessageBanForm({
+  sub,
+  username,
+  isSelf,
+}: {
+  sub: string;
+  username: string;
+  isSelf: boolean;
+}) {
+  const [state, action, pending] = useActionState(banUserFromMessagingAction, warningInitialState);
+  return (
+    <form
+      action={action}
+      onSubmit={(event) => {
+        if (isSelf) {
+          event.preventDefault();
+          return;
+        }
+        if (
+          !window.confirm(
+            `Ban "${username}" from messaging? They can still sign in and read messages, but cannot send or change conversations until the ban ends. This does not ban their account.`,
+          )
+        ) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <input type="hidden" name="sub" value={sub} />
+      <select
+        name="messagingBanDurationSeconds"
+        defaultValue="86400"
+        aria-label={`Messaging ban duration for ${username}`}
+        style={{ ...selectStyle, width: "auto", padding: "0.4rem 0.5rem" }}
+      >
+        <option value="3600">1 hour</option>
+        <option value="86400">24 hours</option>
+        <option value="604800">7 days</option>
+        <option value="2592000">30 days</option>
+      </select>{" "}
+      <input
+        type="text"
+        name="messagingBanReason"
+        aria-label={`Messaging ban reason for ${username} (optional)`}
+        placeholder="Reason (optional)"
+        maxLength={256}
+        style={{ ...inputStyle, width: "auto", padding: "0.4rem 0.5rem" }}
+      />{" "}
+      <button
+        type="submit"
+        className="btn btn-outline"
+        disabled={pending || isSelf}
+        title={isSelf ? "You cannot ban your own account from messaging." : `Ban ${username} from messaging`}
+      >
+        {pending ? "Restricting..." : "Ban from messaging"}
+      </button>
+      {isSelf && (
+        <p style={hintStyle}>
+          You cannot ban your own account from messaging. Another admin must do it if needed.
+        </p>
+      )}
+      <ActionMessage state={state} successText="Messaging ban applied." />
+    </form>
+  );
+}
+
+function MessageUnbanForm({ sub, username }: { sub: string; username: string }) {
+  const [state, action, pending] = useActionState(
+    unbanUserFromMessagingAction,
+    warningInitialState,
+  );
+  return (
+    <form
+      action={action}
+      onSubmit={(event) => {
+        if (!window.confirm(`Remove the messaging ban for "${username}"?`)) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <input type="hidden" name="sub" value={sub} />
+      <button
+        type="submit"
+        className="btn btn-outline"
+        disabled={pending}
+        title={`Unban ${username} from messaging`}
+      >
+        {pending ? "Unbanning..." : "Unban messaging"}
+      </button>
+      <ActionMessage state={state} successText="Messaging ban removed." />
+    </form>
+  );
+}
+
+export function MessageModerationControls({
+  sub,
+  username,
+  activeBan,
+  unacknowledgedWarnings,
+  totalWarnings,
+  isSelf,
+}: {
+  sub: string;
+  username: string;
+  activeBan: ModerationAdminBan | null;
+  unacknowledgedWarnings: number;
+  totalWarnings: number;
+  isSelf: boolean;
+}) {
+  return (
+    <div
+      className="message-moderation-controls"
+      style={{
+        borderTop: "1px solid var(--color-border)",
+        paddingTop: "0.5rem",
+        display: "flex",
+        flexDirection: "column",
+        gap: "0.4rem",
+      }}
+    >
+      <div style={{ fontSize: "0.75rem", fontWeight: 600 }}>
+        Messaging moderation (web app remains available)
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", alignItems: "center" }}>
+        {activeBan ? (
+          <span
+            className="badge"
+            style={{ background: "#fef3c7", color: "#92400e" }}
+            title={activeBan.reason ? `Reason: ${activeBan.reason}` : undefined}
+          >
+            Messaging banned until {formatUtcTimestamp(activeBan.bannedUntil)}
+          </span>
+        ) : (
+          <span style={{ fontSize: "0.75rem", color: "var(--color-muted)" }}>
+            No active messaging ban
+          </span>
+        )}
+        {totalWarnings > 0 ? (
+          <span style={{ fontSize: "0.75rem", color: "var(--color-muted)" }}>
+            {unacknowledgedWarnings} unacknowledged / {totalWarnings} warning
+            {totalWarnings === 1 ? "" : "s"}
+          </span>
+        ) : null}
+      </div>
+      <MessageWarningForm sub={sub} username={username} isSelf={isSelf} />
+      {activeBan ? (
+        <MessageUnbanForm sub={sub} username={username} />
+      ) : (
+        <MessageBanForm sub={sub} username={username} isSelf={isSelf} />
+      )}
+    </div>
+  );
 }

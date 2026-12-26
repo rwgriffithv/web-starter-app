@@ -78,6 +78,9 @@ export default async function AdminMessagesPage() {
         <p className="message-back">
           <Link href="/admin/messages/broadcast">All-active broadcast →</Link>
         </p>
+        <p className="message-back">
+          <Link href="/admin/messages/moderation">Content moderation and bans →</Link>
+        </p>
         <section className="message-section" aria-labelledby="message-stats-heading">
           <h2 id="message-stats-heading">Statistics</h2>
           {stats === null ? (

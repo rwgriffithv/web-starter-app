@@ -8,6 +8,7 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-client")>();
   return {
     ...actual,
+    acknowledgeModerationWarning: vi.fn(),
     batchGroupMembers: vi.fn(),
     createGroup: vi.fn(),
     deleteGroup: vi.fn(),
@@ -62,6 +63,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
   MessageServiceError,
+  acknowledgeModerationWarning,
   batchGroupMembers,
   createGroup,
   deleteGroup,
@@ -105,6 +107,7 @@ import {
   GROUP_MEMBERS_IMMUTABLE_MESSAGE,
   REQUEST_REJECTED_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
+  WARNING_NOT_ACTIVE_MESSAGE,
 } from "./error-message";
 import {
   CONVERSATION_KEY_ERROR,
@@ -122,6 +125,7 @@ import {
   submitInitialGroupWrapsAction,
   submitWrapRepairsAction,
   updateConversationSettingsAction,
+  dismissModerationWarningAction,
 } from "./actions";
 
 const mockUser = vi.mocked(getCurrentUser);
@@ -129,6 +133,7 @@ const mockToken = vi.mocked(getSessionToken);
 const mockCreateGroup = vi.mocked(createGroup);
 const mockGetGroup = vi.mocked(getGroup);
 const mockSendGroup = vi.mocked(sendGroupMessage);
+const mockAcknowledgeModerationWarning = vi.mocked(acknowledgeModerationWarning);
 const mockPatchGroup = vi.mocked(patchGroup);
 const mockDeleteGroup = vi.mocked(deleteGroup);
 const mockBatchMembers = vi.mocked(batchGroupMembers);
@@ -1047,5 +1052,66 @@ describe("E2EE wrap setup actions", () => {
     expect(
       await submitWrapRepairsAction({ groupId: GROUP_ID, wraps: [] }),
     ).toEqual({ ok: true, created: 0, unchanged: 0 });
+  });
+});
+
+describe("moderation warning dismissal action", () => {
+  it("requires a signed-in session", async () => {
+    mockUser.mockResolvedValueOnce(null);
+    const data = formData({ warningId: "warning-1" });
+    expect(await dismissModerationWarningAction(null, data)).toEqual({
+      success: false,
+      error: SESSION_EXPIRED_MESSAGE,
+    });
+    expect(mockAcknowledgeModerationWarning).not.toHaveBeenCalled();
+  });
+
+  it("validates the warning id before calling the service", async () => {
+    for (const data of [
+      formData(),
+      formData({ warningId: "" }),
+      formData({ warningId: "x".repeat(129) }),
+      formData({ warningId: ["w1", "w2"] }),
+    ]) {
+      expect(await dismissModerationWarningAction(null, data)).toEqual({
+        success: false,
+        error: WARNING_NOT_ACTIVE_MESSAGE,
+      });
+    }
+    expect(mockAcknowledgeModerationWarning).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges the warning and revalidates the messages layout", async () => {
+    mockAcknowledgeModerationWarning.mockResolvedValueOnce({ success: true });
+    expect(
+      await dismissModerationWarningAction(null, formData({ warningId: "warning-1" })),
+    ).toEqual({ success: true });
+    expect(mockAcknowledgeModerationWarning).toHaveBeenCalledWith("session-token", "warning-1");
+    expect(mockRevalidate).toHaveBeenCalledWith("/messages", "layout");
+  });
+
+  it("maps missing warnings and service failures without leaking details", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockAcknowledgeModerationWarning.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 404, code: "not_found" }),
+    );
+    expect(
+      await dismissModerationWarningAction(null, formData({ warningId: "warning-1" })),
+    ).toEqual({ success: false, error: WARNING_NOT_ACTIVE_MESSAGE });
+
+    mockAcknowledgeModerationWarning.mockRejectedValueOnce(
+      new MessageServiceError({ source: "message", status: 0, code: "unavailable" }),
+    );
+    expect(
+      await dismissModerationWarningAction(null, formData({ warningId: "warning-1" })),
+    ).toEqual({
+      success: false,
+      error: "The message service is unavailable. Try again shortly.",
+    });
+    expect(mockRevalidate).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("moderation warning acknowledge failed"),
+    );
+    warn.mockRestore();
   });
 });

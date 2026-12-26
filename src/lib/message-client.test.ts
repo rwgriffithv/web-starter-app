@@ -72,6 +72,25 @@ import {
   updateGroupMemberRole,
   updateInboxState,
   updateMessageSettings,
+  acknowledgeModerationWarning,
+  banUserFromMessaging,
+  createModerationWarning,
+  getModerationLexicon,
+  getModerationStatus,
+  getModerationSummaries,
+  getModerationUser,
+  isModerationAdminBan,
+  isModerationAdminWarning,
+  isModerationEventsList,
+  isModerationLexicon,
+  isModerationStatus,
+  isModerationSummaries,
+  isModerationUserDetail,
+  isModerationWarningSummary,
+  listModerationEvents,
+  replaceModerationLexicon,
+  revokeModerationWarning,
+  unbanUserFromMessaging,
 } from "./message-client";
 
 const fetchMock = vi.fn();
@@ -186,6 +205,8 @@ const gcResult = {
   tombstonesCreated: 1,
   tombstonesPurged: 0,
   verificationHashesCleared: 0,
+  moderationWarningsPurged: 0,
+  moderationEventsPurged: 0,
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -762,5 +783,336 @@ describe("errors and logging", () => {
     );
     logMessageFailure("send", new Error("secret body"));
     expect(warn).toHaveBeenLastCalledWith("[server] send failed: Error");
+  });
+});
+
+describe("moderation helpers", () => {
+  const adminBan = {
+    bannedUntil: 1_700_086_400,
+    reason: "Repeated spam",
+    issuedBy: "admin:admin-sub",
+    issuedAt: 1_700_000_000,
+    updatedAt: 1_700_000_000,
+  };
+  const adminWarning = {
+    id: "warning-1",
+    reason: "Content violates the messaging policy.",
+    source: "sensitive_word" as const,
+    matchedTerm: "badword",
+    messageId: message.id,
+    issuedBy: "system:sensitive_words",
+    createdAt: 1_700_000_000,
+    acknowledgedAt: 1_700_000_100,
+  };
+  const userDetail = {
+    authSub: "sub-recipient",
+    activeBan: adminBan,
+    warningSummary: { active: 1, acknowledged: 1, revoked: 0, total: 2 },
+    warnings: [adminWarning],
+  };
+  const summaries = {
+    users: [
+      {
+        authSub: "sub-recipient",
+        activeBan: adminBan,
+        unacknowledgedWarnings: 1,
+        totalWarnings: 2,
+      },
+    ],
+  };
+  const lexicon = {
+    revision: 3,
+    updatedAt: 1_700_000_000,
+    terms: [
+      { term: "badword", action: "block" as const },
+      { term: "rude", action: "warn" as const },
+    ],
+  };
+
+  it("reads self moderation status and acknowledges warnings with route-scoped capabilities", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          activeBan: { bannedUntil: 1_700_086_400, reason: "Repeated spam" },
+          warnings: [
+            {
+              id: "warning-1",
+              reason: "Content violates the messaging policy.",
+              createdAt: 1_700_000_000,
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(jsonResponse({ activeBan: null, warnings: [] }));
+
+    await expect(getModerationStatus("session")).resolves.toEqual({
+      activeBan: { bannedUntil: 1_700_086_400, reason: "Repeated spam" },
+      warnings: [
+        {
+          id: "warning-1",
+          reason: "Content violates the messaging policy.",
+          createdAt: 1_700_000_000,
+        },
+      ],
+    });
+    await expect(acknowledgeModerationWarning("session", "warning/1")).resolves.toEqual({
+      success: true,
+    });
+    await expect(getModerationStatus("session")).resolves.toEqual({
+      activeBan: null,
+      warnings: [],
+    });
+
+    expect(mockMint).toHaveBeenNthCalledWith(
+      1,
+      "session",
+      "message_moderation",
+      { action: "status" },
+      undefined,
+      { timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    );
+    expect(mockMint).toHaveBeenNthCalledWith(
+      2,
+      "session",
+      "message_moderation",
+      { action: "acknowledge" },
+      undefined,
+      { timeoutMs: MESSAGE_MUTATION_TIMEOUT_MS },
+    );
+    expect(mockMint).toHaveBeenNthCalledWith(
+      3,
+      "session",
+      "message_moderation",
+      { action: "status" },
+      undefined,
+      { timeoutMs: MESSAGE_READ_TIMEOUT_MS },
+    );
+    const [statusUrl, statusInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(statusUrl).toBe("http://message.test:8084/message/api/v1/moderation/status");
+    expect(statusInit.headers).toMatchObject({ authorization: "Capability cap-token" });
+    const [ackUrl, ackInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(ackUrl).toBe(
+      "http://message.test:8084/message/api/v1/moderation/warnings/warning%2F1/acknowledge",
+    );
+    expect(ackInit.method).toBe("POST");
+    expect(ackInit.body).toBeUndefined();
+  });
+
+  it("rejects blank warning ids before minting and guards moderation wire shapes", async () => {
+    await expect(acknowledgeModerationWarning("session", "")).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    expect(mockMint).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect(
+      isModerationStatus({
+        activeBan: { bannedUntil: 10, reason: "r" },
+        warnings: [{ id: "w", reason: "r", createdAt: 1 }],
+      }),
+    ).toBe(true);
+    expect(isModerationStatus({ activeBan: null, warnings: [] })).toBe(true);
+    expect(isModerationStatus({ activeBan: { bannedUntil: 10 }, warnings: [], extra: 1 })).toBe(
+      false,
+    );
+    expect(
+      isModerationStatus({ activeBan: null, warnings: [{ id: "w", reason: "r", createdAt: 1.5 }] }),
+    ).toBe(false);
+    expect(isModerationLexicon(lexicon)).toBe(true);
+    expect(isModerationLexicon({ ...lexicon, revision: 0 })).toBe(false);
+    expect(isModerationLexicon({ ...lexicon, terms: [{ term: "x", action: "allow" }] })).toBe(
+      false,
+    );
+    expect(isModerationAdminBan(adminBan)).toBe(true);
+    expect(isModerationAdminBan({ ...adminBan, reason: 2 })).toBe(false);
+    expect(isModerationAdminWarning(adminWarning)).toBe(true);
+    expect(isModerationAdminWarning({ ...adminWarning, source: "report" })).toBe(false);
+    expect(isModerationAdminWarning({ ...adminWarning, acknowledgedAt: 1.5 })).toBe(false);
+    expect(isModerationWarningSummary(userDetail.warningSummary)).toBe(true);
+    expect(isModerationUserDetail(userDetail)).toBe(true);
+    expect(isModerationUserDetail({ ...userDetail, warnings: [{ extra: true }] })).toBe(false);
+    expect(isModerationSummaries(summaries)).toBe(true);
+    expect(
+      isModerationSummaries({ users: [{ ...summaries.users[0], unacknowledgedWarnings: 1.5 }] }),
+    ).toBe(false);
+    expect(
+      isModerationEventsList({
+        events: [
+          {
+            seq: 1,
+            kind: "ban_issued",
+            authSub: "sub-recipient",
+            actor: "admin:admin-sub",
+            detail: "durationSeconds=3600",
+            createdAt: 1_700_000_000,
+          },
+        ],
+        nextCursor: "next",
+      }),
+    ).toBe(true);
+    expect(
+      isModerationEventsList({ events: [{ seq: 1, kind: "unknown", actor: "a", createdAt: 1 }] }),
+    ).toBe(false);
+  });
+
+  it("calls admin moderation endpoints with service auth and strict bodies", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(lexicon))
+      .mockResolvedValueOnce(jsonResponse(lexicon))
+      .mockResolvedValueOnce(jsonResponse(userDetail))
+      .mockResolvedValueOnce(jsonResponse(summaries))
+      .mockResolvedValueOnce(jsonResponse({ warning: adminWarning }))
+      .mockResolvedValueOnce(jsonResponse({ warning: adminWarning }))
+      .mockResolvedValueOnce(jsonResponse({ ban: adminBan }))
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          events: [
+            {
+              seq: 1,
+              kind: "lexicon_replaced",
+              actor: "admin:admin-sub",
+              detail: "revision=3 terms=2",
+              createdAt: 1_700_000_000,
+            },
+          ],
+          nextCursor: "next",
+        }),
+      );
+
+    await expect(getModerationLexicon()).resolves.toEqual(lexicon);
+    await expect(
+      replaceModerationLexicon({
+        expectedRevision: 2,
+        terms: lexicon.terms,
+        actorAuthSub: "admin-sub",
+      }),
+    ).resolves.toEqual(lexicon);
+    await expect(getModerationUser("sub/recipient")).resolves.toEqual(userDetail);
+    await expect(getModerationSummaries(["sub-recipient"])).resolves.toEqual(summaries);
+    await expect(
+      createModerationWarning("sub-recipient", {
+        reason: "Repeated spam",
+        actorAuthSub: "admin-sub",
+      }),
+    ).resolves.toEqual({ warning: adminWarning });
+    await expect(
+      revokeModerationWarning("sub-recipient", "warning-1", { actorAuthSub: "admin-sub" }),
+    ).resolves.toEqual({ warning: adminWarning });
+    await expect(
+      banUserFromMessaging("sub-recipient", {
+        durationSeconds: 3600,
+        reason: "Repeated spam",
+        actorAuthSub: "admin-sub",
+      }),
+    ).resolves.toEqual({ ban: adminBan });
+    await expect(
+      unbanUserFromMessaging("sub-recipient", { actorAuthSub: "admin-sub" }),
+    ).resolves.toEqual({ success: true });
+    await expect(
+      listModerationEvents({ limit: 20, cursor: "cursor-1" }),
+    ).resolves.toMatchObject({ nextCursor: "next" });
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      url: url as string,
+      init: init as RequestInit,
+    }));
+    for (const call of calls) {
+      expect((call.init.headers as Record<string, string>).authorization).toBe(
+        "Bearer admin-secret-token",
+      );
+    }
+    expect(calls.map((call) => call.url)).toEqual([
+      "http://message.test:8084/message/api/v1/admin/moderation/lexicon",
+      "http://message.test:8084/message/api/v1/admin/moderation/lexicon",
+      "http://message.test:8084/message/api/v1/admin/moderation/users/sub%2Frecipient",
+      "http://message.test:8084/message/api/v1/admin/moderation/users/summaries",
+      "http://message.test:8084/message/api/v1/admin/moderation/users/sub-recipient/warnings",
+      "http://message.test:8084/message/api/v1/admin/moderation/users/sub-recipient/warnings/warning-1/revoke",
+      "http://message.test:8084/message/api/v1/admin/moderation/users/sub-recipient/ban",
+      "http://message.test:8084/message/api/v1/admin/moderation/users/sub-recipient/unban",
+      "http://message.test:8084/message/api/v1/admin/moderation/events?limit=20&cursor=cursor-1",
+    ]);
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({
+      expectedRevision: 2,
+      terms: lexicon.terms,
+      actorAuthSub: "admin-sub",
+    });
+    expect(calls[1]!.init.method).toBe("PUT");
+    expect(JSON.parse(String(calls[2]!.init.body ?? "null"))).toBeNull();
+    expect(calls[2]!.init.method).toBe("GET");
+    expect(JSON.parse(String(calls[3]!.init.body))).toEqual({ authSubs: ["sub-recipient"] });
+    expect(JSON.parse(String(calls[4]!.init.body))).toEqual({
+      reason: "Repeated spam",
+      actorAuthSub: "admin-sub",
+    });
+    expect(JSON.parse(String(calls[5]!.init.body))).toEqual({ actorAuthSub: "admin-sub" });
+    expect(JSON.parse(String(calls[6]!.init.body))).toEqual({
+      durationSeconds: 3600,
+      reason: "Repeated spam",
+      actorAuthSub: "admin-sub",
+    });
+    expect(JSON.parse(String(calls[7]!.init.body))).toEqual({ actorAuthSub: "admin-sub" });
+    expect(calls[4]!.init.method).toBe("POST");
+  });
+
+  it("omits optional moderation fields and validates admin moderation inputs locally", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ warning: adminWarning }))
+      .mockResolvedValueOnce(jsonResponse({ warning: adminWarning }))
+      .mockResolvedValueOnce(jsonResponse({ ban: adminBan }))
+      .mockResolvedValueOnce(jsonResponse({ success: true }));
+    await createModerationWarning("sub-recipient", { reason: "Manual" });
+    await revokeModerationWarning("sub-recipient", "warning-1");
+    await banUserFromMessaging("sub-recipient", { durationSeconds: 60 });
+    await unbanUserFromMessaging("sub-recipient");
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
+      reason: "Manual",
+    });
+    expect(JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body))).toEqual(
+      {},
+    );
+    expect(JSON.parse(String((fetchMock.mock.calls[2] as [string, RequestInit])[1].body))).toEqual({
+      durationSeconds: 60,
+    });
+    expect(JSON.parse(String((fetchMock.mock.calls[3] as [string, RequestInit])[1].body))).toEqual(
+      {},
+    );
+
+    fetchMock.mockClear();
+    const invalidCalls: Array<Promise<unknown>> = [
+      replaceModerationLexicon({ expectedRevision: 0, terms: [] }),
+      replaceModerationLexicon({ expectedRevision: 1.5, terms: [] }),
+      replaceModerationLexicon({
+        expectedRevision: 1,
+        terms: [{ term: "x", action: "warn", extra: true } as never],
+      }),
+      replaceModerationLexicon({
+        expectedRevision: 1,
+        terms: Array.from({ length: 5001 }, () => ({ term: "x", action: "warn" as const })),
+      }),
+      getModerationUser(""),
+      getModerationSummaries(Array.from({ length: 101 }, (_, i) => `sub-${i}`)),
+      getModerationSummaries([""]),
+      createModerationWarning("sub-recipient", { reason: 2 as never }),
+      revokeModerationWarning("", "warning-1"),
+      banUserFromMessaging("sub-recipient", { durationSeconds: 0 }),
+      banUserFromMessaging("sub-recipient", {
+        durationSeconds: 315_360_001,
+      }),
+      banUserFromMessaging("sub-recipient", {
+        durationSeconds: 60,
+        reason: 2 as never,
+      }),
+      banUserFromMessaging("sub-recipient", { durationSeconds: 60, actorAuthSub: "" }),
+      unbanUserFromMessaging("sub-recipient", { actorAuthSub: "" }),
+      listModerationEvents({ limit: 0 }),
+      listModerationEvents({ limit: 101 }),
+    ];
+    for (const promise of invalidCalls) {
+      await expect(promise).rejects.toMatchObject({ code: "invalid_request" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
