@@ -69,10 +69,11 @@ The seed stages are independent on purpose:
    An existing selection is never read from the env or rewritten.
 6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
    fetch the message contract, require `message_box`,
-   `message_send`, `message_notifications`, and `message_group_manage`, fail
-   closed on message-owned drift, create absent purposes, and union in this
-   app. An unset URL skips message registration cleanly. A fresh auth database
-   seeds all four purposes.
+   `message_send`, `message_notifications`, `message_group_manage`, and
+   `message_moderation`, fail closed on message-owned drift, create absent
+   purposes, and union in this app. An unset URL skips message registration
+   cleanly. A fresh auth database seeds all five purposes at contract revision
+   3.
 
 Any stage failure fails the production seed. The development startup fallback
 keeps account seeding independent and registers the media and message contracts
@@ -156,14 +157,17 @@ seed job fails closed.
 
 - Message owns the contract at `GET /message/api/v1/capability-contract`.
   When `MESSAGE_SERVICE_URL` is configured, the seed fetches
-  it with `MESSAGE_API_TOKEN`, requires `message_box`, `message_send`,
-  `message_notifications`, and `message_group_manage`, validates the
+  it with `MESSAGE_API_TOKEN`, requires contract revision 3 and the five
+  purposes `message_box`, `message_send`, `message_notifications`,
+  `message_group_manage`, and `message_moderation`, validates the
   version/shape/audience, and registers each absent purpose through auth's
   management API. `message_box` accepts `box` `inbox|outbox|both|none` with
   optional `group_scope` `member|all`; `message_send` accepts
   `max_recipients` 1–1,000,000; `message_notifications` stays exact
   (`action: "manage"`); `message_group_manage` requires `scope` `owned` only
-  and `max_members` 1–1,000,000. There is no alias or compatibility path.
+  and `max_members` 1–1,000,000; `message_moderation` accepts only
+  `action: "status"` or `"acknowledge"`. There is no alias or compatibility
+  path.
 - Message-owned fields use the same fail-closed drift comparison as media and
   speech; drift reports the purpose, field, expected value, and actual value
   without rewriting the operator's purpose. Existing extra minters are
@@ -239,7 +243,7 @@ env defaults.
 | `scripts/seed.ts`, `tsconfig.seed.json`, `package.json` | Compile and run the demo one-shot seed from the app image (`dist/scripts/seed.js`). |
 | `src/lib/initial-admin.ts` | Shared reconciliation policy: first-party client creation when absent, create, ban/tombstone refusal, password → reactivate → role. |
 | `src/lib/media-contract.ts` | Fetch/validate the media-owned contract, compare media-owned fields, register absent purposes, and union minters. |
-| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract, require its four purposes (`message_box`, `message_send`, `message_notifications`, `message_group_manage`), fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
+| `src/lib/message-contract.ts` | Fetch/validate the message-owned contract, require its five purposes (`message_box`, `message_send`, `message_notifications`, `message_group_manage`, `message_moderation`) at revision 3, fail closed on message-owned drift, register absent purposes, and union the app minter; skip when `MESSAGE_SERVICE_URL` is unset. |
 | `src/lib/speech-contract.ts` | Fetch/validate the speech-owned contract, reject speech-owned drift, register absent purposes (including `speech_phrases`), and union the app minter; also the server-only management client for the capability BFF, requested-profile verification, and `/admin/speech` reads/writes. |
 | `src/lib/speech-active-profile.ts` | App-owned active **interrupt** profile in `site_config`, including the absent-only seed from `.env.seed` and the admin upsert. Phrase-detection profiles are request-scoped and have no app key. |
 | `src/lib/auth-client.ts` | Typed management helpers (`findClient`, `upsertClient`, capability purpose read/upsert/minter-union, `findDeletedUserByUsername`, `setUserActive`, `resetUserPassword`). |
@@ -256,8 +260,8 @@ env defaults.
   management API for auth data and the app's own data layer for its role; no
   direct auth SQL or password hashing.
 - [x] Seed registers the media/message-owned contracts (the message contract
-  has four purposes) through auth's management API, fails closed on owned
-  drift, and preserves extra minters.
+  has five purposes at revision 3) through auth's management API, fails closed
+  on owned drift, and preserves extra minters.
 - [x] Missing `ADMIN_PASSWORD` skips only account reconciliation; client and
   contract registration still run.
 - [x] Seed is idempotent, env-driven, and touches only the configured client and

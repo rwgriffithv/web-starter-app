@@ -116,8 +116,9 @@ and `/admin/messages/broadcast`. The message service schema is initialized
 with `IF NOT EXISTS` by its owning service; an existing or mutated message
 data directory must be wiped and recreated for a breaking schema change,
 with no backup/restore or compatibility path. Auth purpose definitions are
-owned by the message contract (`message_box`, `message_send`,
-`message_notifications`, `message_group_manage` owned-only); breaking
+owned by the message contract at revision 3 (`message_box`, `message_send`,
+`message_notifications`, owned-only `message_group_manage`, and
+`message_moderation` with `action` `status`/`acknowledge`); breaking
 message/auth contract changes also require the destructive auth
 contract/data reset; see
 [`web-deploy-env/docs/message-server.md#purpose-registration`](../../web-deploy-env/docs/message-server.md#purpose-registration)

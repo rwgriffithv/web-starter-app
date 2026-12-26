@@ -83,7 +83,7 @@ Local development and the isolated Playwright E2E stack run as native processes 
 
 This starts Next.js on `PORT` (default 3000), plus the media server on `MEDIA_PORT` (default 8081), the auth server on `AUTH_PORT` (default 8082), and the message server on `MESSAGE_PORT` (default 8084) when their dependencies are installed (`npm run dev:app` starts only Next.js; `npm run message:dev` starts only the message service). In `all` mode the Go services start and are health-waited before Next.js so dev contract registration succeeds on a cold build; a missing `go.mod` is skipped with a warning and a health failure aborts before Next starts. Local dev supplies a loopback `MESSAGE_SERVICE_URL`, a shared `MESSAGE_API_TOKEN`, a service-only `MESSAGE_CURSOR_KEY`, and a default `PUBLIC_ORIGIN` of `http://localhost:${PORT}`; message SMTP is disabled unless `.env.message` configures it. The speech service is not part of the local dev runner; speech runs in the deployed Docker/Caddy stack and behind the E2E fixture. The dev server supports hot module replacement and displays errors in-browser.
 
-In production, `deploy.sh` starts the present backend services and waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the present services' capability contracts (the message contract defines four purposes: `message_box`, `message_send`, `message_notifications`, and `message_group_manage` owned-only), creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
+In production, `deploy.sh` starts the present backend services and waits for their health checks, then runs a one-shot seed job from the app image before starting the new app release. The seed registers the first-party auth client and the present services' capability contracts (the message contract is revision 3 with five purposes: `message_box`, `message_send`, `message_notifications`, owned-only `message_group_manage`, and `message_moderation`), creates the first admin from `ADMIN_USERNAME`/`ADMIN_PASSWORD` (`.env.seed`) when auth has no accounts, enforces the configured account when `ADMIN_PASSWORD` is set, and seeds the optional active interrupt phrase profile when absent. An empty `ADMIN_PASSWORD` skips account reconciliation while contract registration still runs; a missing `ADMIN_USERNAME` outside development fails closed. A failed seed stops the new release; a previously running release keeps serving. Local development keeps a dev-only startup fallback. See [auth-initialization.md](auth-initialization.md).
 
 ### 4. Run Tests
 
@@ -116,13 +116,14 @@ loopback fake SMTP/HTTP sink for address verification and metadata-only
 notification capture; the app uses
 `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}` with the message service origin
 validation pinned to the same value. Fresh disposable auth/message databases
-receive the version 2 message contract directly, and the serial message suite
+receive the revision 3 message contract directly, and the serial message suite
 covers E2EE identity/recovery/group setup/two-phase send/decrypt/restore,
 managed/plaintext flows, admin read-only all-group visibility and sender-only
 retry, recipient notification preferences/mutes and metadata-only email,
 fresh direct groups and bounded titles, P19 first-reply threads/flat replies
 and a public-board demonstration, P20/P21 limitations and identity reset,
-auth keyset pagination, cursor recovery, and the composer-driven broadcast
+moderation lexicon warnings/blocks, messaging-scoped bans, auth keyset
+pagination, cursor recovery, and the composer-driven broadcast
 flow. Real microphone, AEC, Opus, WSS, TTS, and live SMTP verification stay on
 the deployed Docker/Caddy stack. The suite never attaches to the developer
 `.next` or `data/` directories.
@@ -207,6 +208,7 @@ Host: ./deploy.sh (production deploy)
 | `/admin/messages` | Dynamic | Message stats, service-defined settings, label catalog/non-admin cap, and retention cleanup (protected) |
 | `/admin/messages/groups` | Dynamic | Read-only all durable groups (including direct/expanded/deleted) and failed-fan-out discovery (protected) |
 | `/admin/messages/broadcast` | Dynamic | Plaintext subject/body composer over staged all-active audiences with a creator-only tab-open auto-runner and bounded durable records (protected) |
+| `/admin/messages/moderation` | Dynamic | Sensitive-word lexicon JSON editor with revision CAS, user moderation lookup/history, manual warning issues/revocation, messaging ban/unban, and bounded audit-event history (protected) |
 | `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/session` | Dynamic | Current-session probe |
