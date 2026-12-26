@@ -27,6 +27,7 @@ import {
   findGroupLabelConfig,
   getMessageLabelCatalog,
 } from "@/lib/message-labels";
+import { moderationTextForPayload } from "@/lib/message-moderation";
 import {
   getE2eeRecipientReadiness,
   resolveMessageRecipientUsernames,
@@ -265,6 +266,7 @@ export async function sendConversationMessageAction(
     }
     const protection = group.contentProtection;
     let envelope: string;
+    let moderationText: string | undefined;
     if (protection === "e2ee") {
       const rawEnvelope = singleFormString(formData, "contentEnvelope");
       if (rawEnvelope === null || rawEnvelope === "") {
@@ -284,15 +286,17 @@ export async function sendConversationMessageAction(
       if (formData.get("contentEnvelope") !== null) {
         return { success: false, error: REQUEST_REJECTED_MESSAGE };
       }
+      const payload = {
+        kind: parsed.content.kind,
+        subject: parsed.content.subject,
+        body: parsed.content.body,
+      };
       envelope = await composeServerEnvelope({
         protection,
-        payload: {
-          kind: parsed.content.kind,
-          subject: parsed.content.subject,
-          body: parsed.content.body,
-        },
+        payload,
         groupId,
       });
+      moderationText = moderationTextForPayload(payload);
     }
     const notificationPath = conversationNotificationPath(groupId);
     const prepared = await reservePreparedMessage({
@@ -315,6 +319,7 @@ export async function sendConversationMessageAction(
     const displayName = senderNameForUser(session.user);
     await sendGroupMessage(session.token, budget.maxRecipients, groupId, {
       ...prepared.envelopeInput,
+      ...(moderationText === undefined ? {} : { moderationText }),
       notificationPath,
       ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
     });

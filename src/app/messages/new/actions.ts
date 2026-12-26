@@ -15,6 +15,7 @@ import {
   groupSendBudget,
   validateDirectGroupCreateInput,
 } from "@/lib/message-groups";
+import { moderationTextForPayload } from "@/lib/message-moderation";
 import {
   getE2eeRecipientReadiness,
   resolveMessageRecipientUsernames,
@@ -122,13 +123,14 @@ export async function sendDirectMessageAction(
         redirectTo: `/messages/${encodeURIComponent(groupId)}?setup=1`,
       };
     }
+    const payload = {
+      kind: parsed.content.kind,
+      subject: parsed.content.subject,
+      body: parsed.content.body,
+    };
     const envelope = await composeServerEnvelope({
       protection: protection as "plaintext" | "managed",
-      payload: {
-        kind: parsed.content.kind,
-        subject: parsed.content.subject,
-        body: parsed.content.body,
-      },
+      payload,
       groupId,
     });
     const notificationPath = conversationNotificationPath(groupId);
@@ -151,6 +153,7 @@ export async function sendDirectMessageAction(
     const displayName = senderNameForUser(user);
     await sendGroupMessage(token, budget.maxRecipients, groupId, {
       ...prepared.envelopeInput,
+      moderationText: moderationTextForPayload(payload),
       notificationPath,
       ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
     });

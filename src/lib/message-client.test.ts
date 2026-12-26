@@ -554,6 +554,7 @@ describe("groups, direct starts, messages, and threads", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "plaintext" as const,
       contentEnvelope,
+      moderationText: "Hello\nBody text",
       senderDisplayName: "Viewer",
     };
     await sendGroupMessage("session", 20, group.id, input);
@@ -574,6 +575,7 @@ describe("groups, direct starts, messages, and threads", () => {
       idempotencyKey: input.idempotencyKey,
       contentProtection: "plaintext",
       contentEnvelope,
+      moderationText: "Hello\nBody text",
       senderDisplayName: "Viewer",
     });
     expect(JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body))).toMatchObject({
@@ -586,6 +588,20 @@ describe("groups, direct starts, messages, and threads", () => {
     expect((fetchMock.mock.calls[4] as [string])[0]).toBe(
       `http://message.test:8084/message/api/v1/threads/${thread.id}`,
     );
+  });
+
+  it("requires bounded moderationText for app-readable sends", async () => {
+    const base = {
+      idempotencyKey: "key-12345678",
+      contentProtection: "plaintext" as const,
+      contentEnvelope,
+    };
+    for (const input of [base, { ...base, moderationText: "a".repeat(65_537) }]) {
+      await expect(sendGroupMessage("session", 2, group.id, input)).rejects.toMatchObject({
+        code: "invalid_request",
+      });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -627,6 +643,7 @@ describe("audience and admin helpers", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "plaintext",
       contentEnvelope,
+      moderationText: "Hello\nBody text",
     });
     expect((fetchMock.mock.calls[0] as [string])[0]).toBe(
       "http://message.test:8084/message/api/v1/audiences",

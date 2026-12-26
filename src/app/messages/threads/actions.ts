@@ -21,6 +21,7 @@ import {
   groupSendBudget,
 } from "@/lib/message-groups";
 import { getMessageLabelCatalog } from "@/lib/message-labels";
+import { moderationTextForPayload } from "@/lib/message-moderation";
 import { getCryptoGroupWrapCoverage } from "@/lib/message-crypto-store";
 import {
   assertEnvelopeForProtection,
@@ -261,6 +262,7 @@ export async function createThreadAction(
       return { success: false, error: CONTENT_PROTECTION_UNSUPPORTED_MESSAGE };
     }
     let envelope: string;
+    let moderationText: string | undefined;
     if (effectiveProtection === "e2ee") {
       const rawEnvelope = singleFormString(formData, "contentEnvelope");
       if (rawEnvelope === null || rawEnvelope === "") {
@@ -279,16 +281,18 @@ export async function createThreadAction(
       if (formData.get("contentEnvelope") !== null) {
         return { success: false, error: REQUEST_REJECTED_MESSAGE };
       }
+      const payload = {
+        kind: parsed.content.kind,
+        subject: parsed.content.subject,
+        body: parsed.content.body,
+      };
       envelope = await composeServerEnvelope({
         protection: effectiveProtection,
-        payload: {
-          kind: parsed.content.kind,
-          subject: parsed.content.subject,
-          body: parsed.content.body,
-        },
+        payload,
         ...(groupId === undefined ? {} : { groupId }),
         rootMessageId: root.id,
       });
+      moderationText = moderationTextForPayload(payload);
     }
     const notificationPath = groupId ? conversationNotificationPath(groupId) : undefined;
     const prepared = await reservePreparedMessage({
@@ -315,6 +319,7 @@ export async function createThreadAction(
     const displayName = senderNameForUser(session.user);
     const result = await createThread(session.token, budget.maxRecipients, {
       ...prepared.envelopeInput,
+      ...(moderationText === undefined ? {} : { moderationText }),
       ...(notificationPath === undefined ? {} : { notificationPath }),
       ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
       rootMessageId: root.id,
@@ -397,6 +402,7 @@ export async function sendThreadReplyAction(
       return { success: false, error: CONTENT_PROTECTION_UNSUPPORTED_MESSAGE };
     }
     let envelope: string;
+    let moderationText: string | undefined;
     if (effectiveProtection === "e2ee") {
       const rawEnvelope = singleFormString(formData, "contentEnvelope");
       if (rawEnvelope === null || rawEnvelope === "") {
@@ -415,16 +421,18 @@ export async function sendThreadReplyAction(
       if (formData.get("contentEnvelope") !== null) {
         return { success: false, error: REQUEST_REJECTED_MESSAGE };
       }
+      const payload = {
+        kind: parsed.content.kind,
+        subject: parsed.content.subject,
+        body: parsed.content.body,
+      };
       envelope = await composeServerEnvelope({
         protection: effectiveProtection,
-        payload: {
-          kind: parsed.content.kind,
-          subject: parsed.content.subject,
-          body: parsed.content.body,
-        },
+        payload,
         ...(groupId === undefined ? {} : { groupId }),
         rootMessageId: thread.rootMessageId,
       });
+      moderationText = moderationTextForPayload(payload);
     }
     const notificationPath = threadNotificationPath(thread.id);
     const prepared = await reservePreparedMessage({
@@ -452,6 +460,7 @@ export async function sendThreadReplyAction(
     const displayName = senderNameForUser(session.user);
     await sendThreadReply(session.token, budget.maxRecipients, thread.id, {
       ...prepared.envelopeInput,
+      ...(moderationText === undefined ? {} : { moderationText }),
       notificationPath,
       ...(displayName === undefined ? {} : { senderDisplayName: displayName }),
       ...(replyToMessageId === undefined ? {} : { replyToMessageId }),

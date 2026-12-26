@@ -322,6 +322,7 @@ describe("createThreadAction", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "managed",
       contentEnvelope: ENVELOPE,
+      moderationText: "Root\nBody",
       notificationPath: `/messages/${GROUP_ID}`,
       senderDisplayName: "Viewer",
       rootMessageId: ROOT_ID,
@@ -355,6 +356,7 @@ describe("createThreadAction", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "managed",
       contentEnvelope: ENVELOPE,
+      moderationText: "Root\nBody",
       senderDisplayName: "Viewer",
       rootMessageId: ROOT_ID,
     });
@@ -653,6 +655,7 @@ describe("sendThreadReplyAction", () => {
       idempotencyKey: "key-12345678",
       contentProtection: "managed",
       contentEnvelope: ENVELOPE,
+      moderationText: "Reply\nReply body",
       notificationPath: `/messages/threads/${THREAD_ID}`,
       senderDisplayName: "Viewer",
       replyToMessageId: "m0",

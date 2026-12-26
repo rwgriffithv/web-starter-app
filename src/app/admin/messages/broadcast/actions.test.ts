@@ -187,12 +187,14 @@ function expectedEnvelope(
   idempotencyKey: string;
   contentProtection: "plaintext";
   contentEnvelope: string;
+  moderationText: string;
   senderDisplayName: string;
 } {
   return {
     idempotencyKey: broadcastIdempotencyKey(broadcastId),
     contentProtection: "plaintext",
     contentEnvelope: buildPlaintextEnvelope({ kind: "demo_note", subject, body }),
+    moderationText: `${subject}\n${body}`,
     senderDisplayName: "Viewer User",
   };
 }

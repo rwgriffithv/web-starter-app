@@ -28,6 +28,7 @@ import {
   type MessageStructuredPayload,
   type MessageWrapFields,
 } from "./message-crypto-protocol";
+import { isModerationText } from "./message-moderation";
 
 export type {
   MessageContentProtection,
@@ -1428,6 +1429,12 @@ export interface MessageEnvelopeInput {
   idempotencyKey: string;
   contentProtection: MessageContentProtection;
   contentEnvelope: string;
+  /**
+   * Transient searchable text for app-readable (`plaintext`/`managed`)
+   * sends, extracted from the validated structured payload by the parent.
+   * Required for those modes and forbidden for `e2ee`.
+   */
+  moderationText?: string;
   notificationPath?: string;
   senderDisplayName?: string;
 }
@@ -1437,11 +1444,29 @@ function envelopeBody(
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   validateEnvelopeInput(input);
+  if (input.contentProtection === "e2ee") {
+    if (input.moderationText !== undefined) {
+      throw new MessageServiceError({
+        source: "message",
+        status: 0,
+        code: "invalid_request",
+      });
+    }
+  } else if (!isModerationText(input.moderationText)) {
+    throw new MessageServiceError({
+      source: "message",
+      status: 0,
+      code: "invalid_request",
+    });
+  }
   return {
     ...extra,
     idempotencyKey: input.idempotencyKey,
     contentProtection: input.contentProtection,
     contentEnvelope: input.contentEnvelope,
+    ...(input.contentProtection === "e2ee"
+      ? {}
+      : { moderationText: input.moderationText }),
     ...(input.notificationPath === undefined
       ? {}
       : { notificationPath: input.notificationPath }),

@@ -243,6 +243,7 @@ describe("sendDirectMessageAction", () => {
         idempotencyKey: "key-12345678",
         contentProtection: "plaintext",
         contentEnvelope: ENVELOPE,
+        moderationText: "Subject\nBody",
         notificationPath: `/messages/${GROUP_ID}`,
         senderDisplayName: "Viewer",
       },

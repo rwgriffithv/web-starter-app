@@ -18,6 +18,7 @@ import {
   validateMessageStructuredPayload,
   type MessageStructuredPayload,
 } from "./message-crypto-protocol";
+import { moderationTextForPayload } from "./message-moderation";
 import { senderDisplayNameForSend } from "./message-sender";
 import {
   groupSendBudget,
@@ -100,6 +101,7 @@ export function composeBroadcastEnvelopeInput(
     idempotencyKey: broadcastIdempotencyKey(input.broadcastId),
     contentProtection: "plaintext",
     contentEnvelope: buildPlaintextEnvelope(payload),
+    moderationText: moderationTextForPayload(payload),
     ...(input.notificationPath === undefined
       ? {}
       : { notificationPath: input.notificationPath }),
