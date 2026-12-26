@@ -277,9 +277,9 @@ describe("admin message actions", () => {
     warn.mockRestore();
   });
 
-  it("ships all 36 service definition keys through the fixture", () => {
-    expect(MESSAGE_SETTING_DEFINITIONS).toHaveLength(36);
-    expect(new Set(MESSAGE_SETTING_DEFINITIONS.map((item) => item.key)).size).toBe(36);
+  it("ships all 38 service definition keys through the fixture", () => {
+    expect(MESSAGE_SETTING_DEFINITIONS).toHaveLength(38);
+    expect(new Set(MESSAGE_SETTING_DEFINITIONS.map((item) => item.key)).size).toBe(38);
   });
 });
 

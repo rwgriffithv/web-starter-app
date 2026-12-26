@@ -30,7 +30,7 @@ describe("MessageSettingsForm", () => {
       },
     });
     const { container } = render(<MessageSettingsForm settings={settings} />);
-    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(36);
+    expect(container.querySelectorAll('input[name^="setting_"]')).toHaveLength(38);
     expect(
       screen.getByLabelText("Idempotency tombstone retention (days)"),
     ).toHaveValue(31);

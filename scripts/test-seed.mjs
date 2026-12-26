@@ -109,6 +109,20 @@ const MESSAGE_PURPOSE_DEFINITIONS = [
       },
     },
   },
+  {
+    name: "message_moderation",
+    description:
+      "Read the subject's own moderation status and acknowledge the subject's own warnings.",
+    defaultTtlSeconds: 600,
+    maxTtlSeconds: 3600,
+    maxMintsPerMinute: 600,
+    claimSchema: {
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["status", "acknowledge"] },
+      },
+    },
+  },
 ];
 const TOTAL_PURPOSES = PURPOSE_DEFINITIONS.length + MESSAGE_PURPOSE_DEFINITIONS.length;
 const SEED_ENTRYPOINT = path.resolve("dist/scripts/seed.js");
@@ -143,7 +157,7 @@ const contract = {
 };
 
 const messageContract = {
-  version: 2,
+  version: 3,
   audience: "message",
   purposes: MESSAGE_PURPOSE_DEFINITIONS.map((purpose) => ({
     ...purpose,

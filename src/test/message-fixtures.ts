@@ -102,7 +102,7 @@ export function makeOutboxDetail(overrides: Partial<OutboxDetail> = {}): OutboxD
   };
 }
 
-/** Mirrors the message-server's 36 definitions in service order. */
+/** Mirrors the message-server's 38 definitions in service order. */
 export const MESSAGE_SETTING_DEFINITIONS: MessageSettingDefinition[] = [
   { key: "rate_limit_send", label: "Messages sent per principal", default: 30, min: 1, max: 100000, unit: "req/window" },
   { key: "rate_limit_send_global", label: "Messages sent globally", default: 300, min: 1, max: 100000, unit: "req/window" },
@@ -140,6 +140,8 @@ export const MESSAGE_SETTING_DEFINITIONS: MessageSettingDefinition[] = [
   { key: "rate_limit_group_manage", label: "Group management writes per principal", default: 60, min: 1, max: 100000, unit: "req/window" },
   { key: "rate_limit_group_send", label: "Group/thread sends per principal", default: 30, min: 1, max: 100000, unit: "req/window" },
   { key: "rate_limit_group_send_global", label: "Group/thread sends globally", default: 300, min: 1, max: 100000, unit: "req/window" },
+  { key: "rate_limit_moderation_write", label: "Moderation admin writes per service token", default: 60, min: 1, max: 100000, unit: "req/window" },
+  { key: "moderation_history_retention_days", label: "Moderation history retention", default: 365, min: 1, max: 3650, unit: "days" },
 ];
 
 export function makeMessageSettings(

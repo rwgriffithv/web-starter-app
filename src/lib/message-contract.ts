@@ -17,11 +17,12 @@ import { isArrayOf, isBoolean, isFiniteNumber, isRecord, isString, type JsonReco
  * authority.
  */
 export const MESSAGE_CONTRACT_AUDIENCE = "message";
-export const MESSAGE_CONTRACT_VERSION = 2;
+export const MESSAGE_CONTRACT_VERSION = 3;
 export const MESSAGE_PURPOSE_BOX = "message_box";
 export const MESSAGE_PURPOSE_SEND = "message_send";
 export const MESSAGE_PURPOSE_NOTIFICATIONS = "message_notifications";
 export const MESSAGE_PURPOSE_GROUP_MANAGE = "message_group_manage";
+export const MESSAGE_PURPOSE_MODERATION = "message_moderation";
 
 /** Absolute bounds shared with the message contract claim schemas. */
 export const MESSAGE_MAX_RECIPIENTS = 1_000_000;

@@ -382,12 +382,13 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   expect(oldListBody).not.toContain("Durable groups");
 
   const contract = await getMessageCapabilityContract();
-  expect(contract.version).toBe(2);
+  expect(contract.version).toBe(3);
   expect(contract.audience).toBe("message");
   const purposeNames = contract.purposes.map((purpose) => purpose.name).sort();
   expect(purposeNames).toEqual([
     "message_box",
     "message_group_manage",
+    "message_moderation",
     "message_notifications",
     "message_send",
   ]);
@@ -415,7 +416,7 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   await page.goto("/admin/messages");
   await expect(page.getByRole("heading", { name: "Statistics" })).toBeVisible();
   expect(await page.locator(".stat-card").count()).toBe(17);
-  expect(await page.locator('input[name^="setting_"]').count()).toBe(36);
+  expect(await page.locator('input[name^="setting_"]').count()).toBe(38);
   await expect(page.getByLabel("Label catalog JSON")).toBeVisible();
   await expect(page.getByLabel("Non-admin group member limit cap")).toBeVisible();
 

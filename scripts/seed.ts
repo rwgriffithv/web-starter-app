@@ -13,6 +13,7 @@ import {
 import {
   MESSAGE_PURPOSE_BOX,
   MESSAGE_PURPOSE_GROUP_MANAGE,
+  MESSAGE_PURPOSE_MODERATION,
   MESSAGE_PURPOSE_NOTIFICATIONS,
   MESSAGE_PURPOSE_SEND,
   registerMessageCapabilityContract,
@@ -126,6 +127,7 @@ async function main(): Promise<void> {
       MESSAGE_PURPOSE_SEND,
       MESSAGE_PURPOSE_NOTIFICATIONS,
       MESSAGE_PURPOSE_GROUP_MANAGE,
+      MESSAGE_PURPOSE_MODERATION,
     ],
   });
   if (message.skipped) {

@@ -10,6 +10,8 @@ import {
   mintMessageBoxCapability,
   mintMessageGroupManageCapability,
   mintMessageGroupReadCapability,
+  mintMessageModerationAcknowledgeCapability,
+  mintMessageModerationStatusCapability,
   mintMessageNotificationsCapability,
   mintMessageSendCapability,
 } from "./message-capabilities";
@@ -160,6 +162,40 @@ describe("mintMessageNotificationsCapability", () => {
       { action: "manage" },
       undefined,
       { timeoutMs: 10_000 },
+    );
+  });
+});
+
+describe("mintMessageModerationStatusCapability", () => {
+  it("mints message_moderation with action status", async () => {
+    const status = await mintMessageModerationStatusCapability("session", { timeoutMs: 2_000 });
+    expect(status).toEqual(capability);
+    expect(mockMint).toHaveBeenLastCalledWith(
+      "session",
+      "message_moderation",
+      { action: "status" },
+      undefined,
+      { timeoutMs: 2_000 },
+    );
+  });
+
+  it("rejects empty session tokens", async () => {
+    await expect(mintMessageModerationStatusCapability("   ")).rejects.toBeInstanceOf(
+      MessageCapabilityError,
+    );
+    expect(mockMint).not.toHaveBeenCalled();
+  });
+});
+
+describe("mintMessageModerationAcknowledgeCapability", () => {
+  it("mints message_moderation with action acknowledge", async () => {
+    await mintMessageModerationAcknowledgeCapability("session");
+    expect(mockMint).toHaveBeenLastCalledWith(
+      "session",
+      "message_moderation",
+      { action: "acknowledge" },
+      undefined,
+      {},
     );
   });
 });

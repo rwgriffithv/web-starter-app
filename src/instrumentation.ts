@@ -47,6 +47,7 @@ export async function register(): Promise<void> {
     const {
       MESSAGE_PURPOSE_BOX,
       MESSAGE_PURPOSE_GROUP_MANAGE,
+      MESSAGE_PURPOSE_MODERATION,
       MESSAGE_PURPOSE_NOTIFICATIONS,
       MESSAGE_PURPOSE_SEND,
       registerMessageCapabilityContract,
@@ -60,6 +61,7 @@ export async function register(): Promise<void> {
         MESSAGE_PURPOSE_SEND,
         MESSAGE_PURPOSE_NOTIFICATIONS,
         MESSAGE_PURPOSE_GROUP_MANAGE,
+        MESSAGE_PURPOSE_MODERATION,
       ],
       retry: { attempts: 10, delayMs: 1000 },
     });

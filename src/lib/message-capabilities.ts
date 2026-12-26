@@ -8,6 +8,7 @@ import {
   MESSAGE_MAX_RECIPIENTS,
   MESSAGE_PURPOSE_BOX,
   MESSAGE_PURPOSE_GROUP_MANAGE,
+  MESSAGE_PURPOSE_MODERATION,
   MESSAGE_PURPOSE_NOTIFICATIONS,
   MESSAGE_PURPOSE_SEND,
 } from "./message-contract";
@@ -152,6 +153,46 @@ export async function mintMessageNotificationsCapability(
   return mintCapability(
     sessionToken,
     MESSAGE_PURPOSE_NOTIFICATIONS,
+    claims,
+    undefined,
+    mintOptions(options),
+  );
+}
+
+/**
+ * Request the self-scoped moderation status capability. The claim restricts
+ * the grant to `action: "status"`; the service scopes every operation to the
+ * verified subject.
+ */
+export async function mintMessageModerationStatusCapability(
+  sessionToken: string,
+  options: MessageCapabilityOptions = {},
+): Promise<CapabilityResult> {
+  requireSessionToken(sessionToken);
+  const claims: JsonRecord = { action: "status" };
+  return mintCapability(
+    sessionToken,
+    MESSAGE_PURPOSE_MODERATION,
+    claims,
+    undefined,
+    mintOptions(options),
+  );
+}
+
+/**
+ * Request the self-scoped moderation acknowledge capability. The claim
+ * restricts the grant to `action: "acknowledge"`; the warning id is scoped
+ * server-side to the verified subject.
+ */
+export async function mintMessageModerationAcknowledgeCapability(
+  sessionToken: string,
+  options: MessageCapabilityOptions = {},
+): Promise<CapabilityResult> {
+  requireSessionToken(sessionToken);
+  const claims: JsonRecord = { action: "acknowledge" };
+  return mintCapability(
+    sessionToken,
+    MESSAGE_PURPOSE_MODERATION,
     claims,
     undefined,
     mintOptions(options),
