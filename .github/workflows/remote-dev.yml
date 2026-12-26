@@ -17,6 +17,9 @@ on:
 jobs:
   go:
     runs-on: ubuntu-latest
+    env:
+      # remote-dev is a standalone Go module; never use a workspace in CI.
+      GOWORK: "off"
     defaults:
       run:
         working-directory: agent-dev-env/remote-dev
