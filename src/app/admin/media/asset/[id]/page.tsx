@@ -16,6 +16,7 @@ import {
 import { libraryReferenceKey } from "@/lib/media-library";
 import {
   buildMediaDelivery,
+  mediaFileUrl,
   type MediaDeliveryView,
   type MediaUrlScope,
 } from "@/lib/media-delivery";
@@ -70,32 +71,46 @@ export default async function AdminMediaAssetPage({
     );
   }
 
-  const access = await privateAssetAccess(id, await getSessionToken());
-  const urlScope: MediaUrlScope | null = access
-    ? { visibility: "private", capability: access.capability }
-    : null;
-  const view: MediaDeliveryView | null = access
-    ? buildMediaDelivery(manifest, {
+  let urlScope: MediaUrlScope | null = null;
+  let view: MediaDeliveryView | null = null;
+  if (reference.asset.visibility === "public") {
+    // Public library entries use public delivery URLs and never receive a
+    // private capability.
+    const scope: MediaUrlScope = { visibility: "public" };
+    urlScope = scope;
+    view = buildMediaDelivery(manifest, {
+      fileUrl: (file) => mediaFileUrl(scope, id, file),
+      sizes: DETAIL_SIZES,
+      alt: manifest.originalName,
+      loading: "eager",
+    });
+  } else {
+    const access = await privateAssetAccess(id, await getSessionToken());
+    if (access) {
+      urlScope = { visibility: "private", capability: access.capability };
+      view = buildMediaDelivery(manifest, {
         fileUrl: (file) => access.fileUrl(id, file),
         sizes: DETAIL_SIZES,
         alt: manifest.originalName,
         loading: "eager",
-      })
-    : null;
+      });
+    }
+  }
+  const visibilityLabel = reference.asset.visibility === "public" ? "Public" : "Private";
 
   return (
     <>
       <Header
         title="Media Asset"
-        description="This page reads one asset with a media_read_asset capability; the same grant covers every image, video, audio, and poster derivative."
+        description="This page reads one referenced library asset's manifest. Public entries use public delivery URLs; private entries use a media_read_asset capability covering every derivative."
       />
       <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>
         <Link href="/admin/media/library">← Back to library</Link>
       </p>
       {!view ? (
         <p style={{ fontSize: "0.85rem", color: "#c0392b" }}>
-          Private media is unavailable. The capability or media service could not
-          be reached.
+          {visibilityLabel} media is unavailable. The capability or media service could
+          not be reached.
         </p>
       ) : view.kind === "image" ? (
         <>
@@ -167,6 +182,14 @@ export default async function AdminMediaAssetPage({
         <dt style={{ color: "var(--color-muted)" }}>Library key</dt>
         <dd>
           <code>{reference.ref.key}</code>
+        </dd>
+        <dt style={{ color: "var(--color-muted)" }}>Visibility</dt>
+        <dd>{visibilityLabel}</dd>
+        <dt style={{ color: "var(--color-muted)" }}>Tags</dt>
+        <dd>
+          {reference.ref.tags.length === 0
+            ? "None"
+            : reference.ref.tags.map((tag) => tag.name).join(", ")}
         </dd>
       </dl>
     </>

@@ -9,6 +9,21 @@ import {
   testVideoManifest,
 } from "@/test/media-fixtures";
 import { MediaLibraryGrid, type MediaLibraryCardView } from "./media-library-grid";
+
+const routerRefresh = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: routerRefresh }),
+}));
+vi.mock("@/app/admin/media/library/actions", () => ({
+  listLibraryTagsAction: vi.fn(async () => ({
+    success: true,
+    data: { items: [], total: 0, limit: 20, offset: 0 },
+  })),
+  setLibraryItemTagsAction: vi.fn(async () => ({ success: true, data: { tags: [] } })),
+  createLibraryTagAction: vi.fn(),
+  renameLibraryTagAction: vi.fn(),
+  deleteLibraryTagAction: vi.fn(),
+}));
 import { DERIVATIVE_POLL_INTERVAL_MS } from "./use-media-derivative-poll";
 
 const VIDEO_ID = "c".repeat(64);
@@ -25,6 +40,8 @@ function cardsFor(cap: string): MediaLibraryCardView[] {
       originalName: "photo.png",
       kindLabel: "image · image/png",
       badge: null,
+      visibility: "private",
+      tags: [{ id: "e".repeat(64), name: "Hero" }],
       view: buildMediaDelivery(testImageManifest(), {
         fileUrl: fileUrl(TEST_ASSET_ID),
         sizes: CARD_SIZES,
@@ -36,6 +53,8 @@ function cardsFor(cap: string): MediaLibraryCardView[] {
       originalName: "clip.mp4",
       kindLabel: "video · video/mp4",
       badge: "Optimizing",
+      visibility: "private",
+      tags: [],
       view: buildMediaDelivery(
         testVideoManifest({ av1: "pending", h264: "ready" }, { assetId: VIDEO_ID }),
         { fileUrl: fileUrl(VIDEO_ID), sizes: CARD_SIZES },
@@ -47,6 +66,8 @@ function cardsFor(cap: string): MediaLibraryCardView[] {
       originalName: "track.mp3",
       kindLabel: "audio · audio/mpeg",
       badge: "Optimizing",
+      visibility: "private",
+      tags: [],
       view: buildMediaDelivery(
         testAudioManifest({ opus: "ready", aac: "pending" }, { assetId: AUDIO_ID }),
         { fileUrl: fileUrl(AUDIO_ID), sizes: CARD_SIZES },
@@ -113,6 +134,10 @@ describe("MediaLibraryGrid", () => {
       />,
     );
     expect(container.querySelectorAll(".media-library-card")).toHaveLength(3);
+    expect(container.querySelectorAll(".media-library-card")[0]?.textContent).toContain("Hero");
+    expect(container.querySelectorAll(".media-library-card")[0]?.textContent).toContain(
+      "Private",
+    );
     expect(container.querySelectorAll(".media-status")).toHaveLength(0);
     expect(container.querySelectorAll(".badge")).toHaveLength(2);
     expect(mediaAttributeValues(container).every((value) => value.includes("cap=cap-old"))).toBe(
@@ -230,6 +255,54 @@ describe("MediaLibraryGrid", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("uses public URL scopes for public cards in rendering and derivative polling without capabilities", async () => {
+    const publicCards: MediaLibraryCardView[] = [
+      {
+        key: `library:${VIDEO_ID}`,
+        mediaId: VIDEO_ID,
+        originalName: "clip.mp4",
+        kindLabel: "video · video/mp4",
+        badge: "Optimizing",
+        visibility: "public",
+        tags: [],
+        view: buildMediaDelivery(
+          testVideoManifest({ av1: "pending", h264: "ready" }, { assetId: VIDEO_ID }),
+          {
+            fileUrl: (file) => `/media/public/${VIDEO_ID}/${file}`,
+            sizes: CARD_SIZES,
+          },
+        ) as MediaDeliveryView,
+      },
+    ];
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        items: [
+          testVideoManifest({ av1: "ready", h264: "ready" }, { assetId: VIDEO_ID }),
+        ],
+      }),
+    );
+    const { container } = render(
+      <MediaLibraryGrid
+        cards={publicCards}
+        sizes={CARD_SIZES}
+        urlScope={{ visibility: "public" }}
+        deleteAction={deleteAction}
+      />,
+    );
+    expect(container.textContent).toContain("Public");
+    expect(container.innerHTML).not.toContain("cap=");
+    await pollTick();
+    expect(
+      Array.from(container.querySelectorAll("video source")).map((source) =>
+        source.getAttribute("src"),
+      ),
+    ).toEqual([
+      `/media/public/${VIDEO_ID}/av1.webm`,
+      `/media/public/${VIDEO_ID}/h264.mp4`,
+    ]);
+    expect(container.innerHTML).not.toContain("cap=");
+  });
+
   it("renders one delete form per card wired with the action and media id", async () => {
     const cards = cardsFor("cap-old");
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -247,7 +320,7 @@ describe("MediaLibraryGrid", () => {
     expect(
       forms.map((form) => (form.querySelector("input[name=mediaId]") as HTMLInputElement).value),
     ).toEqual(cards.map((card) => card.mediaId));
-    expect(container.querySelectorAll(".media-library-card button")).toHaveLength(3);
+    expect(container.querySelectorAll(".media-library-card button")).toHaveLength(6);
 
     await act(async () => {
       fireEvent.click(forms[0]!.querySelector("button")!);

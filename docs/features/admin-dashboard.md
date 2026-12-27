@@ -101,20 +101,23 @@ Active sessions for the signed-in admin (`src/app/admin/sessions/page.tsx`), lis
 
 ### `/admin/media` — Media
 
-Media configuration (`src/app/admin/media/page.tsx`) with Server Actions for:
+Media configuration (`src/app/admin/media/page.tsx`) with Server Actions, the reusable picker, and upload/finalize route handlers for:
 
-- **Home Page Background** — public image/video uploaded to the media service
-- **Admin Background** — private image/video rendered with a short-lived `media_read_reference` capability
-- **Private Library** — tus uploads with `media_upload`, a namespace-scoped grid, and asset-scoped detail
+- **Home Page Background** — public image/video uploaded or selected from the public library with the reusable Upload/Browse picker; picker uploads also create a public `library:<assetId>` entry with optional tags
+- **Admin Background** — private image/video uploaded or selected from the private library with the reusable Upload/Browse picker and rendered with a short-lived `media_read_reference` capability
+- **Media Library** — link to `/admin/media/library` for the Public and Private library tabs, filename/tag search, tag management, uploads, and per-card deletion
 - **Media Server Limits** — per-IP rate limits, upload size, quota, capability lifetimes, and transform capacity from the media service
 
-### `/admin/media/library` — Private Library
+### `/admin/media/library` — Media Library
 
-Lists the app's `library:` references and renders them with one
-`media_read_namespace` capability. The browser uploader requests one
-`media_upload` capability per file, uploads with tus, then calls the finalize
-route to publish `library:<assetId>`. Each item links to
-`/admin/media/asset/[id]`, which mints a single `media_read_asset` capability.
+Splits the app's `library:` references into **Private** and **Public** tabs with
+URL-state search, tag filter, and bounded pagination. Each tab uploads only its
+own visibility through `media_upload`, displays namespace-wide tag counts, and
+supports tag create/rename/delete, card tag assignment, and per-card deletion.
+Private cards share one `media_read_namespace` capability; public cards use
+public delivery URLs without a private capability. Each item links to
+`/admin/media/asset/[id]`, which shows public entries without capabilities and
+mints a single `media_read_asset` capability for private entries.
 
 ### `/admin/speech` — Speech
 
@@ -162,13 +165,15 @@ admin/layout.tsx          ← Server Component (guard + background)
         ├── admin/users/[sub]/sessions/page.tsx ← Server Component (another user's sessions)
         ├── admin/sessions/page.tsx ← Server Component (session list + client probe)
         ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
-        ├── admin/media/page.tsx ← Server Component (media settings + client forms)
+        ├── admin/media/page.tsx ← Server Component (background pickers, settings, and forms)
+        ├── admin/media/library/page.tsx ← Server Component (Public/Private tabs, tags, filters, uploader, cards)
+        ├── admin/media/asset/[id]/page.tsx ← Server Component (asset detail and delivery)
         ├── admin/speech/page.tsx ← Server Component (speech settings + profile forms)
         ├── admin/messages/page.tsx ← Server Component (message stats + settings/GC client forms)
         └── admin/settings/page.tsx ← Server Component (general settings + client form)
 ```
 
-All admin pages are Server Components. `AdminShell` is the admin chrome Client Component that owns only the sidebar/drawer state; the media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), the messages page renders `message-settings-form.tsx` and `gc-form.tsx`, and the settings page renders `settings-forms.tsx`. Data fetching and mutations stay on the server.
+All admin pages are Server Components. `AdminShell` is the admin chrome Client Component that owns only the sidebar/drawer state; the media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), the library page renders `MediaTagFilter`, `MediaTagEditor`, `LibraryUploader`, and `MediaLibraryGrid` leaves, the messages page renders `message-settings-form.tsx` and `gc-form.tsx`, and the settings page renders `settings-forms.tsx`. Data fetching and mutations stay on the server.
 
 ## Styling
 

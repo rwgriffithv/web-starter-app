@@ -9,9 +9,15 @@ import {
   type MediaDeliveryView,
   type MediaUrlScope,
 } from "@/lib/media-delivery";
+import type {
+  MediaReferenceTagView,
+  MediaTagView,
+} from "@/lib/media-admin-types";
+import type { MediaVisibility } from "@/lib/media-manifest";
 import { LibraryDeleteForm, type LibraryDeleteAction } from "./library-delete-form";
 import { MediaAudio } from "./media-audio";
 import { MediaPicture } from "./media-picture";
+import { MediaTagAssignment } from "./media-tag-editor";
 import { MediaVideo } from "./media-video";
 import { useMediaDerivativePoll } from "./use-media-derivative-poll";
 
@@ -22,24 +28,38 @@ export interface MediaLibraryCardView {
   kindLabel: string;
   badge: string | null;
   view: MediaDeliveryView | null;
+  visibility: MediaVisibility;
+  tags: MediaReferenceTagView[];
 }
 
 export interface MediaLibraryGridProps {
   cards: MediaLibraryCardView[];
   /** HTML sizes used when rebuilding card views from polled status. */
   sizes: string;
-  /** Existing private capability scope shared by every card; null disables polling. */
+  /** Visibility/capability scope shared by every card in the active tab. */
   urlScope: MediaUrlScope | null;
   /** Server Action that removes one card's library reference. */
   deleteAction: LibraryDeleteAction;
+  /** First bounded tag page for per-card tag assignment selectors. */
+  initialTags?: MediaTagView[];
+  initialTagTotal?: number;
+  initialTagLimit?: number;
 }
 
 /**
  * One client boundary rebuilds pending cards from status-only manifest polls
- * using the grid's existing namespace capability scope, without re-minting or
- * replacing capability URLs.
+ * using the active tab's visibility scope, without re-minting or replacing
+ * capability URLs.
  */
-export function MediaLibraryGrid({ cards, sizes, urlScope, deleteAction }: MediaLibraryGridProps) {
+export function MediaLibraryGrid({
+  cards,
+  sizes,
+  urlScope,
+  deleteAction,
+  initialTags = [],
+  initialTagTotal = 0,
+  initialTagLimit,
+}: MediaLibraryGridProps) {
   const [polled, setPolled] = useState(() => ({ base: cards, cards }));
   // Prop changes (new server render) replace local polled updates without an
   // effect by snapshotting which cards the local state was derived from.
@@ -84,7 +104,7 @@ export function MediaLibraryGrid({ cards, sizes, urlScope, deleteAction }: Media
 
   return (
     <div className="media-library-grid">
-      {liveCards.map(({ key, mediaId, originalName, kindLabel, badge, view }) => (
+      {liveCards.map(({ key, mediaId, originalName, kindLabel, badge, view, visibility, tags }) => (
         <div key={key} className="media-library-card">
           <div className="media-library-preview">
             {view?.kind === "image" && view.picture ? (
@@ -116,7 +136,7 @@ export function MediaLibraryGrid({ cards, sizes, urlScope, deleteAction }: Media
               </span>
             )}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
             <Link
               href={`/admin/media/asset/${mediaId}`}
               style={{ fontSize: "0.85rem", fontWeight: 600, color: "inherit" }}
@@ -124,10 +144,21 @@ export function MediaLibraryGrid({ cards, sizes, urlScope, deleteAction }: Media
               {originalName}
             </Link>
             {badge && <span className="badge">{badge}</span>}
+            <span className="media-visibility-label">
+              {visibility === "public" ? "Public" : "Private"}
+            </span>
           </div>
           <div style={{ fontSize: "0.75rem", color: "var(--color-muted)" }}>
             {kindLabel}
           </div>
+          <MediaTagAssignment
+            mediaId={mediaId}
+            label={originalName}
+            assignedTags={tags}
+            initialTags={initialTags}
+            initialTotal={initialTagTotal}
+            {...(initialTagLimit === undefined ? {} : { initialLimit: initialTagLimit })}
+          />
           <LibraryDeleteForm mediaId={mediaId} deleteAction={deleteAction} />
         </div>
       ))}

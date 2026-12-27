@@ -201,9 +201,9 @@ Host: ./deploy.sh (production deploy)
 | `/admin/users/[sub]/sessions` | Dynamic | Another user's sessions, revoke one or all (protected) |
 | `/admin/sessions` | Dynamic | Active sessions + session probe (protected) |
 | `/admin/auth` | Dynamic | Runtime auth policy settings (protected) |
-| `/admin/media` | Dynamic | Backgrounds, library link, and media server limits (protected) |
-| `/admin/media/library` | Dynamic | Library grid + tus uploader (protected) |
-| `/admin/media/asset/[id]` | Dynamic | Asset detail with one asset capability (protected) |
+| `/admin/media` | Dynamic | Backgrounds (Upload/Browse picker), library link, and media server limits (protected) |
+| `/admin/media/library` | Dynamic | Public/Private media library tabs with search, tags, visibility-aware uploader, cards, and pagination (protected) |
+| `/admin/media/asset/[id]` | Dynamic | Public/private asset detail with visibility-appropriate delivery and tags (protected) |
 | `/admin/speech` | Dynamic | Speech settings, phrase profiles, and active interrupt profile (protected) |
 | `/admin/messages` | Dynamic | Message stats, service-defined settings, structured label catalog/non-admin cap, and retention cleanup (protected) |
 | `/admin/messages/groups` | Dynamic | Read-only all durable groups (including direct/expanded/deleted) and failed-fan-out discovery (protected) |
@@ -213,9 +213,11 @@ Host: ./deploy.sh (production deploy)
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/session` | Dynamic | Current-session probe |
 | `/api/speech/capability` | Dynamic | Signed-in speech capability mint (optional request-scoped phrases profile) |
-| `/api/admin/media/upload` | Dynamic | Admin background uploads |
+| `/api/admin/media/upload` | Dynamic | Admin picker upload staging (`{assetId}` only) |
 | `/api/admin/media/upload-capability` | Dynamic | Bounded `media_upload` capability (admins only) |
-| `/api/admin/media/finalize` | Dynamic | Publish an uploaded asset to the library |
+| `/api/admin/media/finalize` | Dynamic | Picker background target or library publication with optional tags |
+| `/api/admin/media/derivative-status` | Dynamic | Validated status-only manifests for pending admin media (admins only) |
+| `/api/media/background-status` | Dynamic | Public home background video status |
 | `404` | Dynamic | Custom not-found page |
 | `error` | Client | Error boundary with retry |
 

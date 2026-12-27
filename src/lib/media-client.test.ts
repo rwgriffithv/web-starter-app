@@ -1,21 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createMediaTag,
   deleteMedia,
   deleteMediaReference,
+  deleteMediaTag,
   getMediaAsset,
   getMediaManifest,
   getMediaManifests,
   getMediaReference,
   getMediaSettings,
   getMediaStats,
+  getMediaTag,
   isMediaManifest,
+  isMediaTag,
   listMediaReferences,
+  listMediaTags,
   MediaServiceError,
   mediaReferenceNamespace,
   mediaServiceErrorCode,
   mediaUploadTimeoutMs,
   publicMediaUrl,
   putMediaReference,
+  renameMediaTag,
+  replaceMediaReferenceTags,
   uploadMedia,
   type MediaManifest,
 } from "./media-client";
@@ -72,6 +79,7 @@ function referenceResponse(overrides: Record<string, unknown> = {}) {
       key: "home_background",
       assetId: HASH,
       payload: {},
+      tags: [],
       createdAt: "",
       updatedAt: "",
       ...overrides,
@@ -775,5 +783,158 @@ describe("media-client", () => {
   it("requires a token", async () => {
     delete process.env.MEDIA_API_TOKEN;
     await expect(listMediaReferences("ns")).rejects.toThrow("MEDIA_API_TOKEN");
+  });
+
+  it("serializes reference tag/search/visibility/repeated kind filters", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ items: [referenceResponse()], total: 1, limit: 5, offset: 2 }),
+    );
+    await listMediaReferences("web-starter-app", "library:", {
+      q: "äö & name",
+      tag: HASH,
+      visibility: "public",
+      kinds: ["image", "video"],
+      limit: 5,
+      offset: 2,
+    });
+    const [url] = fetchMock.mock.calls[0] as [string];
+    const parsed = new URL(url);
+    expect(parsed.pathname).toBe("/media/api/v1/refs");
+    expect(parsed.searchParams.get("namespace")).toBe("web-starter-app");
+    expect(parsed.searchParams.get("prefix")).toBe("library:");
+    expect(parsed.searchParams.get("q")).toBe("äö & name");
+    expect(parsed.searchParams.get("tag")).toBe(HASH);
+    expect(parsed.searchParams.get("visibility")).toBe("public");
+    expect(parsed.searchParams.getAll("kind")).toEqual(["image", "video"]);
+    expect(parsed.searchParams.get("limit")).toBe("5");
+    expect(parsed.searchParams.get("offset")).toBe("2");
+  });
+
+  it("rejects reference responses missing tags or with malformed tag entries", async () => {
+    const malformed = [
+      referenceResponse({ tags: undefined }),
+      referenceResponse({ tags: null }),
+      referenceResponse({ tags: "Hero" }),
+      referenceResponse({ tags: [{ id: "bad", name: "Hero" }] }),
+      referenceResponse({ tags: [{ id: HASH }] }),
+      referenceResponse({ tags: [{ id: HASH, name: 5 }] }),
+    ];
+    for (const candidate of malformed) {
+      fetchMock.mockResolvedValueOnce(jsonResponse(candidate));
+      await expect(getMediaReference("app", "key")).rejects.toThrow(
+        "invalid media service response",
+      );
+    }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(referenceResponse({ tags: [{ id: HASH, name: "Hero" }] })),
+    );
+    const result = await getMediaReference("app", "key");
+    expect(result.ref.tags).toEqual([{ id: HASH, name: "Hero" }]);
+  });
+
+  it("writes explicit empty tags on reference PUT and replaces tags through the tags route", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(referenceResponse()))
+      .mockResolvedValueOnce(
+        jsonResponse(referenceResponse({ tags: [{ id: HASH, name: "Hero" }] })),
+      );
+    await putMediaReference("web-starter-app", "home_background", HASH, {}, []);
+    await replaceMediaReferenceTags("web-starter-app", "library:key", [HASH]);
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(firstUrl).toBe(
+      "http://media.test:8081/media/api/v1/refs/web-starter-app/home_background",
+    );
+    expect(JSON.parse(firstInit.body as string)).toEqual({
+      assetId: HASH,
+      payload: {},
+      tags: [],
+    });
+    const [secondUrl, secondInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(secondUrl).toBe(
+      "http://media.test:8081/media/api/v1/refs/web-starter-app/library%3Akey/tags",
+    );
+    expect(secondInit.method).toBe("PUT");
+    expect(JSON.parse(secondInit.body as string)).toEqual({ tagIds: [HASH] });
+  });
+
+  it("lists, reads, creates, renames, and deletes tags with runtime guards", async () => {
+    const tag = {
+      id: HASH,
+      namespace: "web-starter-app",
+      name: "Hero",
+      referenceCount: 2,
+      createdAt: "2026-12-27T00:00:00Z",
+      updatedAt: "2026-12-27T00:00:00Z",
+    };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ items: [tag], total: 1, limit: 20, offset: 0 }))
+      .mockResolvedValueOnce(jsonResponse(tag))
+      .mockResolvedValueOnce(jsonResponse({ ...tag, referenceCount: 0 }, 201))
+      .mockResolvedValueOnce(jsonResponse({ ...tag, name: "Hero 2" }))
+      .mockResolvedValueOnce(jsonResponse({ success: true }));
+
+    await expect(
+      listMediaTags("web-starter-app", { q: "he", limit: 20, offset: 0 }),
+    ).resolves.toEqual({ items: [tag], total: 1, limit: 20, offset: 0 });
+    await expect(getMediaTag(HASH)).resolves.toEqual(tag);
+    await expect(createMediaTag("web-starter-app", "Hero")).resolves.toMatchObject({
+      referenceCount: 0,
+    });
+    await expect(renameMediaTag(HASH, "Hero 2")).resolves.toMatchObject({ name: "Hero 2" });
+    await expect(deleteMediaTag(HASH)).resolves.toEqual({ success: true });
+
+    const [listUrl] = fetchMock.mock.calls[0] as [string];
+    expect(listUrl).toBe(
+      "http://media.test:8081/media/api/v1/tags?namespace=web-starter-app&q=he&limit=20&offset=0",
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      `http://media.test:8081/media/api/v1/tags/${HASH}`,
+    );
+    const [postUrl, postInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(postUrl).toBe("http://media.test:8081/media/api/v1/tags");
+    expect(postInit.method).toBe("POST");
+    expect(JSON.parse(postInit.body as string)).toEqual({
+      namespace: "web-starter-app",
+      name: "Hero",
+    });
+    const [, patchInit] = fetchMock.mock.calls[3] as [string, RequestInit];
+    expect(patchInit.method).toBe("PATCH");
+    expect(JSON.parse(patchInit.body as string)).toEqual({ name: "Hero 2" });
+    const [, deleteInit] = fetchMock.mock.calls[4] as [string, RequestInit];
+    expect(deleteInit.method).toBe("DELETE");
+  });
+
+  it("rejects malformed tag and tag-list responses", async () => {
+    const tag = {
+      id: HASH,
+      namespace: "web-starter-app",
+      name: "Hero",
+      referenceCount: 0,
+      createdAt: "",
+      updatedAt: "",
+    };
+    expect(isMediaTag(tag)).toBe(true);
+    for (const candidate of [
+      { ...tag, id: "bad" },
+      { ...tag, namespace: 1 },
+      { ...tag, name: null },
+      { ...tag, referenceCount: -1 },
+      { ...tag, referenceCount: 1.5 },
+      { ...tag, createdAt: 1 },
+    ]) {
+      expect(isMediaTag(candidate)).toBe(false);
+    }
+    for (const body of [
+      { items: null, total: 0, limit: 20, offset: 0 },
+      { items: [{ ...tag, referenceCount: "0" }], total: 0, limit: 20, offset: 0 },
+      { items: [], total: 0, limit: 20 },
+    ]) {
+      fetchMock.mockResolvedValueOnce(jsonResponse(body));
+      await expect(listMediaTags("web-starter-app")).rejects.toThrow(
+        "invalid media service response",
+      );
+    }
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ...tag, referenceCount: -1 }));
+    await expect(getMediaTag(HASH)).rejects.toThrow("invalid media service response");
   });
 });

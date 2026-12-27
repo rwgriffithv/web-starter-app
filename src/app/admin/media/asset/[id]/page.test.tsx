@@ -57,13 +57,20 @@ const mockManifest = vi.mocked(getMediaManifest);
 const mockAccess = vi.mocked(privateAssetAccess);
 const mockPoll = vi.mocked(useMediaDerivativePoll);
 
-function reference(assetId = TEST_ASSET_ID) {
+function reference(
+  assetId = TEST_ASSET_ID,
+  options: {
+    visibility?: "public" | "private";
+    tags?: Array<{ id: string; name: string }>;
+  } = {},
+) {
   return {
     ref: {
       namespace: "web-starter-app",
       key: `library:${assetId}`,
       assetId,
       payload: {},
+      tags: options.tags ?? [],
       createdAt: "",
       updatedAt: "",
     },
@@ -77,7 +84,7 @@ function reference(assetId = TEST_ASSET_ID) {
       width: 10,
       height: 10,
       kind: "image" as const,
-      visibility: "private" as const,
+      visibility: options.visibility ?? ("private" as const),
       createdAt: "",
       referenced: true,
       referencedAt: "",
@@ -164,6 +171,27 @@ describe("AdminMediaAssetPage", () => {
     expect(link.getAttribute("href")).toBe(
       `/media/private/${TEST_ASSET_ID}/original.pdf?cap=asset-cap`,
     );
+  });
+
+  it("renders public library assets with public URLs, tags, and no private capability", async () => {
+    const tagId = "e".repeat(64);
+    mockReference.mockResolvedValue(
+      reference(TEST_ASSET_ID, {
+        visibility: "public",
+        tags: [{ id: tagId, name: "Hero" }],
+      }),
+    );
+    mockManifest.mockResolvedValue(testImageManifest());
+    const { container, getByText } = render(
+      await AdminMediaAssetPage({ params: params() }),
+    );
+    expect(container.querySelector("picture img")?.getAttribute("src")).toBe(
+      `/media/public/${TEST_ASSET_ID}/lg.jpg`,
+    );
+    expect(container.innerHTML).not.toContain("cap=");
+    expect(mockAccess).not.toHaveBeenCalled();
+    expect(getByText("Public")).toBeInTheDocument();
+    expect(getByText("Hero")).toBeInTheDocument();
   });
 
   it("fails closed when the capability mint is unavailable", async () => {

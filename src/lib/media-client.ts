@@ -22,8 +22,10 @@ import {
   isRecord,
   isString,
 } from "./guards";
+import { MEDIA_TAG_ID_PATTERN } from "./media-admin-types";
 
 export { isMediaManifest } from "./media-manifest";
+export { MEDIA_TAG_ID_PATTERN } from "./media-admin-types";
 export type {
   MediaAudioEntry,
   MediaAudioVariant,
@@ -81,11 +83,18 @@ export interface MediaMetadata {
 
 // A media-side reference is an app-owned key that keeps an asset live. The
 // payload is opaque JSON owned by the caller; the service never interprets it.
+// Tags belong to the reference (never to the asset) and are always present.
+export interface MediaReferenceTag {
+  id: string;
+  name: string;
+}
+
 export interface MediaReference {
   namespace: string;
   key: string;
   assetId: string;
   payload: unknown;
+  tags: MediaReferenceTag[];
   createdAt: string;
   updatedAt: string;
 }
@@ -105,6 +114,24 @@ export interface MediaReferenceList {
   limit: number;
   offset: number;
 }
+
+export interface MediaTag {
+  id: string;
+  namespace: string;
+  name: string;
+  referenceCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaTagList {
+  items: MediaTag[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type DeleteTagResult = DeleteReferenceResult;
 
 export interface DeleteMediaResult {
   success: boolean;
@@ -202,6 +229,15 @@ function isMediaMetadata(value: unknown): value is MediaMetadata {
   );
 }
 
+function isMediaReferenceTag(value: unknown): value is MediaReferenceTag {
+  return (
+    isRecord(value) &&
+    isString(value.id) &&
+    MEDIA_TAG_ID_PATTERN.test(value.id) &&
+    isString(value.name)
+  );
+}
+
 function isMediaReference(value: unknown): value is MediaReference {
   if (!isRecord(value)) return false;
   return (
@@ -209,6 +245,7 @@ function isMediaReference(value: unknown): value is MediaReference {
     isString(value.key) &&
     isString(value.assetId) &&
     "payload" in value &&
+    isArrayOf(value.tags, isMediaReferenceTag) &&
     isString(value.createdAt) &&
     isString(value.updatedAt)
   );
@@ -230,6 +267,29 @@ function isMediaReferenceList(value: unknown): value is MediaReferenceList {
   return (
     isRecord(value) &&
     isArrayOf(value.items, isMediaReferenceResponse) &&
+    isFiniteNumber(value.total) &&
+    isFiniteNumber(value.limit) &&
+    isFiniteNumber(value.offset)
+  );
+}
+
+export function isMediaTag(value: unknown): value is MediaTag {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.id) &&
+    MEDIA_TAG_ID_PATTERN.test(value.id) &&
+    isString(value.namespace) &&
+    isString(value.name) &&
+    isNonNegativeInteger(value.referenceCount) &&
+    isString(value.createdAt) &&
+    isString(value.updatedAt)
+  );
+}
+
+function isMediaTagList(value: unknown): value is MediaTagList {
+  return (
+    isRecord(value) &&
+    isArrayOf(value.items, isMediaTag) &&
     isFiniteNumber(value.total) &&
     isFiniteNumber(value.limit) &&
     isFiniteNumber(value.offset)
@@ -492,24 +552,99 @@ export async function getMediaManifests(
   return items;
 }
 
+export interface MediaReferenceListOptions extends MediaRequestOptions {
+  limit?: number;
+  offset?: number;
+  tag?: string;
+  q?: string;
+  visibility?: MediaVisibility;
+  kinds?: MediaKind[];
+}
+
 /**
- * List reference/asset pairs in one namespace with an exact key prefix. This is
- * management metadata for parent-owned library pages; the media capability
- * still authorizes each actual read.
+ * List reference/asset pairs in one namespace with an exact key prefix and
+ * optional tag/search/visibility/kind filters. This is management metadata for
+ * parent-owned library pages; the media capability still authorizes each read.
  */
 export function listMediaReferences(
   namespace: string,
   prefix?: string,
-  options: MediaRequestOptions & { limit?: number; offset?: number } = {},
+  options: MediaReferenceListOptions = {},
 ): Promise<MediaReferenceList> {
   const params = new URLSearchParams({ namespace });
   if (prefix !== undefined) params.set("prefix", prefix);
+  if (options.tag !== undefined) params.set("tag", options.tag);
+  if (options.q !== undefined) params.set("q", options.q);
+  if (options.visibility !== undefined) params.set("visibility", options.visibility);
+  for (const kind of options.kinds ?? []) params.append("kind", kind);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.offset !== undefined) params.set("offset", String(options.offset));
   return mediaFetch<MediaReferenceList>(
     `/media/api/v1/refs?${params.toString()}`,
     { timeoutMs: options.timeoutMs ?? MEDIA_READ_TIMEOUT_MS },
     isMediaReferenceList,
+  );
+}
+
+export interface MediaTagListOptions extends MediaRequestOptions {
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function listMediaTags(
+  namespace: string,
+  options: MediaTagListOptions = {},
+): Promise<MediaTagList> {
+  const params = new URLSearchParams({ namespace });
+  if (options.q !== undefined) params.set("q", options.q);
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.offset !== undefined) params.set("offset", String(options.offset));
+  return mediaFetch<MediaTagList>(
+    `/media/api/v1/tags?${params.toString()}`,
+    { timeoutMs: options.timeoutMs ?? MEDIA_READ_TIMEOUT_MS },
+    isMediaTagList,
+  );
+}
+
+export function getMediaTag(
+  tagId: string,
+  options: MediaRequestOptions = {},
+): Promise<MediaTag> {
+  return mediaFetch<MediaTag>(
+    `/media/api/v1/tags/${encodeURIComponent(tagId)}`,
+    { timeoutMs: options.timeoutMs ?? MEDIA_READ_TIMEOUT_MS },
+    isMediaTag,
+  );
+}
+
+export function createMediaTag(namespace: string, name: string): Promise<MediaTag> {
+  return mediaFetch<MediaTag>(
+    "/media/api/v1/tags",
+    {
+      method: "POST",
+      body: JSON.stringify({ namespace, name }),
+    },
+    isMediaTag,
+  );
+}
+
+export function renameMediaTag(tagId: string, name: string): Promise<MediaTag> {
+  return mediaFetch<MediaTag>(
+    `/media/api/v1/tags/${encodeURIComponent(tagId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    },
+    isMediaTag,
+  );
+}
+
+export function deleteMediaTag(tagId: string): Promise<DeleteTagResult> {
+  return mediaFetch<DeleteTagResult>(
+    `/media/api/v1/tags/${encodeURIComponent(tagId)}`,
+    { method: "DELETE" },
+    isDeleteReferenceResult,
   );
 }
 
@@ -530,12 +665,29 @@ export function putMediaReference(
   key: string,
   assetId: string,
   payload: unknown,
+  tags?: string[],
 ): Promise<MediaReferenceResponse> {
+  const body = tags === undefined ? { assetId, payload } : { assetId, payload, tags };
   return mediaFetch<MediaReferenceResponse>(
     referencePath(namespace, key),
     {
       method: "PUT",
-      body: JSON.stringify({ assetId, payload }),
+      body: JSON.stringify(body),
+    },
+    isMediaReferenceResponse,
+  );
+}
+
+export function replaceMediaReferenceTags(
+  namespace: string,
+  key: string,
+  tagIds: string[],
+): Promise<MediaReferenceResponse> {
+  return mediaFetch<MediaReferenceResponse>(
+    `${referencePath(namespace, key)}/tags`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ tagIds }),
     },
     isMediaReferenceResponse,
   );

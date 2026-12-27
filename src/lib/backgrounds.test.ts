@@ -61,6 +61,7 @@ function referenceResponse(assetId = HASH) {
       key: HOME_BACKGROUND_KEY,
       assetId,
       payload: {},
+      tags: [],
       createdAt: "",
       updatedAt: "",
     },
@@ -358,6 +359,7 @@ describe("setBackground", () => {
       HOME_BACKGROUND_KEY,
       HASH,
       {},
+      [],
     );
   });
 

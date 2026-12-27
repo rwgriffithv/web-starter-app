@@ -54,6 +54,7 @@ function reference() {
       key: "home_background",
       assetId: TEST_ASSET_ID,
       payload: {},
+      tags: [],
       createdAt: "",
       updatedAt: "",
     },

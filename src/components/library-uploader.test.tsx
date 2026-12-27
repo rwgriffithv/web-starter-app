@@ -147,7 +147,11 @@ describe("LibraryUploader", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [finalizeUrl, finalizeInit] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(finalizeUrl).toBe("/api/admin/media/finalize");
-    expect(JSON.parse(finalizeInit.body as string)).toEqual({ assetId: HASH, target: "library" });
+    expect(JSON.parse(finalizeInit.body as string)).toEqual({
+      assetId: HASH,
+      target: "library",
+      visibility: "private",
+    });
     expect(refresh).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
   });
@@ -164,6 +168,45 @@ describe("LibraryUploader", () => {
       filename: "clip.mp4",
       visibility: "private",
     });
+  });
+
+  it("threads public visibility through capability, tus metadata, finalize, and errors", async () => {
+    fetchMock
+      .mockResolvedValueOnce(capabilityResponse())
+      .mockResolvedValueOnce(jsonResponse({ error: "invalid_asset" }, 422));
+    render(<LibraryUploader visibility="public" />);
+    const file = new File(["image"], "public.png", { type: "image/png" });
+    pickFiles([file]);
+
+    await waitFor(() => expect(tusState.uploads).toHaveLength(1));
+    const [, capabilityInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(capabilityInit.body as string)).toEqual({
+      maxBytes: file.size,
+      visibility: "public",
+      kind: "image",
+      ttl: 900,
+    });
+    expect(tusState.uploads[0]!.options.metadata).toEqual({
+      filename: "public.png",
+      visibility: "public",
+      kind: "image",
+    });
+
+    const onSuccess = tusState.uploads[0]!.options.onSuccess as SuccessHandler;
+    await act(async () => {
+      await onSuccess({
+        lastResponse: { getHeader: (name) => (name === "x-media-asset-id" ? HASH : undefined) },
+      });
+    });
+    const [, finalizeInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(finalizeInit.body as string)).toEqual({
+      assetId: HASH,
+      target: "library",
+      visibility: "public",
+    });
+    expect(
+      await screen.findByText(/Only public images, videos, and audio files/),
+    ).toBeInTheDocument();
   });
 
   it("accepts .opus files and maps oversized upload errors", async () => {
@@ -233,6 +276,19 @@ describe("LibraryUploader", () => {
     expect(
       await screen.findByText(/Only private images, videos, and audio files/),
     ).toBeInTheDocument();
+
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(capabilityResponse())
+      .mockResolvedValueOnce(jsonResponse({ error: "finalize_timeout" }, 504));
+    pickFiles([imageFile("slow.png")]);
+    await waitFor(() => expect(tusState.uploads).toHaveLength(3));
+    const onTimeout = tusState.uploads[2]!.options.onSuccess as SuccessHandler;
+    await onTimeout({ lastResponse: { getHeader: () => HASH } });
+    expect(
+      await screen.findByText(/timed out while publishing\. Refresh to check/),
+    ).toBeInTheDocument();
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("shows Preparing and Publishing states while the flow is in flight", async () => {

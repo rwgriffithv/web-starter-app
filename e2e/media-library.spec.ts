@@ -4,6 +4,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mediaAdminCredentials } from "./credentials";
 import {
   assertSharedCapability,
+  collectHydrationWarnings,
   collectMediaUrls,
   unsignedPath,
 } from "./support/media";
@@ -30,10 +31,23 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/admin/);
 }
 
-async function uploadToLibrary(page: Page, name: string, mimeType: string, filePath: string) {
-  await page.goto("/admin/media/library");
+async function uploadToLibrary(
+  page: Page,
+  name: string,
+  mimeType: string,
+  filePath: string,
+  visibility: "public" | "private" = "private",
+) {
+  await page.goto(
+    visibility === "public"
+      ? "/admin/media/library?visibility=public"
+      : "/admin/media/library",
+  );
   await page.waitForLoadState("networkidle");
-  await page.locator("input[type=file]").setInputFiles({
+  await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
+    visibility === "public" ? "Public" : "Private",
+  );
+  await page.locator(".media-library-upload input[type=file]").setInputFiles({
     name,
     mimeType,
     buffer: await fs.readFile(filePath),
@@ -42,6 +56,36 @@ async function uploadToLibrary(page: Page, name: string, mimeType: string, fileP
   await expect(link).toBeVisible({ timeout: 30000 });
   const card = page.locator(".media-library-card").filter({ has: link });
   return { link, card };
+}
+
+async function createTag(page: Page, name: string): Promise<void> {
+  const panel = page.locator(".media-tag-panel");
+  await panel.getByLabel("New tag name").fill(name);
+  await panel.getByRole("button", { name: "Create tag" }).click();
+  await expect(panel.getByText("Tag created.")).toBeVisible();
+  await expect(panel.getByLabel(`Rename tag ${name}`)).toBeVisible();
+}
+
+async function renameTag(page: Page, oldName: string, newName: string): Promise<void> {
+  const panel = page.locator(".media-tag-panel");
+  await panel.getByLabel(`Rename tag ${oldName}`).fill(newName);
+  await panel.getByRole("button", { name: `Save rename for ${oldName}` }).click();
+  await expect(panel.getByText("Tag renamed.")).toBeVisible();
+  await expect(panel.getByLabel(`Rename tag ${newName}`)).toBeVisible();
+}
+
+async function deleteTag(page: Page, name: string): Promise<void> {
+  const panel = page.locator(".media-tag-panel");
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel.getByRole("button", { name: `Delete tag ${name}` }).click();
+  await expect(panel.getByText("Tag deleted.")).toBeVisible();
+  await expect(panel.getByLabel(`Rename tag ${name}`)).toHaveCount(0);
+}
+
+async function deleteCard(page: Page, card: ReturnType<Page["locator"]>): Promise<void> {
+  page.once("dialog", (dialog) => dialog.accept());
+  await card.getByRole("button", { name: "Delete" }).click();
+  await expect(card).toHaveCount(0, { timeout: 15000 });
 }
 
 test.describe.configure({ mode: "serial" });
@@ -287,5 +331,147 @@ test.describe("media library", () => {
     await page.goto(detailHref!);
     await expect(page.getByRole("heading", { name: "404" })).toBeVisible();
     await expect(page.getByText("Page not found.")).toBeVisible();
+  });
+
+  test("public and private tabs isolate uploads/delivery and support search, tags, and deletion", async ({ page }) => {
+    test.setTimeout(120_000);
+    const hydrationWarnings = collectHydrationWarnings(page);
+    await login(page);
+    const stamp = Date.now();
+    const publicName = `library-public-${stamp}.png`;
+    const privateName = `library-private-${stamp}.png`;
+    const tagName = `e2e-public-tag-${stamp}`;
+    const renamedTag = `${tagName}-renamed`;
+
+    const originalPrivate = await uploadToLibrary(
+      page,
+      privateName,
+      "image/png",
+      LIBRARY_IMAGE,
+      "private",
+    );
+    const { link: publicLink, card: publicCard } = await uploadToLibrary(
+      page,
+      publicName,
+      "image/png",
+      LIBRARY_IMAGE,
+      "public",
+    );
+
+    await expect(page.locator(".media-library-context")).toContainText(
+      "Active tab: Public library",
+    );
+    await expect(publicCard.locator(".media-visibility-label")).toHaveText("Public");
+    await expect(publicCard.locator("picture img")).toHaveAttribute(
+      "src",
+      /\/media\/public\/[a-f0-9]{64}\/[A-Za-z0-9._-]+\.jpg$/,
+    );
+    const publicUrls = await collectMediaUrls(publicCard);
+    expect(publicUrls.length).toBeGreaterThan(0);
+    for (const url of publicUrls) {
+      const parsed = new URL(url, page.url());
+      expect(parsed.pathname).toMatch(/^\/media\/public\/[a-f0-9]{64}\//);
+      expect(parsed.searchParams.get("cap")).toBeNull();
+    }
+    expect(await publicCard.innerHTML()).not.toContain("cap=");
+
+    const detailHref = await publicLink.getAttribute("href");
+    const assetId = detailHref?.split("/").pop() ?? "";
+    expect(assetId).toMatch(/^[a-f0-9]{64}$/);
+    const mismatch = await page.request.post("/api/admin/media/finalize", {
+      data: { assetId, target: "library", visibility: "private" },
+    });
+    expect(mismatch.status()).toBe(422);
+    expect(await mismatch.json()).toEqual({ error: "invalid_asset" });
+    const idempotent = await page.request.post("/api/admin/media/finalize", {
+      data: { assetId, target: "library", visibility: "public" },
+    });
+    expect(idempotent.status()).toBe(200);
+    expect(await idempotent.json()).toEqual({
+      success: true,
+      key: `library:${assetId}`,
+    });
+
+    await createTag(page, tagName);
+    await expect(
+      page.locator(".media-tag-panel .media-tag-row", { hasText: tagName }),
+    ).toContainText("0 namespace-wide references");
+    await renameTag(page, tagName, renamedTag);
+
+    await publicCard
+      .getByRole("button", { name: `Edit tags for ${publicName}` })
+      .click();
+    const assignment = publicCard.getByRole("group", {
+      name: `Choose tags for ${publicName}`,
+    });
+    await assignment.getByLabel(`Search tags for ${publicName}`).fill(renamedTag);
+    await assignment.getByRole("button", { name: /^Search$/ }).click();
+    await expect(assignment.getByLabel(`Assign tag ${renamedTag}`)).toBeVisible();
+    await assignment.getByLabel(`Assign tag ${renamedTag}`).check();
+    await assignment.getByRole("button", { name: "Save tags" }).click();
+    await expect(publicCard.getByLabel(`Tags for ${publicName}`, { exact: true })).toContainText(
+      renamedTag,
+    );
+    await expect(publicCard.getByLabel(`Tags for ${publicName}`, { exact: true })).toBeVisible();
+
+    const tagFilter = page.locator(".media-tag-filter");
+    await tagFilter.getByLabel("Search filter tags").fill(renamedTag);
+    await tagFilter.getByRole("button", { name: "Search tags" }).click();
+    const filterOption = tagFilter
+      .locator(".media-tag-option")
+      .filter({ hasText: renamedTag });
+    await expect(filterOption).toContainText("1 namespace-wide reference");
+    await filterOption.click();
+    await expect(page).toHaveURL(/[?&]tag=[a-f0-9]{64}/);
+    await expect(page.locator(".media-library-active-tag")).toContainText(renamedTag);
+    await expect(publicLink).toBeVisible();
+
+    const filters = page.locator(".media-library-filters");
+    await filters.getByLabel("Search filename").fill(publicName);
+    await filters.getByRole("button", { name: "Search" }).click();
+    await expect(page).toHaveURL(new RegExp(`q=${publicName.replace(/\./g, "\\.")}`));
+    await expect(publicLink).toBeVisible();
+
+    // Switching tabs preserves filters and resets pagination; the active
+    // filters match nothing in Private, while clearing filters shows the
+    // private entry and never the public entry.
+    await page.getByRole("link", { name: "Private", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]q=library-public-/);
+    await expect(page).toHaveURL(/[?&]tag=[a-f0-9]{64}/);
+    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
+      "Private",
+    );
+    await expect(page.getByText("No matches for the active filters in the Private library.")).toBeVisible();
+    await expect(publicLink).toHaveCount(0);
+    await filters.getByRole("link", { name: "Clear filters" }).click();
+    await expect(page).not.toHaveURL(/[?&](q|tag|offset)=/);
+    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
+      "Private",
+    );
+    await expect(originalPrivate.link).toBeVisible();
+    await expect(publicLink).toHaveCount(0);
+
+    await filters.getByLabel("Search filename").fill(privateName);
+    await filters.getByRole("button", { name: "Search" }).click();
+    await expect(originalPrivate.link).toBeVisible();
+    await expect(publicLink).toHaveCount(0);
+    await page.getByRole("link", { name: "Public", exact: true }).click();
+    await expect(page).toHaveURL(/visibility=public/);
+    await expect(page).toHaveURL(/[?&]q=library-private-/);
+    await expect(
+      page.getByText("No matches for the active filters in the Public library."),
+    ).toBeVisible();
+    await expect(originalPrivate.link).toHaveCount(0);
+    await filters.getByRole("link", { name: "Clear filters" }).click();
+    await expect(publicLink).toBeVisible();
+
+    await deleteTag(page, renamedTag);
+    await expect(publicCard.locator(".media-tag-assignment")).toContainText("No tags");
+    await expect(publicLink).toBeVisible();
+    await deleteCard(page, publicCard);
+    await page.getByRole("link", { name: "Private", exact: true }).click();
+    await expect(originalPrivate.link).toBeVisible();
+    await deleteCard(page, originalPrivate.card);
+    expect(hydrationWarnings).toEqual([]);
   });
 });

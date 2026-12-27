@@ -180,7 +180,9 @@ export async function setBackground(key: string, mediaId: string | null): Promis
   }
 
   try {
-    await putMediaReference(namespace, key, mediaId, {});
+    // Target writes explicitly clear tags so tags on a previous background
+    // key are never inherited when the reference is repointed.
+    await putMediaReference(namespace, key, mediaId, {}, []);
   } catch (error) {
     if (
       error instanceof MediaServiceError &&

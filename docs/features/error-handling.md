@@ -48,17 +48,19 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /admin/users/[sub]/sessions → Another user's active sessions
 /admin/sessions      →  Active sessions and session probe
 /admin/auth          →  Auth runtime settings
-/admin/media         →  Media backgrounds and limits
-/admin/media/library →  Private library grid and tus uploader
-/admin/media/asset/[id] →  Private asset detail
+/admin/media         →  Media backgrounds (Upload/Browse picker) and limits
+/admin/media/library →  Public/Private media library, search, tags, uploads, delete
+/admin/media/asset/[id] →  Public/private asset detail
 /admin/speech        →  Speech settings and phrase profiles
 /admin/settings      →  General settings
 /api/health          →  Health check
 /api/auth/session    →  Current-session probe
 /api/speech/capability →  Signed-in speech capability mint
-/api/admin/media/upload           →  Admin background upload
+/api/admin/media/upload           →  Admin picker upload staging
 /api/admin/media/upload-capability →  Admin media_upload capability
-/api/admin/media/finalize         →  Admin library publication
+/api/admin/media/finalize         →  Admin picker target or library publication
+/api/admin/media/derivative-status → Admin derivative status polling
+/api/media/background-status      →  Public home background video status
 /anything-else       →  404
 ```
 

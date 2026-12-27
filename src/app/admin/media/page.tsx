@@ -10,13 +10,80 @@ import {
   publicBackgroundView,
 } from "@/lib/backgrounds";
 import { getSessionToken } from "@/lib/auth";
+import {
+  MEDIA_PICKER_ALLOWED_KINDS,
+  MEDIA_PICKER_PAGE_SIZE,
+  type MediaPickerBrowseResult,
+  type MediaPickerTagPage,
+} from "@/lib/media-admin-types";
 import { getMediaSettings, type MediaSettings } from "@/lib/media-client";
+import { listLibraryPage, listLibraryTags } from "@/lib/media-library";
+import type { MediaVisibility } from "@/lib/media-manifest";
 import { privateBackgroundView } from "@/lib/private-backgrounds";
 import { logServerFailure } from "@/lib/observability";
 import { ClearBackgroundForm, MediaSettingsForm } from "./media-forms";
 
 const ACCEPT =
   "image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm,video/quicktime";
+
+interface PickerPreload<T> {
+  data: T | null;
+  unavailable: boolean;
+}
+
+async function loadPickerBrowse(
+  visibility: MediaVisibility,
+): Promise<PickerPreload<MediaPickerBrowseResult>> {
+  try {
+    const page = await listLibraryPage({
+      visibility,
+      kinds: [...MEDIA_PICKER_ALLOWED_KINDS],
+      limit: MEDIA_PICKER_PAGE_SIZE,
+      offset: 0,
+    });
+    return {
+      data: {
+        items: page.items.map((item) => ({
+          key: item.key,
+          assetId: item.mediaId,
+          originalName: item.originalName,
+          kind: item.kind,
+          visibility: item.visibility,
+          tags: item.tags.map((tag) => ({ id: tag.id, name: tag.name })),
+        })),
+        total: page.total,
+        limit: page.limit,
+        offset: page.offset,
+      },
+      unavailable: false,
+    };
+  } catch (error) {
+    logServerFailure("picker browse preload", error);
+    return { data: null, unavailable: true };
+  }
+}
+
+async function loadPickerTags(): Promise<PickerPreload<MediaPickerTagPage>> {
+  try {
+    const page = await listLibraryTags({ limit: 20, offset: 0 });
+    return {
+      data: {
+        items: page.items.map((tag) => ({
+          id: tag.id,
+          name: tag.name,
+          referenceCount: tag.referenceCount,
+        })),
+        total: page.total,
+        limit: page.limit,
+        offset: page.offset,
+      },
+      unavailable: false,
+    };
+  } catch (error) {
+    logServerFailure("picker tag preload", error);
+    return { data: null, unavailable: true };
+  }
+}
 
 export default async function AdminMediaPage() {
   const homeBackground = await getBackground(HOME_BACKGROUND_KEY);
@@ -30,6 +97,12 @@ export default async function AdminMediaPage() {
     await getSessionToken(),
   );
 
+  const [homePicker, adminPicker, pickerTags] = await Promise.all([
+    loadPickerBrowse("public"),
+    loadPickerBrowse("private"),
+    loadPickerTags(),
+  ]);
+
   let mediaSettings: MediaSettings | null = null;
   try {
     mediaSettings = await getMediaSettings();
@@ -40,7 +113,7 @@ export default async function AdminMediaPage() {
 
   return (
     <>
-      <Header title="Media" description="Backgrounds and media server limits." />
+      <Header title="Media" description="Backgrounds, media library, and media server limits." />
       <div style={{ maxWidth: "720px" }}>
         <div>
           <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Home Page Background</h3>
@@ -55,7 +128,14 @@ export default async function AdminMediaPage() {
               poll={{ mediaId: homeBackground.mediaId, urlScope: { visibility: "public" } }}
             />
           )}
-          <BackgroundUploader target="home" accept={ACCEPT} />
+          <BackgroundUploader
+            target="home"
+            accept={ACCEPT}
+            initialBrowse={homePicker.data}
+            initialBrowseUnavailable={homePicker.unavailable}
+            initialTags={pickerTags.data}
+            initialTagsUnavailable={pickerTags.unavailable}
+          />
           {homeBackground && (
             <ClearBackgroundForm target="home" label="Remove home background" />
           )}
@@ -77,20 +157,28 @@ export default async function AdminMediaPage() {
               poll={{ mediaId: adminDelivery.mediaId, urlScope: adminDelivery.urlScope }}
             />
           )}
-          <BackgroundUploader target="admin" accept={ACCEPT} />
+          <BackgroundUploader
+            target="admin"
+            accept={ACCEPT}
+            initialBrowse={adminPicker.data}
+            initialBrowseUnavailable={adminPicker.unavailable}
+            initialTags={pickerTags.data}
+            initialTagsUnavailable={pickerTags.unavailable}
+          />
           {adminBackground && (
             <ClearBackgroundForm target="admin" label="Remove admin background" />
           )}
         </div>
 
         <div style={{ marginTop: "2rem", borderTop: "1px solid var(--color-border)", paddingTop: "1.5rem" }}>
-          <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Private Library</h3>
+          <h3 style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.25rem" }}>Media Library</h3>
           <p style={{ fontSize: "0.8rem", color: "var(--color-muted)", marginBottom: "0.75rem" }}>
-            Browser tus uploads use one <code>media_upload</code> capability, and
-            the grid reads with one <code>media_read_namespace</code> grant.
+            Browse and manage separate Public and Private library tabs, upload
+            with one bounded <code>media_upload</code> capability, and organize
+            references with namespace-scoped tags.
           </p>
           <Link href="/admin/media/library" className="btn btn-outline">
-            Open library
+            Open media library
           </Link>
         </div>
 

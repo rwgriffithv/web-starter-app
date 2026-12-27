@@ -2,7 +2,9 @@ import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { mediaAdminCredentials } from "./credentials";
 import {
+  acquireBackgroundMediaLock,
   assertSharedCapability,
+  collectHydrationWarnings,
   collectMediaUrls,
   unsignedPath,
 } from "./support/media";
@@ -22,23 +24,42 @@ async function login(page: Page): Promise<void> {
 }
 
 function adminMediaSection(page: Page, heading: string) {
-  return page.locator("div", { hasText: heading }).last();
+  return page.getByRole("heading", { name: heading, exact: true }).locator("..");
 }
 
 // These tests upload the same bytes; the media service stores one blob but a
 // distinct asset per upload. Serial mode keeps one test's cleanup from
 // removing a reference another test is still using.
 test.describe.configure({ mode: "serial" });
+let releaseBackgroundLock: (() => void) | null = null;
+test.beforeAll(async () => {
+  releaseBackgroundLock = await acquireBackgroundMediaLock();
+});
+test.afterAll(() => {
+  releaseBackgroundLock?.();
+  releaseBackgroundLock = null;
+});
 
 test.describe("media backgrounds", () => {
   test("admin uploads a public home background as a responsive picture and an anonymous visitor sees it", async ({ page, browser }) => {
+    const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     const homeSection = adminMediaSection(page, "Home Page Background");
+    const picker = homeSection.locator(".media-picker");
+    await expect(picker).toHaveAttribute("data-target", "home");
+    await expect(picker).toHaveAttribute("data-visibility", "public");
+    await expect(picker.getByText(/Target:/)).toContainText("Home Page Background");
+    await expect(picker.getByRole("tab", { name: "Upload" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(picker.getByRole("tab", { name: "Browse" })).toBeVisible();
     await homeSection.locator("input[type=file]").setInputFiles(HOME_IMAGE);
     const preview = homeSection.locator(".media-background-preview");
     await expect(preview).toBeVisible({ timeout: 15000 });
+    await expect(homeSection.getByText("Upload complete.")).toBeVisible();
     await expect(preview.locator(".media-background-picture")).toHaveCSS("position", "absolute");
     await expect(preview.locator(".media-background-picture img")).toHaveCSS("object-fit", "cover");
 
@@ -103,17 +124,24 @@ test.describe("media backgrounds", () => {
     await expect(
       adminMediaSection(page, "Home Page Background").locator(".media-background-preview"),
     ).toHaveCount(0, { timeout: 15000 });
+    expect(hydrationWarnings).toEqual([]);
   });
 
   test("admin uploads a private video background served through one read capability", async ({ page, browser }) => {
     test.setTimeout(120_000);
+    const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     const adminSection = adminMediaSection(page, "Admin Background");
+    const adminPicker = adminSection.locator(".media-picker");
+    await expect(adminPicker).toHaveAttribute("data-target", "admin");
+    await expect(adminPicker).toHaveAttribute("data-visibility", "private");
+    await expect(adminPicker.getByText(/Target:/)).toContainText("Admin Background");
     await adminSection.locator("input[type=file]").setInputFiles(SAMPLE_VIDEO);
     const preview = adminSection.locator(".media-background-preview");
     await expect(preview).toBeVisible({ timeout: 30000 });
+    await expect(adminSection.getByText("Upload complete.")).toBeVisible();
 
     // The poster is generated at ingest, gated by the same capability.
     await expect(preview.locator(".media-video-poster-static img")).toHaveAttribute(
@@ -195,9 +223,11 @@ test.describe("media backgrounds", () => {
     await expect(
       adminMediaSection(page, "Admin Background").locator(".media-background-preview"),
     ).toHaveCount(0, { timeout: 15000 });
+    expect(hydrationWarnings).toEqual([]);
   });
 
-  test("the uploader rejects GIF and SVG before uploading", async ({ page }) => {
+  test("the picker rejects GIF, SVG, and audio before uploading", async ({ page }) => {
+    const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
@@ -215,6 +245,14 @@ test.describe("media backgrounds", () => {
       buffer: Buffer.from("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
     });
     await expect(homeSection.getByText(/SVG is not supported/)).toBeVisible();
+    await input.setInputFiles({
+      name: "track.mp3",
+      mimeType: "audio/mpeg",
+      buffer: Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00", "binary"),
+    });
+    await expect(homeSection.getByText(/Only images and videos are allowed/)).toBeVisible();
     await expect(homeSection.locator(".media-background-preview")).toHaveCount(0);
+    await expect(homeSection.locator(".media-picker-status")).toHaveCount(0);
+    expect(hydrationWarnings).toEqual([]);
   });
 });

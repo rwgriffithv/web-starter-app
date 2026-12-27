@@ -1,11 +1,5 @@
-import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
-import {
-  ADMIN_BACKGROUND_KEY,
-  HOME_BACKGROUND_KEY,
-  setBackground,
-} from "@/lib/backgrounds";
 import {
   MediaServiceError,
   deleteMedia,
@@ -130,23 +124,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: GIF_REJECTED }, { status: 415 });
     }
 
-    try {
-      await setBackground(
-        target === "home" ? HOME_BACKGROUND_KEY : ADMIN_BACKGROUND_KEY,
-        media.id,
-      );
-    } catch (error) {
-      // Never leave a dangling reference behind when the app write fails. This
-      // only removes the asset just created; shared bytes stay for any other
-      // reference and are reclaimed by retention GC.
-      await deleteMedia(media.id).catch(() => undefined);
-      throw error;
-    }
-
-    revalidatePath("/");
-    revalidatePath("/admin");
-    revalidatePath("/admin/media");
-    return NextResponse.json({ mediaId: media.id });
+    // Picker uploads stage an asset only. The finalize handler creates the
+    // library reference (with selected tags) and the background target
+    // reference atomically enough to preserve the old target on failure.
+    return NextResponse.json({ assetId: media.id });
   } catch (error) {
     if (error instanceof MediaServiceError) {
       const status =

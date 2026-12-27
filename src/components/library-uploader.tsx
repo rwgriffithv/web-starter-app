@@ -131,7 +131,7 @@ function validateAndClassify(file: File): { kind: MediaKindHint } | { error: str
   return { error: "Only images, videos, and audio files can be added to the library." };
 }
 
-function friendlyError(code: string | undefined): string {
+function friendlyError(code: string | undefined, visibility: "public" | "private"): string {
   switch (code) {
     case "unauthorized":
       return "Your session expired. Sign in again and retry.";
@@ -180,8 +180,10 @@ function friendlyError(code: string | undefined): string {
       return "The file is larger than the current upload limit.";
     case "asset_already_referenced":
       return "That asset is already published by another reference.";
+    case "finalize_timeout":
+      return "The upload timed out while publishing. Refresh to check before retrying.";
     case "invalid_asset":
-      return "Only private images, videos, and audio files can be added to the library.";
+      return `Only ${visibility} images, videos, and audio files can be added to the library.`;
     default:
       return "The upload could not be completed. Try again.";
   }
@@ -229,6 +231,8 @@ interface UploadJob {
 }
 
 export interface LibraryUploaderProps {
+  /** Library tab visibility; capability, metadata, and finalize all use it. */
+  visibility?: "public" | "private";
   /** Maximum simultaneous uploads for this page/tab; defaults to 3. */
   maxParallel?: number;
 }
@@ -253,6 +257,7 @@ function rowStatusText(row: UploadRow): string {
 }
 
 export function LibraryUploader({
+  visibility = "private",
   maxParallel = DEFAULT_MAX_PARALLEL,
 }: LibraryUploaderProps) {
   const [rows, setRows] = useState<UploadRow[]>([]);
@@ -337,7 +342,7 @@ export function LibraryUploader({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           maxBytes: file.size,
-          visibility: "private",
+          visibility,
           ...(kind === undefined ? {} : { kind }),
           ttl: TTL_SECONDS,
         }),
@@ -350,7 +355,7 @@ export function LibraryUploader({
           typeof payload === "object" && payload !== null && "error" in payload
             ? String((payload as { error?: unknown }).error)
             : undefined;
-        setRowState(id, { status: "error", error: friendlyError(code) });
+        setRowState(id, { status: "error", error: friendlyError(code, visibility) });
         return;
       }
       capability = payload;
@@ -379,7 +384,7 @@ export function LibraryUploader({
           headers: { Authorization: `Upload ${capability.token}` },
           metadata: {
             filename: file.name,
-            visibility: "private",
+            visibility,
             ...(kind === undefined ? {} : { kind }),
           },
           uploadSize: file.size,
@@ -412,7 +417,7 @@ export function LibraryUploader({
               const response = await fetch("/api/admin/media/finalize", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ assetId, target: "library" }),
+                body: JSON.stringify({ assetId, target: "library", visibility }),
                 signal: finalizeController.signal,
               });
               const payload: unknown = await response.json().catch(() => null);
@@ -425,7 +430,8 @@ export function LibraryUploader({
                   typeof payload === "object" && payload !== null && "error" in payload
                     ? String((payload as { error?: unknown }).error)
                     : undefined;
-                setRowState(id, { status: "error", error: friendlyError(code) });
+                setRowState(id, { status: "error", error: friendlyError(code, visibility) });
+                if (code === "finalize_timeout") router.refresh();
                 resolve();
                 return;
               }
@@ -452,7 +458,7 @@ export function LibraryUploader({
               return;
             }
             const code = uploadErrorCode(uploadError);
-            setRowState(id, { status: "error", error: friendlyError(code) });
+            setRowState(id, { status: "error", error: friendlyError(code, visibility) });
             resolve();
           },
         });

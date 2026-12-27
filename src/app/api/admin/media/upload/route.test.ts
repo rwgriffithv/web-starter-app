@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ isAdmin: vi.fn() }));
-vi.mock("@/lib/backgrounds", () => ({
-  ADMIN_BACKGROUND_KEY: "admin_background",
-  HOME_BACKGROUND_KEY: "home_background",
-  setBackground: vi.fn(),
-}));
 vi.mock("@/lib/media-client", () => {
   class MediaServiceError extends Error {
     readonly status: number;
@@ -44,13 +39,11 @@ vi.mock("@/lib/media-client", () => {
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { isAdmin } from "@/lib/auth";
-import { ADMIN_BACKGROUND_KEY, HOME_BACKGROUND_KEY, setBackground } from "@/lib/backgrounds";
 import { MediaServiceError, deleteMedia, getMediaSettings, uploadMedia } from "@/lib/media-client";
 import { POST } from "./route";
 
 const HASH = "h".repeat(64);
 const mockIsAdmin = vi.mocked(isAdmin);
-const mockSetBackground = vi.mocked(setBackground);
 const mockDeleteMedia = vi.mocked(deleteMedia);
 const mockGetMediaSettings = vi.mocked(getMediaSettings);
 const mockUploadMedia = vi.mocked(uploadMedia);
@@ -140,7 +133,6 @@ describe("POST /api/admin/media/upload", () => {
       error: expect.stringContaining("GIF is not supported"),
     });
     expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
-    expect(mockSetBackground).not.toHaveBeenCalled();
   });
 
   it("preserves a non-Latin filename from the query", async () => {
@@ -161,19 +153,19 @@ describe("POST /api/admin/media/upload", () => {
     );
   });
 
-  it("stores a public image background with an empty reference payload", async () => {
+  it("stages a public image asset for finalize without writing any reference", async () => {
     mockUploadMedia.mockResolvedValue(metadata());
     const response = await POST(uploadRequest());
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ mediaId: HASH });
+    expect(await response.json()).toEqual({ assetId: HASH });
     expect(mockUploadMedia).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ visibility: "public", allowedKinds: ["image", "video"] }),
     );
-    expect(mockSetBackground).toHaveBeenCalledWith(HOME_BACKGROUND_KEY, HASH);
+    expect(mockDeleteMedia).not.toHaveBeenCalled();
   });
 
-  it("stores a private QuickTime video background without display payload fields", async () => {
+  it("derives private visibility for admin targets and accepts QuickTime video", async () => {
     mockUploadMedia.mockResolvedValue(
       metadata({
         kind: "video",
@@ -184,11 +176,12 @@ describe("POST /api/admin/media/upload", () => {
     );
     const response = await POST(uploadRequest("admin", "video/quicktime"));
     expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ assetId: HASH });
     expect(mockUploadMedia).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ visibility: "private" }),
     );
-    expect(mockSetBackground).toHaveBeenCalledWith(ADMIN_BACKGROUND_KEY, HASH);
+    expect(mockDeleteMedia).not.toHaveBeenCalled();
   });
 
   it("removes media that sniffs to a disallowed kind", async () => {
@@ -196,16 +189,6 @@ describe("POST /api/admin/media/upload", () => {
     mockDeleteMedia.mockResolvedValue({ success: true, purged: false });
     const response = await POST(uploadRequest());
     expect(response.status).toBe(415);
-    expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
-    expect(mockSetBackground).not.toHaveBeenCalled();
-  });
-
-  it("removes the new asset when the reference write fails", async () => {
-    mockUploadMedia.mockResolvedValue(metadata());
-    mockSetBackground.mockRejectedValue(new Error("media down"));
-    mockDeleteMedia.mockResolvedValue({ success: true, purged: true });
-    const response = await POST(uploadRequest());
-    expect(response.status).toBe(502);
     expect(mockDeleteMedia).toHaveBeenCalledWith(HASH);
   });
 
