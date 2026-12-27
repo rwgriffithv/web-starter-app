@@ -122,9 +122,9 @@ managed/plaintext flows, admin read-only all-group visibility and sender-only
 retry, recipient notification preferences/mutes and metadata-only email,
 fresh direct groups and bounded titles, P19 first-reply threads/flat replies
 and a public-board demonstration, P20/P21 limitations and identity reset,
-moderation lexicon warnings/blocks, messaging-scoped bans, auth keyset
-pagination, cursor recovery, and the composer-driven broadcast
-flow. Real microphone, AEC, Opus, WSS, TTS, and live SMTP verification stay on
+block-word moderation, manual warnings, messaging-scoped bans, and the
+moderation directory, auth keyset pagination, cursor recovery, and the
+composer-driven broadcast flow. Real microphone, AEC, Opus, WSS, TTS, and live SMTP verification stay on
 the deployed Docker/Caddy stack. The suite never attaches to the developer
 `.next` or `data/` directories.
 
@@ -208,7 +208,7 @@ Host: ./deploy.sh (production deploy)
 | `/admin/messages` | Dynamic | Message stats, service-defined settings, label catalog/non-admin cap, and retention cleanup (protected) |
 | `/admin/messages/groups` | Dynamic | Read-only all durable groups (including direct/expanded/deleted) and failed-fan-out discovery (protected) |
 | `/admin/messages/broadcast` | Dynamic | Plaintext subject/body composer over staged all-active audiences with a creator-only tab-open auto-runner and bounded durable records (protected) |
-| `/admin/messages/moderation` | Dynamic | Sensitive-word lexicon JSON editor with revision CAS, user moderation lookup/history, manual warning issues/revocation, messaging ban/unban, and bounded audit-event history (protected) |
+| `/admin/messages/moderation` | Dynamic | Single blocked-word list editor with revision CAS, searchable/filterable/sortable moderation user directory with pagination, user moderation lookup/history, manual warning issues/revocation, messaging ban/unban, and bounded audit-event history (protected) |
 | `/admin/settings` | Dynamic | General settings: site name and runtime info (protected) |
 | `/api/health` | Dynamic | Database-backed health check |
 | `/api/auth/session` | Dynamic | Current-session probe |

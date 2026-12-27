@@ -260,7 +260,7 @@ The `data/` directory contains:
 | `data/media/` | Media service storage (files + `db/media.db`) | Ignored |
 | `data/auth/` | Auth service storage (`db/auth.db` and signing keys) | Ignored |
 | `data/speech/` | Speech service config storage (`db/speech.db`: settings and phrase profiles only; no audio, transcripts, or TTS output) | Ignored |
-| `data/message/` | Message service storage (`db/message.db`: opaque-envelope messages, deliveries, groups including direct with required bounded display names, flat threads with retained `root_message_id`, recipient `email_preferences`, email addresses/jobs with purpose `notification`, moderation lexicon/warnings/bans/events, settings, and idempotency tombstones) | Ignored |
+| `data/message/` | Message service storage (`db/message.db`: opaque-envelope messages, deliveries, groups including direct with required bounded display names, flat threads with retained `root_message_id`, recipient `email_preferences`, email addresses/jobs with purpose `notification`, block-word list, manual warnings, messaging bans, moderation audit events, settings, and idempotency tombstones) | Ignored |
 
 Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, default `./backups`), outside the data root, and are gitignored.
 
