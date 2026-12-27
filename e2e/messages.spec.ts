@@ -347,7 +347,6 @@ const CONTENT_BLOCKED_ERROR =
   "This message contains content blocked by the messaging moderation rules. Edit it and try again.";
 const MESSAGING_BANNED_ERROR =
   "Messaging is restricted for your account while the ban is active. You can still read messages and manage notification settings.";
-const SENSITIVE_WORD_WARNING_REASON = "Content violates the messaging policy.";
 
 function apiErrorCode(body: unknown): string | undefined {
   if (typeof body !== "object" || body === null || !("error" in body)) return undefined;
@@ -368,10 +367,10 @@ function messageCountInGroup(groupId: string): number {
 }
 
 interface ModerationWarningDbRow {
+  id: string;
   reason: string;
-  source: string;
-  matched_term: string | null;
-  message_id: string | null;
+  issued_by: string;
+  revoked_at: number | null;
 }
 
 function moderationWarningsFor(authSub: string): ModerationWarningDbRow[] {
@@ -379,7 +378,7 @@ function moderationWarningsFor(authSub: string): ModerationWarningDbRow[] {
   try {
     return db
       .prepare(
-        `SELECT reason, source, matched_term, message_id
+        `SELECT id, reason, issued_by, revoked_at
          FROM moderation_warnings WHERE auth_sub = ?
          ORDER BY created_at ASC, id ASC`,
       )
@@ -535,7 +534,8 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
 
   await page.goto("/admin/messages/moderation");
   await expect(page.getByRole("heading", { name: "Message Moderation" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Sensitive-word lexicon" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Blocked words" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Moderation user directory" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Recent moderation audit events" })).toBeVisible();
 
   await page.goto("/admin/messages/groups");
@@ -1764,11 +1764,11 @@ test("inbox/outbox cursor pagination keeps bounded sealed stack and invalid link
   expect(seededIds).toHaveLength(105);
 });
 
-test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", async ({
+test("block-word moderation, manual warnings, messaging bans, directory, and E2EE boundary", async ({
   page: adminPage,
   browser,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(360_000);
   acceptDialogs(adminPage);
 
   const initialLexiconResponse = await messageApiRaw(
@@ -1783,12 +1783,13 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
   if (
     initialLexicon === null ||
     typeof initialLexicon.revision !== "number" ||
-    !Array.isArray(initialLexicon.terms)
+    !Array.isArray(initialLexicon.terms) ||
+    !initialLexicon.terms.every((term) => typeof term === "string")
   ) {
     throw new Error("initial moderation lexicon response was malformed");
   }
   const originalRevision = initialLexicon.revision;
-  const originalTerms = initialLexicon.terms as Array<{ term: string; action: string }>;
+  const originalTerms = initialLexicon.terms as string[];
 
   const state = sharedE2ee;
   if (state === null) throw new Error("E2EE setup test must run first");
@@ -1802,42 +1803,33 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
 
   const suffix = `${runId}${Date.now().toString(36)}`;
   const blockTerm = `blockword${suffix}`;
-  const warnTerm = `warnword${suffix}`;
   let lexiconChanged = false;
   let activeError: unknown = null;
+  const directoryWarnings: Array<{ sub: string; id: string }> = [];
 
   try {
     await signInAs(adminPage, ADMIN_USERNAME, ADMIN_PASSWORD);
     await adminPage.goto("/admin/messages/moderation");
-    await expect(adminPage.getByLabel("Moderation lexicon JSON")).toBeVisible();
+    const blockedWordsField = adminPage.getByRole("textbox", {
+      name: "Blocked words",
+      exact: true,
+    });
+    await expect(blockedWordsField).toBeVisible();
     const displayedRevision = await adminPage
       .locator('input[name="expectedRevision"]')
       .inputValue();
     expect(displayedRevision).toBe(String(originalRevision));
 
-    const nextTerms = [
-      ...originalTerms,
-      { term: blockTerm, action: "block" },
-      { term: warnTerm, action: "warn" },
-    ];
-    await adminPage
-      .getByLabel("Moderation lexicon JSON")
-      .fill(JSON.stringify(nextTerms, null, 2));
+    await blockedWordsField.fill([...originalTerms, blockTerm].join("\n"));
     lexiconChanged = true;
-    await adminPage.getByRole("button", { name: "Save lexicon" }).click();
+    await adminPage.getByRole("button", { name: "Save blocked words" }).click();
     const nextRevision = originalRevision + 1;
     await expect(
       adminPage.getByText(new RegExp(`Revision ${nextRevision} ·`)),
     ).toBeVisible({ timeout: 20_000 });
-    await expect(adminPage.getByLabel("Moderation lexicon JSON")).toHaveValue(
-      new RegExp(blockTerm),
-    );
-    await expect(adminPage.getByLabel("Moderation lexicon JSON")).toHaveValue(
-      new RegExp(warnTerm),
-    );
+    await expect(blockedWordsField).toHaveValue(new RegExp(blockTerm));
 
-    // Plaintext: normalized block rejects without persistence; warn creates
-    // the message and one automatic warning shown in and dismissed from /messages.
+    // Plaintext: normalized block rejects without persistence or warning.
     const plainContext = await browser.newContext();
     try {
       const plainPage = await plainContext.newPage();
@@ -1861,26 +1853,28 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
       expect(messageCountInGroup(plainGroupId)).toBe(1);
       expect(moderationWarningsFor(plainSender.sub)).toHaveLength(0);
 
-      await plainPage.reload();
-      await sendInConversation(
-        plainPage,
-        unique("Plain warned"),
-        `This plaintext mentions ${normalizedModerationVariant(warnTerm)} now.`,
-      );
-      expect(messageCountInGroup(plainGroupId)).toBe(2);
+      // Manual admin warning: advisory banner and dismissal, no automatic source.
+      const plainSenderRow = await findAdminUserRow(adminPage, plainSender.username);
+      const plainWarningReason = `Manual plaintext warning ${runId}`;
+      await plainSenderRow
+        .getByLabel(`Warning reason for ${plainSender.username}`)
+        .fill(plainWarningReason);
+      await plainSenderRow.getByRole("button", { name: "Warn", exact: true }).click();
+      await expect(plainSenderRow).toContainText("1 unacknowledged / 1 warning", {
+        timeout: 20_000,
+      });
       const plainWarnings = moderationWarningsFor(plainSender.sub);
       expect(plainWarnings).toHaveLength(1);
       expect(plainWarnings[0]).toMatchObject({
-        reason: SENSITIVE_WORD_WARNING_REASON,
-        source: "sensitive_word",
-        matched_term: warnTerm,
+        reason: plainWarningReason,
+        revoked_at: null,
       });
-      expect(plainWarnings[0]?.message_id).toBeTruthy();
+      expect(plainWarnings[0]?.issued_by).toMatch(/^admin:/);
 
       await plainPage.goto("/messages");
       const banner = plainPage.locator(".moderation-banner");
       await expect(banner.getByRole("heading", { name: "Messaging moderation" })).toBeVisible();
-      await expect(banner.getByText(SENSITIVE_WORD_WARNING_REASON)).toBeVisible();
+      await expect(banner.getByText(plainWarningReason)).toBeVisible();
       await banner.getByRole("button", { name: "Dismiss warning" }).click();
       await expect(plainPage.locator(".moderation-warning-item")).toHaveCount(0, {
         timeout: 20_000,
@@ -1893,7 +1887,7 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
       await plainContext.close();
     }
 
-    // Managed: same block/warn coverage through the app-held managed key path.
+    // Managed: same block-only rejection; clean sends persist with no warnings.
     const managedContext = await browser.newContext();
     try {
       const managedPage = await managedContext.newPage();
@@ -1923,36 +1917,20 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
       await managedPage.reload();
       await sendInConversation(
         managedPage,
-        unique("Managed warned"),
-        `This managed message mentions ${normalizedModerationVariant(warnTerm)} now.`,
+        unique("Managed clean"),
+        `This managed message is clean ${runId}.`,
       );
       expect(messageCountInGroup(managedGroupId)).toBe(2);
-      const managedWarnings = moderationWarningsFor(managedSender.sub);
-      expect(managedWarnings).toHaveLength(1);
-      expect(managedWarnings[0]).toMatchObject({
-        reason: SENSITIVE_WORD_WARNING_REASON,
-        source: "sensitive_word",
-        matched_term: warnTerm,
-      });
-      expect(managedWarnings[0]?.message_id).toBeTruthy();
-
+      expect(moderationWarningsFor(managedSender.sub)).toHaveLength(0);
       await managedPage.goto("/messages");
-      await expect(
-        managedPage.locator(".moderation-banner").getByText(SENSITIVE_WORD_WARNING_REASON),
-      ).toBeVisible();
-      await managedPage
-        .locator(".moderation-banner")
-        .getByRole("button", { name: "Dismiss warning" })
-        .click();
-      await expect(managedPage.locator(".moderation-warning-item")).toHaveCount(0, {
-        timeout: 20_000,
-      });
+      await expect(managedPage.locator(".moderation-banner")).toHaveCount(0);
     } finally {
       await managedContext.close();
     }
 
-    // Admin controls on target: manual warning revoke, then messaging ban
-    // independent of auth account ban and target read-only access.
+    // Admin controls on target: manual warning revoke, directory search/filter/
+    // sort/pagination with auth-sub fallback, then messaging ban independent of
+    // auth account ban and target read-only access.
     const targetContext = await browser.newContext();
     try {
       const targetPage = await targetContext.newPage();
@@ -1997,15 +1975,90 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
         timeout: 20_000,
       });
 
+      // Seed warning-only synthetic auth subjects so the directory paginates
+      // and no-search hydration exercises 404 metadata fallbacks.
+      for (let i = 0; i < 25; i += 1) {
+        const syntheticSub = `e2e-dir-${suffix}-${String(i).padStart(2, "0")}`;
+        const created = await messageApiRaw(
+          `/message/api/v1/admin/moderation/users/${encodeURIComponent(syntheticSub)}/warnings`,
+          {
+            method: "POST",
+            service: true,
+            body: { reason: `Directory fallback warning ${runId}` },
+          },
+        );
+        if (created.status !== 201) {
+          throw new Error(`directory warning seed failed with HTTP ${created.status}`);
+        }
+        const warning = (created.body as { warning?: { id?: unknown } } | null)?.warning;
+        if (typeof warning?.id !== "string") {
+          throw new Error("directory warning seed response omitted warning id");
+        }
+        directoryWarnings.push({ sub: syntheticSub, id: warning.id });
+      }
+
       await adminPage.goto("/admin/messages/moderation");
-      await adminPage.getByLabel("User auth sub").fill(target.sub);
-      await adminPage.getByRole("button", { name: "View user" }).click();
-      await expect(adminPage).toHaveURL(/\/admin\/messages\/moderation\?user=/);
+      const directorySection = adminPage.locator(
+        'section[aria-labelledby="moderation-directory-heading"]',
+      );
+      await expect(
+        directorySection.getByText(/Page 1 of \d+ · Showing 1–20 of \d+ users/),
+      ).toBeVisible();
+      await expect(directorySection.getByText("Former user").first()).toBeVisible();
+      await expect(
+        directorySection.locator("code", { hasText: `e2e-dir-${suffix}` }).first(),
+      ).toBeVisible();
+      await directorySection.getByRole("link", { name: "Next", exact: true }).click();
+      await expect(adminPage).toHaveURL(/page=2/);
+      await expect(directorySection.getByText(/Page 2 of \d+/)).toBeVisible();
+
+      await directorySection.getByLabel("Search users").fill(target.username);
+      await directorySection.getByRole("button", { name: "Apply filters" }).click();
+      await expect(adminPage).toHaveURL(/q=/);
+      expect(new URL(adminPage.url()).searchParams.has("page")).toBe(false);
+      const searchTargetRow = directorySection
+        .locator("tr", { hasText: target.username })
+        .first();
+      await expect(searchTargetRow).toBeVisible();
+      await expect(searchTargetRow).toContainText(target.displayName);
+      await expect(searchTargetRow.locator('td[data-label="Total warnings"]')).toHaveText("1");
+      await expect(searchTargetRow.locator('td[data-label="Unacknowledged"]')).toHaveText("1");
+      await expect(searchTargetRow.locator('td[data-label="Last warning"]')).not.toHaveText("—");
+      await expect(searchTargetRow.locator('td[data-label="Active ban"]')).toHaveText("None");
+      await expect(searchTargetRow.locator('td[data-label="Last ban"]')).toHaveText("—");
+
+      await directorySection.getByLabel("Messaging ban").selectOption("none");
+      await directorySection.getByLabel("Warning state").selectOption("active");
+      await directorySection.getByLabel("Minimum total warnings").fill("1");
+      await directorySection.getByLabel("Sort by").selectOption("total_warnings");
+      await directorySection.getByLabel("Direction").selectOption("desc");
+      await directorySection.getByRole("button", { name: "Apply filters" }).click();
+      await expect(adminPage).toHaveURL(/warningStatus=active/);
+      const filteredUrl = new URL(adminPage.url());
+      expect(filteredUrl.searchParams.get("q")).toBe(target.username);
+      expect(filteredUrl.searchParams.get("banStatus")).toBe("none");
+      expect(filteredUrl.searchParams.get("warningStatus")).toBe("active");
+      expect(filteredUrl.searchParams.get("minWarnings")).toBe("1");
+      expect(filteredUrl.searchParams.get("sort")).toBe("total_warnings");
+      expect(filteredUrl.searchParams.has("page")).toBe(false);
+      const filteredTargetRow = directorySection
+        .locator("tr", { hasText: target.username })
+        .first();
+      const detailHref = await filteredTargetRow
+        .getByRole("link", { name: "View / manage" })
+        .getAttribute("href");
+      const detailParams = new URLSearchParams((detailHref ?? "").split("?")[1] ?? "");
+      expect(detailParams.get("q")).toBe(target.username);
+      expect(detailParams.get("warningStatus")).toBe("active");
+      expect(detailParams.get("user")).toBe(target.sub);
+
+      await filteredTargetRow.getByRole("link", { name: "View / manage" }).click();
+      await expect(adminPage).toHaveURL(/user=/);
       const detail = adminPage.locator(".message-moderation-detail");
       await expect(detail).toContainText("1 active, 0 acknowledged, 0 revoked, 1 total.");
       const manualWarningRow = detail.locator("tr", { hasText: manualReason });
       await expect(manualWarningRow).toBeVisible();
-      await expect(manualWarningRow).toContainText("Admin");
+      await expect(manualWarningRow).toContainText("admin:");
       await expect(manualWarningRow).toContainText("Active");
       await manualWarningRow.getByRole("button", { name: "Revoke warning" }).click();
       await expect(manualWarningRow).toContainText("Revoked", { timeout: 20_000 });
@@ -2014,9 +2067,24 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
       await expect(
         adminPage.getByRole("cell", { name: "warning_revoked", exact: true }),
       ).toBeVisible();
-      await expect(
-        adminPage.getByRole("cell", { name: "lexicon_replaced", exact: true }).first(),
-      ).toBeVisible();
+      const moderationEventsResponse = await messageApiRaw(
+        "/message/api/v1/admin/moderation/events?limit=100",
+        { service: true },
+      );
+      expect(moderationEventsResponse.status).toBe(200);
+      const moderationEventsBody = moderationEventsResponse.body as {
+        events?: Array<{ kind?: unknown }>;
+      } | null;
+      expect(
+        moderationEventsBody?.events?.some((event) => event.kind === "lexicon_replaced"),
+      ).toBe(true);
+
+      await adminPage.goto("/admin/messages/moderation");
+      await adminPage.getByLabel("User auth sub").fill(target.sub);
+      await adminPage.getByRole("button", { name: "View user" }).click();
+      await expect(adminPage).toHaveURL(/\/admin\/messages\/moderation\?user=/);
+      const exactDetail = adminPage.locator(".message-moderation-detail");
+      await expect(exactDetail).toContainText("0 active, 0 acknowledged, 1 revoked, 1 total.");
 
       const banRow = await findAdminUserRow(adminPage, target.username);
       const banReason = `Messaging ban reason ${runId}`;
@@ -2029,6 +2097,23 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
       await expect(banRow.getByRole("button", { name: "Unban messaging" })).toBeVisible();
       await expect(banRow.getByRole("button", { name: "Ban", exact: true })).toBeVisible();
       await expect(banRow.getByRole("button", { name: "Unban", exact: true })).toHaveCount(0);
+
+      await adminPage.goto(
+        `/admin/messages/moderation?q=${encodeURIComponent(target.username)}&banStatus=active&sort=ban_expiry`,
+      );
+      const bannedDirectoryRow = adminPage
+        .locator('section[aria-labelledby="moderation-directory-heading"] tr', {
+          hasText: target.username,
+        })
+        .first();
+      await expect(bannedDirectoryRow).toBeVisible();
+      await expect(bannedDirectoryRow.locator('td[data-label="Active ban"]')).toContainText(
+        banReason,
+      );
+      await expect(bannedDirectoryRow.locator('td[data-label="Active ban"]')).toContainText(
+        "Until",
+      );
+      await expect(bannedDirectoryRow.locator('td[data-label="Last ban"]')).not.toHaveText("—");
 
       // A messaging-banned user can still sign in, use app settings, and read
       // existing conversations, while send mutations return messaging_banned.
@@ -2135,7 +2220,7 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
 
     // E2EE: opaque content is never keyword-scanned; moderationText is
     // forbidden on e2ee sends and omitted from the accepted request.
-    const e2eeEnvelopeSeed = `AAAA${blockTerm}AAAA${warnTerm}`;
+    const e2eeEnvelopeSeed = `AAAA${blockTerm}AAAA`;
     const e2eePadding = "A".repeat((4 - (e2eeEnvelopeSeed.length % 4)) % 4);
     const e2eeEnvelope = `${e2eeEnvelopeSeed}${e2eePadding}`;
     expect(e2eeEnvelope).toContain(blockTerm);
@@ -2192,6 +2277,7 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
     activeError = error;
     throw error;
   } finally {
+    let cleanupFailure: unknown = null;
     if (lexiconChanged) {
       try {
         const currentResponse = await messageApiRaw(
@@ -2207,16 +2293,38 @@ test("sensitive-word moderation, warnings, messaging bans, and E2EE boundary", a
           service: true,
           body: {
             expectedRevision: currentBody.revision,
-            terms: originalTerms.map(({ term, action }) => ({ term, action })),
+            terms: originalTerms,
           },
         });
         if (restored.status !== 200) {
           throw new Error(`lexicon restore failed with HTTP ${restored.status}`);
         }
       } catch (restoreError) {
-        if (activeError === null) throw restoreError;
-        console.error("[e2e] moderation lexicon restore failed after test error", restoreError);
+        cleanupFailure = restoreError;
       }
+    }
+    for (const item of directoryWarnings) {
+      try {
+        const revoked = await messageApiRaw(
+          `/message/api/v1/admin/moderation/users/${encodeURIComponent(item.sub)}/warnings/${encodeURIComponent(item.id)}/revoke`,
+          {
+            method: "POST",
+            service: true,
+            body: {},
+          },
+        );
+        if (revoked.status !== 200 && cleanupFailure === null) {
+          cleanupFailure = new Error(
+            `directory warning cleanup failed with HTTP ${revoked.status}`,
+          );
+        }
+      } catch (cleanupError) {
+        if (cleanupFailure === null) cleanupFailure = cleanupError;
+      }
+    }
+    if (cleanupFailure !== null) {
+      if (activeError === null) throw cleanupFailure;
+      console.error("[e2e] moderation cleanup failed after test error", cleanupFailure);
     }
   }
 });
