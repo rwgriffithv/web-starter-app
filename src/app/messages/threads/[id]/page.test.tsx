@@ -146,7 +146,6 @@ function makeGroup(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: GROUP_ID,
     label: "team",
-    kind: "room",
     displayName: "Team Room",
     contentProtection: "managed",
     postPolicy: "members",
@@ -184,7 +183,6 @@ beforeEach(() => {
         {
           label: "team",
           displayName: "Team Room",
-          kind: "room",
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",

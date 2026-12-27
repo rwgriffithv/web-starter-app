@@ -171,7 +171,6 @@ export default async function AdminMessageGroupsPage({
                       >
                         <span className="message-meta">
                           <span className="message-sender">{group.displayName}</span>
-                          <span className="badge badge-guest">{group.kindLabel}</span>
                           <span className="badge badge-guest">{group.protectionLabel}</span>
                           {group.deleted ? (
                             <span className="badge badge-guest">Deleted</span>

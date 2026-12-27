@@ -18,7 +18,6 @@ export const MESSAGE_LABEL_DISPLAY_NAME_MAX = 80;
 /** Reserved group token owned by the direct-group route, never a catalog label. */
 export const MESSAGE_RESERVED_DIRECT_LABEL = "direct";
 
-export type MessageGroupKind = "list" | "room";
 export type MessagePostPolicy = "members" | "owners";
 export type MessageMemberVisibility = "members" | "owners";
 export type MessageGroupCreatePolicy = "admin" | "users";
@@ -26,7 +25,6 @@ export type MessageGroupCreatePolicy = "admin" | "users";
 export interface MessageGroupLabelConfig {
   label: string;
   displayName: string;
-  kind: MessageGroupKind;
   postPolicy: MessagePostPolicy;
   memberVisibility: MessageMemberVisibility;
   createPolicy: MessageGroupCreatePolicy;
@@ -61,7 +59,6 @@ export const DEFAULT_MESSAGE_LABEL_CATALOG: MessageLabelCatalog = {
     {
       label: "general",
       displayName: "General",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
@@ -69,7 +66,6 @@ export const DEFAULT_MESSAGE_LABEL_CATALOG: MessageLabelCatalog = {
     {
       label: "announcements",
       displayName: "Announcements",
-      kind: "list",
       postPolicy: "owners",
       memberVisibility: "members",
       createPolicy: "admin",
@@ -102,7 +98,6 @@ function parseGroupConfig(
   const allowed = new Set([
     "label",
     "displayName",
-    "kind",
     "postPolicy",
     "memberVisibility",
     "createPolicy",
@@ -124,9 +119,6 @@ function parseGroupConfig(
     throw new MessageLabelCatalogError(
       `groups[${index}].displayName must be 1–${MESSAGE_LABEL_DISPLAY_NAME_MAX} characters`,
     );
-  }
-  if (value.kind !== "list" && value.kind !== "room") {
-    throw new MessageLabelCatalogError(`groups[${index}].kind must be list or room`);
   }
   if (value.postPolicy !== "members" && value.postPolicy !== "owners") {
     throw new MessageLabelCatalogError(`groups[${index}].postPolicy must be members or owners`);
@@ -161,7 +153,6 @@ function parseGroupConfig(
   return {
     label,
     displayName: displayName.value,
-    kind: value.kind,
     postPolicy: value.postPolicy,
     memberVisibility: value.memberVisibility,
     createPolicy: value.createPolicy,

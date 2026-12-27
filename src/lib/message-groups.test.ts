@@ -46,7 +46,6 @@ const catalog: MessageLabelCatalog = {
     {
       label: "team",
       displayName: "Team Room",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
@@ -54,7 +53,6 @@ const catalog: MessageLabelCatalog = {
     {
       label: "announce",
       displayName: "Announcements",
-      kind: "list",
       postPolicy: "owners",
       memberVisibility: "owners",
       createPolicy: "admin",
@@ -180,13 +178,12 @@ describe("group policy validation and helpers", () => {
     maxSyncRecipients: 40,
   };
 
-  it("validates catalog policy, kind, visibility, and member limits", () => {
+  it("validates catalog policy, visibility, and member limits", () => {
     const valid = validateGroupCreateInput({
       role: "guest",
       label: "team",
       displayName: "Team",
       contentProtection: "plaintext",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       memberLimit: 20,
@@ -203,7 +200,6 @@ describe("group policy validation and helpers", () => {
       label: "announce",
       displayName: "Announcements",
       contentProtection: "plaintext",
-      kind: "list",
       postPolicy: "owners",
       memberVisibility: "owners",
       memberLimit: 1,
@@ -222,7 +218,6 @@ describe("group policy validation and helpers", () => {
         label: "announce",
         displayName: "Announcements",
         contentProtection: "plaintext",
-        kind: "list",
         postPolicy: "owners",
         memberVisibility: "owners",
         memberLimit: 100,
@@ -235,7 +230,6 @@ describe("group policy validation and helpers", () => {
 
     for (const mismatch of [
       { label: "missing" },
-      { kind: "list" },
       { postPolicy: "owners" },
       { memberVisibility: "owners" },
       { memberLimit: 21 },
@@ -249,7 +243,6 @@ describe("group policy validation and helpers", () => {
           label: "team",
           displayName: "Team",
           contentProtection: "plaintext",
-          kind: "room",
           postPolicy: "members",
           memberVisibility: "members",
           memberLimit: 20,
@@ -434,7 +427,6 @@ describe("direct group and protection validation", () => {
     if (one.ok) {
       expect(one.config).toMatchObject({
         label: "direct",
-        kind: "direct",
         displayName: "Direct conversation",
         contentProtection: "plaintext",
         memberLimit: 2,
@@ -485,7 +477,6 @@ describe("direct group and protection validation", () => {
         label: "team",
         displayName: "Team",
         contentProtection: "e2ee",
-        kind: "room",
         postPolicy: "members",
         memberVisibility: "members",
         memberLimit: 20,

@@ -26,11 +26,10 @@ const labels = new Map([
   ["sub-a", { label: "Alpha", admin: false, canReply: true }],
 ]);
 
-function group(id: string, kind: "list" | "room" | "direct") {
+function group(id: string, label: string) {
   return {
     id,
-    label: id,
-    kind,
+    label,
     displayName: id,
     contentProtection: "plaintext" as const,
     postPolicy: "members" as const,
@@ -47,10 +46,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGroups
     .mockResolvedValueOnce({
-      groups: [group("g-list", "list"), group("g-direct", "direct")],
+      groups: [group("g-list", "team"), group("g-direct", "direct")],
       nextCursor: "groups-2",
     })
-    .mockResolvedValueOnce({ groups: [group("g-room", "room")] });
+    .mockResolvedValueOnce({ groups: [group("g-room", "announcements")] });
   mockInbox
     .mockResolvedValueOnce({
       items: [

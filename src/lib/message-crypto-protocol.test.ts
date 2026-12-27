@@ -483,7 +483,6 @@ describe("identity, backup, wrap metadata, and hash inputs", () => {
     const input = {
       sourceApp: "app",
       label: "team",
-      kind: "room",
       displayName: "Team",
       contentProtection: "e2ee" as const,
       postPolicy: "members",
@@ -493,7 +492,7 @@ describe("identity, backup, wrap metadata, and hash inputs", () => {
     };
     const json = writeGroupCreateHashInput(input);
     expect(json).toBe(
-      '{"sourceApp":"app","label":"team","kind":"room","displayName":"Team","contentProtection":"e2ee","postPolicy":"members","memberVisibility":"members","memberLimit":25,"initialMembers":["sub-a","sub-b"]}',
+      '{"sourceApp":"app","label":"team","displayName":"Team","contentProtection":"e2ee","postPolicy":"members","memberVisibility":"members","memberLimit":25,"initialMembers":["sub-a","sub-b"]}',
     );
     expect(await groupCreateRequestHash(input)).toBe(
       await groupCreateRequestHash({

@@ -175,7 +175,6 @@ const catalog: MessageLabelCatalog = {
     {
       label: "team",
       displayName: "Team Room",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
@@ -183,7 +182,6 @@ const catalog: MessageLabelCatalog = {
     {
       label: "encrypted",
       displayName: "Encrypted Room",
-      kind: "room",
       postPolicy: "owners",
       memberVisibility: "owners",
       createPolicy: "users",
@@ -196,7 +194,6 @@ function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: GROUP_ID,
     label: "team",
-    kind: "room",
     displayName: "Team Room",
     contentProtection: "plaintext",
     postPolicy: "members",
@@ -387,7 +384,6 @@ describe("createConversationAction", () => {
       { scope: "owned", maxMembers: 20 },
       {
         label: "team",
-        kind: "room",
         displayName: "Planning Room",
         contentProtection: "plaintext",
         postPolicy: "members",
@@ -753,7 +749,7 @@ describe("conversation settings and management actions", () => {
     expect(mockRevalidate).toHaveBeenCalledWith(`/messages/${GROUP_ID}`);
 
     mockGetGroup.mockResolvedValueOnce({
-      group: group({ kind: "direct", label: "direct", displayName: "Custom" }),
+      group: group({ label: "direct", displayName: "Custom" }),
     });
     expect(
       await updateConversationSettingsAction(

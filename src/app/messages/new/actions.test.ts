@@ -124,7 +124,6 @@ beforeEach(() => {
     group: {
       id: GROUP_ID,
       label: "direct",
-      kind: "direct",
       displayName: "Direct conversation",
       contentProtection: "plaintext",
       postPolicy: "members",

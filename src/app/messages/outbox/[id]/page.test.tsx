@@ -115,7 +115,6 @@ beforeEach(() => {
         {
           label: "team",
           displayName: "Team Room",
-          kind: "room",
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
@@ -190,7 +189,6 @@ describe("OutboxDetailPage", () => {
         group: {
           id: "g1",
           label: "team",
-          kind: "room",
           displayName: "Team Room",
           contentProtection: "plaintext",
           postPolicy: "members",

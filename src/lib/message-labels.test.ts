@@ -32,7 +32,6 @@ const fullCatalog: MessageLabelCatalog = {
     {
       label: "team.chat",
       displayName: " Team Chat ",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "owners",
       createPolicy: "users",
@@ -53,11 +52,10 @@ function rawCatalog(overrides: Record<string, unknown> = {}): string {
       {
         label: "team",
         displayName: "Team",
-        kind: "room",
         postPolicy: "members",
         memberVisibility: "members",
         createPolicy: "users",
-        },
+      },
     ],
     threads: [
       { label: "topic", displayName: "Topic" },
@@ -87,18 +85,17 @@ describe("message label catalog parsing", () => {
         {
           label: "team.chat",
           displayName: "Team Chat",
-          kind: "room",
           postPolicy: "members",
           memberVisibility: "owners",
           createPolicy: "users",
-              memberLimit: 25,
+          memberLimit: 25,
         },
       ],
       threads: [
         {
           label: "topic_1",
           displayName: "Topic",
-            },
+        },
       ],
     });
     expect(parseMessageLabelCatalog(rawCatalog())).toEqual({
@@ -106,11 +103,10 @@ describe("message label catalog parsing", () => {
         {
           label: "team",
           displayName: "Team",
-          kind: "room",
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
-            },
+        },
       ],
       threads: [
         { label: "topic", displayName: "Topic" },
@@ -138,7 +134,6 @@ describe("message label catalog parsing", () => {
     const groups = Array.from({ length: 51 }, (_, index) => ({
       label: `group${index}`,
       displayName: `Group ${index}`,
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
@@ -215,7 +210,8 @@ describe("message label catalog parsing", () => {
     const base = JSON.parse(rawCatalog());
     const invalidPayloads: unknown[] = [
       { groups: [{ ...base.groups[0], extra: 1 }], threads: [] },
-      { groups: [{ ...base.groups[0], kind: "forum" }], threads: [] },
+      // Old stored shape containing removed group kind is rejected as unknown.
+      { groups: [{ ...base.groups[0], kind: "room" }], threads: [] },
       { groups: [{ ...base.groups[0], postPolicy: "admins" }], threads: [] },
       { groups: [{ ...base.groups[0], memberVisibility: "public" }], threads: [] },
       { groups: [{ ...base.groups[0], createPolicy: "open" }], threads: [] },
@@ -241,6 +237,22 @@ describe("message label catalog parsing", () => {
         parseMessageLabelCatalog(JSON.stringify(payload)),
       ).toThrow(MessageLabelCatalogError);
     }
+  });
+
+  it("treats an old stored catalog containing removed group kind as malformed", () => {
+    const base = JSON.parse(rawCatalog());
+    const oldShape = JSON.stringify({
+      groups: [{ ...base.groups[0], kind: "room" }],
+      threads: base.threads,
+    });
+    expect(() => parseMessageLabelCatalog(oldShape)).toThrow(MessageLabelCatalogError);
+    mockGet.mockReturnValueOnce(oldShape);
+    const state = getMessageLabelCatalogState();
+    expect(state.catalog).toEqual(DEFAULT_MESSAGE_LABEL_CATALOG);
+    expect(state.readable).toBe(false);
+    expect(state.warnings).toHaveLength(1);
+    expect(state.warnings[0]).toContain("could not be read");
+    expect(mockSetValues).not.toHaveBeenCalled();
   });
 
   it("rejects unknown fields and falls back to defaults for stored catalogs with unknown fields", () => {

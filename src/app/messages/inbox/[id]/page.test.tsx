@@ -125,7 +125,6 @@ function makeGroup(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: "g1",
     label: "team",
-    kind: "room",
     displayName: "Team Room",
     contentProtection: "managed",
     postPolicy: "members",
@@ -160,7 +159,6 @@ beforeEach(() => {
         {
           label: "team",
           displayName: "Team Room",
-          kind: "room",
           postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
@@ -416,7 +414,7 @@ describe("InboxDetailPage", () => {
       makeInboxDetail({ message: envelopeMessage({ groupId: "g1" }) }),
     );
     mockGetGroup.mockResolvedValueOnce({
-      group: makeGroup({ kind: "direct", memberCount: 1 }),
+      group: makeGroup({ label: "direct", memberCount: 1 }),
     });
     const direct = render(await renderPage());
     expect(screen.queryByTestId("secure-message-form")).not.toBeInTheDocument();
@@ -426,7 +424,7 @@ describe("InboxDetailPage", () => {
       makeInboxDetail({ message: envelopeMessage({ groupId: "g1" }) }),
     );
     mockGetGroup.mockResolvedValueOnce({
-      group: makeGroup({ kind: "direct", memberCount: 2 }),
+      group: makeGroup({ label: "direct", memberCount: 2 }),
     });
     render(await renderPage());
     expect(screen.getByRole("heading", { name: "Reply in thread" })).toBeInTheDocument();

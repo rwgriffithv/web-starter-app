@@ -265,7 +265,6 @@ describe("message client/server boundary", () => {
           group: {
             id: "g1",
             label: "team",
-            kind: "list",
             displayName: "Team",
             contentProtection: "plaintext",
             postPolicy: "owners",
@@ -292,7 +291,6 @@ describe("message client/server boundary", () => {
         {
           id: "g1",
           label: "team",
-          kind: "list",
           displayName: "Team",
           contentProtection: "plaintext",
           postPolicy: "owners",

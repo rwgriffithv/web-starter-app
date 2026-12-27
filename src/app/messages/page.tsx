@@ -157,7 +157,7 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
                       {view.deleted ? <span className="badge badge-guest">Deleted</span> : null}
                     </span>
                     <span className="message-meta-line">
-                      {view.kindLabel} · created {formatUtcTimestamp(raw.createdAt)} ·{" "}
+                      created {formatUtcTimestamp(raw.createdAt)} ·{" "}
                       {view.roleLabel ?? "Member"}
                       {view.memberCount === undefined ? "" : ` · ${view.memberCount} members`}
                     </span>

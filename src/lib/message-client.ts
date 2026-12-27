@@ -141,7 +141,6 @@ export interface InboxDetail {
   message: Message;
 }
 
-export type GroupKind = "list" | "room" | "direct";
 export type PostPolicy = "members" | "owners";
 export type MemberVisibility = "members" | "owners";
 export type GroupRole = "owner" | "member";
@@ -154,7 +153,6 @@ export type AudienceState = "collecting" | "sealed" | "sent";
 export interface MessageGroup {
   id: string;
   label: string;
-  kind: GroupKind;
   displayName: string;
   contentProtection: MessageContentProtection;
   postPolicy: PostPolicy;
@@ -171,7 +169,6 @@ export interface MessageGroup {
 export interface GroupRef {
   id: string;
   label: string;
-  kind: GroupKind;
   displayName: string;
   contentProtection: MessageContentProtection;
   postPolicy: PostPolicy;
@@ -760,10 +757,6 @@ export function isInboxDetail(value: unknown): value is InboxDetail {
   return isRecord(value) && isDelivery(value.delivery) && isMessage(value.message);
 }
 
-function isGroupKind(value: unknown): value is GroupKind {
-  return value === "list" || value === "room" || value === "direct";
-}
-
 function isPostPolicy(value: unknown): value is PostPolicy {
   return value === "members" || value === "owners";
 }
@@ -832,7 +825,6 @@ export function isGroupRef(value: unknown): value is GroupRef {
   return (
     isString(value.id) &&
     isString(value.label) &&
-    isGroupKind(value.kind) &&
     typeof value.displayName === "string" &&
     isMessageContentProtection(value.contentProtection) &&
     isPostPolicy(value.postPolicy) &&
@@ -843,7 +835,6 @@ export function isGroupRef(value: unknown): value is GroupRef {
 const GROUP_KEYS = [
   "id",
   "label",
-  "kind",
   "displayName",
   "contentProtection",
   "postPolicy",
@@ -863,7 +854,6 @@ export function isMessageGroup(value: unknown): value is MessageGroup {
   return (
     isString(value.id) &&
     isString(value.label) &&
-    isGroupKind(value.kind) &&
     typeof value.displayName === "string" &&
     value.displayName.length > 0 &&
     isMessageContentProtection(value.contentProtection) &&
@@ -2206,7 +2196,6 @@ export async function getGroup(
 
 export interface GroupCreateInput {
   label: string;
-  kind: string;
   displayName: string;
   contentProtection: MessageContentProtection;
   postPolicy: string;

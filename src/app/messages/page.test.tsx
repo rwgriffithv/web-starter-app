@@ -57,7 +57,6 @@ const catalog: MessageLabelCatalog = {
     {
       label: "general",
       displayName: "General",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
@@ -70,7 +69,6 @@ function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: "g1",
     label: "general",
-    kind: "room",
     displayName: "General chat",
     contentProtection: "plaintext",
     postPolicy: "members",

@@ -1451,7 +1451,7 @@ test("recipient preferences, address verification preservation, metadata-only SM
   }
 });
 
-test("P19 board-style list group with flat first-reply threads, group-less plaintext root thread, and no board-specific schema/routes", async ({
+test("P19 board-style plaintext group with flat first-reply threads, group-less plaintext root thread, and no board-specific schema/routes", async ({
   page,
   browser,
 }) => {

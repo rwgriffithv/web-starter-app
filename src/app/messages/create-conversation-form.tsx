@@ -80,7 +80,7 @@ export function CreateConversationForm({
         >
           {groups.map((group) => (
             <option key={group.label} value={group.label}>
-              {group.displayName} ({group.kind})
+              {group.displayName}
             </option>
           ))}
         </select>

@@ -320,8 +320,6 @@ export interface OutboxGroupView {
   id: string;
   label: string;
   displayName: string;
-  kind: string;
-  kindLabel: string;
   contentProtection: MessageContentProtection;
   protectionLabel: string;
   postPolicy: string;
@@ -395,8 +393,6 @@ export function toOutboxDetailView(
         id: detail.group.id,
         label: detail.group.label,
         displayName: labelNames?.group ?? detail.group.label,
-        kind: detail.group.kind,
-        kindLabel: groupKindLabel(detail.group.kind),
         contentProtection: detail.group.contentProtection,
         protectionLabel: protectionLabel(detail.group.contentProtection),
         postPolicy: detail.group.postPolicy,
@@ -472,12 +468,6 @@ export function toOutboxDetailView(
   };
 }
 
-const GROUP_KIND_LABELS: Record<string, string> = {
-  list: "List",
-  room: "Room",
-  direct: "Direct",
-};
-
 const POST_POLICY_LABELS: Record<string, string> = {
   members: "Any member can post",
   owners: "Owners only",
@@ -492,10 +482,6 @@ const GROUP_ROLE_LABELS: Record<GroupRole, string> = {
   owner: "Owner",
   member: "Member",
 };
-
-export function groupKindLabel(kind: string): string {
-  return GROUP_KIND_LABELS[kind] ?? kind;
-}
 
 export function postPolicyLabel(policy: string): string {
   return POST_POLICY_LABELS[policy] ?? policy;
@@ -513,8 +499,6 @@ export interface GroupView {
   id: string;
   label: string;
   displayName: string;
-  kind: string;
-  kindLabel: string;
   contentProtection: MessageContentProtection;
   protectionLabel: string;
   postPolicy: string;
@@ -538,8 +522,6 @@ export function toGroupView(group: MessageGroup, displayName: string): GroupView
     id: group.id,
     label: group.label,
     displayName,
-    kind: group.kind,
-    kindLabel: groupKindLabel(group.kind),
     contentProtection: group.contentProtection,
     protectionLabel: protectionLabel(group.contentProtection),
     postPolicy: group.postPolicy,

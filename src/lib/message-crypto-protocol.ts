@@ -180,7 +180,6 @@ export interface MessageSendHashInput {
 export interface GroupCreateHashInput {
   sourceApp: string;
   label: string;
-  kind: string;
   displayName: string;
   contentProtection: MessageContentProtection;
   postPolicy: string;
@@ -1011,7 +1010,7 @@ export function writeGroupCreateHashInput(input: GroupCreateHashInput): string {
   const members = canonicalStringArray(input.initialMembers);
   return `{"sourceApp":${escapeJsonString(input.sourceApp)},"label":${escapeJsonString(
     input.label,
-  )},"kind":${escapeJsonString(input.kind)},"displayName":${escapeJsonString(
+  )},"displayName":${escapeJsonString(
     input.displayName,
   )},"contentProtection":${escapeJsonString(input.contentProtection)},"postPolicy":${escapeJsonString(
     input.postPolicy,

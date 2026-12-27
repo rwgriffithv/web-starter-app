@@ -243,7 +243,6 @@ export interface GroupCreateValidationInput {
   label: string;
   displayName: string;
   contentProtection: string;
-  kind: string;
   postPolicy: string;
   memberVisibility: string;
   memberLimit: number;
@@ -257,7 +256,6 @@ export interface ValidatedGroupCreateInput {
   label: string;
   displayName: string;
   contentProtection: MessageContentProtection;
-  kind: "list" | "room";
   postPolicy: "members" | "owners";
   memberVisibility: "members" | "owners";
   memberLimit: number;
@@ -280,9 +278,6 @@ export function validateGroupCreateInput(input: GroupCreateValidationInput): Gro
   }
   if (input.role !== "admin" && config.createPolicy !== "users") {
     return { ok: false, error: "That group label can only be created by an admin." };
-  }
-  if (input.kind !== config.kind) {
-    return { ok: false, error: "Group kind does not match the label configuration." };
   }
   if (input.postPolicy !== config.postPolicy) {
     return { ok: false, error: "Posting policy does not match the label configuration." };
@@ -323,7 +318,6 @@ export function validateGroupCreateInput(input: GroupCreateValidationInput): Gro
       label: config.label,
       displayName: displayName.value,
       contentProtection: input.contentProtection,
-      kind: config.kind,
       postPolicy: config.postPolicy,
       memberVisibility: config.memberVisibility,
       memberLimit: input.memberLimit,
@@ -348,7 +342,6 @@ export type DirectGroupConfigValidation =
       ok: true;
       config: {
         label: "direct";
-        kind: "direct";
         displayName: string;
         contentProtection: MessageContentProtection;
         postPolicy: "members";
@@ -403,7 +396,6 @@ export function validateDirectGroupCreateInput(
     ok: true,
     config: {
       label: "direct",
-      kind: "direct",
       displayName: displayName.value,
       contentProtection: input.contentProtection,
       postPolicy: "members",

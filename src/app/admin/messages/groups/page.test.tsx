@@ -47,7 +47,6 @@ function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: GROUP_ID,
     label: "team",
-    kind: "list",
     displayName: "Team",
     contentProtection: "managed",
     postPolicy: "owners",
@@ -94,7 +93,6 @@ beforeEach(() => {
         {
           label: "team",
           displayName: "Team Room",
-          kind: "list",
           postPolicy: "owners",
           memberVisibility: "owners",
           createPolicy: "users",
@@ -139,7 +137,6 @@ describe("AdminMessageGroupsPage", () => {
           const missing = group({
             id: "other-id",
             label: "unknown-label",
-            kind: "direct",
             contentProtection: "e2ee",
             memberVisibility: "members",
             postPolicy: "members",
@@ -181,14 +178,12 @@ describe("AdminMessageGroupsPage", () => {
 
     const groupCard = screen.getByRole("link", { name: /Team Room/ });
     expect(groupCard).toHaveAttribute("href", `/messages/${GROUP_ID}`);
-    expect(groupCard).toHaveTextContent("List");
     expect(groupCard).toHaveTextContent("Managed encryption");
     expect(groupCard).toHaveTextContent("team");
     expect(groupCard).toHaveTextContent("Owners only");
     expect(groupCard).toHaveTextContent("4 members");
     expect(groupCard).toHaveTextContent("limit 50");
     const otherCard = screen.getByRole("link", { name: /unknown-label/ });
-    expect(otherCard).toHaveTextContent("Direct");
     expect(otherCard).toHaveTextContent("End-to-end encrypted");
     expect(otherCard).toHaveTextContent("Deleted");
     expect(otherCard).toHaveTextContent("limit 50");

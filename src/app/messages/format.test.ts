@@ -11,7 +11,6 @@ import {
   fanoutStateLabel,
   audienceKindLabel,
   formatUtcTimestamp,
-  groupKindLabel,
   groupRoleLabel,
   memberVisibilityLabel,
   opaqueContentView,
@@ -89,8 +88,6 @@ describe("format helpers", () => {
     expect(protectionLabel("e2ee")).toBe("End-to-end encrypted");
     expect(protectionLabel("managed")).toBe("Managed encryption");
     expect(protectionLabel("plaintext")).toBe("Plaintext");
-    expect(groupKindLabel("direct")).toBe("Direct");
-    expect(groupKindLabel("custom")).toBe("custom");
     expect(postPolicyLabel("owners")).toContain("Owners");
     expect(memberVisibilityLabel("members")).toContain("Members");
     expect(groupRoleLabel("owner")).toBe("Owner");
@@ -229,7 +226,6 @@ describe("inbox and outbox mappers", () => {
       group: {
         id: "g1",
         label: "team",
-        kind: "room",
         displayName: "Team",
         contentProtection: "managed",
         postPolicy: "members",
@@ -275,8 +271,9 @@ describe("inbox and outbox mappers", () => {
     expect(view.group).toMatchObject({
       displayName: "Team Room",
       protectionLabel: "Managed encryption",
-      kindLabel: "Room",
     });
+    expect(view.group).not.toHaveProperty("kind");
+    expect(view.group).not.toHaveProperty("kindLabel");
     expect(view.thread).toMatchObject({
       displayName: "General",
       rootMessageId: "m0",
@@ -321,7 +318,6 @@ describe("group, thread, directory, and fanout views", () => {
   const group: MessageGroup = {
     id: "g1",
     label: "team",
-    kind: "room",
     displayName: "Team",
     contentProtection: "e2ee",
     postPolicy: "members",
@@ -348,11 +344,12 @@ describe("group, thread, directory, and fanout views", () => {
     const view = toGroupView(group, "Team Room");
     expect(view).toMatchObject({
       displayName: "Team Room",
-      kindLabel: "Room",
       protectionLabel: "End-to-end encrypted",
       roleLabel: "Owner",
       deleted: true,
     });
+    expect(view).not.toHaveProperty("kind");
+    expect(view).not.toHaveProperty("kindLabel");
     expect(view).toHaveProperty("deletedAtLabel");
     const { deletedAt: _deletedAt, ...groupWithoutDeletedAt } = group;
     const noRole = toGroupView({ ...groupWithoutDeletedAt, role: null }, "Team");

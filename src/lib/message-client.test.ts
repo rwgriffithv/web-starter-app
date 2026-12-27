@@ -138,7 +138,6 @@ const delivery = {
 const group = {
   id: "33333333-3333-4333-8333-333333333333",
   label: "direct",
-  kind: "direct" as const,
   displayName: "Direct conversation",
   contentProtection: "plaintext" as const,
   postPolicy: "members" as const,
@@ -266,7 +265,6 @@ describe("configuration and guards", () => {
       group: {
         id: group.id,
         label: "direct",
-        kind: "direct",
         displayName: "Direct conversation",
         contentProtection: "plaintext",
         postPolicy: "members",
@@ -311,11 +309,11 @@ describe("configuration and guards", () => {
     expect(isMessageGroup(group)).toBe(true);
     expect(isMessageGroup({ ...group, displayName: "" })).toBe(false);
     expect(isMessageGroup({ ...group, extra: true })).toBe(false);
+    expect(isMessageGroup({ ...group, kind: "direct" })).toBe(false);
     expect(
       isGroupRef({
         id: group.id,
         label: group.label,
-        kind: group.kind,
         displayName: group.displayName,
         contentProtection: "plaintext",
         postPolicy: "members",
@@ -498,7 +496,6 @@ describe("groups, direct starts, messages, and threads", () => {
     await getGroup("session", "member", group.id);
     await createGroup("session", { scope: "owned", maxMembers: 20 }, {
       label: "general",
-      kind: "room",
       displayName: "General",
       contentProtection: "plaintext",
       postPolicy: "members",

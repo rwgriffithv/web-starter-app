@@ -15,7 +15,7 @@ import {
   resolveGroupLabelView,
   resolveThreadLabelView,
 } from "@/lib/message-groups";
-import { getMessageLabelCatalog } from "@/lib/message-labels";
+import { getMessageLabelCatalog, isReservedGroupLabel } from "@/lib/message-labels";
 import {
   getCryptoGroupWrapCoverage,
   getOwnCryptoGroupWrap,
@@ -187,7 +187,7 @@ export default async function InboxDetailPage({ params, searchParams }: InboxDet
       groupDeleted = group.deletedAt !== undefined;
       groupMembershipRole = group.role;
       oneMemberDirect =
-        group.kind === "direct" && (group.memberCount ?? 0) <= 1;
+        isReservedGroupLabel(group.label) && (group.memberCount ?? 0) <= 1;
       canPost =
         !groupDeleted &&
         group.role !== null &&

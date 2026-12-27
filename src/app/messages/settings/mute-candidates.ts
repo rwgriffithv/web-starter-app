@@ -4,6 +4,7 @@ import {
   listOutbox,
   type Message,
 } from "@/lib/message-client";
+import { isReservedGroupLabel } from "@/lib/message-labels";
 import { resolveUserLabels, type UserLabelMap } from "../labels";
 
 export type MuteCategory = "direct" | "group" | "thread";
@@ -26,11 +27,11 @@ export interface MuteCandidates {
 
 function classifyMessage(
   message: Message,
-  groupKinds: ReadonlyMap<string, string>,
+  directGroupIds: ReadonlySet<string>,
 ): MuteCategory {
   if (message.threadId !== undefined) return "thread";
   if (message.groupId === undefined) return "direct";
-  return groupKinds.get(message.groupId) === "direct" ? "direct" : "group";
+  return directGroupIds.has(message.groupId) ? "direct" : "group";
 }
 
 function candidateLabel(
@@ -50,7 +51,7 @@ export async function loadMuteCandidates(
   token: string,
   viewer: { sub: string; username: string },
 ): Promise<MuteCandidates> {
-  const groupKinds = new Map<string, string>();
+  const directGroupIds = new Set<string>();
   try {
     let cursor: string | undefined;
     for (let page = 0; page < 10; page += 1) {
@@ -59,7 +60,9 @@ export async function loadMuteCandidates(
         limit: 20,
         ...(cursor === undefined ? {} : { cursor }),
       });
-      for (const group of result.groups) groupKinds.set(group.id, group.kind);
+      for (const group of result.groups) {
+        if (isReservedGroupLabel(group.label)) directGroupIds.add(group.id);
+      }
       if (result.nextCursor === undefined) break;
       cursor = result.nextCursor;
     }
@@ -76,7 +79,7 @@ export async function loadMuteCandidates(
     if (message.senderKind !== "user") return;
     const sub = message.senderAuthSub;
     if (!sub || sub === viewer.sub) return;
-    subsByCategory[classifyMessage(message, groupKinds)].add(sub);
+    subsByCategory[classifyMessage(message, directGroupIds)].add(sub);
   };
 
   for (const state of ["active", "archived"] as const) {

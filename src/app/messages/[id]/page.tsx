@@ -12,6 +12,7 @@ import {
 import {
   getMessageLabelCatalog,
   getMessageGroupNonAdminCap,
+  isReservedGroupLabel,
 } from "@/lib/message-labels";
 import {
   canPostInGroup,
@@ -284,7 +285,8 @@ export default async function ConversationDetailPage({
       postPolicy: group.postPolicy,
       isActiveMember: membershipRole !== null,
     });
-  const oneMemberDirect = group.kind === "direct" && (group.memberCount ?? members.length) <= 1;
+  const oneMemberDirect =
+    isReservedGroupLabel(group.label) && (group.memberCount ?? members.length) <= 1;
   let sendDisabled: string | undefined;
   if (mode === "admin_read_only") {
     sendDisabled = "Admin read-only view: you are not a member of this conversation.";
@@ -327,8 +329,7 @@ export default async function ConversationDetailPage({
         <header className="message-section">
           <h1>{view.displayName}</h1>
           <p className="message-meta-line">
-            <span className="badge badge-guest">{view.protectionLabel}</span>{" "}
-            <span className="badge badge-guest">{view.kindLabel}</span>
+            <span className="badge badge-guest">{view.protectionLabel}</span>
             {view.deleted ? <span className="badge badge-guest">Deleted</span> : null}{" "}
             {view.roleLabel ? <span>{view.roleLabel}</span> : <span>Admin read-only</span>} ·{" "}
             {view.postPolicyLabel} · {view.memberVisibilityLabel} · created {view.createdAtLabel}
@@ -521,7 +522,7 @@ export default async function ConversationDetailPage({
                   type="text"
                   defaultValue={group.displayName}
                 />
-                {group.kind === "direct" ? (
+                {isReservedGroupLabel(group.label) ? (
                   <p className="message-help">
                     Clear this field to restore the computed direct conversation default.
                   </p>

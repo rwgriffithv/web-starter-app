@@ -291,7 +291,6 @@ describe("label catalog action", () => {
       {
         label: "team",
         displayName: "Team",
-        kind: "room",
         postPolicy: "members",
         memberVisibility: "members",
         createPolicy: "users",
@@ -341,8 +340,7 @@ describe("label catalog action", () => {
         {
           label: "Invalid Label",
           displayName: "Invalid",
-          kind: "room",
-          postPolicy: "members",
+            postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
         },
@@ -391,8 +389,7 @@ describe("label catalog action", () => {
         {
           label: "team",
           displayName: "Team",
-          kind: "room",
-          postPolicy: "members",
+            postPolicy: "members",
           memberVisibility: "members",
           createPolicy: "users",
           memberLimit: 25,

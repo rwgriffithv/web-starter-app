@@ -78,7 +78,6 @@ function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: GROUP_ID,
     label: "team",
-    kind: "room",
     displayName: "Team Room",
     contentProtection: "managed",
     postPolicy: "members",

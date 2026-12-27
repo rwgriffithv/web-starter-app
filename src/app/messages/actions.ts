@@ -27,6 +27,7 @@ import {
   MessageLabelCatalogError,
   findGroupLabelConfig,
   getMessageLabelCatalog,
+  isReservedGroupLabel,
 } from "@/lib/message-labels";
 import { moderationTextForPayload } from "@/lib/message-moderation";
 import {
@@ -181,7 +182,6 @@ export async function createConversationAction(
       label,
       displayName,
       contentProtection,
-      kind: config.kind,
       postPolicy: config.postPolicy,
       memberVisibility: config.memberVisibility,
       memberLimit,
@@ -211,7 +211,6 @@ export async function createConversationAction(
     const grant = groupManageGrantSpec(session.user.role, limits);
     const result = await createGroup(session.token, grant, {
       label: validated.config.label,
-      kind: validated.config.kind,
       displayName: validated.config.displayName,
       contentProtection: validated.config.contentProtection,
       postPolicy: validated.config.postPolicy,
@@ -355,7 +354,7 @@ export async function updateConversationSettingsAction(
     }
     const patch: { displayName?: string; postPolicy?: string; memberLimit?: number } = {};
     if (rawDisplayName !== null) {
-      if (current.kind === "direct") {
+      if (isReservedGroupLabel(current.label)) {
         const resolved = resolveDirectGroupDisplayName(rawDisplayName, {
           totalParticipants: current.memberCount ?? 2,
           ownerDisplayName: senderNameForUser(session.user) ?? null,

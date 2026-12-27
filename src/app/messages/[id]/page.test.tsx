@@ -137,7 +137,6 @@ const catalog: MessageLabelCatalog = {
     {
       label: "team",
       displayName: "Team Room",
-      kind: "room",
       postPolicy: "members",
       memberVisibility: "members",
       createPolicy: "users",
@@ -150,7 +149,6 @@ function group(overrides: Partial<MessageGroup> = {}): MessageGroup {
   return {
     id: GROUP_ID,
     label: "team",
-    kind: "room",
     displayName: "Team Room",
     contentProtection: "plaintext",
     postPolicy: "members",
@@ -342,7 +340,6 @@ describe("ConversationDetailPage plaintext/owner view", () => {
     });
     expect(screen.getByRole("heading", { name: "Team Room" })).toBeInTheDocument();
     expect(screen.getAllByText("Plaintext").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Room").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Sender User").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Launch update" })).toBeInTheDocument();
     expect(screen.getByText("Line one Line two")).toBeInTheDocument();
@@ -490,7 +487,7 @@ describe("ConversationDetailPage plaintext/owner view", () => {
 
   it("disables send for one-member direct conversations and deleted conversations", async () => {
     mockAccess.mockResolvedValueOnce(
-      access({ kind: "direct", label: "direct", displayName: "Direct conversation", memberCount: 1 }),
+      access({ label: "direct", displayName: "Direct conversation", memberCount: 1 }),
     );
     const direct = render(await renderPage());
     expect(formProps(direct.container)[0]).toMatchObject({

@@ -123,7 +123,9 @@ STT/TTS and requested phrase detection available.
 Other `site_config` keys are app-owned message policy and server-only
 operation records: `message_labels` (label catalog; defaults apply when
 absent; unknown stored fields are rejected and malformed stored catalogs
-fall back to defaults with a warning, never rewritten until an admin saves),
+fall back to defaults with a warning, never rewritten until an admin saves;
+group entries drop the former `kind` field, so old catalogs containing it are
+malformed),
 `message_group_max_non_admin_members`, `message_broadcasts` (bounded
 owner/status/revision CAS records; plaintext composer subject/body plus
 `authCursor`, `audienceId`, counts, and terminal status; 50-record/16 MiB

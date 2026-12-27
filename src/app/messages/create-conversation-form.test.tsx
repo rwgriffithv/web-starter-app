@@ -15,7 +15,6 @@ const groups: MessageLabelCatalog["groups"] = [
   {
     label: "general",
     displayName: "General",
-    kind: "room",
     postPolicy: "members",
     memberVisibility: "members",
     createPolicy: "users",
@@ -23,7 +22,6 @@ const groups: MessageLabelCatalog["groups"] = [
   {
     label: "announcements",
     displayName: "Announcements",
-    kind: "list",
     postPolicy: "owners",
     memberVisibility: "owners",
     createPolicy: "admin",
