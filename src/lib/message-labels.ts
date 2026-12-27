@@ -90,10 +90,13 @@ export function isReservedGroupLabel(label: string): boolean {
   return label === MESSAGE_RESERVED_DIRECT_LABEL;
 }
 
+type ReservedGroupLabelMode = "warn" | "reject";
+
 function parseGroupConfig(
   value: unknown,
   index: number,
   warnings: string[],
+  reservedDirectMode: ReservedGroupLabelMode,
 ): MessageGroupLabelConfig | null {
   const allowed = new Set([
     "label",
@@ -110,6 +113,11 @@ function parseGroupConfig(
     throw new MessageLabelCatalogError(`groups[${index}].label must be a lowercase label token`);
   }
   if (isReservedGroupLabel(value.label)) {
+    if (reservedDirectMode === "reject") {
+      throw new MessageLabelCatalogError(
+        `groups[${index}].label must not use reserved label "${MESSAGE_RESERVED_DIRECT_LABEL}"`,
+      );
+    }
     warnings.push(
       `groups[${index}] uses reserved label "${MESSAGE_RESERVED_DIRECT_LABEL}" and is not offered as a general group label.`,
     );
@@ -180,9 +188,59 @@ function parseThreadConfig(value: unknown, index: number): MessageThreadLabelCon
   return { label: value.label, displayName: displayName.value };
 }
 
+function parseCatalogValue(
+  value: unknown,
+  reservedDirectMode: ReservedGroupLabelMode,
+): MessageLabelCatalogState {
+  if (!isRecord(value) || !hasOnlyKeys(value, new Set(["groups", "threads"]))) {
+    throw new MessageLabelCatalogError("label catalog must contain only groups and threads");
+  }
+  if (!Array.isArray(value.groups) || !Array.isArray(value.threads)) {
+    throw new MessageLabelCatalogError("label catalog groups and threads must be arrays");
+  }
+  if (
+    value.groups.length > MESSAGE_LABEL_CATALOG_MAX_GROUPS ||
+    value.threads.length > MESSAGE_LABEL_CATALOG_MAX_THREADS
+  ) {
+    throw new MessageLabelCatalogError("label catalog has too many entries");
+  }
+  const warnings: string[] = [];
+  const groups: MessageGroupLabelConfig[] = [];
+  value.groups.forEach((entry, index) => {
+    const parsedGroup = parseGroupConfig(entry, index, warnings, reservedDirectMode);
+    if (parsedGroup !== null) groups.push(parsedGroup);
+  });
+  const threads = value.threads.map((entry, index) => parseThreadConfig(entry, index));
+  const seenGroups = new Set<string>();
+  for (const group of groups) {
+    if (seenGroups.has(group.label)) {
+      throw new MessageLabelCatalogError(`duplicate group label "${group.label}"`);
+    }
+    seenGroups.add(group.label);
+  }
+  const seenThreads = new Set<string>();
+  for (const thread of threads) {
+    if (seenThreads.has(thread.label)) {
+      throw new MessageLabelCatalogError(`duplicate thread label "${thread.label}"`);
+    }
+    seenThreads.add(thread.label);
+  }
+  return { catalog: { groups, threads }, warnings, readable: true };
+}
+
 /**
- * Parse and validate the bounded label catalog. Unknown fields are rejected;
- * no automatic stored rewrite is performed.
+ * Validate and normalize a decoded catalog value, rejecting unknown fields and
+ * the reserved direct group label. Structured form saves use this; stored JSON
+ * reads share the same value validation through parseMessageLabelCatalogDetailed.
+ */
+export function validateMessageLabelCatalog(value: unknown): MessageLabelCatalog {
+  return parseCatalogValue(value, "reject").catalog;
+}
+
+/**
+ * Parse and validate the bounded stored label catalog. Unknown fields are
+ * rejected; a reserved direct group label is warned and omitted. No automatic
+ * stored rewrite is performed.
  */
 export function parseMessageLabelCatalogDetailed(
   raw: string | null | undefined,
@@ -199,40 +257,7 @@ export function parseMessageLabelCatalogDetailed(
   } catch {
     throw new MessageLabelCatalogError("label catalog must be valid JSON");
   }
-  if (!isRecord(parsed) || !hasOnlyKeys(parsed, new Set(["groups", "threads"]))) {
-    throw new MessageLabelCatalogError("label catalog must contain only groups and threads");
-  }
-  if (!Array.isArray(parsed.groups) || !Array.isArray(parsed.threads)) {
-    throw new MessageLabelCatalogError("label catalog groups and threads must be arrays");
-  }
-  if (
-    parsed.groups.length > MESSAGE_LABEL_CATALOG_MAX_GROUPS ||
-    parsed.threads.length > MESSAGE_LABEL_CATALOG_MAX_THREADS
-  ) {
-    throw new MessageLabelCatalogError("label catalog has too many entries");
-  }
-  const warnings: string[] = [];
-  const groups: MessageGroupLabelConfig[] = [];
-  parsed.groups.forEach((entry, index) => {
-    const parsedGroup = parseGroupConfig(entry, index, warnings);
-    if (parsedGroup !== null) groups.push(parsedGroup);
-  });
-  const threads = parsed.threads.map((entry, index) => parseThreadConfig(entry, index));
-  const seenGroups = new Set<string>();
-  for (const group of groups) {
-    if (seenGroups.has(group.label)) {
-      throw new MessageLabelCatalogError(`duplicate group label "${group.label}"`);
-    }
-    seenGroups.add(group.label);
-  }
-  const seenThreads = new Set<string>();
-  for (const thread of threads) {
-    if (seenThreads.has(thread.label)) {
-      throw new MessageLabelCatalogError(`duplicate thread label "${thread.label}"`);
-    }
-    seenThreads.add(thread.label);
-  }
-  return { catalog: { groups, threads }, warnings, readable: true };
+  return parseCatalogValue(parsed, "warn");
 }
 
 /** Parse and validate the bounded JSON label catalog (unknown fields rejected). */
@@ -311,7 +336,7 @@ export function setMessageLabelConfig(
   nonAdminCap: number | string,
 ): void {
   const normalizedCap = parseMessageGroupNonAdminCap(String(nonAdminCap));
-  const validated = parseMessageLabelCatalog(JSON.stringify(catalog));
+  const validated = validateMessageLabelCatalog(catalog);
   setSiteConfigValues([
     { key: MESSAGE_GROUP_NON_ADMIN_CAP_KEY, value: String(normalizedCap) },
     { key: MESSAGE_LABELS_CONFIG_KEY, value: JSON.stringify(validated) },

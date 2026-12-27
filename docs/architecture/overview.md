@@ -205,7 +205,7 @@ Host: ./deploy.sh (production deploy)
 | `/admin/media/library` | Dynamic | Library grid + tus uploader (protected) |
 | `/admin/media/asset/[id]` | Dynamic | Asset detail with one asset capability (protected) |
 | `/admin/speech` | Dynamic | Speech settings, phrase profiles, and active interrupt profile (protected) |
-| `/admin/messages` | Dynamic | Message stats, service-defined settings, label catalog/non-admin cap, and retention cleanup (protected) |
+| `/admin/messages` | Dynamic | Message stats, service-defined settings, structured label catalog/non-admin cap, and retention cleanup (protected) |
 | `/admin/messages/groups` | Dynamic | Read-only all durable groups (including direct/expanded/deleted) and failed-fan-out discovery (protected) |
 | `/admin/messages/broadcast` | Dynamic | Plaintext subject/body composer over staged all-active audiences with a creator-only tab-open auto-runner and bounded durable records (protected) |
 | `/admin/messages/moderation` | Dynamic | Single blocked-word list editor with revision CAS, searchable/filterable/sortable moderation user directory with pagination, user moderation lookup/history, manual warning issues/revocation, messaging ban/unban, and bounded audit-event history (protected) |

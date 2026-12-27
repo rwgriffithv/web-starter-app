@@ -526,8 +526,18 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   await expect(page.getByRole("heading", { name: "Statistics" })).toBeVisible();
   expect(await page.locator(".stat-card").count()).toBe(17);
   expect(await page.locator('input[name^="setting_"]').count()).toBe(38);
-  await expect(page.getByLabel("Label catalog JSON")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Group labels \(\d+\/50\)/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Thread labels \(\d+\/50\)/ }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Group 1 label token")).toBeVisible();
+  await expect(page.getByLabel("Group 1 display name")).toBeVisible();
+  await expect(page.getByLabel("Thread 1 label token")).toBeVisible();
   await expect(page.getByLabel("Non-admin group member limit cap")).toBeVisible();
+  await expect(page.getByLabel("Label catalog JSON")).toHaveCount(0);
+  await expect(page.locator('textarea[name="catalog"]')).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Content moderation and bans →" }),
   ).toBeVisible();

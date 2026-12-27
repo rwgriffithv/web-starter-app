@@ -20,7 +20,9 @@ import {
   isMessageLabelToken,
   parseMessageGroupNonAdminCap,
   parseMessageLabelCatalog,
+  parseMessageLabelCatalogDetailed,
   setMessageLabelConfig,
+  validateMessageLabelCatalog,
   type MessageLabelCatalog,
 } from "./message-labels";
 
@@ -148,6 +150,82 @@ describe("message label catalog parsing", () => {
     expect(() =>
       parseMessageLabelCatalog(JSON.stringify({ groups: [], threads })),
     ).toThrow(/too many entries/);
+  });
+
+  it("validates decoded catalog values for structured saves and rejects reserved direct", () => {
+    const decoded = validateMessageLabelCatalog({
+      groups: [
+        {
+          label: "team.chat",
+          displayName: " Team Chat ",
+          postPolicy: "members",
+          memberVisibility: "owners",
+          createPolicy: "users",
+          memberLimit: 25,
+        },
+      ],
+      threads: [{ label: "topic_1", displayName: " Topic " }],
+    });
+    expect(decoded).toEqual({
+      groups: [
+        {
+          label: "team.chat",
+          displayName: "Team Chat",
+          postPolicy: "members",
+          memberVisibility: "owners",
+          createPolicy: "users",
+          memberLimit: 25,
+        },
+      ],
+      threads: [{ label: "topic_1", displayName: "Topic" }],
+    });
+
+    expect(() =>
+      validateMessageLabelCatalog({
+        groups: [
+          {
+            label: "direct",
+            displayName: "Direct",
+            postPolicy: "members",
+            memberVisibility: "members",
+            createPolicy: "users",
+          },
+        ],
+        threads: [],
+      }),
+    ).toThrow(/groups\[0\]\.label must not use reserved label "direct"/);
+    expect(() =>
+      validateMessageLabelCatalog({
+        groups: [
+          {
+            ...fullCatalog.groups[0],
+            kind: "room",
+          },
+        ],
+        threads: [],
+      }),
+    ).toThrow(MessageLabelCatalogError);
+
+    // Stored catalogs retain the existing reserved-direct warning/omission path.
+    const state = parseMessageLabelCatalogDetailed(
+      JSON.stringify({
+        groups: [
+          {
+            label: "direct",
+            displayName: "Direct",
+            postPolicy: "members",
+            memberVisibility: "members",
+            createPolicy: "users",
+          },
+        ],
+        threads: [],
+      }),
+    );
+    expect(state.catalog).toEqual({ groups: [], threads: [] });
+    expect(state.readable).toBe(true);
+    expect(state.warnings).toEqual([
+      'groups[0] uses reserved label "direct" and is not offered as a general group label.',
+    ]);
   });
 
   it("validates label grammar and display names without a reserved bc- prefix", () => {
@@ -346,6 +424,12 @@ describe("label catalog storage and non-admin cap", () => {
         20,
       ),
     ).toThrow(MessageLabelCatalogError);
+    expect(() =>
+      setMessageLabelConfig(
+        { groups: [{ ...fullCatalog.groups[0]!, label: "direct" }], threads: [] },
+        20,
+      ),
+    ).toThrow(/reserved label "direct"/);
     expect(mockSetValues).not.toHaveBeenCalled();
   });
 });

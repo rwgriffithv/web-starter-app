@@ -114,6 +114,7 @@ the non-admin group member cap
 records (`message_broadcasts`, plaintext subject/body composer records with
 owner/status/revision CAS that reference staged explicit audiences by
 `audienceId` and hold no group or label) — edited through `/admin/messages`
+(structured non-JSON group/thread label rows plus the cap in one atomic form)
 and `/admin/messages/broadcast`. The message service schema is initialized
 with `IF NOT EXISTS` by its owning service; an existing or mutated message
 data directory must be wiped and recreated for a breaking schema change,

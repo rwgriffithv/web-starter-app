@@ -8,6 +8,8 @@ import {
   type MessageStats,
 } from "@/lib/message-client";
 import {
+  MESSAGE_LABEL_CATALOG_MAX_GROUPS,
+  MESSAGE_LABEL_CATALOG_MAX_THREADS,
   getMessageGroupNonAdminCap,
   getMessageLabelCatalogState,
 } from "@/lib/message-labels";
@@ -62,7 +64,6 @@ export default async function AdminMessagesPage() {
 
   const labelCatalogState = getMessageLabelCatalogState();
   const labelCatalog = labelCatalogState.catalog;
-  const labelCatalogJson = JSON.stringify(labelCatalog, null, 2);
   const nonAdminCap = getMessageGroupNonAdminCap();
 
   return (
@@ -129,7 +130,12 @@ export default async function AdminMessagesPage() {
               </ul>
             </div>
           ) : null}
-          <LabelCatalogForm catalogJson={labelCatalogJson} nonAdminCap={nonAdminCap} />
+          <LabelCatalogForm
+            catalog={labelCatalog}
+            nonAdminCap={nonAdminCap}
+            maxGroups={MESSAGE_LABEL_CATALOG_MAX_GROUPS}
+            maxThreads={MESSAGE_LABEL_CATALOG_MAX_THREADS}
+          />
         </section>
 
         <section className="message-section" aria-labelledby="message-maintenance-heading">

@@ -68,7 +68,7 @@ const GC_RESULT = {
   moderationEventsPurged: 8,
 };
 
-function formData(entries: Array<[string, string] | [string, File]> = []): FormData {
+function formData(entries: Array<[string, string | File]> = []): FormData {
   const data = new FormData();
   for (const [key, value] of entries) data.append(key, value);
   return data;
@@ -286,43 +286,91 @@ describe("admin message actions", () => {
 });
 
 describe("label catalog action", () => {
-  const validCatalog = JSON.stringify({
+  const validEntries: Array<[string, string]> = [
+    ["groups.0.label", "team"],
+    ["groups.0.displayName", " Team "],
+    ["groups.0.postPolicy", "members"],
+    ["groups.0.memberVisibility", "owners"],
+    ["groups.0.createPolicy", "users"],
+    ["groups.0.memberLimit", "25"],
+    ["threads.0.label", "topic"],
+    ["threads.0.displayName", " Topic "],
+    ["nonAdminCap", "20"],
+  ];
+  const normalizedCatalog = {
     groups: [
       {
         label: "team",
         displayName: "Team",
         postPolicy: "members",
-        memberVisibility: "members",
+        memberVisibility: "owners",
         createPolicy: "users",
         memberLimit: 25,
       },
     ],
     threads: [{ label: "topic", displayName: "Topic" }],
-  });
+  };
+
+  function labelForm(entries: Array<[string, string | File]> = validEntries): FormData {
+    return formData(entries);
+  }
+
+  function withoutEntry(
+    entries: Array<[string, string]>,
+    key: string,
+  ): Array<[string, string]> {
+    return entries.filter(([name]) => name !== key);
+  }
+
+  function withEntry(
+    entries: Array<[string, string]>,
+    key: string,
+    value: string,
+  ): Array<[string, string]> {
+    return entries.map(([name, current]) => (name === key ? [name, value] : [name, current]));
+  }
 
   it("requires an admin before parsing or writing", async () => {
     mockIsAdmin.mockResolvedValueOnce(false);
-    expect(
-      await saveMessageLabelCatalogAction(
-        null,
-        formData([
-          ["catalog", validCatalog],
-          ["nonAdminCap", "20"],
-        ]),
-      ),
-    ).toEqual({ success: false, error: "Unauthorized." });
+    expect(await saveMessageLabelCatalogAction(null, labelForm())).toEqual({
+      success: false,
+      error: "Unauthorized.",
+    });
     expect(mockSetSiteConfig).not.toHaveBeenCalled();
     expect(mockSetSiteConfigValues).not.toHaveBeenCalled();
   });
 
-  it("rejects unknown, duplicate, missing, or non-string fields", async () => {
+  it("rejects malformed, unknown, duplicate, non-string, gapped, incomplete, and legacy form fields", async () => {
     const badForms = [
       formData(),
-      formData([["catalog", validCatalog]]),
-      formData([["nonAdminCap", "20"]]),
-      formData([["catalog", validCatalog], ["nonAdminCap", "20"], ["extra", "x"]]),
-      formData([["catalog", validCatalog], ["catalog", validCatalog], ["nonAdminCap", "20"]]),
-      formData([["catalog", new File(["x"], "catalog.json")], ["nonAdminCap", "20"]]),
+      formData(withoutEntry(validEntries, "nonAdminCap")),
+      formData([...validEntries, ["extra", "x"]]),
+      formData([...validEntries, ["catalog", "{}"]]),
+      formData([...validEntries, ["groups.0.label", "duplicate"]]),
+      formData([...validEntries, ["groups.0.kind", "room"]]),
+      formData([...validEntries, ["groups.0.unknown", "x"]]),
+      formData([...validEntries, ["threads.0.postPolicy", "members"]]),
+      formData([
+        ...validEntries,
+        ["groups.2.label", "other"],
+        ["groups.2.displayName", "Other"],
+        ["groups.2.postPolicy", "members"],
+        ["groups.2.memberVisibility", "members"],
+        ["groups.2.createPolicy", "users"],
+      ]),
+      formData(withoutEntry(validEntries, "groups.0.displayName")),
+      formData(withoutEntry(validEntries, "threads.0.displayName")),
+      formData([
+        ...withoutEntry(validEntries, "groups.0.label"),
+        ["groups.0.label", new File(["x"], "label.txt")],
+      ]),
+      formData(
+        validEntries.map(([name, value]) => [
+          name.replace("groups.0.", "groups.01."),
+          value,
+        ]),
+      ),
+      formData([...validEntries, ["threads.x.label", "topic"]]),
     ];
     for (const data of badForms) {
       expect(await saveMessageLabelCatalogAction(null, data)).toEqual({
@@ -334,71 +382,106 @@ describe("label catalog action", () => {
     expect(mockSetSiteConfigValues).not.toHaveBeenCalled();
   });
 
-  it("validates catalog and cap before writing and normalizes display names", async () => {
-    const badCatalog = JSON.stringify({
-      groups: [
-        {
-          label: "Invalid Label",
-          displayName: "Invalid",
-            postPolicy: "members",
-          memberVisibility: "members",
-          createPolicy: "users",
-        },
-      ],
-      threads: [],
+  it("returns specific validation errors and does not write invalid catalogs or caps", async () => {
+    const invalidLabel = await saveMessageLabelCatalogAction(
+      null,
+      labelForm(withEntry(validEntries, "groups.0.label", "Invalid Label")),
+    );
+    expect(invalidLabel).toEqual({
+      success: false,
+      error: "groups[0].label must be a lowercase label token",
     });
-    expect(
-      await saveMessageLabelCatalogAction(
-        null,
-        formData([
-          ["catalog", badCatalog],
-          ["nonAdminCap", "20"],
-        ]),
-      ),
-    ).toMatchObject({ success: false });
-    expect(
-      await saveMessageLabelCatalogAction(
-        null,
-        formData([
-          ["catalog", validCatalog],
-          ["nonAdminCap", "1001"],
-        ]),
-      ),
-    ).toMatchObject({ success: false });
+
+    const reservedDirect = await saveMessageLabelCatalogAction(
+      null,
+      labelForm(withEntry(validEntries, "groups.0.label", "direct")),
+    );
+    expect(reservedDirect).toEqual({
+      success: false,
+      error: 'groups[0].label must not use reserved label "direct"',
+    });
+
+    const invalidLimit = await saveMessageLabelCatalogAction(
+      null,
+      labelForm(withEntry(validEntries, "groups.0.memberLimit", "1.5")),
+    );
+    expect(invalidLimit).toEqual({
+      success: false,
+      error: "groups[0].memberLimit must be an integer 1–1000000",
+    });
+
+    const invalidCap = await saveMessageLabelCatalogAction(
+      null,
+      labelForm(withEntry(validEntries, "nonAdminCap", "1001")),
+    );
+    expect(invalidCap).toEqual({
+      success: false,
+      error: "non-admin group member cap must be 1–1000",
+    });
     expect(mockSetSiteConfig).not.toHaveBeenCalled();
     expect(mockSetSiteConfigValues).not.toHaveBeenCalled();
+  });
 
+  it("validates structured rows and cap before writing and returns normalized results", async () => {
     expect(
       await saveMessageLabelCatalogAction(
         null,
-        formData([
+        labelForm([
           ["$ACTION_ID_ignored", "x"],
-          ["catalog", validCatalog],
-          ["nonAdminCap", "37"],
+          ...withEntry(validEntries, "nonAdminCap", "37"),
         ]),
       ),
-    ).toEqual({ success: true });
+    ).toEqual({
+      success: true,
+      catalog: normalizedCatalog,
+      nonAdminCap: 37,
+    });
+    expect(mockSetSiteConfig).not.toHaveBeenCalled();
     expect(mockSetSiteConfigValues).toHaveBeenCalledTimes(1);
     expect(mockSetSiteConfigValues).toHaveBeenCalledWith([
       { key: MESSAGE_GROUP_NON_ADMIN_CAP_KEY, value: "37" },
       { key: MESSAGE_LABELS_CONFIG_KEY, value: expect.any(String) },
     ]);
     const saved = mockSetSiteConfigValues.mock.calls[0]?.[0]?.[1]?.value;
-    expect(JSON.parse(saved ?? "{}")).toEqual({
-      groups: [
-        {
-          label: "team",
-          displayName: "Team",
-            postPolicy: "members",
-          memberVisibility: "members",
-          createPolicy: "users",
-          memberLimit: 25,
-        },
-      ],
-      threads: [{ label: "topic", displayName: "Topic" }],
-    });
+    expect(JSON.parse(saved ?? "{}")).toEqual(normalizedCatalog);
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages/new");
+  });
+
+  it("normalizes blank optional member limits and accepts an empty catalog", async () => {
+    const blankLimit = await saveMessageLabelCatalogAction(
+      null,
+      labelForm(withEntry(validEntries, "groups.0.memberLimit", "")),
+    );
+    expect(blankLimit).toEqual({
+      success: true,
+      catalog: {
+        groups: [
+          {
+            label: "team",
+            displayName: "Team",
+            postPolicy: "members",
+            memberVisibility: "owners",
+            createPolicy: "users",
+          },
+        ],
+        threads: [{ label: "topic", displayName: "Topic" }],
+      },
+      nonAdminCap: 20,
+    });
+    expect(blankLimit.catalog?.groups[0]).not.toHaveProperty("memberLimit");
+
+    mockSetSiteConfigValues.mockClear();
+    const empty = await saveMessageLabelCatalogAction(
+      null,
+      formData([["nonAdminCap", "20"]]),
+    );
+    expect(empty).toEqual({
+      success: true,
+      catalog: { groups: [], threads: [] },
+      nonAdminCap: 20,
+    });
+    expect(mockSetSiteConfigValues).toHaveBeenCalledTimes(1);
   });
 });

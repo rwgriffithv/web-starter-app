@@ -9,6 +9,14 @@ vi.mock("@/lib/message-client", async (importOriginal) => {
     getMessageSettings: vi.fn(),
   };
 });
+vi.mock("@/lib/message-labels", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-labels")>();
+  return {
+    ...actual,
+    getMessageGroupNonAdminCap: vi.fn(),
+    getMessageLabelCatalogState: vi.fn(),
+  };
+});
 vi.mock("./actions", () => ({
   saveMessageSettingsAction: vi.fn(),
   runMessageGcAction: vi.fn(),
@@ -20,6 +28,11 @@ import {
   getMessageSettings,
   getMessageStats,
 } from "@/lib/message-client";
+import {
+  DEFAULT_MESSAGE_LABEL_CATALOG,
+  getMessageGroupNonAdminCap,
+  getMessageLabelCatalogState,
+} from "@/lib/message-labels";
 import {
   ADMIN_CREDENTIALS_MESSAGE,
   MESSAGE_NOT_CONFIGURED_MESSAGE,
@@ -34,9 +47,17 @@ import AdminMessagesPage from "./page";
 
 const mockStats = vi.mocked(getMessageStats);
 const mockSettings = vi.mocked(getMessageSettings);
+const mockLabelCatalogState = vi.mocked(getMessageLabelCatalogState);
+const mockNonAdminCap = vi.mocked(getMessageGroupNonAdminCap);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockLabelCatalogState.mockReturnValue({
+    catalog: DEFAULT_MESSAGE_LABEL_CATALOG,
+    warnings: [],
+    readable: true,
+  });
+  mockNonAdminCap.mockReturnValue(20);
   mockStats.mockResolvedValue(makeMessageStats());
   mockSettings.mockResolvedValue(
     makeMessageSettings({
@@ -85,6 +106,17 @@ describe("AdminMessagesPage", () => {
     expect(screen.getByRole("heading", { name: "Statistics" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Maintenance" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Group labels (2/50)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Thread labels (1/50)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Group 1 label token")).toHaveValue("general");
+    expect(screen.getByLabelText("Thread 1 label token")).toHaveValue("general");
+    expect(screen.getByLabelText("Non-admin group member limit cap")).toHaveValue(20);
+    expect(screen.queryByLabelText("Label catalog JSON")).not.toBeInTheDocument();
+    expect(container.querySelector('textarea[name="catalog"]')).toBeNull();
 
     const inputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[name^="setting_"]'),
@@ -104,6 +136,23 @@ describe("AdminMessagesPage", () => {
 
     expect(screen.getByRole("button", { name: "Run cleanup" })).toBeInTheDocument();
     expect(screen.getByText(/Retention cleanup permanently purges/)).toBeInTheDocument();
+  });
+
+  it("renders the structured editor with defaults and the malformed-catalog warning", async () => {
+    mockLabelCatalogState.mockReturnValueOnce({
+      catalog: DEFAULT_MESSAGE_LABEL_CATALOG,
+      warnings: [
+        "The stored label catalog could not be read; built-in defaults are shown. Re-save the catalog to replace it.",
+      ],
+      readable: false,
+    });
+    const { container } = render(await AdminMessagesPage());
+    expect(screen.getByText("Label catalog warnings:")).toBeInTheDocument();
+    expect(screen.getByText(/could not be read/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Group 1 label token")).toHaveValue("general");
+    expect(screen.getByLabelText("Group 2 label token")).toHaveValue("announcements");
+    expect(screen.getByLabelText("Thread 1 label token")).toHaveValue("general");
+    expect(container.querySelector('textarea[name="catalog"]')).toBeNull();
   });
 
   it("isolates stats read failure from available settings and renders credential errors", async () => {

@@ -440,6 +440,31 @@ footer { border-top: 1px solid var(--color-border); padding: 2rem 0; text-align:
   resize: vertical;
 }
 .message-form .form-group textarea:focus { outline: none; border-color: var(--color-primary); }
+.message-label-form { display: flex; flex-direction: column; gap: 1rem; }
+.message-label-editor { border-top: 1px solid var(--color-border); padding-top: 0.75rem; }
+.message-label-editor h3 { font-size: 0.9rem; font-weight: 600; margin-bottom: 0.25rem; }
+.message-label-rows { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.75rem; }
+.message-label-row {
+  min-width: 0; padding: 0.75rem;
+  border: 1px solid var(--color-border); border-radius: var(--radius);
+  background: var(--color-surface);
+}
+.message-label-row legend { padding: 0 0.35rem; font-size: 0.85rem; font-weight: 600; }
+.message-label-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.message-label-actions .btn { padding: 0.3rem 0.65rem; font-size: 0.8rem; }
+.message-label-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.5rem 0.75rem;
+}
+.message-label-fields .form-group { min-width: 0; margin-bottom: 0; }
+.message-label-form .form-group select {
+  width: 100%; padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border); border-radius: var(--radius);
+  background: var(--color-bg); color: var(--color-text);
+  font: inherit; font-size: 0.875rem;
+}
+.message-label-form .form-group select:focus { outline: none; border-color: var(--color-primary); }
+.message-label-add { margin-top: 0.75rem; }
 .message-checkbox { display: flex; align-items: center; gap: 0.5rem; }
 .message-checkbox input { width: auto; }
 .message-checkbox label { margin: 0; font-weight: 400; }
@@ -472,6 +497,7 @@ footer { border-top: 1px solid var(--color-border); padding: 2rem 0; text-align:
 .message-container .btn:focus-visible,
 .message-admin .btn:focus-visible,
 .message-form .form-group input:focus-visible,
+.message-form .form-group select:focus-visible,
 .message-form .form-group textarea:focus-visible {
   outline: 2px solid var(--color-primary); outline-offset: 2px;
 }
