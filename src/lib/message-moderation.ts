@@ -2,7 +2,6 @@ import {
   utf8ByteLength,
   type MessageStructuredPayload,
 } from "./message-crypto-protocol";
-import type { ModerationLexiconTerm, ModerationWarningSource } from "./message-client";
 
 /**
  * Hard bound shared with the message-server send contract for the transient
@@ -11,6 +10,11 @@ import type { ModerationLexiconTerm, ModerationWarningSource } from "./message-c
  */
 export const MESSAGE_MODERATION_TEXT_MAX_BYTES = 65_536;
 export const MESSAGE_MODERATION_MAX_LEXICON_TERMS = 5_000;
+export const MESSAGE_MODERATION_DIRECTORY_PAGE_SIZE = 20;
+export const MESSAGE_MODERATION_MAX_DIRECTORY_LIMIT = 100;
+export const MESSAGE_MODERATION_MAX_DIRECTORY_AUTH_SUBS = 100;
+export const MESSAGE_MODERATION_MAX_DIRECTORY_OFFSET = 1_000_000;
+export const MESSAGE_MODERATION_MAX_DIRECTORY_MIN_WARNINGS = 1_000_000;
 export const MESSAGE_MODERATION_MAX_REASON_BYTES = 256;
 export const MESSAGE_MODERATION_MAX_BAN_DURATION_SECONDS = 315_360_000;
 export const MESSAGE_MODERATION_MAX_SUMMARIES = 100;
@@ -59,42 +63,25 @@ export function isModerationText(value: unknown): value is string {
 }
 
 /**
- * Parse the admin lexicon editor's JSON array. This checks shape and local
- * bounds only; the message service owns term normalization and validation.
+ * Parse the admin block-word list textarea: one term per line (LF, CRLF, or
+ * CR), trimmed with blank lines ignored. Shape and the local count bound only;
+ * the message service owns term normalization, duplicate checks, and validation.
  */
-export function parseModerationLexiconJson(raw: string): ModerationLexiconTerm[] | null {
-  if (typeof raw !== "string" || raw.length === 0) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed) || parsed.length > MESSAGE_MODERATION_MAX_LEXICON_TERMS) {
-    return null;
-  }
-  const terms: ModerationLexiconTerm[] = [];
-  for (const item of parsed) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
-    const keys = Object.keys(item);
-    if (keys.length !== 2 || !keys.includes("term") || !keys.includes("action")) return null;
-    const term = (item as { term?: unknown }).term;
-    const action = (item as { action?: unknown }).action;
-    if (typeof term !== "string" || (action !== "warn" && action !== "block")) return null;
-    terms.push({ term, action });
+export function parseModerationBlockList(raw: string): string[] | null {
+  if (typeof raw !== "string") return null;
+  const terms: string[] = [];
+  for (const line of raw.split(/\r\n|\r|\n/)) {
+    const term = line.trim();
+    if (term === "") continue;
+    terms.push(term);
+    if (terms.length > MESSAGE_MODERATION_MAX_LEXICON_TERMS) return null;
   }
   return terms;
 }
 
-/** Format lexicon terms for the admin editor, preserving service order. */
-export function formatModerationLexiconJson(
-  terms: readonly ModerationLexiconTerm[],
-): string {
-  return JSON.stringify(
-    terms.map(({ term, action }) => ({ term, action })),
-    null,
-    2,
-  );
+/** Format the block-word list for the admin editor, preserving service order. */
+export function formatModerationBlockList(terms: readonly string[]): string {
+  return terms.join("\n");
 }
 
 /**
@@ -138,8 +125,4 @@ export function moderationWarningSelfError(
 export function moderationBanSelfError(actorSub: string, targetSub: string): string | null {
   if (actorSub === targetSub) return "You cannot ban your own account from messaging.";
   return null;
-}
-
-export function moderationWarningSourceLabel(source: ModerationWarningSource): string {
-  return source === "admin" ? "Admin" : "Sensitive word";
 }

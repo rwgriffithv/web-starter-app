@@ -32,6 +32,10 @@ import {
 } from "./message-crypto-protocol";
 import {
   MESSAGE_MODERATION_MAX_BAN_DURATION_SECONDS,
+  MESSAGE_MODERATION_MAX_DIRECTORY_AUTH_SUBS,
+  MESSAGE_MODERATION_MAX_DIRECTORY_LIMIT,
+  MESSAGE_MODERATION_MAX_DIRECTORY_MIN_WARNINGS,
+  MESSAGE_MODERATION_MAX_DIRECTORY_OFFSET,
   MESSAGE_MODERATION_MAX_EVENT_PAGE,
   MESSAGE_MODERATION_MAX_LEXICON_TERMS,
   MESSAGE_MODERATION_MAX_SUMMARIES,
@@ -461,8 +465,6 @@ export interface GcResponse {
   result: GcResult;
 }
 
-export type ModerationAction = "warn" | "block";
-export type ModerationWarningSource = "admin" | "sensitive_word";
 export type ModerationEventKind =
   | "warning_issued"
   | "warning_revoked"
@@ -486,15 +488,10 @@ export interface ModerationStatus {
   warnings: ModerationUserWarning[];
 }
 
-export interface ModerationLexiconTerm {
-  term: string;
-  action: ModerationAction;
-}
-
 export interface ModerationLexicon {
   revision: number;
   updatedAt: number;
-  terms: ModerationLexiconTerm[];
+  terms: string[];
 }
 
 export interface ModerationAdminBan {
@@ -508,9 +505,6 @@ export interface ModerationAdminBan {
 export interface ModerationAdminWarning {
   id: string;
   reason: string;
-  source: ModerationWarningSource;
-  matchedTerm?: string;
-  messageId?: string;
   issuedBy: string;
   createdAt: number;
   acknowledgedAt?: number;
@@ -543,6 +537,43 @@ export interface ModerationSummaries {
   users: ModerationUserSummary[];
 }
 
+export type ModerationBanStatus = "any" | "active" | "none";
+export type ModerationWarningStatus = "any" | "active" | "none";
+export type ModerationDirectorySort =
+  | "last_warning"
+  | "total_warnings"
+  | "unacknowledged_warnings"
+  | "last_ban"
+  | "ban_expiry";
+export type ModerationDirectoryDirection = "asc" | "desc";
+
+export interface ModerationDirectoryQuery {
+  authSubs?: string[];
+  limit?: number;
+  offset?: number;
+  banStatus?: ModerationBanStatus;
+  warningStatus?: ModerationWarningStatus;
+  minWarnings?: number;
+  sort?: ModerationDirectorySort;
+  direction?: ModerationDirectoryDirection;
+}
+
+export interface ModerationDirectoryUser {
+  authSub: string;
+  activeBan: ModerationAdminBan | null;
+  unacknowledgedWarnings: number;
+  totalWarnings: number;
+  lastWarningAt: number | null;
+  lastBannedAt: number | null;
+}
+
+export interface ModerationDirectoryPage {
+  users: ModerationDirectoryUser[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface ModerationWarningResult {
   warning: ModerationAdminWarning;
 }
@@ -567,7 +598,7 @@ export interface ModerationEventsList {
 
 export interface ReplaceModerationLexiconInput {
   expectedRevision: number;
-  terms: ModerationLexiconTerm[];
+  terms: string[];
   actorAuthSub?: string;
 }
 
@@ -1251,14 +1282,6 @@ export function isGcResponse(value: unknown): value is GcResponse {
   return isRecord(value) && isGcResult(value.result);
 }
 
-function isModerationAction(value: unknown): value is ModerationAction {
-  return value === "warn" || value === "block";
-}
-
-function isModerationWarningSource(value: unknown): value is ModerationWarningSource {
-  return value === "admin" || value === "sensitive_word";
-}
-
 function isModerationEventKind(value: unknown): value is ModerationEventKind {
   return (
     value === "warning_issued" ||
@@ -1297,15 +1320,6 @@ export function isModerationStatus(value: unknown): value is ModerationStatus {
   );
 }
 
-export function isModerationLexiconTerm(value: unknown): value is ModerationLexiconTerm {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, ["term", "action"]) &&
-    isString(value.term) &&
-    isModerationAction(value.action)
-  );
-}
-
 export function isModerationLexicon(value: unknown): value is ModerationLexicon {
   return (
     isRecord(value) &&
@@ -1313,7 +1327,7 @@ export function isModerationLexicon(value: unknown): value is ModerationLexicon 
     isInteger(value.revision) &&
     value.revision >= 1 &&
     isInteger(value.updatedAt) &&
-    isArrayOf(value.terms, isModerationLexiconTerm)
+    isArrayOf(value.terms, isString)
   );
 }
 
@@ -1335,9 +1349,6 @@ export function isModerationAdminWarning(value: unknown): value is ModerationAdm
     hasOnlyKeys(value, [
       "id",
       "reason",
-      "source",
-      "matchedTerm",
-      "messageId",
       "issuedBy",
       "createdAt",
       "acknowledgedAt",
@@ -1346,9 +1357,6 @@ export function isModerationAdminWarning(value: unknown): value is ModerationAdm
     ]) &&
     isString(value.id) &&
     isString(value.reason) &&
-    isModerationWarningSource(value.source) &&
-    optionalString(value.matchedTerm) &&
-    optionalString(value.messageId) &&
     isString(value.issuedBy) &&
     isInteger(value.createdAt) &&
     optionalInteger(value.acknowledgedAt) &&
@@ -1400,6 +1408,37 @@ export function isModerationSummaries(value: unknown): value is ModerationSummar
     isRecord(value) &&
     hasOnlyKeys(value, ["users"]) &&
     isArrayOf(value.users, isModerationUserSummary)
+  );
+}
+
+export function isModerationDirectoryUser(value: unknown): value is ModerationDirectoryUser {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, [
+      "authSub",
+      "activeBan",
+      "unacknowledgedWarnings",
+      "totalWarnings",
+      "lastWarningAt",
+      "lastBannedAt",
+    ]) &&
+    isString(value.authSub) &&
+    (value.activeBan === null || isModerationAdminBan(value.activeBan)) &&
+    isInteger(value.unacknowledgedWarnings) &&
+    isInteger(value.totalWarnings) &&
+    (value.lastWarningAt === null || isInteger(value.lastWarningAt)) &&
+    (value.lastBannedAt === null || isInteger(value.lastBannedAt))
+  );
+}
+
+export function isModerationDirectoryPage(value: unknown): value is ModerationDirectoryPage {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["users", "total", "limit", "offset"]) &&
+    isArrayOf(value.users, isModerationDirectoryUser) &&
+    isInteger(value.total) &&
+    isInteger(value.limit) &&
+    isInteger(value.offset)
   );
 }
 
@@ -2779,7 +2818,7 @@ export async function replaceModerationLexicon(
     input.expectedRevision < 1 ||
     !Array.isArray(input.terms) ||
     input.terms.length > MESSAGE_MODERATION_MAX_LEXICON_TERMS ||
-    !input.terms.every(isModerationLexiconTerm)
+    !input.terms.every(isString)
   ) {
     throw invalidModerationRequest();
   }
@@ -2791,7 +2830,7 @@ export async function replaceModerationLexicon(
       method: "PUT",
       body: {
         expectedRevision: input.expectedRevision,
-        terms: input.terms.map((term) => ({ term: term.term, action: term.action })),
+        terms: [...input.terms],
         ...moderationActorBody(input.actorAuthSub),
       },
       auth: { kind: "service", token },
@@ -2833,6 +2872,116 @@ export async function getModerationSummaries(
       timeoutMs: MESSAGE_READ_TIMEOUT_MS,
     },
     isModerationSummaries,
+  );
+}
+
+const MODERATION_BAN_STATUSES: readonly ModerationBanStatus[] = ["any", "active", "none"];
+const MODERATION_WARNING_STATUSES: readonly ModerationWarningStatus[] = [
+  "any",
+  "active",
+  "none",
+];
+const MODERATION_DIRECTORY_SORTS: readonly ModerationDirectorySort[] = [
+  "last_warning",
+  "total_warnings",
+  "unacknowledged_warnings",
+  "last_ban",
+  "ban_expiry",
+];
+const MODERATION_DIRECTORY_DIRECTIONS: readonly ModerationDirectoryDirection[] = ["asc", "desc"];
+
+function validDirectoryBanStatus(value: unknown): value is ModerationBanStatus {
+  return isString(value) && (MODERATION_BAN_STATUSES as readonly string[]).includes(value);
+}
+
+function validDirectoryWarningStatus(value: unknown): value is ModerationWarningStatus {
+  return isString(value) && (MODERATION_WARNING_STATUSES as readonly string[]).includes(value);
+}
+
+function validDirectorySort(value: unknown): value is ModerationDirectorySort {
+  return isString(value) && (MODERATION_DIRECTORY_SORTS as readonly string[]).includes(value);
+}
+
+function validDirectoryDirection(value: unknown): value is ModerationDirectoryDirection {
+  return (
+    isString(value) && (MODERATION_DIRECTORY_DIRECTIONS as readonly string[]).includes(value)
+  );
+}
+
+export async function getModerationDirectory(
+  query: ModerationDirectoryQuery = {},
+): Promise<ModerationDirectoryPage> {
+  const body: Record<string, unknown> = {};
+  if (query.authSubs !== undefined) {
+    if (
+      !Array.isArray(query.authSubs) ||
+      query.authSubs.length > MESSAGE_MODERATION_MAX_DIRECTORY_AUTH_SUBS ||
+      !query.authSubs.every(
+        (authSub) => isString(authSub) && authSub.length > 0 && authSub.length <= 128,
+      ) ||
+      new Set(query.authSubs).size !== query.authSubs.length
+    ) {
+      throw invalidModerationRequest();
+    }
+    body.authSubs = [...query.authSubs];
+  }
+  if (query.limit !== undefined) {
+    if (
+      !Number.isInteger(query.limit) ||
+      query.limit < 1 ||
+      query.limit > MESSAGE_MODERATION_MAX_DIRECTORY_LIMIT
+    ) {
+      throw invalidModerationRequest();
+    }
+    body.limit = query.limit;
+  }
+  if (query.offset !== undefined) {
+    if (
+      !Number.isInteger(query.offset) ||
+      query.offset < 0 ||
+      query.offset > MESSAGE_MODERATION_MAX_DIRECTORY_OFFSET
+    ) {
+      throw invalidModerationRequest();
+    }
+    body.offset = query.offset;
+  }
+  if (query.banStatus !== undefined) {
+    if (!validDirectoryBanStatus(query.banStatus)) throw invalidModerationRequest();
+    body.banStatus = query.banStatus;
+  }
+  if (query.warningStatus !== undefined) {
+    if (!validDirectoryWarningStatus(query.warningStatus)) throw invalidModerationRequest();
+    body.warningStatus = query.warningStatus;
+  }
+  if (query.minWarnings !== undefined) {
+    if (
+      !Number.isInteger(query.minWarnings) ||
+      query.minWarnings < 0 ||
+      query.minWarnings > MESSAGE_MODERATION_MAX_DIRECTORY_MIN_WARNINGS
+    ) {
+      throw invalidModerationRequest();
+    }
+    body.minWarnings = query.minWarnings;
+  }
+  if (query.sort !== undefined) {
+    if (!validDirectorySort(query.sort)) throw invalidModerationRequest();
+    body.sort = query.sort;
+  }
+  if (query.direction !== undefined) {
+    if (!validDirectoryDirection(query.direction)) throw invalidModerationRequest();
+    body.direction = query.direction;
+  }
+  const { url, token } = requireAdminConfig();
+  return messageFetch(
+    url,
+    "/message/api/v1/admin/moderation/directory",
+    {
+      method: "POST",
+      body,
+      auth: { kind: "service", token },
+      timeoutMs: MESSAGE_READ_TIMEOUT_MS,
+    },
+    isModerationDirectoryPage,
   );
 }
 

@@ -31,6 +31,7 @@ import {
   revokeSession,
   revokeUserSession,
   revokeUserSessions,
+  searchUsers,
   setUserActive,
   unbanUser,
   updateOwnProfile,
@@ -553,6 +554,53 @@ describe("auth-client", () => {
     await expect(listUsers(5, 0)).resolves.toEqual(page);
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://auth.test:8082/auth/api/v1/admin/users?limit=5&offset=0");
+  });
+
+  it("searches live users with bounded query, limit, and truncation metadata", async () => {
+    const nextCursor = Buffer.from(
+      JSON.stringify({ v: 1, deleted: false, at: 1_700_000_000, sub: "s1" }),
+    ).toString("base64url");
+    fetchMock.mockResolvedValueOnce(
+      okJson({ items: [identity], total: 250, limit: 100, offset: 0, nextCursor }),
+    );
+    await expect(searchUsers("  alice  ")).resolves.toEqual({
+      items: [identity],
+      total: 250,
+      limit: 100,
+      truncated: true,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://auth.test:8082/auth/api/v1/admin/users?q=alice&limit=100",
+    );
+    expect(init.headers).toMatchObject({ authorization: "Bearer service-token" });
+    expect(url).not.toContain("deleted=");
+
+    fetchMock.mockResolvedValueOnce(
+      okJson({ items: [identity], total: 1, limit: 5, offset: 0 }),
+    );
+    await expect(searchUsers("alice", { limit: 5 })).resolves.toEqual({
+      items: [identity],
+      total: 1,
+      limit: 5,
+      truncated: false,
+    });
+  });
+
+  it("rejects invalid user search queries and limits before calling auth", async () => {
+    for (const query of ["", "   ", "a".repeat(129), "é".repeat(65)]) {
+      await expect(searchUsers(query)).rejects.toMatchObject({
+        name: "AuthServiceError",
+        status: 0,
+      });
+    }
+    for (const limit of [0, 101, 1.5]) {
+      await expect(searchUsers("alice", { limit })).rejects.toMatchObject({
+        name: "AuthServiceError",
+        status: 0,
+      });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("requests a scoped capability with the session token", async () => {

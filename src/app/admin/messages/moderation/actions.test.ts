@@ -25,7 +25,10 @@ import {
   REQUEST_REJECTED_MESSAGE,
   WARNING_NOT_ACTIVE_MESSAGE,
 } from "@/app/messages/error-message";
-import { revokeModerationWarningAction, saveModerationLexiconAction } from "./actions";
+import {
+  revokeModerationWarningAction,
+  saveModerationBlockWordsAction,
+} from "./actions";
 
 const mockIsAdmin = vi.mocked(isAdmin);
 const mockGetCurrentUser = vi.mocked(getCurrentUser);
@@ -46,10 +49,7 @@ const actor = {
 const lexicon = {
   revision: 3,
   updatedAt: 1_700_000_000,
-  terms: [
-    { term: "badword", action: "block" as const },
-    { term: "rude", action: "warn" as const },
-  ],
+  terms: ["badword", "rude"],
 };
 
 function formData(entries: Array<[string, string | File]> = []): FormData {
@@ -67,7 +67,6 @@ beforeEach(() => {
     warning: {
       id: "warning-1",
       reason: "Manual",
-      source: "admin",
       issuedBy: "admin:admin-sub",
       createdAt: 1_700_000_000,
       revokedAt: 1_700_000_100,
@@ -76,20 +75,20 @@ beforeEach(() => {
   });
 });
 
-describe("moderation admin lexicon action", () => {
+describe("moderation admin block-word action", () => {
   it("requires an authenticated admin", async () => {
     mockIsAdmin.mockResolvedValue(false);
     const data = formData([
       ["expectedRevision", "2"],
       ["terms", "[]"],
     ]);
-    expect(await saveModerationLexiconAction(null, data)).toEqual({
+    expect(await saveModerationBlockWordsAction(null, data)).toEqual({
       success: false,
       error: "Unauthorized.",
     });
     mockIsAdmin.mockResolvedValue(true);
     mockGetCurrentUser.mockResolvedValueOnce(null);
-    expect(await saveModerationLexiconAction(null, data)).toEqual({
+    expect(await saveModerationBlockWordsAction(null, data)).toEqual({
       success: false,
       error: "Unauthorized.",
     });
@@ -97,7 +96,7 @@ describe("moderation admin lexicon action", () => {
   });
 
   it("strictly validates form fields before calling the service", async () => {
-    const validTerms = JSON.stringify(lexicon.terms);
+    const validTerms = "alpha\nbeta";
     const invalid: FormData[] = [
       formData(),
       formData([["expectedRevision", "2"]]),
@@ -126,49 +125,36 @@ describe("moderation admin lexicon action", () => {
       ]),
       formData([
         ["expectedRevision", "2"],
-        ["terms", new File(["[]"], "terms.json")],
+        ["terms", new File(["[]"], "terms.txt")],
       ]),
     ];
     for (const data of invalid) {
-      expect(await saveModerationLexiconAction(null, data)).toEqual({
+      expect(await saveModerationBlockWordsAction(null, data)).toEqual({
         success: false,
         error: REQUEST_REJECTED_MESSAGE,
       });
     }
-    for (const data of [
-      formData([
-        ["expectedRevision", "2"],
-        ["terms", "not json"],
-      ]),
-      formData([
-        ["expectedRevision", "2"],
-        ["terms", '[{"term":"a","action":"warn","extra":1}]'],
-      ]),
-      formData([
-        ["expectedRevision", "2"],
-        ["terms", '[{"term":"a","action":"allow"}]'],
-      ]),
-    ]) {
-      expect(await saveModerationLexiconAction(null, data)).toEqual({
-        success: false,
-        error: INVALID_LEXICON_MESSAGE,
-      });
-    }
+    expect(
+      await saveModerationBlockWordsAction(
+        null,
+        formData([
+          ["expectedRevision", "2"],
+          ["terms", Array.from({ length: 5001 }, (_, i) => `word${i}`).join("\n")],
+        ]),
+      ),
+    ).toEqual({ success: false, error: INVALID_LEXICON_MESSAGE });
     expect(mockReplaceLexicon).not.toHaveBeenCalled();
   });
 
-  it("replaces the lexicon with CAS revision, actor, and revalidates", async () => {
-    const terms = [
-      { term: "alpha", action: "warn" },
-      { term: "beta", action: "block" },
-    ];
+  it("replaces the block-word list with CAS revision, actor, and revalidates", async () => {
+    const terms = ["alpha", "beta"];
     expect(
-      await saveModerationLexiconAction(
+      await saveModerationBlockWordsAction(
         null,
         formData([
           ["$ACTION_ID_abc", "ignored"],
           ["expectedRevision", "2"],
-          ["terms", JSON.stringify(terms)],
+          ["terms", "\n  alpha  \r\n\r\nbeta\n"],
         ]),
       ),
     ).toEqual({ success: true });
@@ -210,7 +196,7 @@ describe("moderation admin lexicon action", () => {
     ];
     for (const [error, expected] of cases) {
       mockReplaceLexicon.mockRejectedValueOnce(error);
-      expect(await saveModerationLexiconAction(null, data)).toEqual({
+      expect(await saveModerationBlockWordsAction(null, data)).toEqual({
         success: false,
         error: expected,
       });

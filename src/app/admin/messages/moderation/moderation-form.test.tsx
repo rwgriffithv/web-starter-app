@@ -3,16 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./actions", () => ({
   revokeModerationWarningAction: vi.fn(),
-  saveModerationLexiconAction: vi.fn(),
+  saveModerationBlockWordsAction: vi.fn(),
 }));
 
-import { revokeModerationWarningAction, saveModerationLexiconAction } from "./actions";
+import { revokeModerationWarningAction, saveModerationBlockWordsAction } from "./actions";
 import {
-  ModerationLexiconForm,
+  ModerationBlockWordsForm,
   RevokeModerationWarningForm,
 } from "./moderation-form";
 
-const mockSave = vi.mocked(saveModerationLexiconAction);
+const mockSave = vi.mocked(saveModerationBlockWordsAction);
 const mockRevoke = vi.mocked(revokeModerationWarningAction);
 
 beforeEach(() => {
@@ -21,21 +21,19 @@ beforeEach(() => {
   mockRevoke.mockResolvedValue({ success: false, error: "That warning is no longer active." });
 });
 
-describe("ModerationLexiconForm", () => {
-  it("submits the revision and terms JSON and reports the result", async () => {
-    render(<ModerationLexiconForm revision={4} termsJson='[{"term":"alpha","action":"warn"}]' />);
-    expect(screen.getByLabelText("Moderation lexicon JSON")).toHaveValue(
-      '[{"term":"alpha","action":"warn"}]',
-    );
+describe("ModerationBlockWordsForm", () => {
+  it("submits the revision and plain block-word list and reports the result", async () => {
+    render(<ModerationBlockWordsForm revision={4} terms={"alpha\nbeta"} />);
+    expect(screen.getByLabelText("Blocked words")).toHaveValue("alpha\nbeta");
     expect(screen.getByDisplayValue("4")).toHaveAttribute("type", "hidden");
-    fireEvent.change(screen.getByLabelText("Moderation lexicon JSON"), {
-      target: { value: '[{"term":"beta","action":"block"}]' },
+    fireEvent.change(screen.getByLabelText("Blocked words"), {
+      target: { value: "beta\nGamma" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save lexicon" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save blocked words" }));
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
     const data = mockSave.mock.calls[0]?.[1] as FormData;
     expect(data.get("expectedRevision")).toBe("4");
-    expect(data.get("terms")).toBe('[{"term":"beta","action":"block"}]');
+    expect(data.get("terms")).toBe("beta\nGamma");
     await waitFor(() =>
       expect(screen.getByText("The moderation lexicon is invalid.")).toBeInTheDocument(),
     );
@@ -47,10 +45,10 @@ describe("ModerationLexiconForm", () => {
 
   it("shows the saved confirmation on success", async () => {
     mockSave.mockResolvedValueOnce({ success: true });
-    render(<ModerationLexiconForm revision={1} termsJson="[]" />);
-    fireEvent.click(screen.getByRole("button", { name: "Save lexicon" }));
+    render(<ModerationBlockWordsForm revision={1} terms="" />);
+    fireEvent.click(screen.getByRole("button", { name: "Save blocked words" }));
     await waitFor(() =>
-      expect(screen.getByText("Moderation lexicon saved.")).toBeInTheDocument(),
+      expect(screen.getByText("Blocked words saved.")).toBeInTheDocument(),
     );
   });
 });

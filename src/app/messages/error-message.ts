@@ -76,9 +76,9 @@ export const CONTENT_BLOCKED_MESSAGE =
 export const MESSAGING_BANNED_MESSAGE =
   "Messaging is restricted for your account while the ban is active. You can still read messages and manage notification settings.";
 export const INVALID_LEXICON_MESSAGE =
-  "The moderation lexicon is invalid. Check each term and action and try again.";
+  "The blocked-word list is invalid. Check the entries and try again.";
 export const LEXICON_CONFLICT_MESSAGE =
-  "The moderation lexicon changed since it was loaded. Reload and review before saving.";
+  "The blocked-word list changed since it was loaded. Reload and review before saving.";
 export const INVALID_MODERATION_REASON_MESSAGE =
   "Enter a moderation reason of 1–256 bytes with no control characters.";
 export const INVALID_BAN_DURATION_MESSAGE = "Choose a valid messaging-ban duration.";

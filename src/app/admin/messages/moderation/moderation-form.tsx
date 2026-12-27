@@ -4,53 +4,54 @@ import { useActionState } from "react";
 import { ActionMessage } from "@/components/admin/form";
 import {
   revokeModerationWarningAction,
-  saveModerationLexiconAction,
-  type ModerationLexiconActionState,
+  saveModerationBlockWordsAction,
+  type ModerationBlockWordsActionState,
   type ModerationRevokeActionState,
 } from "./actions";
 
-export function ModerationLexiconForm({
+export function ModerationBlockWordsForm({
   revision,
-  termsJson,
+  terms,
 }: {
   revision: number;
-  termsJson: string;
+  terms: string;
 }) {
   const [state, action, pending] = useActionState<
-    ModerationLexiconActionState | null,
+    ModerationBlockWordsActionState | null,
     FormData
-  >(saveModerationLexiconAction, null);
+  >(saveModerationBlockWordsAction, null);
 
   return (
     <form className="message-form" action={action} noValidate>
       <input type="hidden" name="expectedRevision" value={String(revision)} />
       <div className="form-group">
-        <label htmlFor="moderation-lexicon-terms">Moderation lexicon JSON</label>
+        <label htmlFor="moderation-block-words">Blocked words</label>
         <textarea
-          id="moderation-lexicon-terms"
+          id="moderation-block-words"
           name="terms"
           rows={16}
-          defaultValue={termsJson}
+          defaultValue={terms}
           spellCheck={false}
         />
         <p className="message-help">
-          JSON array of {"{term, action}"} objects; action is &quot;warn&quot; or
-          &quot;block&quot;. Up to 5,000 terms. The message service owns term
-          normalization and literal matching; saving replaces the whole lexicon
-          and fails if another admin saved a newer revision first.
+          Enter one word or phrase per line. Blank lines are ignored; up to 5,000
+          terms. The message service owns term normalization and literal matching;
+          saving replaces the whole block list and fails if another admin saved a
+          newer revision first.
         </p>
         <p className="message-help">
-          Plaintext and managed messages are scanned using the text supplied by
-          the parent BFF; end-to-end encrypted messages are not scanned.
+          App-readable (plaintext and managed) messages and display names that
+          match a blocked word are rejected without creating a warning or ban;
+          end-to-end encrypted messages are not scanned.
         </p>
       </div>
       <button type="submit" className="btn btn-primary" disabled={pending}>
-        {pending ? "Saving..." : "Save lexicon"}
+        {pending ? "Saving..." : "Save blocked words"}
       </button>
       <p className="message-status" aria-live="polite">
         {pending
-          ? "Saving moderation lexicon..."
-          : (state?.error ?? (state?.success ? "Moderation lexicon saved." : ""))}
+          ? "Saving blocked words..."
+          : (state?.error ?? (state?.success ? "Blocked words saved." : ""))}
       </p>
     </form>
   );

@@ -75,12 +75,15 @@ import {
   acknowledgeModerationWarning,
   banUserFromMessaging,
   createModerationWarning,
+  getModerationDirectory,
   getModerationLexicon,
   getModerationStatus,
   getModerationSummaries,
   getModerationUser,
   isModerationAdminBan,
   isModerationAdminWarning,
+  isModerationDirectoryPage,
+  isModerationDirectoryUser,
   isModerationEventsList,
   isModerationLexicon,
   isModerationStatus,
@@ -797,10 +800,7 @@ describe("moderation helpers", () => {
   const adminWarning = {
     id: "warning-1",
     reason: "Content violates the messaging policy.",
-    source: "sensitive_word" as const,
-    matchedTerm: "badword",
-    messageId: message.id,
-    issuedBy: "system:sensitive_words",
+    issuedBy: "admin:admin-sub",
     createdAt: 1_700_000_000,
     acknowledgedAt: 1_700_000_100,
   };
@@ -823,10 +823,21 @@ describe("moderation helpers", () => {
   const lexicon = {
     revision: 3,
     updatedAt: 1_700_000_000,
-    terms: [
-      { term: "badword", action: "block" as const },
-      { term: "rude", action: "warn" as const },
-    ],
+    terms: ["badword", "rude"],
+  };
+  const directoryUser = {
+    authSub: "sub-recipient",
+    activeBan: adminBan,
+    unacknowledgedWarnings: 1,
+    totalWarnings: 2,
+    lastWarningAt: 1_700_000_000,
+    lastBannedAt: 1_700_000_000,
+  };
+  const directoryPage = {
+    users: [directoryUser],
+    total: 1,
+    limit: 20,
+    offset: 0,
   };
 
   it("reads self moderation status and acknowledges warnings with route-scoped capabilities", async () => {
@@ -921,13 +932,14 @@ describe("moderation helpers", () => {
     ).toBe(false);
     expect(isModerationLexicon(lexicon)).toBe(true);
     expect(isModerationLexicon({ ...lexicon, revision: 0 })).toBe(false);
-    expect(isModerationLexicon({ ...lexicon, terms: [{ term: "x", action: "allow" }] })).toBe(
-      false,
-    );
+    expect(isModerationLexicon({ ...lexicon, terms: [{ term: "x" }] })).toBe(false);
+    expect(isModerationLexicon({ ...lexicon, terms: ["ok", 2] })).toBe(false);
     expect(isModerationAdminBan(adminBan)).toBe(true);
     expect(isModerationAdminBan({ ...adminBan, reason: 2 })).toBe(false);
     expect(isModerationAdminWarning(adminWarning)).toBe(true);
-    expect(isModerationAdminWarning({ ...adminWarning, source: "report" })).toBe(false);
+    expect(isModerationAdminWarning({ ...adminWarning, source: "sensitive_word" })).toBe(false);
+    expect(isModerationAdminWarning({ ...adminWarning, matchedTerm: "badword" })).toBe(false);
+    expect(isModerationAdminWarning({ ...adminWarning, messageId: message.id })).toBe(false);
     expect(isModerationAdminWarning({ ...adminWarning, acknowledgedAt: 1.5 })).toBe(false);
     expect(isModerationWarningSummary(userDetail.warningSummary)).toBe(true);
     expect(isModerationUserDetail(userDetail)).toBe(true);
@@ -936,6 +948,13 @@ describe("moderation helpers", () => {
     expect(
       isModerationSummaries({ users: [{ ...summaries.users[0], unacknowledgedWarnings: 1.5 }] }),
     ).toBe(false);
+    expect(isModerationDirectoryUser(directoryUser)).toBe(true);
+    expect(isModerationDirectoryUser({ ...directoryUser, lastWarningAt: null })).toBe(true);
+    expect(isModerationDirectoryUser({ ...directoryUser, lastWarningAt: undefined })).toBe(false);
+    expect(isModerationDirectoryUser({ ...directoryUser, extra: true })).toBe(false);
+    expect(isModerationDirectoryPage(directoryPage)).toBe(true);
+    expect(isModerationDirectoryPage({ ...directoryPage, users: [{ extra: true }] })).toBe(false);
+    expect(isModerationDirectoryPage({ ...directoryPage, total: 1.5 })).toBe(false);
     expect(
       isModerationEventsList({
         events: [
@@ -979,7 +998,8 @@ describe("moderation helpers", () => {
           ],
           nextCursor: "next",
         }),
-      );
+      )
+      .mockResolvedValueOnce(jsonResponse(directoryPage));
 
     await expect(getModerationLexicon()).resolves.toEqual(lexicon);
     await expect(
@@ -1013,6 +1033,18 @@ describe("moderation helpers", () => {
     await expect(
       listModerationEvents({ limit: 20, cursor: "cursor-1" }),
     ).resolves.toMatchObject({ nextCursor: "next" });
+    await expect(
+      getModerationDirectory({
+        authSubs: ["sub-recipient"],
+        limit: 20,
+        offset: 0,
+        banStatus: "active",
+        warningStatus: "active",
+        minWarnings: 1,
+        sort: "ban_expiry",
+        direction: "asc",
+      }),
+    ).resolves.toEqual(directoryPage);
 
     const calls = fetchMock.mock.calls.map(([url, init]) => ({
       url: url as string,
@@ -1033,6 +1065,7 @@ describe("moderation helpers", () => {
       "http://message.test:8084/message/api/v1/admin/moderation/users/sub-recipient/ban",
       "http://message.test:8084/message/api/v1/admin/moderation/users/sub-recipient/unban",
       "http://message.test:8084/message/api/v1/admin/moderation/events?limit=20&cursor=cursor-1",
+      "http://message.test:8084/message/api/v1/admin/moderation/directory",
     ]);
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({
       expectedRevision: 2,
@@ -1054,6 +1087,17 @@ describe("moderation helpers", () => {
       actorAuthSub: "admin-sub",
     });
     expect(JSON.parse(String(calls[7]!.init.body))).toEqual({ actorAuthSub: "admin-sub" });
+    expect(JSON.parse(String(calls[9]!.init.body))).toEqual({
+      authSubs: ["sub-recipient"],
+      limit: 20,
+      offset: 0,
+      banStatus: "active",
+      warningStatus: "active",
+      minWarnings: 1,
+      sort: "ban_expiry",
+      direction: "asc",
+    });
+    expect(calls[9]!.init.method).toBe("POST");
     expect(calls[4]!.init.method).toBe("POST");
   });
 
@@ -1062,11 +1106,13 @@ describe("moderation helpers", () => {
       .mockResolvedValueOnce(jsonResponse({ warning: adminWarning }))
       .mockResolvedValueOnce(jsonResponse({ warning: adminWarning }))
       .mockResolvedValueOnce(jsonResponse({ ban: adminBan }))
-      .mockResolvedValueOnce(jsonResponse({ success: true }));
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(jsonResponse({ ...directoryPage, users: [], total: 0 }));
     await createModerationWarning("sub-recipient", { reason: "Manual" });
     await revokeModerationWarning("sub-recipient", "warning-1");
     await banUserFromMessaging("sub-recipient", { durationSeconds: 60 });
     await unbanUserFromMessaging("sub-recipient");
+    await expect(getModerationDirectory({ authSubs: [] })).resolves.toMatchObject({ total: 0 });
     expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
       reason: "Manual",
     });
@@ -1079,6 +1125,9 @@ describe("moderation helpers", () => {
     expect(JSON.parse(String((fetchMock.mock.calls[3] as [string, RequestInit])[1].body))).toEqual(
       {},
     );
+    expect(JSON.parse(String((fetchMock.mock.calls[4] as [string, RequestInit])[1].body))).toEqual({
+      authSubs: [],
+    });
 
     fetchMock.mockClear();
     const invalidCalls: Array<Promise<unknown>> = [
@@ -1086,15 +1135,29 @@ describe("moderation helpers", () => {
       replaceModerationLexicon({ expectedRevision: 1.5, terms: [] }),
       replaceModerationLexicon({
         expectedRevision: 1,
-        terms: [{ term: "x", action: "warn", extra: true } as never],
+        terms: [{ term: "x", action: "warn" } as never],
       }),
       replaceModerationLexicon({
         expectedRevision: 1,
-        terms: Array.from({ length: 5001 }, () => ({ term: "x", action: "warn" as const })),
+        terms: Array.from({ length: 5001 }, () => "x"),
       }),
       getModerationUser(""),
       getModerationSummaries(Array.from({ length: 101 }, (_, i) => `sub-${i}`)),
       getModerationSummaries([""]),
+      getModerationDirectory({ authSubs: Array.from({ length: 101 }, (_, i) => `sub-${i}`) }),
+      getModerationDirectory({ authSubs: ["a", "a"] }),
+      getModerationDirectory({ authSubs: [""] }),
+      getModerationDirectory({ limit: 0 }),
+      getModerationDirectory({ limit: 101 }),
+      getModerationDirectory({ offset: -1 }),
+      getModerationDirectory({ offset: 1_000_001 }),
+      getModerationDirectory({ banStatus: "all" as never }),
+      getModerationDirectory({ warningStatus: "revoked" as never }),
+      getModerationDirectory({ minWarnings: -1 }),
+      getModerationDirectory({ minWarnings: 1_000_001 }),
+      getModerationDirectory({ minWarnings: 1.5 }),
+      getModerationDirectory({ sort: "username" as never }),
+      getModerationDirectory({ direction: "up" as never }),
       createModerationWarning("sub-recipient", { reason: 2 as never }),
       revokeModerationWarning("", "warning-1"),
       banUserFromMessaging("sub-recipient", { durationSeconds: 0 }),

@@ -512,7 +512,6 @@ describe("admin messaging moderation actions", () => {
       warning: {
         id: "warning-1",
         reason: "Repeated spam",
-        source: "admin",
         issuedBy: "admin:admin-sub",
         createdAt: 1_700_000_000,
       },

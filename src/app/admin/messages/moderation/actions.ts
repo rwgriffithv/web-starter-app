@@ -11,11 +11,9 @@ import {
   REQUEST_REJECTED_MESSAGE,
   actionFailure,
 } from "@/app/messages/error-message";
-import {
-  parseModerationLexiconJson,
-} from "@/lib/message-moderation";
+import { parseModerationBlockList } from "@/lib/message-moderation";
 
-export interface ModerationLexiconActionState {
+export interface ModerationBlockWordsActionState {
   success: boolean;
   error?: string;
 }
@@ -37,10 +35,10 @@ function revalidateModerationPaths() {
   revalidatePath("/messages", "layout");
 }
 
-export async function saveModerationLexiconAction(
-  _prevState: ModerationLexiconActionState | null,
+export async function saveModerationBlockWordsAction(
+  _prevState: ModerationBlockWordsActionState | null,
   formData: FormData,
-): Promise<ModerationLexiconActionState> {
+): Promise<ModerationBlockWordsActionState> {
   if (!(await isAdmin())) return { success: false, error: "Unauthorized." };
   const actor = await getCurrentUser();
   if (!actor) return { success: false, error: "Unauthorized." };
@@ -66,7 +64,7 @@ export async function saveModerationLexiconAction(
   if (!Number.isSafeInteger(expectedRevision)) {
     return { success: false, error: REQUEST_REJECTED_MESSAGE };
   }
-  const terms = parseModerationLexiconJson(rawTerms);
+  const terms = parseModerationBlockList(rawTerms);
   if (terms === null) {
     return { success: false, error: INVALID_LEXICON_MESSAGE };
   }

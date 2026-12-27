@@ -159,6 +159,20 @@ export interface IdentityList {
   nextCursor?: string;
 }
 
+export interface IdentitySearchResult {
+  items: IdentityUser[];
+  total: number;
+  limit: number;
+  truncated: boolean;
+}
+
+export const AUTH_USER_SEARCH_MAX_LIMIT = 100;
+export const AUTH_USER_SEARCH_MAX_QUERY_BYTES = 128;
+
+export interface SearchUsersOptions extends AuthReadOptions {
+  limit?: number;
+}
+
 export interface CountPair {
   total: number;
   active: number;
@@ -973,6 +987,47 @@ export function listUsers(limit = 50, offset = 0): Promise<IdentityList> {
     { service: true },
     isIdentityList,
   );
+}
+
+/**
+ * Bounded admin user search over live (non-deleted) usernames/display names,
+ * newest-first. Rejects blank or oversized UTF-8 queries before calling auth.
+ */
+export async function searchUsers(
+  query: string,
+  options: SearchUsersOptions = {},
+): Promise<IdentitySearchResult> {
+  if (typeof query !== "string") {
+    throw new AuthServiceError(0, "invalid auth user search query");
+  }
+  const trimmed = query.trim();
+  if (
+    trimmed.length === 0 ||
+    new TextEncoder().encode(trimmed).length > AUTH_USER_SEARCH_MAX_QUERY_BYTES
+  ) {
+    throw new AuthServiceError(0, "invalid auth user search query");
+  }
+  const limit = options.limit ?? AUTH_USER_SEARCH_MAX_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > AUTH_USER_SEARCH_MAX_LIMIT) {
+    throw new AuthServiceError(0, "invalid auth user limit");
+  }
+  const params = new URLSearchParams();
+  params.set("q", trimmed);
+  params.set("limit", String(limit));
+  const page = await authFetch<IdentityList>(
+    `/auth/api/v1/admin/users?${params.toString()}`,
+    {
+      service: true,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    },
+    isIdentityList,
+  );
+  return {
+    items: page.items,
+    total: page.total,
+    limit: page.limit,
+    truncated: page.total > page.items.length || page.nextCursor !== undefined,
+  };
 }
 
 /** Tombstones: soft-deleted accounts whose usernames are still reserved. */

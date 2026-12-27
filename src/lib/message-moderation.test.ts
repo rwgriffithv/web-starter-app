@@ -69,51 +69,42 @@ import {
   MESSAGE_MODERATION_MAX_BAN_DURATION_SECONDS,
   MESSAGE_MODERATION_MAX_LEXICON_TERMS,
   MESSAGE_MODERATION_MAX_REASON_BYTES,
-  formatModerationLexiconJson,
+  formatModerationBlockList,
   moderationBanSelfError,
   moderationWarningSelfError,
-  moderationWarningSourceLabel,
   parseModerationBanDurationInput,
-  parseModerationLexiconJson,
+  parseModerationBlockList,
   parseModerationReasonInput,
 } from "./message-moderation";
 
 describe("moderation admin helpers", () => {
-  it("parses and formats lexicon JSON without accepting extra fields", () => {
-    expect(
-      parseModerationLexiconJson(
-        JSON.stringify([
-          { term: "alpha", action: "warn" },
-          { term: "beta", action: "block" },
-        ]),
-      ),
-    ).toEqual([
-      { term: "alpha", action: "warn" },
-      { term: "beta", action: "block" },
+  it("parses and formats the line-delimited block-word list", () => {
+    expect(parseModerationBlockList("alpha\n  beta  \r\n\r\ngamma\r\n")).toEqual([
+      "alpha",
+      "beta",
+      "gamma",
     ]);
-    expect(parseModerationLexiconJson("[]")).toEqual([]);
-    expect(formatModerationLexiconJson([{ term: "alpha", action: "warn" }])).toBe(
-      '[\n  {\n    "term": "alpha",\n    "action": "warn"\n  }\n]',
-    );
-    for (const invalid of [
-      "",
-      "{}",
-      "null",
-      "not json",
-      '[{"term":"alpha","action":"block","extra":true}]',
-      '[{"term":"alpha"}]',
-      '[{"term":"alpha","action":"allow"}]',
-      '[{"term":"alpha","action":"warn","actor":"x"}]',
-      '[{"term":1,"action":"warn"}]',
-      JSON.stringify(
-        Array.from({ length: MESSAGE_MODERATION_MAX_LEXICON_TERMS + 1 }, () => ({
-          term: "a",
-          action: "warn",
-        })),
+    expect(parseModerationBlockList("")).toEqual([]);
+    expect(parseModerationBlockList(" \n\r\n\r \t")).toEqual([]);
+    expect(parseModerationBlockList("a\nb\r\nc\r")).toEqual(["a", "b", "c"]);
+    expect(formatModerationBlockList(["alpha", "beta"])).toBe("alpha\nbeta");
+    expect(formatModerationBlockList([])).toBe("");
+    expect(
+      parseModerationBlockList(
+        Array.from({ length: MESSAGE_MODERATION_MAX_LEXICON_TERMS }, () => "x").join("\n"),
       ),
-    ]) {
-      expect(parseModerationLexiconJson(invalid), invalid).toBeNull();
-    }
+    ).toHaveLength(MESSAGE_MODERATION_MAX_LEXICON_TERMS);
+    expect(
+      parseModerationBlockList(
+        Array.from({ length: MESSAGE_MODERATION_MAX_LEXICON_TERMS + 1 }, () => "x").join("\n"),
+      ),
+    ).toBeNull();
+    // Service validation owns normalization, duplicates, and term content.
+    expect(parseModerationBlockList("  Alpha  \nALPHA\n  a long phrase  ")).toEqual([
+      "Alpha",
+      "ALPHA",
+      "a long phrase",
+    ]);
   });
 
   it("validates and trims moderation reasons with byte and control bounds", () => {
@@ -156,12 +147,10 @@ describe("moderation admin helpers", () => {
     }
   });
 
-  it("guards self actions and labels warning sources", () => {
+  it("guards self actions", () => {
     expect(moderationWarningSelfError("self", "self")).toContain("your own account");
     expect(moderationWarningSelfError("self", "other")).toBeNull();
     expect(moderationBanSelfError("self", "self")).toContain("your own account");
     expect(moderationBanSelfError("self", "other")).toBeNull();
-    expect(moderationWarningSourceLabel("admin")).toBe("Admin");
-    expect(moderationWarningSourceLabel("sensitive_word")).toBe("Sensitive word");
   });
 });

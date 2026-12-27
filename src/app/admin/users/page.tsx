@@ -66,8 +66,9 @@ export default async function AdminUsersPage({
   return (
     <>
       <Header title="Users" description="Create and remove user accounts." />
-      <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>
+      <p style={{ marginBottom: "1rem", fontSize: "0.85rem", display: "flex", gap: "1rem", flexWrap: "wrap" }}>
         <Link href="/admin/users/deleted">Deleted accounts →</Link>
+        <Link href="/admin/messages/moderation">Message moderation directory →</Link>
       </p>
       <CreateUserForm passwordMinLength={passwordMinLength} />
       {moderationError ? (
