@@ -14,7 +14,7 @@ Designed to be forked. The starter gives you a working Next.js 16 app with admin
 | Layer | Technology | Provided By |
 |---|---|---|
 | **Application** | Next.js 16 (App Router), TypeScript 6 strict | Parent project |
-| **Runtime** | Node.js 26.15.0 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
+| **Runtime** | Node.js 26.15.1 on Debian 13 (trixie) | Parent pin + `web-deploy-env` base |
 | **Database** | SQLite via better-sqlite3 (WAL mode) | Parent project |
 | **Auth** | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles | `web-deploy-env` + parent client |
 | **Speech** | Shared speech service (streaming STT, detection-only phrase matching on finalized text, ASR interrupt detection, and Piper/VITS TTS); capability-gated recognition/synthesis routes, edge-public client assets, backend-only management | `web-deploy-env` + parent client |
@@ -80,7 +80,7 @@ npm run dev
 
 ### Quick Start
 
-Host-only npm commands require Node `26.15.0` (`.nvmrc`); `npm ci` fails on the
+Host-only npm commands require Node `26.15.1` (`.nvmrc`); `npm ci` fails on the
 wrong major because `engines.node` is enforced by `.npmrc`. Run
 `npm run check:node` to verify the host, CI, and container pins agree.
 

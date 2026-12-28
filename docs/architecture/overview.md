@@ -36,7 +36,7 @@ Service topology, networks, and container hardening are owned by [`web-deploy-en
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| Runtime | Node.js 26.15.0 on Debian 13 (trixie) | Pinned host/CI/container runtime (see [node-runtime.md](node-runtime.md)) |
+| Runtime | Node.js 26.15.1 on Debian 13 (trixie) | Pinned host/CI/container runtime (see [node-runtime.md](node-runtime.md)) |
 | Framework | Next.js (App Router) | Server-first React, file-based routing |
 | Language | TypeScript 6 (strict) | Type safety with no `any`; TS 7 awaits ESLint/compiler support |
 | Database | better-sqlite3 (WAL mode) | Synchronous SQLite with concurrent read performance |

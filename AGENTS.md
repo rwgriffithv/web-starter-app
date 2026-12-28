@@ -41,7 +41,7 @@ the details.
 - **Server Actions** live in dedicated `actions.ts` files with `"use server"`,
   return structured `{ success, data?, error? }` results, and re-check
   authorization.
-- **Node `26.15.0` on Debian 13 is pinned; TypeScript is `6.0.3`.** `.nvmrc`,
+- **Node `26.15.1` on Debian 13 is pinned; TypeScript is `6.0.3`.** `.nvmrc`,
   `package.json` `engines`, and the `web-deploy-env` base must agree. Run
   `npm run check:node`; do not add a Node 22/bookworm fallback or a TS 7 alias
   before the ESLint chain supports it.

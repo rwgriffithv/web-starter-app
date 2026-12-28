@@ -25,7 +25,7 @@ runtimes on a different glibc generation from the base they link against.
 
 ### One coordinated bump
 
-Node `26.15.0`, Debian `trixie-20261123-slim`, and the Go `1.27.5-trixie`
+Node `26.15.1`, Debian `trixie-20261123-slim`, and the Go `1.27.5-trixie`
 builders move together. Every Debian base in the lineage uses trixie, so a
 trixie-compiled cgo binary never runs on a bookworm runtime. There is no Node 22
 or bookworm fallback: stale images are reused until `bootstrap.sh --force`
@@ -103,7 +103,7 @@ or the compiler API ships.
 ## Compliance
 
 - [x] `.nvmrc`, `engines.node`, the TypeScript base `NODE_VERSION`, and CI
-  agree on Node `26.15.0`.
+  agree on Node `26.15.1`.
 - [x] `npm run check:node` passes on Node 26 and fails on Node 22.
 - [x] TypeScript `6.0.3` passes lint, both typechecks, the production build,
   and the seed build/smoke test.

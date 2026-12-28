@@ -37,7 +37,7 @@ web-starter-app/
 ├── .env.message            # Message service values (gitignored; created by bootstrap)
 ├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)
 ├── .npmrc                  # npm engine-strict install guard
-├── .nvmrc                  # Host/CI Node pin (26.15.0)
+├── .nvmrc                  # Host/CI Node pin (26.15.1)
 ├── .dockerignore           # Synced from web-deploy-env/templates/.dockerignore
 ├── Dockerfile              # Synced from web-deploy-env/templates/Dockerfile.ts
 ├── docker-compose.yml      # Synced from web-deploy-env/templates/
