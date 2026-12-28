@@ -25,7 +25,7 @@ runtimes on a different glibc generation from the base they link against.
 
 ### One coordinated bump
 
-Node `26.15.1`, Debian `trixie-20261123-slim`, and the Go `1.27.5-trixie`
+Node `26.15.1`, Debian `trixie-20261218-slim`, and the Go `1.27.5-trixie`
 builders move together. Every Debian base in the lineage uses trixie, so a
 trixie-compiled cgo binary never runs on a bookworm runtime. There is no Node 22
 or bookworm fallback: stale images are reused until `bootstrap.sh --force`
