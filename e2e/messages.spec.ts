@@ -136,7 +136,7 @@ async function createDirectConversation(
   await page.getByLabel("Content protection").selectOption(input.protection);
   await page.getByLabel("Subject", { exact: true }).fill(input.subject);
   await page.getByLabel("Message", { exact: true }).fill(input.body);
-  await page.getByRole("button", { name: "Start conversation" }).click();
+  await page.getByRole("button", { name: "Start direct message" }).click();
   if (input.protection === "e2ee") {
     await waitForConversationSetup(page);
     return;
@@ -154,9 +154,9 @@ async function createGeneralConversation(
     memberLimit?: string;
   },
 ): Promise<void> {
-  await page.goto("/messages");
-  await page.getByLabel("Conversation type").selectOption(input.label);
-  await page.getByLabel("Conversation name").fill(input.displayName);
+  await page.goto("/messages/new?type=group");
+  await page.getByLabel("Group type").selectOption(input.label);
+  await page.getByLabel("Group name").fill(input.displayName);
   await page.getByLabel("Content protection").selectOption(input.protection);
   if (input.initialMembers !== undefined) {
     await page.getByLabel(/Initial members/).fill(input.initialMembers);
@@ -164,7 +164,7 @@ async function createGeneralConversation(
   if (input.memberLimit !== undefined) {
     await page.getByLabel("Member limit").fill(input.memberLimit);
   }
-  await page.getByRole("button", { name: "Create conversation" }).click();
+  await page.getByRole("button", { name: "Create group" }).click();
   if (input.protection === "e2ee") {
     await waitForConversationSetup(page);
     return;
@@ -610,7 +610,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   await page.getByLabel("Recipients (usernames)").fill(sender.username);
   await page.getByLabel("Subject", { exact: true }).fill(unique("Plain self"));
   await page.getByLabel("Message", { exact: true }).fill(`Self body ${runId}`);
-  await page.getByRole("button", { name: "Start conversation" }).click();
+  await page.getByRole("button", { name: "Start direct message" }).click();
   await expect(page.locator(".message-error")).toContainText(
     "You cannot add yourself as an initial member.",
   );
@@ -843,7 +843,7 @@ test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and unin
     await page.getByLabel("Content protection").selectOption("e2ee");
     await page.getByLabel("Subject", { exact: true }).fill(unique("Blocked secret"));
     await page.getByLabel("Message", { exact: true }).fill("Must not send");
-    await page.getByRole("button", { name: "Start conversation" }).click();
+    await page.getByRole("button", { name: "Start direct message" }).click();
     await expect(
       page.getByText(
         "One or more recipients have not set up end-to-end encryption yet. No messages were sent.",
