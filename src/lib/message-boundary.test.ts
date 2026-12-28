@@ -405,7 +405,17 @@ describe("message client/server boundary", () => {
       path.resolve(ROOT, "src/app/admin/messages/broadcast/broadcast-controls.tsx"),
       "utf8",
     );
-    const props = [...controls.matchAll(/\{([^}]*)\}:\s*\{([^}]*)\}/g)];
-    expect(props.length).toBeGreaterThan(0);
+    for (const name of [
+      "BroadcastAutoRunnerProps",
+      "AdvanceBroadcastFormProps",
+      "AbandonBroadcastFormProps",
+    ]) {
+      const match = controls.match(new RegExp(`interface ${name} \\{([^}]*)\\}`));
+      expect(match, `missing ${name}`).not.toBeNull();
+      expect(match![1]).toContain("broadcastId: string");
+      expect(match![1]).not.toMatch(
+        /\b(record|authCursor|layout|lastError|eligibleCount|label|groupId)\b/,
+      );
+    }
   });
 });

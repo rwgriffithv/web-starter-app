@@ -7,7 +7,6 @@
 import { configuredClientId } from "./auth-client";
 import {
   MessageCryptoStoreError,
-  getCryptoGroupWrapCoverage,
   reservePreparedSend,
 } from "./message-crypto-store";
 import {
@@ -33,11 +32,8 @@ import {
   type MessageEnvelopeInput,
 } from "./message-client";
 import { messageSendRequestHash } from "./message-crypto-protocol";
-import { getCryptoReadiness } from "./message-crypto-store";
-import { getSessionToken } from "./auth";
 import type { AppUser } from "./auth";
 import {
-  canPostInGroup,
   groupAccessMode,
   type GroupAccessMode,
 } from "./message-groups";
@@ -277,34 +273,6 @@ export async function listAllGroupMembers(
   });
 }
 
-export interface E2eeGroupReadiness {
-  roster: string[];
-  coverageComplete: boolean;
-  present: number;
-  required: number;
-  missingCount: number;
-  staleCount: number;
-}
-
-export async function getE2eeGroupReadiness(
-  token: string,
-  groupId: string,
-  scope: "member" | "all" = "member",
-): Promise<E2eeGroupReadiness> {
-  const roster = await listAllGroupMembers(token, scope, groupId);
-  const coverage = getCryptoGroupWrapCoverage(groupId, roster);
-  return {
-    roster,
-    coverageComplete: coverage.complete,
-    present: coverage.present,
-    required: coverage.required,
-    missingCount: coverage.missingCount,
-    staleCount: coverage.staleCount,
-  };
-}
-
-export { getCryptoReadiness };
-
 /** Strip app-only timestamps before passing a wrap to browser crypto code. */
 export function toClientWrap(wrap: StoredGroupWrap | null): MessageWrapFields | null {
   if (wrap === null) return null;
@@ -357,25 +325,4 @@ export async function decodeMessageForServerView(
     throw new MessageProtocolError("invalid_envelope", "envelope protection mismatch");
   }
   return { kind: "decoded", protection: readable.protection, payload: readable.payload };
-}
-
-/** Current session token + user convenience used by Server Actions. */
-export async function requireUserSession(): Promise<
-  | { ok: true; token: string; user: AppUser }
-  | { ok: false }
-> {
-  const { getCurrentUser } = await import("./auth");
-  const user = await getCurrentUser();
-  const token = await getSessionToken();
-  if (!user || !token) return { ok: false };
-  return { ok: true, token, user };
-}
-
-export function canUserPostInConversation(access: ConversationAccess): boolean {
-  return canPostInGroup({
-    role: access.mode === "admin_read_only" ? "admin" : "guest",
-    membershipRole: access.membershipRole,
-    postPolicy: access.group.postPolicy,
-    isActiveMember: access.membershipRole !== null,
-  });
 }

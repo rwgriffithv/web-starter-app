@@ -10,7 +10,6 @@ import {
   MESSAGE_E2EE_SUITE,
   MessageProtocolError,
   validateBackupMetadata,
-  validateMessageStructuredPayload,
   validateNotificationPath,
   validatePublicIdentityDocument,
   validateWrapFields,
@@ -18,7 +17,6 @@ import {
   writePublicIdentityJson,
   type MessageBackupMetadata,
   type MessagePublicIdentityDocument,
-  type MessageStructuredPayload,
   type MessageWrapFields,
 } from "./message-crypto-protocol";
 
@@ -231,35 +229,6 @@ export function getCryptoReadiness(authSub: string): CryptoReadiness {
       backup.identityFingerprint === identity.fingerprint,
     backupVersion: backup?.version ?? null,
   };
-}
-
-export interface CryptoRecipientReadiness {
-  identityFingerprint: string;
-  publicIdentityJson: string;
-  ready: boolean;
-}
-
-/**
- * Internal recipient preflight map. Callers must not render raw auth subjects.
- */
-export function getCryptoRecipientReadiness(
-  authSubs: readonly string[],
-): Record<string, CryptoRecipientReadiness | null> {
-  const unique = [...new Set(authSubs)];
-  const result: Record<string, CryptoRecipientReadiness | null> = {};
-  for (const authSub of unique) {
-    const readiness = getCryptoReadiness(authSub);
-    if (readiness.identity === null || !readiness.ready) {
-      result[authSub] = null;
-      continue;
-    }
-    result[authSub] = {
-      identityFingerprint: readiness.identity.fingerprint,
-      publicIdentityJson: readiness.identity.publicIdentityJson,
-      ready: true,
-    };
-  }
-  return result;
 }
 
 export type CreateCryptoIdentityResult =
@@ -989,18 +958,6 @@ export function getCryptoGroupWrapCoverage(
   };
 }
 
-/** Hard group purge / message reset wrap cleanup (soft delete keeps wraps). */
-export function deleteCryptoGroupWraps(groupId: string): number {
-  const group = assertVisibleRef(groupId, "group id");
-  return getDb()
-    .prepare("DELETE FROM message_crypto_group_wraps WHERE group_id = ?")
-    .run(group).changes;
-}
-
-export function deleteAllCryptoGroupWraps(): number {
-  return getDb().prepare("DELETE FROM message_crypto_group_wraps").run().changes;
-}
-
 export const PREPARED_SEND_TTL_SECONDS = 31 * 24 * 60 * 60;
 export const PREPARED_SEND_EXPIRED_RETENTION_SECONDS = 60 * 24 * 60 * 60;
 
@@ -1172,22 +1129,6 @@ export function reservePreparedSend(input: ReservePreparedSendInput): ReservePre
   return result!;
 }
 
-export function getPreparedSend(
-  authSub: string,
-  route: string,
-  idempotencyKey: string,
-): PreparedSend | null {
-  const row = getDb()
-    .prepare(
-      `SELECT auth_sub, route, idempotency_key, request_hash, content_protection,
-              content_envelope, notification_path, created_at, expires_at
-       FROM message_prepared_sends
-       WHERE auth_sub = ? AND route = ? AND idempotency_key = ?`,
-    )
-    .get(authSub, route, idempotencyKey) as PreparedSendRow | undefined;
-  return row ? toPreparedSend(row) : null;
-}
-
 /**
  * Opportunistic cleanup of prepared sends well beyond their service
  * idempotency/tombstone horizon. Rows expired inside the grace window are
@@ -1199,15 +1140,4 @@ export function purgeExpiredPreparedSends(
   return getDb()
     .prepare("DELETE FROM message_prepared_sends WHERE expires_at <= ?")
     .run(nowSecondsValue - PREPARED_SEND_EXPIRED_RETENTION_SECONDS).changes;
-}
-
-/**
- * Validate a prepared envelope payload before caching/sending. Plaintext
- * envelopes are decrypted structurally by the caller; this helper just
- * returns the canonical envelope bound for prepared-send reservation.
- */
-export function assertPreparedPayload(
-  payload: MessageStructuredPayload,
-): MessageStructuredPayload {
-  return validateMessageStructuredPayload(payload);
 }

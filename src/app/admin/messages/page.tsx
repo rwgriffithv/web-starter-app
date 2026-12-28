@@ -29,7 +29,12 @@ function formatUptime(totalSeconds: number): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
-function StatCard({ label, value }: { label: string; value: number | string }) {
+interface StatCardProps {
+  label: string;
+  value: number | string;
+}
+
+function StatCard({ label, value }: StatCardProps) {
   return (
     <div className="stat-card">
       <div className="value">{value}</div>

@@ -25,22 +25,30 @@ import {
   findBroadcastRecord,
   isBroadcastId,
   isBroadcastRecordOwner,
-  isShortAuthPage,
   isTerminalBroadcastStatus,
   isTerminalNonSentBroadcastStatus,
-  newBroadcastId,
   newBroadcastRecord,
   pruneBroadcastRecords,
   readBroadcastRecords,
-  saveBroadcastRecord,
   splitAudienceBatches,
   startOrResumeBroadcastRecord,
   truncateBroadcastError,
-  updateBroadcastRecord,
   updateBroadcastRecordOutcome,
   MessageBroadcastStorageError,
+  type BroadcastRecordPatch,
+  type BroadcastUpdateGuard,
   type MessageBroadcastRecord,
 } from "./message-broadcasts";
+
+function updateBroadcastRecord(
+  broadcastId: string,
+  patch: BroadcastRecordPatch,
+  nowSeconds?: number,
+  guard?: BroadcastUpdateGuard,
+): MessageBroadcastRecord | null {
+  const outcome = updateBroadcastRecordOutcome(broadcastId, patch, nowSeconds, guard);
+  return outcome.ok ? outcome.record : null;
+}
 
 const ID_1 = "11111111-1111-4111-8111-111111111111";
 const ID_2 = "22222222-2222-4222-8222-222222222222";
@@ -101,9 +109,6 @@ describe("broadcast records", () => {
     expect(isBroadcastRecordOwner(record, "sub-other")).toBe(false);
     expect(isBroadcastId(ID_1)).toBe(true);
     expect(isBroadcastId("bad")).toBe(false);
-    expect(newBroadcastId()).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
   });
 
   it("starts, resumes identical payloads, and rejects conflicting or terminal records", () => {
@@ -126,7 +131,10 @@ describe("broadcast records", () => {
 
   it("saves, finds, and updates records with CAS revisions and immutable identity fields", () => {
     const record = makeRecord(ID_1);
-    saveBroadcastRecord(record, NOW);
+    expect(startOrResumeBroadcastRecord(newRecordInput())).toEqual({
+      kind: "created",
+      record,
+    });
     expect(findBroadcastRecord(ID_1, readBroadcastRecords(NOW))).toEqual(record);
     expect(findBroadcastRecord("bad", readBroadcastRecords(NOW))).toBeNull();
 
@@ -192,15 +200,27 @@ describe("broadcast records", () => {
   });
 
   it("clears optional fields and keeps terminal non-sent records without messageId", () => {
-    const record = makeRecord(ID_2, { status: "stopped", audienceId: AUDIENCE_1 });
-    saveBroadcastRecord(record, NOW);
+    startOrResumeBroadcastRecord(newRecordInput({ broadcastId: ID_2 }));
+    expect(
+      updateBroadcastRecord(
+        ID_2,
+        { status: "stopped", audienceId: AUDIENCE_1 },
+        NOW,
+      ),
+    ).toMatchObject({ status: "stopped", audienceId: AUDIENCE_1 });
     const cleared = updateBroadcastRecord(ID_2, { audienceId: null, lastError: null }, NOW + 1, {
       allowedStatuses: ["stopped"],
     });
     expect(cleared).not.toHaveProperty("audienceId");
     expect(cleared).not.toHaveProperty("lastError");
-    const stopped = makeRecord(ID_1, { status: "stopped", authCursor: "cursor-1" });
-    saveBroadcastRecord(stopped, NOW + 2);
+    startOrResumeBroadcastRecord(newRecordInput({ broadcastId: ID_1, nowSeconds: NOW + 2 }));
+    expect(
+      updateBroadcastRecord(
+        ID_1,
+        { status: "stopped", authCursor: "cursor-1" },
+        NOW + 2,
+      ),
+    ).toMatchObject({ status: "stopped", authCursor: "cursor-1" });
     expect(updateBroadcastRecord(ID_1, { authCursor: null }, NOW + 3)).not.toHaveProperty(
       "authCursor",
     );
@@ -290,13 +310,13 @@ describe("broadcast records", () => {
     );
     expect(tied.map((item) => item.broadcastId)).toEqual([ID_2, ID_1]);
 
-    const active = Array.from({ length: MESSAGE_BROADCAST_MAX_ACTIVE - 1 }, (_, index) =>
-      makeRecord(`10000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}`, {
-        createdAt: NOW + index,
-        updatedAt: NOW + index,
-      }),
-    );
-    for (const record of active) saveBroadcastRecord(record, NOW);
+    const active = Array.from({ length: MESSAGE_BROADCAST_MAX_ACTIVE - 1 }, (_, index) => ({
+      broadcastId: `10000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}`,
+      nowSeconds: NOW + index,
+    }));
+    for (const record of active) {
+      expect(startOrResumeBroadcastRecord(newRecordInput(record)).kind).toBe("created");
+    }
     expect(startOrResumeBroadcastRecord(newRecordInput({ nowSeconds: NOW })).kind).toBe("created");
     expect(
       startOrResumeBroadcastRecord(newRecordInput({ body: "Changed", nowSeconds: NOW })).kind,
@@ -326,13 +346,11 @@ describe("broadcast window helpers", () => {
     ).toContain("audience failed");
   });
 
-  it("bounds pages, short-page completion, idempotent batches, and errors", () => {
+  it("bounds pages, idempotent batches, and errors", () => {
     expect(broadcastPageLimit(1_000)).toBe(200);
     expect(broadcastPageLimit(50)).toBe(50);
     expect(broadcastPageLimit(0)).toBe(1);
     expect(MESSAGE_BROADCAST_MAX_WINDOW_PAGES).toBe(10);
-    expect(isShortAuthPage(199, 200)).toBe(true);
-    expect(isShortAuthPage(200, 200)).toBe(false);
     const subs = Array.from({ length: 7 }, (_, index) => `sub-${index}`);
     expect(splitAudienceBatches(subs, 3)).toEqual([
       ["sub-0", "sub-1", "sub-2"],

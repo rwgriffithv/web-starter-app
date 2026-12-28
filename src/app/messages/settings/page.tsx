@@ -42,9 +42,14 @@ interface LoadedPreferences {
   candidates: Record<MuteCategory, LoadedMuteCandidate[]>;
 }
 
+interface PreferencesViewer {
+  sub: string;
+  username: string;
+}
+
 async function loadPreferencesView(
   token: string,
-  viewer: { sub: string; username: string },
+  viewer: PreferencesViewer,
 ): Promise<LoadedPreferences> {
   const preferences = (await getPreferences(token)).preferences;
   const loaded = await loadMuteCandidates(token, viewer);

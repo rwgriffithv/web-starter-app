@@ -15,7 +15,7 @@ web-starter-app/
 │   ├── app/                # App storage: SQLite DB
 │   ├── media/              # Media service storage: originals, derivatives, media.db
 │   ├── auth/               # Auth service storage: auth.db and signing keys
-│   ├── speech/             # Speech service config storage: settings and phrase profiles (speech.db)
+│   ├── speech/             # Speech service config storage: settings, phrase profiles, and schema metadata (speech.db)
 │   └── message/            # Message service storage (message.db; schema owned by web-deploy-env/docs/message-server.md)
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── public/                 # Static assets served by Next.js

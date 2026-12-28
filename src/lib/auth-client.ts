@@ -538,9 +538,10 @@ interface AuthFetchInit {
   /** Attach a user session token (self-service calls). */
   sessionToken?: string;
   /**
-   * Client IP to assert to a backend-only service (login/password-reset
-   * confirmation), derived from the edge header by the app. Services trust it
-   * only from a private peer; it is never read from a browser-supplied value.
+   * Client IP to assert to a backend-only service (login, token confirmation,
+   * or account mutation), derived from the edge header by the app. Services
+   * trust it only from a private peer; it is never read from a browser-supplied
+   * value.
    */
   clientIp?: string;
   /** Abort the request after this many milliseconds. */

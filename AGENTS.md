@@ -6,8 +6,8 @@ setup, command, or deployment details here — they drift. Read the source.
 ## Project Purpose
 
 A production-ready Next.js starter web application with an admin dashboard, a
-SQLite database, a shared Go auth service, Go media and speech services, and
-Docker-based deployment via Cloudflare Tunnel + Caddy.
+SQLite database, a shared Go auth service, Go media, speech, and message
+services, and Docker-based deployment via Cloudflare Tunnel + Caddy.
 
 ## Start Here
 

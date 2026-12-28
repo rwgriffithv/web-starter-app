@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   E2EE_LIST_PLACEHOLDER,
-  MESSAGE_FORMER_USER,
   MESSAGE_USER_FALLBACK,
   METADATA_LIST_PLACEHOLDER,
   contentPreviewKind,
@@ -18,7 +17,6 @@ import {
   prettyJsonData,
   protectionLabel,
   recipientDisplayLabel,
-  replySubjectFor,
   safeHttpUrl,
   senderDisplayLabel,
   toConversationMessageRowView,
@@ -30,7 +28,6 @@ import {
   toOutboxDetailView,
   toOutboxFanoutProgressView,
   toOutboxListRowView,
-  toThreadParticipantRowView,
   toThreadView,
 } from "./format";
 import type {
@@ -119,7 +116,7 @@ describe("format helpers", () => {
     expect(prettyJsonData(cyclic)).toBeNull();
   });
 
-  it("derives sender/recipient labels and reply subjects without raw subs", () => {
+  it("derives sender/recipient labels without raw subs", () => {
     expect(senderDisplayLabel(message, labels)).toEqual({
       label: "Sender User",
       admin: false,
@@ -141,9 +138,6 @@ describe("format helpers", () => {
       admin: true,
     });
     expect(recipientDisplayLabel("sub-missing", labels).label).toBe(MESSAGE_USER_FALLBACK);
-    expect(MESSAGE_FORMER_USER).toBe("Former user");
-    expect(replySubjectFor("x".repeat(250))).toHaveLength(200);
-    expect(replySubjectFor("Hi")).toBe("Re: Hi");
   });
 });
 
@@ -340,7 +334,7 @@ describe("group, thread, directory, and fanout views", () => {
     updatedAt: NOW,
   };
 
-  it("maps groups, members, participants, and threads without auth subs", () => {
+  it("maps groups, members, and threads without auth subs", () => {
     const view = toGroupView(group, "Team Room");
     expect(view).toMatchObject({
       displayName: "Team Room",
@@ -367,17 +361,6 @@ describe("group, thread, directory, and fanout views", () => {
       roleLabel: "Owner",
     });
     expect(JSON.stringify(member)).not.toContain("sub-sender");
-    const participant = toThreadParticipantRowView(
-      { authSub: "sub-recipient", addedAt: NOW },
-      labels,
-    );
-    expect(participant).toMatchObject({
-      displayLabel: "Recipient Admin",
-      admin: true,
-      username: "recipient",
-    });
-    const missing = toThreadParticipantRowView({ authSub: "sub-missing", addedAt: NOW }, labels);
-    expect(missing.displayLabel).toBe(MESSAGE_USER_FALLBACK);
 
     const threadView = toThreadView(thread, "General");
     expect(threadView).toMatchObject({

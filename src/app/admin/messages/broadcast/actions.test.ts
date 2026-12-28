@@ -64,7 +64,6 @@ import {
   findBroadcastRecord,
   newBroadcastRecord,
   readBroadcastRecords,
-  saveBroadcastRecord,
   type MessageBroadcastRecord,
 } from "@/lib/message-broadcasts";
 import { buildPlaintextEnvelope } from "@/lib/message-crypto-protocol";
@@ -199,6 +198,18 @@ function expectedEnvelope(
   };
 }
 
+function saveBroadcastRecord(record: MessageBroadcastRecord): void {
+  const raw = config.get(MESSAGE_BROADCASTS_CONFIG_KEY);
+  const current = raw ? (JSON.parse(raw) as MessageBroadcastRecord[]) : [];
+  config.set(
+    MESSAGE_BROADCASTS_CONFIG_KEY,
+    JSON.stringify([
+      ...current.filter((item) => item.broadcastId !== record.broadcastId),
+      record,
+    ]),
+  );
+}
+
 function seedRecord(
   broadcastId = ADMIN_ID,
   overrides: Partial<MessageBroadcastRecord> = {},
@@ -213,7 +224,7 @@ function seedRecord(
     }),
     ...overrides,
   };
-  saveBroadcastRecord(record, NOW);
+  saveBroadcastRecord(record);
   return record;
 }
 
@@ -1247,10 +1258,7 @@ describe("advanceBroadcastAction keyset scanning, batches, seal, and send recove
     mockListUsersPage.mockResolvedValueOnce(identityPage(users(1)));
     mockAddEntries.mockImplementationOnce(async (_token, _max, _id, add) => {
       const current = storedRecord()!;
-      saveBroadcastRecord(
-        { ...current, revision: current.revision + 5, entryCount: 99 },
-        NOW,
-      );
+      saveBroadcastRecord({ ...current, revision: current.revision + 5, entryCount: 99 });
       return { added: add.length, unchanged: 0, entryCount: add.length };
     });
 
@@ -1422,7 +1430,7 @@ describe("abandonBroadcastAction", () => {
     seedRecord(ADMIN_ID, { audienceId: AUDIENCE_ID });
     mockSettings.mockImplementationOnce(async () => {
       const current = storedRecord()!;
-      saveBroadcastRecord({ ...current, revision: current.revision + 1 }, NOW);
+      saveBroadcastRecord({ ...current, revision: current.revision + 1 });
       return settingsWith();
     });
     expect(await abandonBroadcastAction(null, formData({ broadcastId: ADMIN_ID }))).toEqual({

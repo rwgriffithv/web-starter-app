@@ -54,7 +54,11 @@ export function SessionControls() {
   );
 }
 
-export function RevokeSessionForm({ sessionId }: { sessionId: string }) {
+interface RevokeSessionFormProps {
+  sessionId: string;
+}
+
+export function RevokeSessionForm({ sessionId }: RevokeSessionFormProps) {
   const [state, action, pending] = useActionState(revokeSessionAction, initialState);
   return (
     <form action={action} style={{ display: "inline" }}>

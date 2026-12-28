@@ -11,13 +11,15 @@ export function formatSize(size: number | null): string {
   return `${size} bytes`;
 }
 
+interface DerivativeDetailsProps {
+  manifest: MediaManifest;
+  view: MediaDeliveryView | null;
+}
+
 export function DerivativeDetails({
   manifest,
   view,
-}: {
-  manifest: MediaManifest;
-  view: MediaDeliveryView | null;
-}) {
+}: DerivativeDetailsProps) {
   if (!view) return null;
   if (view.kind === "image" && manifest.image) {
     return (

@@ -3,13 +3,15 @@
 import { useActionState } from "react";
 import { retryFanoutAction, type FanoutRetryState } from "./actions";
 
+interface FanoutRetryButtonProps {
+  messageId: string;
+  label?: string;
+}
+
 export function FanoutRetryButton({
   messageId,
   label = "Retry fan-out",
-}: {
-  messageId: string;
-  label?: string;
-}) {
+}: FanoutRetryButtonProps) {
   const [state, action, pending] = useActionState<FanoutRetryState | null, FormData>(
     retryFanoutAction,
     null,

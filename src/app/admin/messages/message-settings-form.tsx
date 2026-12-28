@@ -5,7 +5,11 @@ import { inputStyle } from "@/components/admin/form";
 import type { MessageSettings } from "@/lib/message-client";
 import { saveMessageSettingsAction, type MessageSettingsActionState } from "./actions";
 
-export function MessageSettingsForm({ settings }: { settings: MessageSettings }) {
+interface MessageSettingsFormProps {
+  settings: MessageSettings;
+}
+
+export function MessageSettingsForm({ settings }: MessageSettingsFormProps) {
   const [state, action, pending] = useActionState<
     MessageSettingsActionState | null,
     FormData

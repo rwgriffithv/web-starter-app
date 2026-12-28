@@ -6,7 +6,12 @@ import { revokeAllUserSessionsAction, revokeUserSessionAction } from "./actions"
 
 const initialState: ActionState | null = null;
 
-export function RevokeUserSessionForm({ sub, sessionId }: { sub: string; sessionId: string }) {
+interface RevokeUserSessionFormProps {
+  sub: string;
+  sessionId: string;
+}
+
+export function RevokeUserSessionForm({ sub, sessionId }: RevokeUserSessionFormProps) {
   const [state, action, pending] = useActionState(revokeUserSessionAction, initialState);
   return (
     <form action={action} style={{ display: "inline" }}>
@@ -20,7 +25,12 @@ export function RevokeUserSessionForm({ sub, sessionId }: { sub: string; session
   );
 }
 
-export function RevokeAllUserSessionsForm({ sub, username }: { sub: string; username: string }) {
+interface RevokeAllUserSessionsFormProps {
+  sub: string;
+  username: string;
+}
+
+export function RevokeAllUserSessionsForm({ sub, username }: RevokeAllUserSessionsFormProps) {
   const [state, action, pending] = useActionState(revokeAllUserSessionsAction, initialState);
   return (
     <form

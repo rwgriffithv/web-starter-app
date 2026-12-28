@@ -9,13 +9,15 @@ import {
   type ModerationRevokeActionState,
 } from "./actions";
 
+interface ModerationBlockWordsFormProps {
+  revision: number;
+  terms: string;
+}
+
 export function ModerationBlockWordsForm({
   revision,
   terms,
-}: {
-  revision: number;
-  terms: string;
-}) {
+}: ModerationBlockWordsFormProps) {
   const [state, action, pending] = useActionState<
     ModerationBlockWordsActionState | null,
     FormData
@@ -57,13 +59,15 @@ export function ModerationBlockWordsForm({
   );
 }
 
+interface RevokeModerationWarningFormProps {
+  sub: string;
+  warningId: string;
+}
+
 export function RevokeModerationWarningForm({
   sub,
   warningId,
-}: {
-  sub: string;
-  warningId: string;
-}) {
+}: RevokeModerationWarningFormProps) {
   const [state, action, pending] = useActionState<
     ModerationRevokeActionState | null,
     FormData

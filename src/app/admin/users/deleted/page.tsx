@@ -5,11 +5,13 @@ import { PermanentlyDeleteUserForm } from "../user-forms";
 import { PaginationNav } from "@/components/pagination-nav";
 import { clampPage, offsetForPage, pageCount, parsePageParam, USERS_PAGE_SIZE } from "../pagination";
 
+interface DeletedUsersPageProps {
+  searchParams: Promise<{ page?: string | string[] | undefined }>;
+}
+
 export default async function DeletedUsersPage({
   searchParams,
-}: {
-  searchParams: Promise<{ page?: string | string[] | undefined }>;
-}) {
+}: DeletedUsersPageProps) {
   const requestedPage = parsePageParam((await searchParams).page);
   const firstFetch = await listDeletedUsers(USERS_PAGE_SIZE, offsetForPage(requestedPage));
   const total = firstFetch.total;

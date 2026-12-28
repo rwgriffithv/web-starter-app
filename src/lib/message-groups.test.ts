@@ -22,7 +22,6 @@ import {
 } from "./message-labels";
 import {
   MessageRuntimeLimitError,
-  canManageGroup,
   canPostInGroup,
   canViewGroupMembers,
   getMessageRuntimeLimits,
@@ -33,7 +32,6 @@ import {
   resolveThreadLabelView,
   validateDirectGroupCreateInput,
   validateGroupCreateInput,
-  validateGroupCreatePolicy,
 } from "./message-groups";
 import { makeMessageSettings } from "@/test/message-fixtures";
 
@@ -257,14 +255,7 @@ describe("group policy validation and helpers", () => {
     }
   });
 
-  it("exposes create policy helpers", () => {
-    expect(validateGroupCreatePolicy("guest", "team", catalog)).toBe(true);
-    expect(validateGroupCreatePolicy("guest", "announce", catalog)).toBe(false);
-    expect(validateGroupCreatePolicy("admin", "announce", catalog)).toBe(true);
-    expect(validateGroupCreatePolicy("admin", "missing", catalog)).toBe(false);
-  });
-
-  it("applies directory, management, and posting rules", () => {
+  it("applies directory and posting rules", () => {
     expect(
       canViewGroupMembers({
         role: "guest",
@@ -293,31 +284,6 @@ describe("group policy validation and helpers", () => {
         memberVisibility: "owners",
       }),
     ).toBe(true);
-
-    expect(
-      canManageGroup({
-        role: "guest",
-        membershipRole: "owner",
-        memberVisibility: "owners",
-        postPolicy: "owners",
-      }),
-    ).toBe(true);
-    expect(
-      canManageGroup({
-        role: "guest",
-        membershipRole: "member",
-        memberVisibility: "members",
-        postPolicy: "members",
-      }),
-    ).toBe(false);
-    expect(
-      canManageGroup({
-        role: "admin",
-        membershipRole: null,
-        memberVisibility: "owners",
-        postPolicy: "owners",
-      }),
-    ).toBe(false);
 
     expect(
       canPostInGroup({

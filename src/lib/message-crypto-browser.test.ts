@@ -6,7 +6,6 @@ import {
   createEncryptedBackup,
   createGroupKeyAndWraps,
   decryptE2eeEnvelope,
-  deleteLocalIdentity,
   detectE2eeSupport,
   encryptE2eeEnvelope,
   generateGroupKey,
@@ -365,13 +364,10 @@ describe("browser local identity storage", () => {
       async save(record) {
         records.set(record.authSub, record);
       },
-      async delete(authSub) {
-        records.delete(authSub);
-      },
     };
   }
 
-  it("saves, verifies, loads, and deletes the local private identity", async () => {
+  it("saves, verifies, and loads the local private identity", async () => {
     const storage = memoryStorage();
     const identity = await createBrowserIdentity();
     await saveLocalIdentity({ authSub: "sub-a", identity, savedAt: 1234 }, storage);
@@ -382,8 +378,6 @@ describe("browser local identity storage", () => {
       publicIdentityJson: identity.publicIdentityJson,
       privateIdentity: identity.privateIdentity,
     });
-    await deleteLocalIdentity("sub-a", storage);
-    expect(await loadLocalIdentity("sub-a", storage)).toBeNull();
   });
 
   it("fails closed for corrupted or mismatched stored identities", async () => {

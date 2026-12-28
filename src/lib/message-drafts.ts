@@ -54,10 +54,6 @@ export function parseE2eeDraft(raw: string | null): E2eeMessageDraft | null {
   }
 }
 
-export function readE2eeDraft(groupId: string): E2eeMessageDraft | null {
-  return parseE2eeDraft(readE2eeDraftRaw(groupId));
-}
-
 export function saveE2eeDraft(
   groupId: string,
   draft: { subject: string; body: string },

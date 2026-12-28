@@ -64,7 +64,11 @@ function groupDefinitions(definitions: SettingDefinition[]): SettingGroup[] {
   return groups.filter((group) => group.defs.length > 0);
 }
 
-export function AuthSettingsForm({ authSettings }: { authSettings: AuthSettings }) {
+interface AuthSettingsFormProps {
+  authSettings: AuthSettings;
+}
+
+export function AuthSettingsForm({ authSettings }: AuthSettingsFormProps) {
   const [state, action, pending] = useActionState(saveAuthSettings, initialState);
   const groups = groupDefinitions(authSettings.definitions);
 

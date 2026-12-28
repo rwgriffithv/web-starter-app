@@ -345,7 +345,6 @@ async function finishNoRecipients(
 
 function acceptedSentState(
   record: MessageBroadcastRecord,
-  messageId: string,
   targetCount: number,
 ): BroadcastActionState {
   return {
@@ -484,12 +483,12 @@ async function sendRecordedBroadcast(
     const current = findBroadcastRecord(record.broadcastId, readBroadcastRecords(now));
     if (current?.status === "sent" && current.messageId === messageId) {
       revalidateBroadcast(record.broadcastId, messageId);
-      return acceptedSentState(current, messageId, sentTarget);
+      return acceptedSentState(current, sentTarget);
     }
     return changedInAnotherSession(record.broadcastId, current);
   }
   revalidateBroadcast(record.broadcastId, messageId);
-  return acceptedSentState(outcome.record, messageId, sentTarget);
+  return acceptedSentState(outcome.record, sentTarget);
 }
 
 async function ensureAudienceForRecord(

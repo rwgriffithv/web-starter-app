@@ -25,7 +25,6 @@ import {
   decodeContentEnvelope,
   isMessageContentProtection,
   validateNotificationPath,
-  validateWrapFields,
   type MessageContentProtection,
   type MessageStructuredPayload,
   type MessageWrapFields,
@@ -1019,14 +1018,6 @@ export function isConversationResult(value: unknown): value is ConversationResul
     (value.fanout === undefined || isFanoutView(value.fanout)) &&
     isBoolean(value.idempotentReplay)
   );
-}
-
-export function isImmediateConversationResult(value: unknown): value is ConversationResult {
-  return isConversationResult(value) && value.fanout === undefined;
-}
-
-export function isAsyncConversationResult(value: unknown): value is ConversationResult {
-  return isConversationResult(value) && value.fanout !== undefined;
 }
 
 export function isGroupSnapshotConversationResult(value: unknown): value is ConversationResult {
@@ -3103,6 +3094,3 @@ export function logMessageFailure(operation: string, error: unknown): void {
   const name = error instanceof Error ? error.name : "UnknownError";
   console.warn(`[server] ${operation} failed: ${name}`);
 }
-
-// Keep errors module-internal helper available for action callers.
-void validateWrapFields;

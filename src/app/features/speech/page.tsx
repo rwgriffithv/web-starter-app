@@ -20,7 +20,11 @@ export const metadata: Metadata = {
   description: "Try dictation, phrase detection, text to speech, and voice interrupt.",
 };
 
-function SpeechPageShell({ children }: { children: React.ReactNode }) {
+interface SpeechPageShellProps {
+  children: React.ReactNode;
+}
+
+function SpeechPageShell({ children }: SpeechPageShellProps) {
   return (
     <main className="container" style={{ padding: "2rem 1rem 4rem" }}>
       <p style={{ marginBottom: "1rem", fontSize: "0.85rem" }}>

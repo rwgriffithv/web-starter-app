@@ -406,17 +406,6 @@ export function validateDirectGroupCreateInput(
   };
 }
 
-export function validateGroupCreatePolicy(
-  role: AppRole,
-  label: string,
-  catalog: MessageLabelCatalog = getMessageLabelCatalog(),
-): boolean {
-  if (isReservedGroupLabel(label)) return false;
-  const config = catalog.groups.find((item) => item.label === label);
-  if (!config) return false;
-  return role === "admin" || config.createPolicy === "users";
-}
-
 /** Whether the member directory should be requested/rendered for this group view. */
 export function canViewGroupMembers(input: {
   role: AppRole;
@@ -426,19 +415,6 @@ export function canViewGroupMembers(input: {
   if (input.role === "admin") return true;
   if (input.membershipRole === "owner") return true;
   return input.membershipRole === "member" && input.memberVisibility === "members";
-}
-
-/** Only an actual owner (including an admin who owns the group) can manage it. */
-export function canManageGroup(input: {
-  role: AppRole;
-  membershipRole: "owner" | "member" | null;
-  memberVisibility: "members" | "owners";
-  postPolicy: "members" | "owners";
-}): boolean {
-  void input.role;
-  void input.memberVisibility;
-  void input.postPolicy;
-  return input.membershipRole === "owner";
 }
 
 export function canPostInGroup(input: {

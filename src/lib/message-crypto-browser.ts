@@ -12,22 +12,16 @@ import {
   MESSAGE_BACKUP_NONCE_BYTES,
   MESSAGE_BACKUP_SALT_MAX_BYTES,
   MESSAGE_BACKUP_SALT_MIN_BYTES,
-  MESSAGE_B64URL_KEY_32_CHARS,
-  MESSAGE_B64URL_NONCE_12_CHARS,
-  MESSAGE_B64URL_SIGNATURE_64_CHARS,
-  MESSAGE_B64URL_WRAP_48_CHARS,
   MESSAGE_E2EE_SUITE,
   MESSAGE_FINGERPRINT_PATTERN,
   MESSAGE_GROUP_KEY_BYTES,
   MESSAGE_IDENTITY_KEY_BYTES,
   MESSAGE_IDENTITY_MAX_BYTES,
   MESSAGE_IDENTITY_SIGNATURE_BYTES,
-  MESSAGE_WRAP_EPHEMERAL_KEY_BYTES,
   MESSAGE_WRAP_KEY_BYTES,
   MESSAGE_WRAP_NONCE_BYTES,
   MessageProtocolError,
   buildEncryptedEnvelopeBody,
-  bytesToHex,
   decodeBase64UrlStrict,
   decodeContentEnvelope,
   encodeBase64Url,
@@ -38,7 +32,6 @@ import {
   utf8Encode,
   validateBackupMetadata,
   validateMessageStructuredPayload,
-  validateNotificationPath,
   validatePublicIdentityDocument,
   validateWrapFields,
   writeBackupAadJson,
@@ -965,7 +958,6 @@ export interface StoredLocalIdentity {
 export interface BrowserIdentityStorage {
   load(authSub: string): Promise<StoredLocalIdentity | null>;
   save(record: StoredLocalIdentity): Promise<void>;
-  delete(authSub: string): Promise<void>;
 }
 
 const IDB_NAME = "web-starter-message-crypto";
@@ -1040,15 +1032,6 @@ export const indexedDbIdentityStorage: BrowserIdentityStorage = {
       database.close();
     }
   },
-  async delete(authSub: string): Promise<void> {
-    const database = await openIdentityDb();
-    try {
-      const transaction = database.transaction(IDB_STORE, "readwrite");
-      await requestToPromise(transaction.objectStore(IDB_STORE).delete(authSub));
-    } finally {
-      database.close();
-    }
-  },
 };
 
 export interface SaveLocalIdentityInput {
@@ -1091,13 +1074,6 @@ export async function loadLocalIdentity(
   }
 }
 
-export async function deleteLocalIdentity(
-  authSub: string,
-  storage: BrowserIdentityStorage = indexedDbIdentityStorage,
-): Promise<void> {
-  await storage.delete(authSub);
-}
-
 // Re-export a few protocol constants used by UI copy so client components
 // import one browser-safe module surface.
 export {
@@ -1108,12 +1084,3 @@ export {
   MESSAGE_SUBJECT_MAX_BYTES,
   MESSAGE_E2EE_SUITE,
 } from "./message-crypto-protocol";
-
-void validateNotificationPath;
-void MESSAGE_B64URL_KEY_32_CHARS;
-void MESSAGE_B64URL_NONCE_12_CHARS;
-void MESSAGE_B64URL_SIGNATURE_64_CHARS;
-void MESSAGE_B64URL_WRAP_48_CHARS;
-void MESSAGE_WRAP_EPHEMERAL_KEY_BYTES;
-void bytesToHex;
-void MESSAGE_WRAP_EPHEMERAL_KEY_BYTES;

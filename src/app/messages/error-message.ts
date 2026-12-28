@@ -27,12 +27,6 @@ export const EMAIL_DISABLED_MESSAGE =
 export const DISPLAY_NAME_ERROR =
   "Display name must be 1–128 UTF-8 bytes (shorter for non-Latin text).";
 export const ADDRESS_ERROR = "Enter a valid email address.";
-export const RECIPIENT_GRAMMAR_ERROR = "Enter a valid username.";
-export const RECIPIENT_UNAVAILABLE_ERROR = "That username is not available.";
-export const SUBJECT_BODY_ERROR =
-  "Add a subject (1–200 UTF-8 bytes) and a message (1–16,384 UTF-8 bytes).";
-export const FORWARDING_INELIGIBLE_ERROR =
-  "Email notifications use recipient preferences and a verified recipient address.";
 export const CONTENT_PROTECTION_MISMATCH_MESSAGE =
   "The content protection mode does not match this conversation or thread.";
 export const CONTENT_PROTECTION_UNSUPPORTED_MESSAGE =
@@ -43,11 +37,7 @@ export const INVALID_NOTIFICATION_PATH_MESSAGE =
   "The notification link is invalid. Remove query or fragment text and try again.";
 export const GROUP_MEMBERS_IMMUTABLE_MESSAGE =
   "Encrypted groups have a fixed membership and cannot add or remove members.";
-export const GROUP_NAME_ERROR =
-  "Enter a conversation name (1–80 characters, at most 320 UTF-8 bytes).";
 export const GROUP_LABEL_TAKEN_MESSAGE = "That group label is already in use.";
-export const GROUP_LABEL_REMOVED_MESSAGE =
-  "That group label is reserved or no longer available.";
 export const VERIFICATION_LINK_ERROR = "Could not build the verification link.";
 export const NOT_FOUND_MESSAGE = "The message is no longer available.";
 export const INVALID_PAGE_LINK_MESSAGE = "This page link is invalid.";

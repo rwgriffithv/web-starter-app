@@ -20,15 +20,15 @@ export async function register(): Promise<void> {
     await registerMediaCapabilityContract({
       appClientId: configuredClientId(),
       appClientKind: "first_party",
-      additionalSessionMinters: (process.env.MEDIA_CAPABILITY_SESSION_MINTERS ?? "")
+      additionalSessionMinters: (process.env.MEDIA_CAPABILITY_SESSION_MINTERS || "")
         .split(",")
         .map((value) => value.trim())
         .filter((value) => value.length > 0),
-      additionalServiceMinters: (process.env.MEDIA_CAPABILITY_SERVICE_MINTERS ?? "")
+      additionalServiceMinters: (process.env.MEDIA_CAPABILITY_SERVICE_MINTERS || "")
         .split(",")
         .map((value) => value.trim())
         .filter((value) => value.length > 0),
-      verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET ?? null,
+      verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET || null,
       retry: { attempts: 10, delayMs: 1000 },
     });
   } catch (error) {

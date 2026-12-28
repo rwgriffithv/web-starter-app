@@ -49,15 +49,6 @@ export function loadMessageContentKey(): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export function isMessageContentKeyConfigured(): boolean {
-  try {
-    loadMessageContentKey();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function importManagedKey(): Promise<CryptoKey> {
   const keyBytes = loadMessageContentKey();
   return globalThis.crypto.subtle.importKey(
@@ -157,14 +148,6 @@ export async function decryptManagedEnvelope(
 /** Build and validate a plaintext envelope for app-generated content. */
 export function encryptPlaintextEnvelope(payload: MessageStructuredPayload): string {
   return buildPlaintextEnvelope(payload);
-}
-
-export function decodePlaintextEnvelope(envelope: string): MessageStructuredPayload {
-  const decoded = decodeContentEnvelope(envelope);
-  if (decoded.body.protection !== "plaintext") {
-    throw new MessageProtocolError("invalid_envelope", "envelope is not plaintext");
-  }
-  return decoded.body.payload;
 }
 
 export type ServerReadableEnvelope =

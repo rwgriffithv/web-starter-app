@@ -7,7 +7,12 @@ import { clearBackground, saveMediaSettings } from "./actions";
 
 const initialState: ActionState | null = null;
 
-export function ClearBackgroundForm({ target, label }: { target: "home" | "admin"; label: string }) {
+interface ClearBackgroundFormProps {
+  target: "home" | "admin";
+  label: string;
+}
+
+export function ClearBackgroundForm({ target, label }: ClearBackgroundFormProps) {
   const [state, action, pending] = useActionState(clearBackground, initialState);
   return (
     <form
@@ -27,7 +32,11 @@ export function ClearBackgroundForm({ target, label }: { target: "home" | "admin
   );
 }
 
-export function MediaSettingsForm({ mediaSettings }: { mediaSettings: MediaSettings }) {
+interface MediaSettingsFormProps {
+  mediaSettings: MediaSettings;
+}
+
+export function MediaSettingsForm({ mediaSettings }: MediaSettingsFormProps) {
   const [state, action, pending] = useActionState(saveMediaSettings, initialState);
   return (
     <form action={action}>

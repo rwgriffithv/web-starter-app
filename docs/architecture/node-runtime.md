@@ -14,11 +14,12 @@ bookworm runtimes with trixie-only packages. Node 22 is in maintenance (EOL
 2027-04-30); Node 26 is Active LTS (EOL 2029-04-30).
 
 The runtime is one coordinated stack: the Next.js app image inherits the
-TypeScript base; the dev base adds the Go toolchain and libvips headers; the
-media service compiles with cgo and runs against libvips; the auth service is a
-static Go binary on the Go base. Moving only Node would leave the Go cgo builder
-and the media runtime on a different glibc generation from the base they link
-against.
+TypeScript base; the dev base adds the Go toolchain plus the native build
+dependencies (libvips, libopus, ffmpeg); the media and speech services compile
+with cgo (media runs against libvips, speech against libopus and its bundled
+libraries); the auth and message services are static Go binaries on the Go
+base. Moving only Node would leave the Go cgo builders and the media/speech
+runtimes on a different glibc generation from the base they link against.
 
 ## Design Decisions
 
@@ -89,9 +90,10 @@ or the compiler API ships.
 | `tsconfig.seed.json` | Node16 module resolution for the seed build |
 | `.github/workflows/ci.yml`, `remote-dev.yml` | `node-version-file: .nvmrc` |
 | `web-deploy-env/Dockerfile.ts-base` | Node 26 on trixie; `NODE_VERSION` pin |
-| `web-deploy-env/Dockerfile.dev-base`, `Dockerfile.go-base` | trixie Go builder/runtime and media test toolchain (libvips, libheif AV1 plugin, ffmpeg) |
-| `web-deploy-env/templates/Dockerfile.go-service` | trixie auth builder |
+| `web-deploy-env/Dockerfile.dev-base`, `Dockerfile.go-base` | trixie Go builder/runtime and native build toolchain (libvips, libheif AV1 plugin, ffmpeg, libopus) used by the media and speech builders and the Go service runtime |
+| `web-deploy-env/templates/Dockerfile.go-service` | trixie static Go builder for auth-server and message-server |
 | `web-deploy-env/media-server/Dockerfile` | `libvips42t64` + `libheif-plugin-aomenc` runtime |
+| `web-deploy-env/speech-server/Dockerfile` | `libopus0`/`libgomp1`/`libstdc++6` runtime with bundled sherpa-onnx and piper-phonemize libraries and pinned models |
 | `web-deploy-env/scripts/bootstrap.sh` | `:latest` local base rebuilds |
 | `agent-dev-env/.devcontainer/base/Dockerfile` | trixie t64 browser libraries |
 | `agent-dev-env/.devcontainer/base/configure.sh` | Node runtime guard and summary |

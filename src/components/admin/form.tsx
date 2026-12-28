@@ -14,14 +14,16 @@ export const inputStyle = {
   fontSize: "0.85rem",
 } as const;
 
-export function ActionMessage({
-  state,
-  successText,
-}: {
+interface ActionMessageProps {
   state: ActionState | null;
   /** Rendered on success; omitted means success shows nothing. */
   successText?: string;
-}) {
+}
+
+export function ActionMessage({
+  state,
+  successText,
+}: ActionMessageProps) {
   if (!state) return null;
   if (state.success) {
     return successText ? (

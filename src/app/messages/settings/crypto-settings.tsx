@@ -43,12 +43,14 @@ export interface CryptoSettingsProps {
   identity: CryptoIdentityView | null;
 }
 
-function appendMetadata(formData: FormData, metadata: {
+interface CryptoBackupMetadata {
   kdfIterations: number;
   salt: string;
   nonce: string;
   ciphertext: string;
-}) {
+}
+
+function appendMetadata(formData: FormData, metadata: CryptoBackupMetadata) {
   formData.set("kdfIterations", String(metadata.kdfIterations));
   formData.set("salt", metadata.salt);
   formData.set("nonce", metadata.nonce);

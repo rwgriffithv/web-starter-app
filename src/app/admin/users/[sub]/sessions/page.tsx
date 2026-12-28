@@ -18,13 +18,15 @@ function formatInstant(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString();
 }
 
+interface AdminUserSessionsPageProps {
+  params: Promise<{ sub: string }>;
+  searchParams: Promise<{ page?: string | string[] | undefined }>;
+}
+
 export default async function AdminUserSessionsPage({
   params,
   searchParams,
-}: {
-  params: Promise<{ sub: string }>;
-  searchParams: Promise<{ page?: string | string[] | undefined }>;
-}) {
+}: AdminUserSessionsPageProps) {
   const { sub } = await params;
   const requestedPage = parsePageParam((await searchParams).page);
 

@@ -4,7 +4,7 @@ import {
   clearE2eeDraft,
   e2eeDraftKey,
   parseE2eeDraft,
-  readE2eeDraft,
+  readE2eeDraftRaw,
   saveE2eeDraft,
   subscribeE2eeDraft,
 } from "./message-drafts";
@@ -24,8 +24,11 @@ describe("E2EE message drafts", () => {
   it("round-trips a draft through per-group session storage", () => {
     saveE2eeDraft(GROUP, { subject: "Subject", body: "Body" });
     expect(window.sessionStorage.getItem(e2eeDraftKey(GROUP))).toBeTruthy();
-    expect(readE2eeDraft(GROUP)).toMatchObject({ subject: "Subject", body: "Body" });
-    expect(readE2eeDraft("other-group")).toBeNull();
+    expect(parseE2eeDraft(readE2eeDraftRaw(GROUP))).toMatchObject({
+      subject: "Subject",
+      body: "Body",
+    });
+    expect(parseE2eeDraft(readE2eeDraftRaw("other-group"))).toBeNull();
   });
 
   it("rejects malformed and expired drafts", () => {
@@ -40,7 +43,7 @@ describe("E2EE message drafts", () => {
       savedAt: Date.now() - E2EE_DRAFT_MAX_AGE_MS - 1,
     };
     window.sessionStorage.setItem(e2eeDraftKey(GROUP), JSON.stringify(stale));
-    expect(readE2eeDraft(GROUP)).toBeNull();
+    expect(parseE2eeDraft(readE2eeDraftRaw(GROUP))).toBeNull();
   });
 
   it("clears a draft and notifies same-tab subscribers on write and clear", () => {

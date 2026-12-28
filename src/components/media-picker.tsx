@@ -93,13 +93,6 @@ function friendlyUploadFailure(value: string | null): string | null {
   }
 }
 
-export interface PickerTagPageState {
-  items: MediaPickerTagOption[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
 export interface MediaPickerProps {
   target: MediaPickerTarget;
   accept: string;
@@ -620,12 +613,14 @@ export function MediaPicker({
     xhr.send(file);
   }
 
-  async function loadBrowse(params: {
+  interface PickerBrowseParams {
     q: string;
     tag: string;
     kinds: MediaKind[];
     offset: number;
-  }): Promise<void> {
+  }
+
+  async function loadBrowse(params: PickerBrowseParams): Promise<void> {
     if (browsePending || selectionPending) return;
     if (params.kinds.length === 0) {
       setBrowseError("Select at least one media kind.");

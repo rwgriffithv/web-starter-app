@@ -139,13 +139,14 @@ The page reads effective settings with a server-side call. If the media service 
 ## Local development and validation
 
 ```bash
-npm run dev        # starts Next.js, the media server, and the auth server together
-npm run dev:app    # Next.js only
-npm run media:dev  # media server only
-npm run auth:dev   # auth server only
+npm run dev          # starts Next.js with the present media, auth, and message servers
+npm run dev:app      # Next.js only
+npm run media:dev    # media server only
+npm run auth:dev     # auth server only
+npm run message:dev  # message server only
 ```
 
-`scripts/dev.mjs` loads `.env` + `.env.app` + `.env.seed` for Next.js, `.env` + `.env.media` for media, and `.env` + `.env.auth` for auth (falling back to dev tokens when absent). In development, `next.config.mjs` rewrites `/media/*` to `MEDIA_SERVICE_URL`, so media URLs resolve without Caddy. Host verification for the service shape, current-shape reset, tags/search, uploads/picker, liveness, logging, backup/restore, and consumer sequencing is owned by the [media server docs](../../web-deploy-env/docs/media-server.md).
+Local dev env loading and precedence are owned by [configuration.md](../architecture/configuration.md#precedence). In development, `next.config.mjs` rewrites `/media/*` to `MEDIA_SERVICE_URL`, so media URLs resolve without Caddy. Host verification for the service shape, current-shape reset, tags/search, uploads/picker, liveness, logging, backup/restore, and consumer sequencing is owned by the [media server docs](../../web-deploy-env/docs/media-server.md).
 
 ## Failure behavior
 

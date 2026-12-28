@@ -12,11 +12,13 @@ function formatInstant(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString();
 }
 
+interface AdminSessionsPageProps {
+  searchParams: Promise<{ page?: string | string[] | undefined }>;
+}
+
 export default async function AdminSessionsPage({
   searchParams,
-}: {
-  searchParams: Promise<{ page?: string | string[] | undefined }>;
-}) {
+}: AdminSessionsPageProps) {
   const requestedPage = parsePageParam((await searchParams).page);
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   let sessions: SessionSummary[] | null = null;

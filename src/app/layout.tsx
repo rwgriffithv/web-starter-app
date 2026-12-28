@@ -17,7 +17,11 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
+interface RootLayoutProps {
+  children: React.ReactNode;
+}
+
+export default async function RootLayout({ children }: RootLayoutProps) {
   const siteName = getSiteConfig("site_name") || defaultSiteName();
   const user = await getCurrentUser();
 

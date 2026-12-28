@@ -27,8 +27,6 @@ import {
   reservePreparedMessage,
   senderNameForUser,
 } from "@/lib/message-server";
-import { messageSendRequestHash } from "@/lib/message-crypto-protocol";
-import { messageSourceApp } from "@/lib/message-server";
 import {
   REQUEST_REJECTED_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
@@ -185,6 +183,3 @@ export async function sendDirectMessageAction(
     return { success: false, error: failure.error };
   }
 }
-
-void messageSendRequestHash;
-void messageSourceApp;

@@ -22,14 +22,10 @@ import {
   encodeBase64Url,
   encodeContentEnvelope,
   encodePayloadAad,
-  groupCreateRequestHash,
-  hexToBytes,
   isMessageContentProtection,
   isValidActionUrl,
-  isValidNotificationPath,
   isWellFormedUnicode,
   messageSendRequestHash,
-  safeHttpActionUrl,
   sha256Hex,
   utf8ByteLength,
   utf8DecodeStrict,
@@ -43,7 +39,6 @@ import {
   writeCanonicalEnvelopeJson,
   writeCanonicalJsonValue,
   writeCanonicalPayloadJson,
-  writeGroupCreateHashInput,
   writeIdentityUnsignedJson,
   writeMessageSendHashInput,
   writePublicIdentityJson,
@@ -172,8 +167,6 @@ describe("message content protocol payloads", () => {
     ]) {
       expect(isValidActionUrl(bad), bad.slice(0, 40)).toBe(false);
     }
-    expect(safeHttpActionUrl("https://example.test/x")).toBe("https://example.test/x");
-    expect(safeHttpActionUrl("javascript:alert(1)")).toBeNull();
   });
 
   it("validates sourceRef bounds and canonicalStringArray deduplicates in UTF-8 byte order", () => {
@@ -273,7 +266,7 @@ describe("notification path and AAD recipes", () => {
     expect(validateNotificationPath("/messages/conversations/g-1")).toBe(
       "/messages/conversations/g-1",
     );
-    expect(isValidNotificationPath("/")).toBe(true);
+    expect(validateNotificationPath("/")).toBe("/");
     for (const bad of [
       "",
       "messages/x",
@@ -286,7 +279,7 @@ describe("notification path and AAD recipes", () => {
       "/" + "a".repeat(MESSAGE_NOTIFICATION_PATH_MAX_BYTES),
       "https://example.test/x",
     ]) {
-      expect(isValidNotificationPath(bad), bad).toBe(false);
+      expect(() => validateNotificationPath(bad), bad).toThrow(MessageProtocolError);
     }
   });
 
@@ -479,30 +472,6 @@ describe("identity, backup, wrap metadata, and hash inputs", () => {
       .toThrow(MessageProtocolError);
   });
 
-  it("hashes group creates with canonical member ordering and bounded fields", async () => {
-    const input = {
-      sourceApp: "app",
-      label: "team",
-      displayName: "Team",
-      contentProtection: "e2ee" as const,
-      postPolicy: "members",
-      memberVisibility: "members",
-      memberLimit: 25,
-      initialMembers: ["sub-b", "sub-a"],
-    };
-    const json = writeGroupCreateHashInput(input);
-    expect(json).toBe(
-      '{"sourceApp":"app","label":"team","displayName":"Team","contentProtection":"e2ee","postPolicy":"members","memberVisibility":"members","memberLimit":25,"initialMembers":["sub-a","sub-b"]}',
-    );
-    expect(await groupCreateRequestHash(input)).toBe(
-      await groupCreateRequestHash({
-        ...input,
-        initialMembers: ["sub-b", "sub-a", "sub-a"],
-      }),
-    );
-    expect(hexToBytes("00ff10")).toEqual(new Uint8Array([0, 255, 16]));
-    expect(() => hexToBytes("0")).toThrow(MessageProtocolError);
-  });
 });
 
 function toErrorCode(fn: () => unknown): string | undefined {

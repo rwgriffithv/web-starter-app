@@ -93,7 +93,7 @@ npm run config:check
 After a local dev run or a seed run, inspect the service databases:
 
 ```bash
-sqlite3 data/app/sqlite/dev.db ".tables"          # site_config  user_roles  verified_identities
+sqlite3 data/app/sqlite/dev.db ".tables"          # user_roles verified_identities site_config message_crypto_identities message_crypto_backups message_crypto_group_wraps message_prepared_sends
 sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"
 sqlite3 data/message/db/message.db ".tables"
 ```

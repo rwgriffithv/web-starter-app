@@ -15,14 +15,11 @@ import {
   createCryptoGroupWrapRepair,
   createCryptoIdentity,
   createInitialCryptoBackup,
-  deleteAllCryptoGroupWraps,
-  deleteCryptoGroupWraps,
   getCryptoBackup,
   getCryptoGroupWrapCoverage,
   getCryptoIdentity,
   getCryptoReadiness,
   getOwnCryptoGroupWrap,
-  getPreparedSend,
   listCryptoGroupWrapRecipientSubjects,
   normalizePublicIdentityInput,
   purgeExpiredPreparedSends,
@@ -519,9 +516,6 @@ describe("group wraps, coverage, repair, and cleanup", () => {
         now: 2_010,
       }),
     ).toThrow(expect.objectContaining({ code: "stale_state" }));
-    expect(deleteCryptoGroupWraps("g1")).toBe(1);
-    expect(deleteCryptoGroupWraps("g1")).toBe(0);
-    expect(deleteAllCryptoGroupWraps()).toBe(0);
   });
 });
 
@@ -598,7 +592,17 @@ describe("explicit reset CAS and prepared-send cache", () => {
       backup: { version: 2, updatedAt: 2_000 },
     });
     expect(listCryptoGroupWrapRecipientSubjects("g1")).toEqual(["sub-bob"]);
-    expect(getPreparedSend("sub-alice", "message.group.send", "key-1")).toBeNull();
+    expect(
+      reservePreparedSend({
+        authSub: "sub-alice",
+        route: "message.group.send",
+        idempotencyKey: "key-1",
+        requestHash: "a".repeat(64),
+        contentProtection: "managed",
+        contentEnvelope: "AAAA",
+        now: 2_000,
+      }),
+    ).toMatchObject({ status: "reserved" });
     expect(getCryptoReadiness("sub-alice")).toMatchObject({ ready: true, backupVersion: 2 });
   });
 
@@ -650,11 +654,15 @@ describe("explicit reset CAS and prepared-send cache", () => {
     expect(
       purgeExpiredPreparedSends(expiresAt + PREPARED_SEND_EXPIRED_RETENTION_SECONDS - 1),
     ).toBe(0);
-    expect(getPreparedSend("sub-a", "message.group.send", "key-1")).not.toBeNull();
+    expect(
+      reservePreparedSend({ ...input, now: expiresAt + PREPARED_SEND_EXPIRED_RETENTION_SECONDS - 1 }),
+    ).toMatchObject({ status: "expired" });
     expect(
       purgeExpiredPreparedSends(expiresAt + PREPARED_SEND_EXPIRED_RETENTION_SECONDS),
     ).toBe(2);
-    expect(getPreparedSend("sub-a", "message.group.send", "key-1")).toBeNull();
+    expect(
+      reservePreparedSend({ ...input, now: expiresAt + PREPARED_SEND_EXPIRED_RETENTION_SECONDS }),
+    ).toMatchObject({ status: "reserved" });
   });
 });
 

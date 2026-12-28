@@ -11,7 +11,11 @@ import {
   type ModerationWarningDismissState,
 } from "./actions";
 
-function WarningItem({ warning }: { warning: ModerationUserWarning }) {
+interface WarningItemProps {
+  warning: ModerationUserWarning;
+}
+
+function WarningItem({ warning }: WarningItemProps) {
   const [state, action, pending] = useActionState<
     ModerationWarningDismissState | null,
     FormData
@@ -45,13 +49,15 @@ function WarningItem({ warning }: { warning: ModerationUserWarning }) {
   );
 }
 
+interface ModerationBannerProps {
+  activeBan: ModerationActiveBan | null;
+  warnings: ModerationUserWarning[];
+}
+
 export function ModerationBanner({
   activeBan,
   warnings,
-}: {
-  activeBan: ModerationActiveBan | null;
-  warnings: ModerationUserWarning[];
-}) {
+}: ModerationBannerProps) {
   if (activeBan === null && warnings.length === 0) return null;
   return (
     <aside className="moderation-banner" aria-labelledby="moderation-banner-heading">

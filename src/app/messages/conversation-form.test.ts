@@ -8,7 +8,6 @@ import {
   isVisibleIdempotencyKey,
   optionalFormString,
   parseConversationContentForm,
-  parseMessagePayloadInput,
   parseUsernameList,
   singleFormString,
   validateSubjectBody,
@@ -116,12 +115,7 @@ describe("conversation content form parsing", () => {
     ).toEqual({ ok: false, error: CONVERSATION_KEY_ERROR });
   });
 
-  it("parses payload inputs and optional form strings strictly", () => {
-    expect(parseMessagePayloadInput({ subject: "S", body: "B" })).toEqual({
-      kind: "demo_note",
-      subject: "S",
-      body: "B",
-    });
+  it("parses optional form strings strictly", () => {
     expect(optionalFormString(validForm(), "contentProtection")).toEqual({
       ok: true,
       value: "plaintext",

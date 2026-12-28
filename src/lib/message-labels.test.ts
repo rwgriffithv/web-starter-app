@@ -19,7 +19,6 @@ import {
   getMessageLabelCatalogState,
   isMessageLabelToken,
   parseMessageGroupNonAdminCap,
-  parseMessageLabelCatalog,
   parseMessageLabelCatalogDetailed,
   setMessageLabelConfig,
   validateMessageLabelCatalog,
@@ -28,6 +27,10 @@ import {
 
 const mockGet = vi.mocked(getSiteConfig);
 const mockSetValues = vi.mocked(setSiteConfigValues);
+
+function parseMessageLabelCatalog(raw: string | null | undefined): MessageLabelCatalog {
+  return parseMessageLabelCatalogDetailed(raw).catalog;
+}
 
 const fullCatalog: MessageLabelCatalog = {
   groups: [

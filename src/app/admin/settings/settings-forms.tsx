@@ -7,7 +7,11 @@ import { updateSiteName } from "./actions";
 
 const initialState: ActionState | null = null;
 
-export function SiteNameForm({ siteName }: { siteName: string }) {
+interface SiteNameFormProps {
+  siteName: string;
+}
+
+export function SiteNameForm({ siteName }: SiteNameFormProps) {
   const [state, action, pending] = useActionState(updateSiteName, initialState);
   return (
     <form action={action}>

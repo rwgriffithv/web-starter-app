@@ -82,15 +82,17 @@ export function StartBroadcastForm() {
   );
 }
 
+interface BroadcastAutoRunnerProps {
+  broadcastId: string;
+  status: string;
+  ownsCurrent: boolean;
+}
+
 export function BroadcastAutoRunner({
   broadcastId,
   status,
   ownsCurrent,
-}: {
-  broadcastId: string;
-  status: string;
-  ownsCurrent: boolean;
-}) {
+}: BroadcastAutoRunnerProps) {
   const router = useRouter();
   const [notice, setNotice] = useState("");
 
@@ -179,7 +181,11 @@ export function BroadcastAutoRunner({
   );
 }
 
-export function AdvanceBroadcastForm({ broadcastId }: { broadcastId: string }) {
+interface AdvanceBroadcastFormProps {
+  broadcastId: string;
+}
+
+export function AdvanceBroadcastForm({ broadcastId }: AdvanceBroadcastFormProps) {
   const [state, action, pending] = useActionState<BroadcastActionState | null, FormData>(
     advanceBroadcastAction,
     null,
@@ -199,7 +205,11 @@ export function AdvanceBroadcastForm({ broadcastId }: { broadcastId: string }) {
   );
 }
 
-export function AbandonBroadcastForm({ broadcastId }: { broadcastId: string }) {
+interface AbandonBroadcastFormProps {
+  broadcastId: string;
+}
+
+export function AbandonBroadcastForm({ broadcastId }: AbandonBroadcastFormProps) {
   const [state, action, pending] = useActionState<BroadcastActionState | null, FormData>(
     abandonBroadcastAction,
     null,

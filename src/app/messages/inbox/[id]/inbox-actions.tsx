@@ -30,7 +30,12 @@ function transitionsFor(state: DeliveryState): Transition[] {
   }
 }
 
-export function InboxActions({ id, state }: { id: string; state: DeliveryState }) {
+interface InboxActionsProps {
+  id: string;
+  state: DeliveryState;
+}
+
+export function InboxActions({ id, state }: InboxActionsProps) {
   const [stateResult, stateAction, statePending] = useActionState<
     InboxActionState | null,
     FormData

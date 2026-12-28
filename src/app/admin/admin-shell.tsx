@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const DESKTOP_MEDIA = "(min-width: 900px)";
+const subscribeNoop = () => () => {};
 
 const ADMIN_LINKS = [
   { href: "/admin", label: "Dashboard" },
@@ -31,12 +32,17 @@ function getServerIsDesktop(): boolean {
   return false;
 }
 
+interface AdminShellProps {
+  children: React.ReactNode;
+}
+
 /**
  * Admin chrome: a collapsible sidebar (inline on desktop, overlay drawer on
  * mobile) around the page content. `open` stays null until the operator
  * toggles it so CSS owns the breakpoint default without a hydration mismatch.
  */
-export function AdminShell({ children }: { children: React.ReactNode }) {
+export function AdminShell({ children }: AdminShellProps) {
+  const hydrated = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const isDesktop = useSyncExternalStore(subscribeToDesktop, getIsDesktop, getServerIsDesktop);
   const [open, setOpen] = useState<boolean | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -68,7 +74,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="admin-layout">
+    <div className="admin-layout" data-hydrated={hydrated ? "true" : "false"}>
       <div className="admin-drawer">
         {drawerOpen && (
           <button

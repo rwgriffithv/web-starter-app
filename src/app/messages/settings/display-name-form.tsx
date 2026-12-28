@@ -8,7 +8,11 @@ interface DisplayNameDraft {
   actionState: DisplayNameActionState | null;
 }
 
-export function DisplayNameForm({ currentName }: { currentName: string }) {
+interface DisplayNameFormProps {
+  currentName: string;
+}
+
+export function DisplayNameForm({ currentName }: DisplayNameFormProps) {
   const [state, formAction, pending] = useActionState<DisplayNameActionState | null, FormData>(
     saveDisplayNameAction,
     null,

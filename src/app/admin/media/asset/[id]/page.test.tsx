@@ -57,13 +57,12 @@ const mockManifest = vi.mocked(getMediaManifest);
 const mockAccess = vi.mocked(privateAssetAccess);
 const mockPoll = vi.mocked(useMediaDerivativePoll);
 
-function reference(
-  assetId = TEST_ASSET_ID,
-  options: {
-    visibility?: "public" | "private";
-    tags?: Array<{ id: string; name: string }>;
-  } = {},
-) {
+interface ReferenceOptions {
+  visibility?: "public" | "private";
+  tags?: Array<{ id: string; name: string }>;
+}
+
+function reference(assetId = TEST_ASSET_ID, options: ReferenceOptions = {}) {
   return {
     ref: {
       namespace: "web-starter-app",

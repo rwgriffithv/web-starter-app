@@ -21,11 +21,13 @@ import { messageActionErrorMessage } from "@/app/messages/error-message";
 import { PaginationNav } from "@/components/pagination-nav";
 import { clampPage, offsetForPage, pageCount, parsePageParam, USERS_PAGE_SIZE } from "./pagination";
 
+interface AdminUsersPageProps {
+  searchParams: Promise<{ page?: string | string[] | undefined }>;
+}
+
 export default async function AdminUsersPage({
   searchParams,
-}: {
-  searchParams: Promise<{ page?: string | string[] | undefined }>;
-}) {
+}: AdminUsersPageProps) {
   const requestedPage = parsePageParam((await searchParams).page);
   const currentUser = await getCurrentUser();
 

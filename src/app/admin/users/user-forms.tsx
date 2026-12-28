@@ -37,7 +37,11 @@ const hintStyle = {
   marginTop: "0.4rem",
 } as const;
 
-export function CreateUserForm({ passwordMinLength }: { passwordMinLength: number | null }) {
+interface CreateUserFormProps {
+  passwordMinLength: number | null;
+}
+
+export function CreateUserForm({ passwordMinLength }: CreateUserFormProps) {
   const [state, action, pending] = useActionState(createUserAction, initialState);
   return (
     <form action={action} style={{ marginBottom: "2rem", maxWidth: "28rem" }}>
@@ -85,15 +89,17 @@ export function CreateUserForm({ passwordMinLength }: { passwordMinLength: numbe
   );
 }
 
+interface RemoveUserFormProps {
+  sub: string;
+  username: string;
+  isSelf: boolean;
+}
+
 export function RemoveUserForm({
   sub,
   username,
   isSelf,
-}: {
-  sub: string;
-  username: string;
-  isSelf: boolean;
-}) {
+}: RemoveUserFormProps) {
   const [state, action, pending] = useActionState(deleteUserAction, initialState);
   return (
     <form
@@ -128,13 +134,15 @@ export function RemoveUserForm({
   );
 }
 
+interface PermanentlyDeleteUserFormProps {
+  sub: string;
+  username: string;
+}
+
 export function PermanentlyDeleteUserForm({
   sub,
   username,
-}: {
-  sub: string;
-  username: string;
-}) {
+}: PermanentlyDeleteUserFormProps) {
   const [state, action, pending] = useActionState(purgeUserAction, initialState);
   return (
     <form
@@ -158,7 +166,13 @@ export function PermanentlyDeleteUserForm({
   );
 }
 
-function BanUserForm({ sub, username, isSelf }: { sub: string; username: string; isSelf: boolean }) {
+interface BanUserFormProps {
+  sub: string;
+  username: string;
+  isSelf: boolean;
+}
+
+function BanUserForm({ sub, username, isSelf }: BanUserFormProps) {
   const [state, action, pending] = useActionState(banUserAction, initialState);
   return (
     <form
@@ -196,7 +210,11 @@ function BanUserForm({ sub, username, isSelf }: { sub: string; username: string;
 
 const initialLinkState: VerificationLinkState | null = null;
 
-export function VerificationLinkForm({ sub }: { sub: string }) {
+interface VerificationLinkFormProps {
+  sub: string;
+}
+
+export function VerificationLinkForm({ sub }: VerificationLinkFormProps) {
   const [state, action, pending] = useActionState(createVerificationLinkAction, initialLinkState);
   return (
     <form action={action}>
@@ -216,7 +234,13 @@ export function VerificationLinkForm({ sub }: { sub: string }) {
   );
 }
 
-function UnbanUserForm({ sub, username, bannedUntil }: { sub: string; username: string; bannedUntil: number }) {
+interface UnbanUserFormProps {
+  sub: string;
+  username: string;
+  bannedUntil: number;
+}
+
+function UnbanUserForm({ sub, username, bannedUntil }: UnbanUserFormProps) {
   const [state, action, pending] = useActionState(unbanUserAction, initialState);
   const until = new Date(bannedUntil * 1000).toLocaleString();
   return (
@@ -231,19 +255,21 @@ function UnbanUserForm({ sub, username, bannedUntil }: { sub: string; username: 
   );
 }
 
+interface BanControlsProps {
+  sub: string;
+  username: string;
+  bannedUntil: number | null;
+  isBanned: boolean;
+  isSelf: boolean;
+}
+
 export function BanControls({
   sub,
   username,
   bannedUntil,
   isBanned,
   isSelf,
-}: {
-  sub: string;
-  username: string;
-  bannedUntil: number | null;
-  isBanned: boolean;
-  isSelf: boolean;
-}) {
+}: BanControlsProps) {
   if (isBanned && bannedUntil !== null) {
     return <UnbanUserForm sub={sub} username={username} bannedUntil={bannedUntil} />;
   }
@@ -252,15 +278,17 @@ export function BanControls({
 
 const warningInitialState: MessageModerationActionState | null = null;
 
+interface MessageWarningFormProps {
+  sub: string;
+  username: string;
+  isSelf: boolean;
+}
+
 function MessageWarningForm({
   sub,
   username,
   isSelf,
-}: {
-  sub: string;
-  username: string;
-  isSelf: boolean;
-}) {
+}: MessageWarningFormProps) {
   const [state, action, pending] = useActionState(warnUserFromMessagingAction, warningInitialState);
   return (
     <form
@@ -303,15 +331,17 @@ function MessageWarningForm({
   );
 }
 
+interface MessageBanFormProps {
+  sub: string;
+  username: string;
+  isSelf: boolean;
+}
+
 function MessageBanForm({
   sub,
   username,
   isSelf,
-}: {
-  sub: string;
-  username: string;
-  isSelf: boolean;
-}) {
+}: MessageBanFormProps) {
   const [state, action, pending] = useActionState(banUserFromMessagingAction, warningInitialState);
   return (
     <form
@@ -368,7 +398,12 @@ function MessageBanForm({
   );
 }
 
-function MessageUnbanForm({ sub, username }: { sub: string; username: string }) {
+interface MessageUnbanFormProps {
+  sub: string;
+  username: string;
+}
+
+function MessageUnbanForm({ sub, username }: MessageUnbanFormProps) {
   const [state, action, pending] = useActionState(
     unbanUserFromMessagingAction,
     warningInitialState,
@@ -396,6 +431,15 @@ function MessageUnbanForm({ sub, username }: { sub: string; username: string }) 
   );
 }
 
+interface MessageModerationControlsProps {
+  sub: string;
+  username: string;
+  activeBan: ModerationAdminBan | null;
+  unacknowledgedWarnings: number;
+  totalWarnings: number;
+  isSelf: boolean;
+}
+
 export function MessageModerationControls({
   sub,
   username,
@@ -403,14 +447,7 @@ export function MessageModerationControls({
   unacknowledgedWarnings,
   totalWarnings,
   isSelf,
-}: {
-  sub: string;
-  username: string;
-  activeBan: ModerationAdminBan | null;
-  unacknowledgedWarnings: number;
-  totalWarnings: number;
-  isSelf: boolean;
-}) {
+}: MessageModerationControlsProps) {
   return (
     <div
       className="message-moderation-controls"

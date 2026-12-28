@@ -29,8 +29,8 @@ function parsePort(raw, name) {
 let smtpPort;
 let httpPort;
 try {
-  smtpPort = parsePort(process.env.E2E_SMTP_PORT ?? "3185", "E2E_SMTP_PORT");
-  httpPort = parsePort(process.env.E2E_SMTP_HTTP_PORT ?? "3186", "E2E_SMTP_HTTP_PORT");
+  smtpPort = parsePort(process.env.E2E_SMTP_PORT || "3185", "E2E_SMTP_PORT");
+  httpPort = parsePort(process.env.E2E_SMTP_HTTP_PORT || "3186", "E2E_SMTP_HTTP_PORT");
 } catch (error) {
   console.error(`[fake-smtp] ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);

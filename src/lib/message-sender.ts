@@ -10,21 +10,6 @@ import {
   isWellFormedUnicode,
 } from "./message-crypto-protocol";
 
-export const MESSAGE_SENDER_FALLBACK = "Message sender";
-export const MESSAGE_AUTOMATED_SENDER_FALLBACK = "Automated service";
-
-/** Reject Cc/Cf/Zl/Zp and other line/paragraph separators. */
-export function isVisibleDisplayCodePoint(codePoint: number): boolean {
-  if (codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f)) return false;
-  if (codePoint >= 0x2028 && codePoint <= 0x202e) return false;
-  if (codePoint >= 0x2066 && codePoint <= 0x2069) return false;
-  if (codePoint === 0x061c || codePoint === 0x200b || codePoint === 0xfeff) return false;
-  if (codePoint === 0x0085) return false;
-  // General Category Cf folded into the common hidden ranges by category-aware
-  // Unicode property checks below for the full code point.
-  return true;
-}
-
 const REJECTED_CATEGORY = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** Trim only ASCII spaces (never tabs/newlines), per service rules. */
@@ -38,11 +23,6 @@ export function trimAsciiSpaces(value: string): string {
 
 export function countCodePoints(value: string): number {
   return [...value].length;
-}
-
-export function hasRejectedVisibleChar(value: string): boolean {
-  if (!isWellFormedUnicode(value)) return true;
-  return REJECTED_CATEGORY.test(trimAsciiSpaces(value));
 }
 
 /**
@@ -88,24 +68,6 @@ export function sanitizeNotificationMetadata(
   const points = [...cleaned];
   if (points.length <= maxCodePoints) return cleaned;
   return points.slice(0, maxCodePoints).join("").trim() || fallback;
-}
-
-/** Internal metadata preview for sender display snapshot (never raw authSub). */
-export function notificationSenderFallback(senderKind: "user" | "service"): string {
-  return senderKind === "service" ? MESSAGE_AUTOMATED_SENDER_FALLBACK : MESSAGE_SENDER_FALLBACK;
-}
-
-export function senderMetadataForNotification(input: {
-  senderDisplayName?: string | null;
-  senderKind: "user" | "service";
-}): string {
-  const fallback = notificationSenderFallback(input.senderKind);
-  const sanitized = sanitizeNotificationMetadata(
-    input.senderDisplayName,
-    MESSAGE_SENDER_DISPLAY_NAME_MAX,
-    fallback,
-  );
-  return sanitized || fallback;
 }
 
 /** Validate a required group display name (1–80 code points, <=320 UTF-8 bytes). */

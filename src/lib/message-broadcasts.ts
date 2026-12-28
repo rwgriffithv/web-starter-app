@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { isRecord } from "./guards";
 import {
   MESSAGE_BODY_MAX_BYTES,
@@ -12,10 +11,6 @@ export function isBroadcastId(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
-}
-
-export function newBroadcastId(): string {
-  return randomUUID();
 }
 
 export const MESSAGE_BROADCASTS_CONFIG_KEY = "message_broadcasts";
@@ -522,20 +517,6 @@ export function startOrResumeBroadcastRecord(input: {
   });
 }
 
-/** Low-level save used by tests/imports; enforces the same strict budgets. */
-export function saveBroadcastRecord(
-  record: MessageBroadcastRecord,
-  nowSeconds: number = Math.floor(Date.now() / 1000),
-): MessageBroadcastRecord[] {
-  const validated = parseRecord(record);
-  if (!validated) throw new Error("invalid broadcast record");
-  return transactBroadcastRecords(nowSeconds, (records) => {
-    const existing = records.filter((item) => item.broadcastId !== validated.broadcastId);
-    const next = pruneBroadcastRecords([...existing, validated], nowSeconds);
-    return { result: next, next };
-  });
-}
-
 export interface BroadcastRecordPatch {
   status?: MessageBroadcastStatus;
   authCursor?: string | null;
@@ -631,16 +612,6 @@ export function updateBroadcastRecordOutcome(
   });
 }
 
-export function updateBroadcastRecord(
-  broadcastId: string,
-  patch: BroadcastRecordPatch,
-  nowSeconds: number = Math.floor(Date.now() / 1000),
-  guard: BroadcastUpdateGuard = {},
-): MessageBroadcastRecord | null {
-  const outcome = updateBroadcastRecordOutcome(broadcastId, patch, nowSeconds, guard);
-  return outcome.ok ? outcome.record : null;
-}
-
 export function broadcastIdempotencyKey(broadcastId: string): string {
   return `broadcast:${broadcastId}`;
 }
@@ -665,11 +636,6 @@ export function splitAudienceBatches(
     batches.push(subs.slice(index, index + size));
   }
   return batches;
-}
-
-/** A short/empty auth page also indicates completion (nextCursor is primary). */
-export function isShortAuthPage(itemCount: number, pageLimit: number): boolean {
-  return itemCount < Math.max(1, Math.min(200, pageLimit));
 }
 
 export function truncateBroadcastError(message: string): string {

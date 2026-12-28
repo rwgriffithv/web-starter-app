@@ -32,7 +32,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function envList(name: string): string[] {
-  return (process.env[name] ?? "")
+  return (process.env[name] || "")
     .split(",")
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
@@ -83,7 +83,7 @@ async function main(): Promise<void> {
     appClientKind: "first_party",
     additionalSessionMinters: envList("MEDIA_CAPABILITY_SESSION_MINTERS"),
     additionalServiceMinters: envList("MEDIA_CAPABILITY_SERVICE_MINTERS"),
-    verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET ?? null,
+    verifierClientSecret: process.env.AUTH_VERIFIER_CLIENT_SECRET || null,
     expectedAudience: "media",
     requiredPurposes: [
       MEDIA_PURPOSE_READ_ASSET,
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
         `${speech.existing.length} already compatible`,
     );
     const active = await seedActiveInterruptProfile({
-      envValue: process.env.SPEECH_INTERRUPT_PROFILE ?? null,
+      envValue: process.env.SPEECH_INTERRUPT_PROFILE || null,
       verify: verifySpeechPhraseProfile,
     });
     console.log(

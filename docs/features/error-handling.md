@@ -53,6 +53,21 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /admin/media/asset/[id] →  Public/private asset detail
 /admin/speech        →  Speech settings and phrase profiles
 /admin/settings      →  General settings
+/admin/messages      →  Message settings, labels, and moderation directory
+/admin/messages/broadcast → Admin message broadcast composer and runner
+/admin/messages/groups → Read-only message groups and failed fan-out
+/admin/messages/moderation → Moderation block-word list and warnings
+/messages            →  Signed-in messages area
+/messages/inbox      →  Message inbox
+/messages/inbox/[id] →  Delivery detail
+/messages/outbox     →  Message outbox
+/messages/outbox/[id] →  Outbox detail and sender retry
+/messages/conversations → Unified conversations
+/messages/threads/[id] →  Flat thread
+/messages/new        →  New message composer
+/messages/[id]       →  Conversation detail
+/messages/settings   →  Display name, notification preferences, and E2EE settings
+/messages/settings/confirm → Notification address confirmation
 /api/health          →  Health check
 /api/auth/session    →  Current-session probe
 /api/speech/capability →  Signed-in speech capability mint
@@ -153,11 +168,28 @@ interface ActionResponse<T = undefined> {
 The login action (`src/app/login/actions.ts`) returns `{ error }` for service rejections instead of throwing, for example:
 
 ```typescript
+let result;
 try {
-  pair = await authLogin(username, password);
+  result = await authLogin(
+    username,
+    password,
+    configuredClientId(),
+    await forwardedClientIp(),
+  );
 } catch (error) {
-  if (error instanceof AuthServiceError && error.status === 401) {
-    return { error: "Invalid username or password." };
+  if (error instanceof AuthServiceError) {
+    if (error.status === 429) {
+      return { error: "Too many sign-in attempts. Please try again shortly." };
+    }
+    if (error instanceof BannedLoginError) {
+      return { error: bannedLoginMessage(error.bannedUntil) };
+    }
+    if (error.status === 403) {
+      return { error: "This account is disabled." };
+    }
+    if (error.status === 401) {
+      return { error: "Invalid username or password." };
+    }
   }
   return { error: "Sign-in is unavailable right now. Please try again later." };
 }

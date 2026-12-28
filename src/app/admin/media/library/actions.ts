@@ -137,23 +137,6 @@ export async function listLibraryTagsAction(
   }
 }
 
-export async function getLibraryTagAction(
-  input: MediaTagDeleteInput,
-): Promise<MediaActionResult<MediaTagView>> {
-  if (!(await isAdmin())) return { success: false, error: "Unauthorized." };
-  const record = isRecord(input) ? input : null;
-  if (!record || !isString(record.tagId) || !MEDIA_TAG_ID_PATTERN.test(record.tagId)) {
-    return { success: false, error: "Invalid tag." };
-  }
-  try {
-    const tag = await getLibraryTag(record.tagId);
-    if (!tag) return { success: false, error: "That tag no longer exists." };
-    return { success: true, data: toTagView(tag) };
-  } catch (error) {
-    return mediaActionFailure("library tag read", error, "Could not load the tag.");
-  }
-}
-
 export async function createLibraryTagAction(
   input: MediaTagCreateInput,
 ): Promise<MediaActionResult<MediaTagView>> {

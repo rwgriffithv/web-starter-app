@@ -208,25 +208,3 @@ export function getE2eeRecipientReadiness(
     missingAuthSubs,
   };
 }
-
-/**
- * Sender-initiated explicit audience selection must never include the sender
- * auth subject in recipient notification eligibility. Group fanout already
- * excludes the sender; this mirrors the rule for explicit audience lists.
- */
-export function excludeSelfFromNotificationRecipients(
-  recipients: readonly string[],
-  senderAuthSub: string | null | undefined,
-): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const recipient of recipients) {
-    if (senderAuthSub !== null && senderAuthSub !== undefined && recipient === senderAuthSub) {
-      continue;
-    }
-    if (seen.has(recipient)) continue;
-    seen.add(recipient);
-    out.push(recipient);
-  }
-  return out;
-}

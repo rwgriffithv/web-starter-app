@@ -22,9 +22,9 @@ The chosen model is layered:
 | `.env` | Compose interpolation, deployment identity, host paths, shared service tokens, and the app-only `MESSAGE_CONTENT_KEY` | Service-only tuning or another service's secrets |
 | `.env.app` | App runtime values | Seed-only credentials or shared deployment values |
 | `.env.seed` | First-admin and optional first-boot active interrupt-profile seed; loaded only by the one-shot seed job | App runtime values or shared deployment values |
-| `.env.media` | Media runtime and first-boot settings seeds | App or auth values |
-| `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, or speech values |
-| `.env.speech` | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile | App, auth, or media values |
+| `.env.media` | Media runtime and first-boot settings seeds | App, auth, speech, or message values |
+| `.env.auth` | Auth runtime, signing, and first-boot settings seeds | App, media, speech, or message values |
+| `.env.speech` | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile | App, auth, media, or message values |
 | `.env.message` | Message runtime, service-only cursor key, optional SMTP for verification/notification email, and first-boot settings seeds (definitions owned by [`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)); never the app content key | App, auth, or other service values |
 | `.env.remote-dev` | Remote-dev Compose interpolation | Primary deployment values |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs, and the shared `PUBLIC_ORIGIN` | Application defaults or secrets |
@@ -221,10 +221,11 @@ Project-specific consequences:
   resolved from the shell, then `.env.message`, or a dev-only 32-byte default
   that is stripped from non-message child environments and never passed to the
   app or seed; the service rejects a missing/blank token or a missing/short
-  cursor key at startup). `MESSAGE_CONTENT_KEY` is resolved similarly from the
-  shell, then `.env`, or a dev-only 32-byte hex default, and is passed only to
-  the app and Next.js child; it is stripped from media, auth, message, and seed
-  environments, and the E2E runner generates a fresh value. The parent dev
+  cursor key at startup). `MESSAGE_CONTENT_KEY` is resolved from the shell,
+  then `.env`, and is passed only to the app and Next.js child when present;
+  when absent it is omitted so managed/plaintext server operations fail closed.
+  It is stripped from media, auth, message, and seed environments, and the E2E
+  runner generates a fresh value. The parent dev
   runner starts media, auth, and message when their `go.mod` files are present;
   it does not start speech, whose deployment env loads from `.env` +
   `.env.speech` when that service runs. Empty values are unset

@@ -704,7 +704,7 @@ export function checkConfiguration(options = {}) {
   const realEnvPath = path.join(root, ".env");
   if (fs.existsSync(realEnvPath)) {
     const envValues = parseEnvFile(realEnvPath);
-    const contentKey = envValues.MESSAGE_CONTENT_KEY ?? "";
+    const contentKey = envValues.MESSAGE_CONTENT_KEY || "";
     if (contentKey !== "" && !/^[0-9a-f]{64}$/.test(contentKey)) {
       addIssue(
         errors,

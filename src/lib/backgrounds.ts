@@ -16,8 +16,6 @@ import {
 import { MEDIA_ID_PATTERN } from "./media-manifest";
 import { logServerFailure } from "./observability";
 
-export type BackgroundKind = "image" | "video";
-
 // Backgrounds are an app concept. The media service stores a reference with
 // an opaque payload; all display facts come from the asset manifest.
 export interface BackgroundMedia {

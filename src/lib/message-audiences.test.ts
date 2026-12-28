@@ -42,7 +42,6 @@ import {
   broadcastIdempotencyKey,
   newBroadcastRecord,
   readBroadcastRecords,
-  saveBroadcastRecord,
   type MessageBroadcastRecord,
 } from "./message-broadcasts";
 import {
@@ -105,6 +104,18 @@ function serviceError(
   return new MessageServiceError({ code, status, source });
 }
 
+function seedStoredRecord(record: MessageBroadcastRecord): void {
+  const raw = state.get(MESSAGE_BROADCASTS_CONFIG_KEY);
+  const current = raw ? (JSON.parse(raw) as MessageBroadcastRecord[]) : [];
+  state.set(
+    MESSAGE_BROADCASTS_CONFIG_KEY,
+    JSON.stringify([
+      ...current.filter((item) => item.broadcastId !== record.broadcastId),
+      record,
+    ]),
+  );
+}
+
 function storedRecord(
   broadcastId: string,
   overrides: Partial<MessageBroadcastRecord> = {},
@@ -119,7 +130,7 @@ function storedRecord(
     }),
     ...overrides,
   };
-  saveBroadcastRecord(record, NOW);
+  seedStoredRecord(record);
   return record;
 }
 

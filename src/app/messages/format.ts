@@ -13,7 +13,6 @@ import type {
   MessageListItem,
   OutboxDetail,
   Thread,
-  ThreadParticipant,
 } from "@/lib/message-client";
 import type {
   MessageContentProtection,
@@ -21,7 +20,6 @@ import type {
 } from "@/lib/message-crypto-protocol";
 
 export const MESSAGE_USER_FALLBACK = "App user";
-export const MESSAGE_FORMER_USER = "Former user";
 export const MESSAGE_VIEWER_LABEL = "You";
 
 /** Display-only label data; keyed internally by auth_sub on the server. */
@@ -99,12 +97,6 @@ export function recipientDisplayLabel(sub: string, labels: DisplayLabelMap): Dis
   const found = labels.get(sub);
   if (!found) return { label: MESSAGE_USER_FALLBACK, admin: false };
   return { label: found.label, admin: found.admin };
-}
-
-/** Truncate a reply subject to the service's 200-code-point limit. */
-export function replySubjectFor(subject: string): string {
-  const prefixed = `Re: ${subject}`;
-  return Array.from(prefixed).slice(0, 200).join("");
 }
 
 const PROTECTION_LABELS: Record<MessageContentProtection, string> = {
@@ -573,16 +565,6 @@ export function toGroupMemberRowView(
     role: member.role,
     roleLabel: groupRoleLabel(member.role),
     addedAtLabel: formatUtcTimestamp(member.addedAt),
-  };
-}
-
-export function toThreadParticipantRowView(
-  participant: ThreadParticipant,
-  labels: DisplayLabelMap,
-): DirectoryMemberRowView {
-  return {
-    ...directoryNameLabel(participant.authSub, labels),
-    addedAtLabel: formatUtcTimestamp(participant.addedAt),
   };
 }
 

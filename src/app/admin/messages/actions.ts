@@ -19,6 +19,7 @@ import {
   validateMessageLabelCatalog,
   type MessageLabelCatalog,
 } from "@/lib/message-labels";
+import { purgeExpiredPreparedSends } from "@/lib/message-crypto-store";
 
 export interface MessageSettingsActionState {
   success: boolean;
@@ -256,6 +257,7 @@ export async function runMessageGcAction(
 
   try {
     const result = await runMessageGc();
+    purgeExpiredPreparedSends();
     revalidatePath("/admin/messages");
     revalidatePath("/messages", "layout");
     return { success: true, result };

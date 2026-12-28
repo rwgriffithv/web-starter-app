@@ -10,8 +10,6 @@ export type MessageContentProtection = (typeof MESSAGE_PROTECTIONS)[number];
 
 export const MESSAGE_E2EE_SUITE = "bcs1-x25519-ed25519-aes256gcm-hkdf-sha256";
 export const MESSAGE_MANAGED_SUITE = "bcs1-aes256gcm";
-export const MESSAGE_SUITE = MESSAGE_E2EE_SUITE;
-export const MESSAGE_ENVELOPE_VERSION = 1;
 export const MESSAGE_BACKUP_KDF = "PBKDF2-SHA-256";
 
 /** Approved P8 Preset A fixed byte limits (never runtime configurable). */
@@ -24,7 +22,6 @@ export const MESSAGE_SOURCE_REF_MAX_BYTES = 128;
 export const MESSAGE_ENVELOPE_DECODED_MAX_BYTES = 131_072;
 export const MESSAGE_ENVELOPE_ENCODED_MAX_CHARS = 174_763;
 export const MESSAGE_NOTIFICATION_PATH_MAX_BYTES = 2_048;
-export const MESSAGE_NOTIFICATION_PATH_MAX_CHARS = 2_048;
 
 export const MESSAGE_KIND_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 export const MESSAGE_FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
@@ -49,13 +46,7 @@ export const MESSAGE_IDENTITY_MAX_BYTES = 1_024;
 export const MESSAGE_WRAP_EPHEMERAL_KEY_BYTES = 32;
 export const MESSAGE_WRAP_NONCE_BYTES = 12;
 export const MESSAGE_WRAP_KEY_BYTES = 48;
-export const MESSAGE_WRAP_KEY_GROUP_BYTES = 32;
 export const MESSAGE_GROUP_KEY_BYTES = 32;
-
-export const MESSAGE_B64URL_KEY_32_CHARS = 43;
-export const MESSAGE_B64URL_SIGNATURE_64_CHARS = 86;
-export const MESSAGE_B64URL_NONCE_12_CHARS = 16;
-export const MESSAGE_B64URL_WRAP_48_CHARS = 64;
 
 export type MessageProtocolErrorCode =
   | "invalid_payload"
@@ -177,25 +168,10 @@ export interface MessageSendHashInput {
   notificationPath?: string | null;
 }
 
-export interface GroupCreateHashInput {
-  sourceApp: string;
-  label: string;
-  displayName: string;
-  contentProtection: MessageContentProtection;
-  postPolicy: string;
-  memberVisibility: string;
-  memberLimit: number;
-  initialMembers: readonly string[];
-}
-
 export function isMessageContentProtection(value: unknown): value is MessageContentProtection {
   return (
     value === "e2ee" || value === "managed" || value === "plaintext"
   );
-}
-
-export function isE2eeSuite(value: unknown): boolean {
-  return value === MESSAGE_E2EE_SUITE;
 }
 
 /** True when the string has no lone UTF-16 surrogates. */
@@ -697,15 +673,6 @@ export function validateNotificationPath(value: unknown): string {
   return value;
 }
 
-export function isValidNotificationPath(value: unknown): value is string {
-  try {
-    validateNotificationPath(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function writeCanonicalAadJson(input: MessagePayloadAadInput): string {
   if (input.protection !== "e2ee" && input.protection !== "managed") {
     throw new MessageProtocolError("invalid_envelope", "AAD protection must be encrypted");
@@ -1001,45 +968,4 @@ export function writeMessageSendHashInput(
 export async function messageSendRequestHash(input: MessageSendHashInput): Promise<string> {
   const envelopeSha256 = await sha256Hex(input.contentEnvelope);
   return sha256Hex(writeMessageSendHashInput(input, envelopeSha256));
-}
-
-export function writeGroupCreateHashInput(input: GroupCreateHashInput): string {
-  if (!isMessageContentProtection(input.contentProtection)) {
-    throw new MessageProtocolError("invalid_payload", "invalid content protection");
-  }
-  const members = canonicalStringArray(input.initialMembers);
-  return `{"sourceApp":${escapeJsonString(input.sourceApp)},"label":${escapeJsonString(
-    input.label,
-  )},"displayName":${escapeJsonString(
-    input.displayName,
-  )},"contentProtection":${escapeJsonString(input.contentProtection)},"postPolicy":${escapeJsonString(
-    input.postPolicy,
-  )},"memberVisibility":${escapeJsonString(input.memberVisibility)},"memberLimit":${
-    input.memberLimit
-  },"initialMembers":${writeCanonicalJsonValue(members)}}`;
-}
-
-export async function groupCreateRequestHash(input: GroupCreateHashInput): Promise<string> {
-  return sha256Hex(writeGroupCreateHashInput(input));
-}
-
-export function bytesToHex(bytes: Uint8Array): string {
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
-  if (!/^(?:[0-9a-f]{2})+$/.test(hex)) {
-    throw new MessageProtocolError("invalid_payload", "invalid hex value");
-  }
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
-  }
-  return bytes;
-}
-
-/** Safe action URL validation shared with rendering. */
-export function safeHttpActionUrl(raw: string | undefined | null): string | null {
-  if (typeof raw !== "string" || !isValidActionUrl(raw)) return null;
-  return raw;
 }

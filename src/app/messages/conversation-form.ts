@@ -6,7 +6,6 @@ import {
   utf8ByteLength,
   validateMessageStructuredPayload,
   type MessageContentProtection,
-  type MessageStructuredPayload,
 } from "@/lib/message-crypto-protocol";
 
 export const CONVERSATION_SUBJECT_BODY_ERROR =
@@ -108,19 +107,6 @@ export function parseConversationContentForm(
     ok: true,
     content: { kind, subject, body, contentProtection, idempotencyKey },
   };
-}
-
-/** Parse an explicit field only when submitted once; returns null on absence. */
-export function parseMessagePayloadInput(input: {
-  kind?: string;
-  subject: string;
-  body: string;
-}): MessageStructuredPayload {
-  return validateMessageStructuredPayload({
-    kind: input.kind ?? "demo_note",
-    subject: input.subject,
-    body: input.body,
-  });
 }
 
 export function parseUsernameList(raw: string): string[] {

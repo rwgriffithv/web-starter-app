@@ -24,8 +24,9 @@ export default function AboutPage() {
             shared rules, and an optional browser-based remote dev shell.
             <strong>web-deploy-env</strong> owns deployment: seven long-running
             Docker services (app, media, auth, speech, message, Caddy, and Cloudflare
-            Tunnel) plus a one-shot seed job, across two networks, with the
-            backend network internal-only. The app is TypeScript; the provided
+            Tunnel) plus a one-shot seed job, across three networks: the
+            backend network is internal-only and a separate message-only
+            egress network provides outbound SMTP. The app is TypeScript; the provided
             media, auth, speech, and message services are Go binaries shipped by
             web-deploy-env.
           </p>

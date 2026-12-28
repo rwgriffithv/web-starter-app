@@ -33,20 +33,30 @@ export interface PreferencesFormsProps {
   };
 }
 
+interface PreferencesStatusProps {
+  pending: boolean;
+  state: PreferencesActionState | null;
+  pendingText: string;
+}
+
 function PreferencesStatus({
   pending,
   state,
   pendingText,
-}: {
-  pending: boolean;
-  state: PreferencesActionState | null;
-  pendingText: string;
-}) {
+}: PreferencesStatusProps) {
   return (
     <p className="message-status" aria-live="polite">
       {pending ? pendingText : (state?.error ?? state?.message ?? "")}
     </p>
   );
+}
+
+interface MuteSectionProps {
+  category: "direct" | "group" | "thread";
+  title: string;
+  description: string;
+  muted: MutedSenderView[];
+  candidates: MuteCandidateView[];
 }
 
 function MuteSection({
@@ -55,13 +65,7 @@ function MuteSection({
   description,
   muted,
   candidates,
-}: {
-  category: "direct" | "group" | "thread";
-  title: string;
-  description: string;
-  muted: MutedSenderView[];
-  candidates: MuteCandidateView[];
-}) {
+}: MuteSectionProps) {
   const [addState, addAction, addPending] = useActionState<PreferencesActionState | null, FormData>(
     addMuteAction,
     null,

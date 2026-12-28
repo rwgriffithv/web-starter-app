@@ -59,7 +59,6 @@ import {
   createLibraryTagAction,
   deleteLibraryItemAction,
   deleteLibraryTagAction,
-  getLibraryTagAction,
   listLibraryTagsAction,
   renameLibraryTagAction,
   setLibraryItemTagsAction,
@@ -197,16 +196,11 @@ describe("deleteLibraryItemAction", () => {
   });
 });
 
-describe("tag list/get actions", () => {
+describe("tag list actions", () => {
   it("reject unauthorized callers", async () => {
     mockIsAdmin.mockResolvedValue(false);
     expect(await listLibraryTagsAction({})).toEqual({ success: false, error: "Unauthorized." });
-    expect(await getLibraryTagAction({ tagId: TAG })).toEqual({
-      success: false,
-      error: "Unauthorized.",
-    });
     expect(mockListTags).not.toHaveBeenCalled();
-    expect(mockGetTag).not.toHaveBeenCalled();
   });
 
   it("validates bounded list inputs and maps the tag page", async () => {
@@ -231,24 +225,6 @@ describe("tag list/get actions", () => {
       error: "Invalid pagination.",
     });
     expect(mockListTags).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads one tag and reports missing or malformed ids", async () => {
-    mockGetTag.mockResolvedValue(tag());
-    expect(await getLibraryTagAction({ tagId: TAG })).toEqual({
-      success: true,
-      data: tag(),
-    });
-    mockGetTag.mockResolvedValueOnce(null);
-    expect(await getLibraryTagAction({ tagId: TAG })).toEqual({
-      success: false,
-      error: "That tag no longer exists.",
-    });
-    expect(await getLibraryTagAction({ tagId: "bad" })).toEqual({
-      success: false,
-      error: "Invalid tag.",
-    });
-    expect(mockGetTag).toHaveBeenCalledTimes(2);
   });
 
   it("maps list service failures and logs only safe metadata", async () => {

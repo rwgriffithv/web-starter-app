@@ -186,7 +186,10 @@ compatibility path for these binaries. Before re-seeding, delete every `auth_sub
 `user_roles`, `verified_identities`, `message_crypto_identities`,
 `message_crypto_backups`, `message_crypto_group_wraps`, and
 `message_prepared_sends` — or reset the app database; preserve only
-non-auth-sub-keyed settings such as `site_config`. E2EE identities, backups,
+non-auth-sub-keyed settings such as `site_config`. The server-only
+`wipeAuthKeyedAppData()` helper in `src/lib/db.ts` performs exactly that
+six-table delete in one transaction (leaving `site_config` intact) for scripted
+resets; E2E invokes it from the compiled app build. E2EE identities, backups,
 and wraps cannot survive an auth wipe because `auth_sub` values change, and
 old E2EE content cannot be decrypted without the old identities/wraps.
 

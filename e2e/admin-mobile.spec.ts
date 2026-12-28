@@ -20,9 +20,14 @@ const ADMIN_ROUTES = [
   "/admin/messages/moderation",
 ] as const;
 
+async function expectAdminHydrated(page: Page): Promise<void> {
+  await expect(page.locator(".admin-layout")).toHaveAttribute("data-hydrated", "true");
+}
+
 async function signInAsAdmin(page: Page): Promise<void> {
   await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
   await expect(page).toHaveURL(/\/admin$/);
+  await expectAdminHydrated(page);
 }
 
 async function expectNoHorizontalOverflow(page: Page, context: string): Promise<void> {
@@ -54,6 +59,7 @@ test.describe("admin at a phone width", () => {
 
   test("the sidebar is a drawer that closes after navigation", async ({ page }) => {
     await page.goto("/admin");
+    await expectAdminHydrated(page);
     const sidebar = page.locator("#admin-sidebar");
     const toggle = page.getByRole("button", { name: "Admin menu", exact: true });
 

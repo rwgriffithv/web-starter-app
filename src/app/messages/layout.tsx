@@ -7,7 +7,11 @@ import {
 } from "@/lib/message-client";
 import { ModerationBanner } from "./moderation-banner";
 
-export default async function MessagesLayout({ children }: { children: React.ReactNode }) {
+interface MessagesLayoutProps {
+  children: React.ReactNode;
+}
+
+export default async function MessagesLayout({ children }: MessagesLayoutProps) {
   let status: ModerationStatus | null = null;
   try {
     if (isMessageConfigured()) {

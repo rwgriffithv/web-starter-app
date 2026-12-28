@@ -16,6 +16,10 @@ vi.mock("@/lib/site-config", () => ({
   setSiteConfig: vi.fn(),
   setSiteConfigValues: vi.fn(),
 }));
+vi.mock("@/lib/message-crypto-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/message-crypto-store")>();
+  return { ...actual, purgeExpiredPreparedSends: vi.fn() };
+});
 
 import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
@@ -38,6 +42,7 @@ import {
   MUTATION_TIMEOUT_MESSAGE,
 } from "@/app/messages/error-message";
 import { setSiteConfig, setSiteConfigValues } from "@/lib/site-config";
+import { purgeExpiredPreparedSends } from "@/lib/message-crypto-store";
 import {
   MESSAGE_GROUP_NON_ADMIN_CAP_KEY,
   MESSAGE_LABELS_CONFIG_KEY,
@@ -55,6 +60,7 @@ const mockRunGc = vi.mocked(runMessageGc);
 const mockRevalidate = vi.mocked(revalidatePath);
 const mockSetSiteConfig = vi.mocked(setSiteConfig);
 const mockSetSiteConfigValues = vi.mocked(setSiteConfigValues);
+const mockPurgePreparedSends = vi.mocked(purgeExpiredPreparedSends);
 
 const GC_RESULT = {
   deliveriesPurged: 1,
@@ -98,6 +104,7 @@ describe("admin message actions", () => {
     expect(mockGetSettings).not.toHaveBeenCalled();
     expect(mockUpdateSettings).not.toHaveBeenCalled();
     expect(mockRunGc).not.toHaveBeenCalled();
+    expect(mockPurgePreparedSends).not.toHaveBeenCalled();
   });
 
   it("validates strictly against service definitions and PATCHes a flat numeric map", async () => {
@@ -217,6 +224,7 @@ describe("admin message actions", () => {
       result: GC_RESULT,
     });
     expect(mockRunGc).toHaveBeenCalledTimes(1);
+    expect(mockPurgePreparedSends).toHaveBeenCalledTimes(1);
     expect(mockRevalidate).toHaveBeenCalledWith("/admin/messages");
     expect(mockRevalidate).toHaveBeenCalledWith("/messages", "layout");
   });
@@ -274,6 +282,7 @@ describe("admin message actions", () => {
         error: expected,
       });
     }
+    expect(mockPurgePreparedSends).not.toHaveBeenCalled();
     expect(mockRevalidate).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();

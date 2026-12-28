@@ -6,7 +6,11 @@ import { confirmVerification, type VerifyState } from "./actions";
 
 const initialState: VerifyState | null = null;
 
-export function VerifyForm({ token }: { token: string }) {
+interface VerifyFormProps {
+  token: string;
+}
+
+export function VerifyForm({ token }: VerifyFormProps) {
   const [state, action, pending] = useActionState(confirmVerification, initialState);
 
   if (state?.success) {
@@ -29,7 +33,7 @@ export function VerifyForm({ token }: { token: string }) {
       </button>
       {state && !state.success && (
         <p style={{ color: "var(--color-error)", fontSize: "0.8rem", marginTop: "0.75rem" }}>
-          This link is invalid or has expired.
+          {state.error ?? "This link is invalid or has expired."}
         </p>
       )}
     </form>

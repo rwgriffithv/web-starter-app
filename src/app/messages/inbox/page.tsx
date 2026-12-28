@@ -32,13 +32,15 @@ interface InboxPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
+interface PageFrameProps {
+  children: React.ReactNode;
+  nav?: boolean;
+}
+
 function PageFrame({
   children,
   nav,
-}: {
-  children: React.ReactNode;
-  nav?: boolean;
-}) {
+}: PageFrameProps) {
   return (
     <main className="page">
       <div className="container message-container">

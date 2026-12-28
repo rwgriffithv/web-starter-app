@@ -338,6 +338,7 @@ test.describe("media picker", () => {
     await deleteCard(page, publicCard);
 
     await page.getByRole("link", { name: "Private", exact: true }).click();
+    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText("Private");
     await page.waitForLoadState("networkidle");
     const privateCard = await searchLibraryFilename(page, privateName);
     await deleteCard(page, privateCard);

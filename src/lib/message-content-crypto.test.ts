@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   MessageContentKeyError,
-  decodePlaintextEnvelope,
   decryptManagedEnvelope,
   encryptManagedEnvelope,
   encryptPlaintextEnvelope,
-  isMessageContentKeyConfigured,
   loadMessageContentKey,
   readServerReadableEnvelope,
 } from "./message-content-crypto";
@@ -47,14 +45,12 @@ describe("MESSAGE_CONTENT_KEY loader", () => {
     expect(key).toHaveLength(32);
     expect(key[0]).toBe(0x01);
     expect(key[31]).toBe(0xef);
-    expect(isMessageContentKeyConfigured()).toBe(true);
   });
 
   it("fails closed for missing, short, uppercase, or non-hex keys", () => {
     for (const bad of ["", "abc", KEY_HEX.toUpperCase(), "g".repeat(64), KEY_HEX + "00"]) {
       process.env.MESSAGE_CONTENT_KEY = bad;
       expect(() => loadMessageContentKey()).toThrow(MessageContentKeyError);
-      expect(isMessageContentKeyConfigured()).toBe(false);
     }
     delete process.env.MESSAGE_CONTENT_KEY;
     expect(() => loadMessageContentKey()).toThrow(MessageContentKeyError);
@@ -125,21 +121,10 @@ describe("managed and plaintext envelope crypto", () => {
     ).rejects.toBeInstanceOf(MessageProtocolError);
   });
 
-  it("round-trips plaintext envelopes and rejects wrong protection during decode", () => {
-    const envelope = encryptPlaintextEnvelope(PAYLOAD);
-    expect(decodePlaintextEnvelope(envelope)).toEqual(PAYLOAD);
+  it("rejects invalid plaintext envelope payloads", () => {
     expect(() => encryptPlaintextEnvelope({ ...PAYLOAD, extra: true } as never)).toThrow(
       MessageProtocolError,
     );
-    const managedShape = encodeContentEnvelope(
-      buildEncryptedEnvelopeBody({
-        protection: "managed",
-        suite: MESSAGE_MANAGED_SUITE,
-        nonce: new Uint8Array(12),
-        ciphertext: new Uint8Array(16),
-      }),
-    );
-    expect(() => decodePlaintextEnvelope(managedShape)).toThrowError(/plaintext/);
   });
 
   it("reads plaintext and managed server content while keeping E2EE opaque", async () => {

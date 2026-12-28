@@ -16,7 +16,11 @@ function isRedirectError(error: unknown): boolean {
   );
 }
 
-export function SendMessageForm({ viewerReady }: { viewerReady: boolean }) {
+interface SendMessageFormProps {
+  viewerReady: boolean;
+}
+
+export function SendMessageForm({ viewerReady }: SendMessageFormProps) {
   const router = useRouter();
   const [state, setState] = useState<MessageFormActionState | null>(null);
   const [pending, setPending] = useState(false);

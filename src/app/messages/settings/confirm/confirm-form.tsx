@@ -3,7 +3,11 @@
 import { useActionState } from "react";
 import { confirmAddressAction, type ConfirmAddressState } from "./actions";
 
-export function ConfirmAddressForm({ token }: { token: string }) {
+interface ConfirmAddressFormProps {
+  token: string;
+}
+
+export function ConfirmAddressForm({ token }: ConfirmAddressFormProps) {
   const [state, formAction, pending] = useActionState<ConfirmAddressState | null, FormData>(
     confirmAddressAction,
     null,

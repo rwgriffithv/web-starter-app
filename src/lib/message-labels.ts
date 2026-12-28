@@ -260,11 +260,6 @@ export function parseMessageLabelCatalogDetailed(
   return parseCatalogValue(parsed, "warn");
 }
 
-/** Parse and validate the bounded JSON label catalog (unknown fields rejected). */
-export function parseMessageLabelCatalog(raw: string | null | undefined): MessageLabelCatalog {
-  return parseMessageLabelCatalogDetailed(raw).catalog;
-}
-
 function cloneCatalog(catalog: MessageLabelCatalog): MessageLabelCatalog {
   return {
     groups: catalog.groups.map((group) => ({ ...group })),

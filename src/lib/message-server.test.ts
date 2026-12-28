@@ -17,8 +17,6 @@ vi.mock("./message-crypto-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./message-crypto-store")>();
   return {
     ...actual,
-    getCryptoGroupWrapCoverage: vi.fn(),
-    getCryptoReadiness: vi.fn(),
     reservePreparedSend: vi.fn(),
   };
 });
@@ -31,11 +29,7 @@ import {
   type Message,
   type MessageGroup,
 } from "./message-client";
-import {
-  getCryptoGroupWrapCoverage,
-  getCryptoReadiness,
-  reservePreparedSend,
-} from "./message-crypto-store";
+import { reservePreparedSend } from "./message-crypto-store";
 import {
   MESSAGE_E2EE_SUITE,
   MESSAGE_MANAGED_SUITE,
@@ -47,12 +41,10 @@ import {
 } from "./message-crypto-protocol";
 import {
   assertEnvelopeForProtection,
-  canUserPostInConversation,
   composeServerEnvelope,
   conversationNotificationPath,
   decodeMessageForServerView,
   getConversationForViewer,
-  getE2eeGroupReadiness,
   isValidEnvelopeForProtection,
   listAllGroupMembers,
   messageSourceApp,
@@ -65,8 +57,6 @@ import {
 const mockConfigured = vi.mocked(configuredClientId);
 const mockGetGroup = vi.mocked(getGroup);
 const mockListMembers = vi.mocked(listGroupMembers);
-const mockCoverage = vi.mocked(getCryptoGroupWrapCoverage);
-const mockReadiness = vi.mocked(getCryptoReadiness);
 const mockReserve = vi.mocked(reservePreparedSend);
 
 const GROUP_ID = "group-1";
@@ -114,13 +104,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.MESSAGE_CONTENT_KEY = KEY_HEX;
   mockConfigured.mockReturnValue("app-client");
-  mockCoverage.mockReturnValue({
-    complete: true,
-    present: 2,
-    required: 2,
-    missingCount: 0,
-    staleCount: 0,
-  });
 });
 
 describe("server envelope composition and validation", () => {
@@ -390,31 +373,7 @@ describe("notification paths and conversation access", () => {
     );
   });
 
-  it("reports E2EE readiness against the full roster and strips wrap timestamps", async () => {
-    mockListMembers.mockResolvedValue({
-      members: [
-        { authSub: "sub-a", role: "owner", addedAt: 1 },
-        { authSub: "sub-b", role: "member", addedAt: 2 },
-      ],
-    });
-    mockCoverage.mockReturnValue({
-      complete: false,
-      present: 1,
-      required: 2,
-      missingCount: 1,
-      staleCount: 0,
-    });
-    await expect(getE2eeGroupReadiness("token", GROUP_ID)).resolves.toEqual({
-      roster: ["sub-a", "sub-b"],
-      coverageComplete: false,
-      present: 1,
-      required: 2,
-      missingCount: 1,
-      staleCount: 0,
-    });
-    expect(mockCoverage).toHaveBeenCalledWith(GROUP_ID, ["sub-a", "sub-b"]);
-    expect(getCryptoReadiness).toBe(mockReadiness);
-
+  it("strips wrap timestamps", () => {
     expect(
       toClientWrap({
         groupId: GROUP_ID,
@@ -438,39 +397,6 @@ describe("notification paths and conversation access", () => {
       createdByAuthSub: "sub-a",
     });
     expect(toClientWrap(null)).toBeNull();
-  });
-
-  it("computes posting eligibility from membership mode and policy", () => {
-    const base = { group: group(), mode: "member" as const, readScope: "member" as const };
-    expect(
-      canUserPostInConversation({
-        ...base,
-        membershipRole: "member",
-        mode: "member",
-      }),
-    ).toBe(true);
-    expect(
-      canUserPostInConversation({
-        ...base,
-        group: group({ postPolicy: "owners" }),
-        membershipRole: "member",
-      }),
-    ).toBe(false);
-    expect(
-      canUserPostInConversation({
-        ...base,
-        group: group({ postPolicy: "owners" }),
-        membershipRole: "owner",
-        mode: "owner",
-      }),
-    ).toBe(true);
-    expect(
-      canUserPostInConversation({
-        ...base,
-        membershipRole: null,
-        mode: "admin_read_only",
-      }),
-    ).toBe(false);
   });
 });
 

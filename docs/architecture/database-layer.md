@@ -20,6 +20,9 @@ let db: Database.Database | null = null;
 
 export function getDb(): Database.Database {
   if (!db) {
+    // Keep app-owned SQLite files no-world-bit (README runtime permission
+    // policy); bootstrap/restore repair pre-existing host paths only.
+    process.umask(0o007);
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     db = new Database(DB_PATH);
     db.pragma("journal_mode = WAL");
@@ -27,13 +30,14 @@ export function getDb(): Database.Database {
     db.pragma("foreign_keys = ON");
     db.pragma("busy_timeout = 5000");
 
-    // DDL is idempotent (CREATE TABLE/INDEX IF NOT EXISTS), so opening an
-    // existing database never rewrites its data.
     db.exec(DDL);
   }
   return db;
 }
 ```
+
+The DDL uses `CREATE TABLE IF NOT EXISTS` for every table, so opening an
+existing database never rewrites its data.
 
 - **Lazy initialization** — The connection is created on first access, not at module load time
 - **WAL mode** — Write-Ahead Logging allows concurrent reads during writes
@@ -191,13 +195,16 @@ Helpers in `src/lib/message-crypto-store.ts` enforce create-only identity
 inserts, explicit reset CAS on fingerprint + backup version (P21: deletes only
 wraps where the caller is the recipient, keeps caller-created wraps for
 others, and blocks repair into pre-reset groups), backup CAS, write-once
-group wraps with active-member reads/repair, soft-delete wrap retention, hard
-purge/reset cleanup, and atomic prepared-send reserve/reuse/conflict/expiry
-with 31-day TTL plus 60-day post-expiry grace. Auth data wipe deletes every
-`auth_sub`-keyed row in `user_roles`, `verified_identities`,
-`message_crypto_identities`, `message_crypto_backups`,
-`message_crypto_group_wraps`, and `message_prepared_sends`, preserving only
-non-auth-keyed `site_config`; identities/backups cannot survive an auth reset.
+group wraps with active-member reads/repair, soft-delete wrap retention (wraps
+are cleared by identity reset or auth data wipe, with no per-group hard-purge
+hook), and atomic prepared-send reserve/reuse/conflict/expiry with 31-day TTL
+plus 60-day post-expiry grace. The parent admin GC action calls
+`purgeExpiredPreparedSends()` after service GC succeeds to delete rows past
+that grace window. Auth data wipe deletes every `auth_sub`-keyed row in
+`user_roles`, `verified_identities`, `message_crypto_identities`,
+`message_crypto_backups`, `message_crypto_group_wraps`, and
+`message_prepared_sends`, preserving only non-auth-keyed `site_config`;
+identities/backups cannot survive an auth reset.
 
 ## TypeScript Interfaces
 
@@ -262,7 +269,7 @@ The `data/` directory contains:
 | `data/app/sqlite/dev.db-shm` | Shared memory file | Ignored |
 | `data/media/` | Media service storage (files + `db/media.db`) | Ignored |
 | `data/auth/` | Auth service storage (`db/auth.db` and signing keys) | Ignored |
-| `data/speech/` | Speech service config storage (`db/speech.db`: settings and phrase profiles only; no audio, transcripts, or TTS output) | Ignored |
+| `data/speech/` | Speech service config storage (`db/speech.db`: settings, phrase profiles, and single-row schema initialization metadata; no audio, transcripts, or TTS output) | Ignored |
 | `data/message/` | Message service storage (`db/message.db`: opaque-envelope messages, deliveries, groups including direct with required bounded display names, flat threads with retained `root_message_id`, recipient `email_preferences`, email addresses/jobs with purpose `notification`, block-word list, manual warnings, messaging bans, moderation audit events, settings, and idempotency tombstones) | Ignored |
 
 Backup archives are written to `backups/` at the project root (`BACKUP_DIR`, default `./backups`), outside the data root, and are gitignored.

@@ -24,7 +24,7 @@ function bannedLoginMessage(bannedUntil: number | null): string {
   return `This account is banned until ${date.toISOString().slice(0, 10)}. Please contact an administrator.`;
 }
 
-export async function login(prevState: LoginState | null, formData: FormData): Promise<LoginState> {
+export async function login(_prevState: LoginState | null, formData: FormData): Promise<LoginState> {
   const username = formData.get("username");
   const password = formData.get("password");
   if (typeof username !== "string" || typeof password !== "string" || !username || !password) {

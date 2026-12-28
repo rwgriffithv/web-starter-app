@@ -28,11 +28,13 @@ import { LiveMediaAsset } from "./live-media-asset";
 
 const DETAIL_SIZES = "(max-width: 960px) 100vw, 960px";
 
+interface AdminMediaAssetPageProps {
+  params: Promise<{ id: string }>;
+}
+
 export default async function AdminMediaAssetPage({
   params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+}: AdminMediaAssetPageProps) {
   const { id } = await params;
   if (!MEDIA_ID_PATTERN.test(id)) notFound();
 
