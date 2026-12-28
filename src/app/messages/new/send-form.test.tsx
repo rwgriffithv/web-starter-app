@@ -13,7 +13,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function submit() {
-  fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start direct message" }));
 }
 
 function hidden(container: HTMLElement, name: string): string {
@@ -29,6 +29,7 @@ beforeEach(() => {
 describe("SendMessageForm", () => {
   it("submits explicit protection, recipients, title, and rotates keys on change and conflict", async () => {
     const { container, unmount } = render(<SendMessageForm viewerReady={false} />);
+    expect(screen.getByText(/Enter one or more usernames/)).toBeInTheDocument();
     expect(screen.getByText(/Finish E2EE setup in Message settings/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Forward a copy to my email")).not.toBeInTheDocument();
     expect(hidden(container, "idempotencyKey")).toBe("");
@@ -70,7 +71,7 @@ describe("SendMessageForm", () => {
 
     mockSend.mockResolvedValueOnce({ success: false, error: "changed", regenerateKey: true });
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Start conversation" })).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "Start direct message" })).not.toBeDisabled(),
     );
     submit();
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
@@ -97,7 +98,7 @@ describe("SendMessageForm", () => {
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
     expect((mockSend.mock.calls[0]?.[1] as FormData).get("idempotencyKey")).toBe(initial);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Start conversation" })).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "Start direct message" })).not.toBeDisabled(),
     );
     expect(hidden(container, "idempotencyKey")).toBe(initial);
     expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Subject");

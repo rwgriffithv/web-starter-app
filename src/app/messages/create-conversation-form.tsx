@@ -67,7 +67,7 @@ export function CreateConversationForm({
     <form className="message-form" onSubmit={handleSubmit}>
       <input type="hidden" name="clientKey" value={clientKey} />
       <div className="form-group">
-        <label htmlFor="conversation-label">Conversation type</label>
+        <label htmlFor="conversation-label">Group type</label>
         <select
           id="conversation-label"
           name="label"
@@ -86,7 +86,7 @@ export function CreateConversationForm({
         </select>
       </div>
       <div className="form-group">
-        <label htmlFor="conversation-name">Conversation name</label>
+        <label htmlFor="conversation-name">Group name</label>
         <input
           id="conversation-name"
           name="displayName"
@@ -149,7 +149,7 @@ export function CreateConversationForm({
         />
       </div>
       <button type="submit" className="btn btn-primary" disabled={pending}>
-        {pending ? "Creating..." : "Create conversation"}
+        {pending ? "Creating..." : "Create group"}
       </button>
       {state?.error ? (
         <p className="message-error" role="alert">

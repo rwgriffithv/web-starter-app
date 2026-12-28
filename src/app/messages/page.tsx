@@ -7,7 +7,7 @@ import {
   logMessageFailure,
   MessageServiceError,
 } from "@/lib/message-client";
-import { getMessageLabelCatalog, getMessageGroupNonAdminCap } from "@/lib/message-labels";
+import { getMessageLabelCatalog } from "@/lib/message-labels";
 import { resolveGroupLabelView } from "@/lib/message-groups";
 import { formatUtcTimestamp, toGroupView } from "./format";
 import { MessageNav } from "./message-nav";
@@ -21,7 +21,6 @@ import {
   previousCursorHref,
   topCursor,
 } from "./pagination";
-import { CreateConversationForm } from "./create-conversation-form";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -131,8 +130,9 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
         <h1>Messages</h1>
         <MessageNav />
         <p className="message-help">
-          New creates a new conversation; open an existing conversation to continue it.
-          Duplicate direct conversations with the same participants are separate conversations.
+          New conversation starts a direct message or group; open an existing conversation to
+          continue it. Duplicate direct messages with the same participants remain separate
+          conversations.
         </p>
         <p className="message-actions">
           <Link href="/messages/new" className="btn btn-primary">
@@ -172,17 +172,6 @@ export default async function ConversationsPage({ searchParams }: ConversationsP
               {nextHref ? <Link href={nextHref}>Next</Link> : null}
               {stack.length > 0 ? <Link href={startOverHref}>Start over</Link> : null}
             </nav>
-          )}
-        </section>
-        <section className="message-section" aria-labelledby="create-conversation-heading">
-          <h2 id="create-conversation-heading">Create a general conversation</h2>
-          {catalog.groups.length === 0 ? (
-            <p className="message-empty">No general conversation labels are configured.</p>
-          ) : (
-            <CreateConversationForm
-              groups={catalog.groups}
-              defaultMemberLimit={getMessageGroupNonAdminCap()}
-            />
           )}
         </section>
       </div>

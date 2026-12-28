@@ -33,7 +33,7 @@ function clientKeyOf(container: HTMLElement): string {
 }
 
 function submit() {
-  fireEvent.click(screen.getByRole("button", { name: "Create conversation" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create group" }));
 }
 
 beforeEach(() => {
@@ -46,17 +46,17 @@ describe("CreateConversationForm", () => {
     const { container } = render(
       <CreateConversationForm groups={groups} defaultMemberLimit={20} />,
     );
-    expect(screen.getByLabelText("Conversation type")).toHaveValue("general");
+    expect(screen.getByLabelText("Group type")).toHaveValue("general");
     expect(screen.getByLabelText("Content protection")).toHaveValue("plaintext");
     expect(screen.getByLabelText("Member limit")).toHaveValue(20);
     expect(clientKeyOf(container)).toBe("");
 
-    fireEvent.change(screen.getByLabelText("Conversation type"), {
+    fireEvent.change(screen.getByLabelText("Group type"), {
       target: { value: "announcements" },
     });
     const labelKey = clientKeyOf(container);
     expect(labelKey).toMatch(UUID_PATTERN);
-    fireEvent.change(screen.getByLabelText("Conversation name"), {
+    fireEvent.change(screen.getByLabelText("Group name"), {
       target: { value: "Launch Room" },
     });
     const nameKey = clientKeyOf(container);
@@ -90,7 +90,7 @@ describe("CreateConversationForm", () => {
       memberLimit: "12",
     });
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create conversation" })).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "Create group" })).not.toBeDisabled(),
     );
     expect(screen.getByRole("alert")).toHaveTextContent("failed");
   });
@@ -99,7 +99,7 @@ describe("CreateConversationForm", () => {
     const { container } = render(
       <CreateConversationForm groups={groups} defaultMemberLimit={20} />,
     );
-    fireEvent.change(screen.getByLabelText("Conversation name"), {
+    fireEvent.change(screen.getByLabelText("Group name"), {
       target: { value: "Room" },
     });
     const key = clientKeyOf(container);
@@ -107,13 +107,13 @@ describe("CreateConversationForm", () => {
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect((mockCreate.mock.calls[0]?.[1] as FormData).get("clientKey")).toBe(key);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create conversation" })).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "Create group" })).not.toBeDisabled(),
     );
     submit();
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
     expect((mockCreate.mock.calls[1]?.[1] as FormData).get("clientKey")).toBe(key);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create conversation" })).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "Create group" })).not.toBeDisabled(),
     );
 
     mockCreate.mockResolvedValueOnce({
@@ -130,7 +130,7 @@ describe("CreateConversationForm", () => {
   it("catches unexpected action rejections with friendly copy", async () => {
     mockCreate.mockRejectedValueOnce(new Error("network"));
     render(<CreateConversationForm groups={groups} />);
-    fireEvent.change(screen.getByLabelText("Conversation name"), {
+    fireEvent.change(screen.getByLabelText("Group name"), {
       target: { value: "Room" },
     });
     submit();

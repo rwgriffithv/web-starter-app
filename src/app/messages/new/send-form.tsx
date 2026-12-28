@@ -93,6 +93,7 @@ export function SendMessageForm({ viewerReady }: SendMessageFormProps) {
           }}
           required
         />
+        <p className="message-help">Enter one or more usernames separated by commas or new lines.</p>
       </div>
       <div className="form-group">
         <label htmlFor="new-display-name">Conversation title (optional)</label>
@@ -165,7 +166,7 @@ export function SendMessageForm({ viewerReady }: SendMessageFormProps) {
         />
       </div>
       <button type="submit" className="btn btn-primary" disabled={pending}>
-        {pending ? "Starting conversation..." : "Start conversation"}
+        {pending ? "Starting direct message..." : "Start direct message"}
       </button>
       {state?.error ? (
         <p className="message-error" role="alert">

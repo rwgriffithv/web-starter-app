@@ -18,15 +18,9 @@ vi.mock("@/lib/message-labels", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/message-labels")>();
   return {
     ...actual,
-    getMessageGroupNonAdminCap: vi.fn(),
     getMessageLabelCatalog: vi.fn(),
   };
 });
-vi.mock("./create-conversation-form", () => ({
-  CreateConversationForm: (props: Record<string, unknown>) => (
-    <div data-testid="create-conversation-form" data-props={JSON.stringify(props)} />
-  ),
-}));
 
 import { getCurrentUser, getSessionToken } from "@/lib/auth";
 import {
@@ -36,11 +30,7 @@ import {
   logMessageFailure,
   type MessageGroup,
 } from "@/lib/message-client";
-import {
-  getMessageGroupNonAdminCap,
-  getMessageLabelCatalog,
-  type MessageLabelCatalog,
-} from "@/lib/message-labels";
+import { getMessageLabelCatalog, type MessageLabelCatalog } from "@/lib/message-labels";
 import { makeAppUser } from "@/test/message-fixtures";
 import ConversationsPage from "./page";
 
@@ -50,7 +40,6 @@ const mockConfigured = vi.mocked(isMessageConfigured);
 const mockListGroups = vi.mocked(listGroups);
 const mockLogFailure = vi.mocked(logMessageFailure);
 const mockCatalog = vi.mocked(getMessageLabelCatalog);
-const mockCap = vi.mocked(getMessageGroupNonAdminCap);
 
 const catalog: MessageLabelCatalog = {
   groups: [
@@ -93,7 +82,6 @@ beforeEach(() => {
   mockToken.mockResolvedValue("session-token");
   mockConfigured.mockReturnValue(true);
   mockCatalog.mockReturnValue(catalog);
-  mockCap.mockReturnValue(20);
   mockListGroups.mockResolvedValue({ groups: [] });
 });
 
@@ -151,7 +139,7 @@ describe("ConversationsPage", () => {
     expect(mockLogFailure).toHaveBeenCalledWith("conversation list", expect.any(MessageServiceError));
   });
 
-  it("renders empty state, New copy, and the general conversation form", async () => {
+  it("renders empty state, New copy, and no group creation form", async () => {
     const { container } = render(await renderPage());
     expect(mockListGroups).toHaveBeenCalledWith("session-token", {
       scope: "member",
@@ -165,19 +153,20 @@ describe("ConversationsPage", () => {
       "href",
       "/messages/inbox",
     );
-    expect(screen.getByText(/New creates a new conversation/)).toBeInTheDocument();
+    expect(screen.getByText(/New conversation starts a direct message or group/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "New conversation" })).toHaveAttribute(
       "href",
       "/messages/new",
     );
     expect(screen.getByText("No conversations yet.")).toBeInTheDocument();
     expect(
-      JSON.parse(
-        container
-          .querySelector('[data-testid="create-conversation-form"]')
-          ?.getAttribute("data-props") ?? "null",
-      ),
-    ).toEqual({ groups: catalog.groups, defaultMemberLimit: 20 });
+      screen.queryByRole("heading", { name: "Create a general conversation" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create conversation" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No general conversation labels are configured."),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector('[data-testid="create-conversation-form"]')).toBeNull();
     expect(container.innerHTML).not.toContain("/messages/groups");
   });
 
@@ -237,12 +226,5 @@ describe("ConversationsPage", () => {
     );
     expect(container.innerHTML).not.toContain("authSub");
     expect(container.innerHTML).not.toContain("auth_sub");
-  });
-
-  it("hides the create form when no general conversation labels are configured", async () => {
-    mockCatalog.mockReturnValue({ groups: [], threads: [] });
-    const { container } = render(await renderPage());
-    expect(screen.getByText("No general conversation labels are configured.")).toBeInTheDocument();
-    expect(container.querySelector('[data-testid="create-conversation-form"]')).toBeNull();
   });
 });

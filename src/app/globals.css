@@ -584,6 +584,19 @@ footer { border-top: 1px solid var(--color-border); padding: 2rem 0; text-align:
 .message-shortcuts a { color: var(--color-muted); white-space: nowrap; }
 .message-shortcuts a:hover { color: var(--color-primary); }
 .message-shortcuts-label { color: var(--color-muted); opacity: 0.8; }
+.message-create-tabs {
+  display: flex; gap: 0.25rem; flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-border); margin-bottom: 0.75rem;
+}
+.message-create-tab {
+  padding: 0.5rem 0.9rem; color: var(--color-muted); font-size: 0.875rem;
+  font-weight: 500; border-bottom: 3px solid transparent; margin-bottom: -1px;
+}
+.message-create-tab:hover { color: var(--color-text); text-decoration: none; }
+.message-create-tab[aria-current="page"] {
+  color: var(--color-text); border-bottom-color: var(--color-primary);
+  font-weight: 600;
+}
 .thread-reply { border-left: 2px solid var(--color-border); }
 .thread-reply-depth-1 { margin-left: 0; }
 .thread-reply-depth-2 { margin-left: 1.25rem; }
@@ -699,6 +712,7 @@ footer { border-top: 1px solid var(--color-border); padding: 2rem 0; text-align:
 .message-gc-result { max-width: 26rem; margin-top: 0.75rem; }
 .message-gc-row { display: contents; }
 .message-shortcuts a:focus-visible,
+.message-create-tab:focus-visible,
 .message-card-link:focus-visible,
 .message-container .btn:focus-visible,
 .message-admin .btn:focus-visible,
