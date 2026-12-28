@@ -64,7 +64,7 @@ This is a **Server Component** — no client-side JavaScript is required to rend
 /messages/outbox/[id] →  Outbox detail and sender retry
 /messages/conversations → Unified conversations
 /messages/threads/[id] →  Flat thread
-/messages/new        →  New message composer
+/messages/new        →  New conversation creation (Direct message / Group)
 /messages/[id]       →  Conversation detail
 /messages/settings   →  Display name, notification preferences, and E2EE settings
 /messages/settings/confirm → Notification address confirmation
