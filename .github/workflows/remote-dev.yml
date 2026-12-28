@@ -24,14 +24,14 @@ jobs:
       run:
         working-directory: agent-dev-env/remote-dev
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: agent-dev-env/remote-dev/go.mod
           cache-dependency-path: agent-dev-env/remote-dev/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
       - name: Format
@@ -67,7 +67,7 @@ jobs:
   shell:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: ShellCheck
@@ -87,7 +87,7 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: Validate Compose
