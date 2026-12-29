@@ -141,20 +141,20 @@ function visibilityLabel(visibility: MediaLibraryCardView["visibility"]): string
 .media-library-title-row {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-1);
   flex-wrap: wrap;
 }
 .media-library-link {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: inherit;
 }
 .media-library-kind {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 .media-library-unavailable {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 </style>

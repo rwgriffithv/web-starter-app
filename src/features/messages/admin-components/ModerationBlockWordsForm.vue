@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { parseModerationBlockList } from "@/lib/message-moderation";
 import { saveAdminModerationBlockWords } from "../admin-api";
 import {
   INVALID_LEXICON_MESSAGE,
   REQUEST_REJECTED_MESSAGE,
   UNRECOGNIZED_MESSAGE,
-  type ActionState,
 } from "../admin-types";
 
 const props = defineProps<{ revision: number; terms: string }>();
@@ -54,7 +55,7 @@ async function onSubmit(): Promise<void> {
 <template>
   <form class="message-form" noValidate @submit.prevent="onSubmit">
     <input type="hidden" name="expectedRevision" :value="String(revision)" />
-    <div class="form-group">
+    <div class="form-field">
       <label for="moderation-block-words">Blocked words</label>
       <textarea
         id="moderation-block-words"
@@ -64,26 +65,27 @@ async function onSubmit(): Promise<void> {
         :value="terms"
         @input="onTermsInput"
       />
-      <p class="message-help">
+      <p class="form-hint">
         Enter one word or phrase per line. Blank lines are ignored; up to 5,000 terms. The message
         service owns term normalization and literal matching; saving replaces the whole block list
         and fails if another admin saved a newer revision first.
       </p>
-      <p class="message-help">
+      <p class="form-hint">
         App-readable (plaintext and managed) messages and display names that match a blocked word
         are rejected without creating a warning or ban; end-to-end encrypted messages are not
         scanned.
       </p>
     </div>
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Saving..." : "Save blocked words" }}
-    </button>
-    <p class="message-status" aria-live="polite">
-      {{
-        pending
-          ? "Saving blocked words..."
-          : (state?.error ?? (state?.success ? "Blocked words saved." : ""))
-      }}
-    </p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Saving..." : "Save blocked words" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Saving blocked words..."
+      success-text="Blocked words saved."
+    />
   </form>
 </template>

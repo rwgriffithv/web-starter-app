@@ -116,21 +116,23 @@ function onRetry(): void {
     <RouterLink to="/admin/messages/moderation">Message moderation directory →</RouterLink>
   </p>
 
-  <form class="user-search" role="search" @submit.prevent="submitSearch">
-    <label for="users-search">Search users</label>
-    <div class="user-search-row">
-      <input
-        id="users-search"
-        v-model="searchInput"
-        type="search"
-        name="q"
-        placeholder="Search by username or name"
-        maxlength="128"
-      />
-      <button type="submit" class="btn btn-outline">Search</button>
-      <button v-if="searchQuery" type="button" class="btn btn-outline" @click="clearSearch">
-        Clear
-      </button>
+  <form class="user-search form-narrow" role="search" @submit.prevent="submitSearch">
+    <div class="form-field">
+      <label for="users-search">Search users</label>
+      <div class="user-search-row">
+        <input
+          id="users-search"
+          v-model="searchInput"
+          type="search"
+          name="q"
+          placeholder="Search by username or name"
+          maxlength="128"
+        />
+        <button type="submit" class="btn btn-outline">Search</button>
+        <button v-if="searchQuery" type="button" class="btn btn-outline" @click="clearSearch">
+          Clear
+        </button>
+      </div>
     </div>
   </form>
 
@@ -225,73 +227,45 @@ function onRetry(): void {
 
 <style scoped>
 .users-links {
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
   display: flex;
-  gap: 1rem;
   flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
 }
 
 .user-search {
-  margin-bottom: 1.5rem;
-  max-width: 34rem;
-}
-
-.user-search label {
-  display: block;
-  font-size: 0.8rem;
-  font-weight: 500;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-5);
 }
 
 .user-search-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.user-search input {
+.user-search-row input {
   flex: 1 1 12rem;
   min-width: 0;
-  padding: 0.45rem 0.65rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.85rem;
-}
-
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
+  width: auto;
 }
 
 .moderation-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  margin-top: 0.25rem;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
 }
 
 .badge-verified {
-  margin-left: 0.4rem;
-}
-
-.badge-warning {
-  background: #fef3c7;
-  color: #92400e;
+  margin-left: var(--space-2);
 }
 
 .actions-column {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
   align-items: flex-start;
+  gap: var(--space-2);
 }
 </style>

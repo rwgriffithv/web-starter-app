@@ -202,23 +202,23 @@ const view = computed<MediaDeliveryView | null>(() => {
 
 <style scoped>
 .media-asset-back {
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
 }
 .media-asset-error {
-  font-size: 0.85rem;
-  color: #c0392b;
+  font-size: var(--text-sm);
+  color: var(--color-error);
 }
 .media-asset-muted {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--color-muted);
 }
 .media-asset-download {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 .media-asset-meta {
-  margin-top: 1.5rem;
-  font-size: 0.85rem;
+  margin-top: var(--space-5);
+  font-size: var(--text-sm);
 }
 .media-asset-meta dt {
   color: var(--color-muted);

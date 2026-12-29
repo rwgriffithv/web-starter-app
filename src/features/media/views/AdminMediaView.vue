@@ -104,7 +104,7 @@ const adminPoll = computed<BackgroundPollTarget | undefined>(() => {
 <template>
   <PageHeader title="Media" description="Backgrounds, media library, and media server limits." />
   <p v-if="loading && data === null" class="admin-note">Loading media…</p>
-  <div v-else-if="error && data === null" class="media-admin-unavailable">
+  <div v-else-if="error && data === null" class="admin-unavailable">
     <p class="admin-note">{{ error }}</p>
     <button type="button" class="btn btn-outline" @click="load">Retry</button>
   </div>
@@ -196,27 +196,22 @@ const adminPoll = computed<BackgroundPollTarget | undefined>(() => {
 
 <style scoped>
 .media-admin-body {
-  max-width: 720px;
+  max-width: 56rem;
 }
 .media-admin-section h3 {
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   font-weight: 600;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
 }
 .media-admin-section-divider {
-  margin-top: 2rem;
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
-  padding-top: 1.5rem;
 }
 .media-admin-copy {
-  font-size: 0.8rem;
+  margin-bottom: var(--space-3);
   color: var(--color-muted);
-  margin-bottom: 0.75rem;
-}
-.media-admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 </style>

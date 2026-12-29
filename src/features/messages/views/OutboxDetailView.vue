@@ -284,11 +284,11 @@ onBeforeUnmount(() => {
 
         <section v-if="fanout" class="message-section" aria-labelledby="fanout-heading">
           <h2 id="fanout-heading">Fan-out</h2>
-          <div class="message-status" aria-live="polite">
+          <p class="message-help" role="status">
             {{ fanout.stateLabel }} · {{ fanout.audienceKindLabel }} ·
             {{ fanout.deliveredCount }} of {{ fanout.targetCount }} deliveries ·
             {{ fanout.attempts }} attempt(s)
-          </div>
+          </p>
           <dl class="message-meta-list">
             <dt>State</dt>
             <dd>{{ fanout.stateLabel }}</dd>

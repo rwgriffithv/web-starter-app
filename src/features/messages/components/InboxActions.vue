@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { deleteInbox, setInboxState } from "../api";
 import { displayError } from "../errors";
 import type { DeliveryState } from "../types";
@@ -41,7 +43,7 @@ function transitionsFor(state: DeliveryState): Transition[] {
 
 const currentState = ref<DeliveryState>(props.state);
 const pending = ref<"transition" | "delete" | null>(null);
-const error = ref<string | null>(null);
+const actionState = ref<ActionState | null>(null);
 
 watch(
   () => props.state,
@@ -51,26 +53,26 @@ watch(
 );
 
 const transitions = computed(() => transitionsFor(currentState.value));
-const statusText = computed(() => {
+const pendingText = computed(() => {
   if (pending.value === "transition") return "Updating message...";
   if (pending.value === "delete") return "Deleting message...";
-  return error.value ?? "";
+  return "";
 });
 
 async function applyTransition(next: DeliveryState): Promise<void> {
   if (pending.value !== null) return;
   pending.value = "transition";
-  error.value = null;
+  actionState.value = null;
   try {
     const result = await setInboxState(props.id, next);
     if (result.error) {
-      error.value = result.error;
+      actionState.value = { success: false, error: result.error };
       return;
     }
     currentState.value = next;
     emit("changed", next);
   } catch (caught) {
-    error.value = displayError(caught);
+    actionState.value = { success: false, error: displayError(caught) };
   } finally {
     pending.value = null;
   }
@@ -80,16 +82,16 @@ async function remove(): Promise<void> {
   if (pending.value !== null) return;
   if (!window.confirm("Delete this message?")) return;
   pending.value = "delete";
-  error.value = null;
+  actionState.value = null;
   try {
     const result = await deleteInbox(props.id);
     if (result.error) {
-      error.value = result.error;
+      actionState.value = { success: false, error: result.error };
       return;
     }
     await router.push("/messages/inbox");
   } catch (caught) {
-    error.value = displayError(caught);
+    actionState.value = { success: false, error: displayError(caught) };
   } finally {
     pending.value = null;
   }
@@ -113,6 +115,6 @@ async function remove(): Promise<void> {
         {{ pending === "delete" ? "Deleting..." : "Delete" }}
       </button>
     </div>
-    <p class="message-status" aria-live="polite">{{ statusText }}</p>
+    <ActionMessage :state="actionState" :pending="pending !== null" :pending-text="pendingText" />
   </div>
 </template>

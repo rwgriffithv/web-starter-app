@@ -125,27 +125,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-
 .section-heading {
-  font-size: 1rem;
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--text-base);
   font-weight: 600;
-  margin: 1.5rem 0 0.75rem;
 }
 
 .recent-heading {
   margin-top: 0;
-  margin-bottom: 0.75rem;
 }
 </style>

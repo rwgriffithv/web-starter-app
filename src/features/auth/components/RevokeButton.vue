@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 
 const props = withDefaults(
   defineProps<{
@@ -41,10 +42,10 @@ function onClick(): void {
 
 <template>
   <form class="revoke-form" @submit.prevent="onClick">
-    <button type="submit" class="btn btn-outline" :disabled="pending">
+    <button type="submit" class="btn btn-outline btn-sm" :disabled="pending">
       {{ pending ? pendingLabel : label }}
     </button>
-    <ActionMessage :state="state" />
+    <ActionMessage :state="state" :pending="pending" :pending-text="pendingLabel" />
   </form>
 </template>
 

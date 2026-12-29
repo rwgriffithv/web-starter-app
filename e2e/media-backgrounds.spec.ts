@@ -253,7 +253,7 @@ test.describe("media backgrounds", () => {
     });
     await expect(homeSection.getByText(/Only images and videos are allowed/)).toBeVisible();
     await expect(homeSection.locator(".media-background-preview")).toHaveCount(0);
-    await expect(homeSection.locator(".media-picker-status")).toHaveCount(0);
+    await expect(homeSection.locator(".action-pending, .action-success")).toHaveCount(0);
     expect(hydrationWarnings).toEqual([]);
   });
 });

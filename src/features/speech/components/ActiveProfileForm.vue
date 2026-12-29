@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { mapSpeechError, setActiveSpeechProfile } from "../api";
 import type { ActiveInterruptProfile, SpeechPhraseProfile } from "../types";
 
@@ -45,67 +46,34 @@ function onSubmit(): void {
     :key="`${props.active.raw ?? 'none'}:${props.profiles.map((profile) => `${profile.id}:${profile.enabled}:${profile.label}`).join('|')}`"
     @submit.prevent="onSubmit"
   >
-    <div class="active-profile-row">
-      <div class="field">
-        <label for="active-profile">Active interrupt profile</label>
-        <select id="active-profile" v-model="selected" name="profile_id">
-          <option value="">None (disable interrupt)</option>
-          <option v-if="props.active.id !== null && !currentIsKnown" :value="props.active.id">
-            Current: {{ props.active.id }} (missing)
-          </option>
-          <option v-for="profile in props.profiles" :key="profile.id" :value="profile.id">
-            {{ profile.label }} ({{ profile.id }}){{ profile.enabled ? "" : " — disabled" }}
-          </option>
-        </select>
-      </div>
+    <div class="form-field">
+      <label for="active-profile">Active interrupt profile</label>
+      <select id="active-profile" v-model="selected" name="profile_id">
+        <option value="">None (disable interrupt)</option>
+        <option v-if="props.active.id !== null && !currentIsKnown" :value="props.active.id">
+          Current: {{ props.active.id }} (missing)
+        </option>
+        <option v-for="profile in props.profiles" :key="profile.id" :value="profile.id">
+          {{ profile.label }} ({{ profile.id }}){{ profile.enabled ? "" : " — disabled" }}
+        </option>
+      </select>
+      <p class="form-hint">
+        New sessions use this profile for interrupt only. Phrase-detection profiles are requested
+        per feature/page through the capability endpoint and are not globally selected. Existing
+        sessions keep the profile they started with. Selecting None disables interrupt for new
+        sessions and prevents a future seed from re-enabling it.
+      </p>
+    </div>
+    <div class="form-actions">
       <button type="submit" class="btn btn-primary" :disabled="pending">
         {{ pending ? "Saving..." : "Save active profile" }}
       </button>
     </div>
-    <p class="field-note">
-      New sessions use this profile for interrupt only. Phrase-detection profiles are requested per
-      feature/page through the capability endpoint and are not globally selected. Existing sessions
-      keep the profile they started with. Selecting None disables interrupt for new sessions and
-      prevents a future seed from re-enabling it.
-    </p>
     <ActionMessage
       :state="state"
+      :pending="pending"
+      pending-text="Saving active profile..."
       success-text="Active interrupt profile saved. New sessions use it for interrupt."
     />
   </form>
 </template>
-
-<style scoped>
-.active-profile-row {
-  display: flex;
-  gap: 0.5rem;
-  align-items: end;
-  flex-wrap: wrap;
-}
-
-.field {
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-
-.field label {
-  display: block;
-  font-size: 0.8rem;
-  margin-bottom: 0.2rem;
-}
-
-.field select {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.85rem;
-}
-
-.field-note {
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  margin: 0.35rem 0 0;
-}
-</style>

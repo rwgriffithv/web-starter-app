@@ -1,16 +1,13 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   banAdminModerationUser,
   unbanAdminModerationUser,
   warnAdminModerationUser,
 } from "../admin-api";
-import {
-  UNRECOGNIZED_MESSAGE,
-  formatUtcTimestamp,
-  type ActionState,
-  type ModerationAdminBan,
-} from "../admin-types";
+import { UNRECOGNIZED_MESSAGE, formatUtcTimestamp, type ModerationAdminBan } from "../admin-types";
 
 const props = withDefaults(
   defineProps<{
@@ -121,7 +118,7 @@ async function submitUnban(): Promise<void> {
     <div class="moderation-summary">
       <span
         v-if="activeBan"
-        class="badge moderation-ban-badge"
+        class="badge badge-warning"
         :title="activeBan.reason ? `Reason: ${activeBan.reason}` : undefined"
       >
         Messaging banned until {{ formatUtcTimestamp(activeBan.bannedUntil) }}
@@ -148,31 +145,43 @@ async function submitUnban(): Promise<void> {
       />
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="warningPending || isSelf"
         :title="isSelf ? 'You cannot warn your own account.' : `Warn ${username} from messaging`"
       >
         {{ warningPending ? "Warning..." : "Warn" }}
       </button>
-      <p v-if="isSelf" class="moderation-hint">
+      <p v-if="isSelf" class="form-hint moderation-hint">
         You cannot issue a messaging moderation warning to your own account.
       </p>
-      <p v-if="warningState?.success" class="moderation-success">Warning issued.</p>
-      <p v-else-if="warningState?.error" class="moderation-error">{{ warningState.error }}</p>
+      <div class="moderation-feedback">
+        <ActionMessage
+          :state="warningState"
+          :pending="warningPending"
+          pending-text="Sending warning..."
+          success-text="Warning issued."
+        />
+      </div>
     </form>
 
     <form v-if="activeBan" class="moderation-inline-form" @submit.prevent="submitUnban">
       <input type="hidden" name="sub" :value="sub" />
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="unbanPending"
         :title="`Unban ${username} from messaging`"
       >
         {{ unbanPending ? "Unbanning..." : "Unban messaging" }}
       </button>
-      <p v-if="unbanState?.success" class="moderation-success">Messaging ban removed.</p>
-      <p v-else-if="unbanState?.error" class="moderation-error">{{ unbanState.error }}</p>
+      <div class="moderation-feedback">
+        <ActionMessage
+          :state="unbanState"
+          :pending="unbanPending"
+          pending-text="Removing messaging ban..."
+          success-text="Messaging ban removed."
+        />
+      </div>
     </form>
     <form v-else class="moderation-inline-form" @submit.prevent="submitBan">
       <input type="hidden" name="sub" :value="sub" />
@@ -200,7 +209,7 @@ async function submitUnban(): Promise<void> {
       />
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="banPending || isSelf"
         :title="
           isSelf
@@ -210,78 +219,63 @@ async function submitUnban(): Promise<void> {
       >
         {{ banPending ? "Restricting..." : "Ban from messaging" }}
       </button>
-      <p v-if="isSelf" class="moderation-hint">
+      <p v-if="isSelf" class="form-hint moderation-hint">
         You cannot ban your own account from messaging. Another admin must do it if needed.
       </p>
-      <p v-if="banState?.success" class="moderation-success">Messaging ban applied.</p>
-      <p v-else-if="banState?.error" class="moderation-error">{{ banState.error }}</p>
+      <div class="moderation-feedback">
+        <ActionMessage
+          :state="banState"
+          :pending="banPending"
+          pending-text="Applying messaging ban..."
+          success-text="Messaging ban applied."
+        />
+      </div>
     </form>
   </div>
 </template>
 
 <style scoped>
 .message-moderation-controls {
-  border-top: 1px solid var(--color-border);
-  padding-top: 0.5rem;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
 }
 .moderation-controls-title {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 .moderation-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: var(--space-1);
   align-items: center;
 }
-.moderation-ban-badge {
-  background: #fef3c7;
-  color: #92400e;
-}
 .moderation-muted {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 .moderation-inline-form {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: var(--space-1);
   align-items: center;
 }
-.moderation-inline-input,
-.moderation-inline-select {
-  padding: 0.4rem 0.5rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-size: 0.85rem;
+.moderation-inline-input {
+  flex: 1 1 12rem;
+  width: auto;
+  max-width: 18rem;
 }
-.moderation-inline-input:focus-visible,
-.moderation-inline-select:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+.moderation-inline-select {
+  width: auto;
 }
 .moderation-hint {
   flex-basis: 100%;
-  font-size: 0.75rem;
-  color: var(--color-muted);
-  margin-top: 0.4rem;
+  margin-top: 0;
 }
-.moderation-success {
+
+.moderation-feedback {
   flex-basis: 100%;
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
-  color: #1d7a3a;
-}
-.moderation-error {
-  flex-basis: 100%;
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
-  color: #c0392b;
 }
 </style>

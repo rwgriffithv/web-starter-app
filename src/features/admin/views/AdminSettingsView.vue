@@ -71,40 +71,26 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .settings-body {
-  max-width: 500px;
-}
-
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
+  max-width: 40rem;
 }
 
 .runtime-info {
-  margin-top: 2rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
-  padding-top: 1.5rem;
-}
-
-.info-block {
-  margin-bottom: 1.5rem;
 }
 
 .info-block h3 {
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   font-weight: 600;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
 }
 
 .info-block p {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   color: var(--color-muted);
 }
 </style>

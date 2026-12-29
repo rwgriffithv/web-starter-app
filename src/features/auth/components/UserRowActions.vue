@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   banUser,
   banUserFromMessaging,
@@ -239,13 +240,18 @@ function onRemove(): void {
       >
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="unbanPending"
         :title="`Unban ${props.user.username}`"
       >
-        Unban
+        {{ unbanPending ? "Unbanning..." : "Unban" }}
       </button>
-      <ActionMessage :state="unbanState" success-text="Done." />
+      <ActionMessage
+        :state="unbanState"
+        :pending="unbanPending"
+        pending-text="Unbanning user..."
+        success-text="Done."
+      />
     </form>
     <form v-else @submit.prevent="onBan">
       <select
@@ -261,16 +267,21 @@ function onRemove(): void {
       </select>
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="banPending || props.isSelf"
         :title="props.isSelf ? 'You cannot ban your own account.' : `Ban ${props.user.username}`"
       >
-        Ban
+        {{ banPending ? "Banning..." : "Ban" }}
       </button>
       <p v-if="props.isSelf" class="self-hint">
         You cannot ban your own account. Another admin must ban it if needed.
       </p>
-      <ActionMessage :state="banState" success-text="Done." />
+      <ActionMessage
+        :state="banState"
+        :pending="banPending"
+        pending-text="Banning user..."
+        success-text="Done."
+      />
     </form>
 
     <div v-if="props.messageConfigured" class="moderation-controls">
@@ -310,7 +321,7 @@ function onRemove(): void {
         />
         <button
           type="submit"
-          class="btn btn-outline"
+          class="btn btn-outline btn-sm"
           :disabled="warnPending || props.isSelf"
           :title="
             props.isSelf
@@ -323,19 +334,29 @@ function onRemove(): void {
         <p v-if="props.isSelf" class="self-hint">
           You cannot issue a messaging moderation warning to your own account.
         </p>
-        <ActionMessage :state="warnState" success-text="Warning issued." />
+        <ActionMessage
+          :state="warnState"
+          :pending="warnPending"
+          pending-text="Sending warning..."
+          success-text="Warning issued."
+        />
       </form>
 
       <form v-if="props.user.moderation?.activeBan" @submit.prevent="onMessagingUnban">
         <button
           type="submit"
-          class="btn btn-outline"
+          class="btn btn-outline btn-sm"
           :disabled="messagingUnbanPending"
           :title="`Unban ${props.user.username} from messaging`"
         >
           {{ messagingUnbanPending ? "Unbanning..." : "Unban messaging" }}
         </button>
-        <ActionMessage :state="messagingUnbanState" success-text="Messaging ban removed." />
+        <ActionMessage
+          :state="messagingUnbanState"
+          :pending="messagingUnbanPending"
+          pending-text="Removing messaging ban..."
+          success-text="Messaging ban removed."
+        />
       </form>
       <form v-else @submit.prevent="onMessagingBan">
         <select
@@ -360,7 +381,7 @@ function onRemove(): void {
         />
         <button
           type="submit"
-          class="btn btn-outline"
+          class="btn btn-outline btn-sm"
           :disabled="messagingBanPending || props.isSelf"
           :title="
             props.isSelf
@@ -373,38 +394,50 @@ function onRemove(): void {
         <p v-if="props.isSelf" class="self-hint">
           You cannot ban your own account from messaging. Another admin must do it if needed.
         </p>
-        <ActionMessage :state="messagingBanState" success-text="Messaging ban applied." />
+        <ActionMessage
+          :state="messagingBanState"
+          :pending="messagingBanPending"
+          pending-text="Applying messaging ban..."
+          success-text="Messaging ban applied."
+        />
       </form>
     </div>
 
     <form @submit.prevent="onCreateLink">
-      <button type="submit" class="btn btn-outline" :disabled="linkPending">
-        Verification link
+      <button type="submit" class="btn btn-outline btn-sm" :disabled="linkPending">
+        {{ linkPending ? "Creating..." : "Verification link" }}
       </button>
       <p v-if="verificationLink" class="verification-link">
         <a :href="verificationLink">Open one-time verification link</a>
       </p>
-      <p v-if="linkState && !linkState.success" class="action-error" role="alert">
-        {{ linkState.error }}
-      </p>
+      <ActionMessage
+        :state="linkState"
+        :pending="linkPending"
+        pending-text="Creating verification link..."
+      />
     </form>
 
     <form @submit.prevent="onRemove">
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="removePending || props.isSelf"
         :title="
           props.isSelf ? 'You cannot remove your own account.' : `Remove ${props.user.username}`
         "
       >
-        Remove
+        {{ removePending ? "Removing..." : "Remove" }}
       </button>
       <p v-if="props.isSelf" class="self-hint">
         You cannot remove your own account. Promote another user to admin, then remove this account
         from there.
       </p>
-      <ActionMessage :state="removeState" success-text="Done." />
+      <ActionMessage
+        :state="removeState"
+        :pending="removePending"
+        pending-text="Removing user..."
+        success-text="Done."
+      />
     </form>
   </div>
 </template>
@@ -413,18 +446,18 @@ function onRemove(): void {
 .row-actions {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .row-actions form {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.35rem;
+  gap: var(--space-1);
 }
 
 .ban-until {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   color: var(--color-error);
 }
 
@@ -432,28 +465,24 @@ function onRemove(): void {
 .inline-input {
   width: auto;
   max-width: 100%;
-  padding: 0.4rem 0.5rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.85rem;
-  background: var(--color-bg);
 }
 
 .self-hint {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
+  line-height: 1.4;
 }
 
 .moderation-controls {
   border-top: 1px solid var(--color-border);
-  padding-top: 0.5rem;
+  padding-top: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: var(--space-1);
 }
 
 .moderation-heading {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
@@ -465,22 +494,12 @@ function onRemove(): void {
 }
 
 .moderation-muted {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 
-.badge-warning {
-  background: #fef3c7;
-  color: #92400e;
-}
-
 .verification-link {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   word-break: break-all;
-}
-
-.action-error {
-  font-size: 0.8rem;
-  color: var(--color-error);
 }
 </style>

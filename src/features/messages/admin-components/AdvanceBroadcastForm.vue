@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
 import { advanceAdminBroadcast } from "../admin-api";
 import { UNRECOGNIZED_MESSAGE, type BroadcastActionOutcome } from "../admin-types";
 
@@ -8,6 +9,7 @@ const emit = defineEmits<{ updated: [] }>();
 
 const state = ref<BroadcastActionOutcome | null>(null);
 const pending = ref(false);
+const successText = computed(() => state.value?.message ?? "");
 
 async function onSubmit(): Promise<void> {
   if (pending.value) return;
@@ -28,15 +30,16 @@ async function onSubmit(): Promise<void> {
 <template>
   <form class="message-form" @submit.prevent="onSubmit">
     <input type="hidden" name="broadcastId" :value="broadcastId" />
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Scanning..." : "Continue scanning manually" }}
-    </button>
-    <p class="message-status" aria-live="polite">
-      {{
-        pending
-          ? "Scanning bounded auth window and staging the explicit audience..."
-          : (state?.error ?? state?.message ?? "")
-      }}
-    </p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Scanning..." : "Continue scanning manually" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Scanning bounded auth window and staging the explicit audience..."
+      :success-text="successText"
+    />
   </form>
 </template>

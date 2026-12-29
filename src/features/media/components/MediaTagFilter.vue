@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { MEDIA_TAG_PAGE_SIZE, type MediaTagView } from "@/lib/media-admin-types";
 import type { MediaVisibility } from "@/lib/media-manifest";
 import { useTagSelectorPage } from "../composables/useTagSelectorPage";
@@ -34,6 +36,9 @@ const { tags, total, limit, offset, queryInput, setQueryInput, pending, listUnav
       error.value = message;
     },
   });
+const feedbackState = computed<ActionState | null>(() =>
+  error.value === null ? null : { success: false, error: error.value },
+);
 
 function countLabel(count: number): string {
   return `${count} namespace-wide reference${count === 1 ? "" : "s"}`;
@@ -67,14 +72,10 @@ function clearTag(): void {
   <fieldset class="media-tag-filter" aria-label="Filter library by tag">
     <legend>Filter by tag</legend>
     <form class="media-tag-search" @submit.prevent="load(queryInput, 0)">
-      <label for="tag-filter-search">Search filter tags</label>
-      <input
-        id="tag-filter-search"
-        v-model="queryInput"
-        type="search"
-        :disabled="pending"
-        aria-label="Search filter tags"
-      />
+      <div class="form-field media-filter-field">
+        <label for="tag-filter-search">Search filter tags</label>
+        <input id="tag-filter-search" v-model="queryInput" type="search" :disabled="pending" />
+      </div>
       <button type="submit" class="btn btn-outline" :disabled="pending">Search tags</button>
       <button
         v-if="props.selectedTagId !== ''"
@@ -86,7 +87,7 @@ function clearTag(): void {
         Clear tag filter
       </button>
     </form>
-    <p v-if="error" class="media-tag-error" role="alert">{{ error }}</p>
+    <ActionMessage :state="feedbackState" :pending="pending" pending-text="Loading tags..." />
     <div v-if="listUnavailable && tags.length === 0" class="media-tag-unavailable" role="status">
       <p>Tag options are unavailable right now.</p>
       <button type="button" class="btn btn-outline" :disabled="pending" @click="load('', offset)">

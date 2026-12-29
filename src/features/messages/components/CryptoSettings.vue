@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   createBrowserIdentity,
   createEncryptedBackup,
@@ -33,8 +35,9 @@ const emit = defineEmits<{ updated: [] }>();
 
 const localState = ref<"checking" | "present" | "absent">("checking");
 const recoveryCode = ref<string | null>(null);
-const error = ref<string | null>(null);
-const message = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
+const successText = ref("");
+const pendingText = ref("Working...");
 const pending = ref(false);
 const copied = ref(false);
 const restoreCode = ref("");
@@ -66,8 +69,17 @@ watch(
 );
 
 function clearStatus(): void {
-  error.value = null;
-  message.value = null;
+  state.value = null;
+  successText.value = "";
+}
+
+function fail(error: string): void {
+  state.value = { success: false, error };
+}
+
+function succeed(message: string): void {
+  successText.value = message;
+  state.value = { success: true };
 }
 
 function cryptoErrorText(caught: unknown, fallback: string): string {
@@ -87,6 +99,7 @@ function cryptoErrorText(caught: unknown, fallback: string): string {
 
 async function handleSetup(): Promise<void> {
   clearStatus();
+  pendingText.value = "Setting up encryption...";
   pending.value = true;
   try {
     const generated = await createBrowserIdentity();
@@ -104,24 +117,23 @@ async function handleSetup(): Promise<void> {
       nonce: encrypted.metadata.nonce,
       ciphertext: encrypted.metadata.ciphertext,
     });
-    if (!result.success) {
-      error.value = result.error ?? "Encryption setup failed.";
-      return;
-    }
-    if (result.error) {
-      error.value = result.error;
+    if (!result.success || result.error) {
+      fail(result.error ?? "Encryption setup failed.");
       return;
     }
     await saveLocalIdentity({ authSub: props.viewerAuthSub, identity: generated });
     localState.value = "present";
     recoveryCode.value = code;
-    message.value =
-      "Encryption identity and encrypted backup saved. Store this recovery code now; it is shown once and never stored on the server.";
+    succeed(
+      "Encryption identity and encrypted backup saved. Store this recovery code now; it is shown once and never stored on the server.",
+    );
     emit("updated");
   } catch (caught) {
-    error.value = cryptoErrorText(
-      caught,
-      "Encryption setup failed. Use a supported browser with WebCrypto X25519/Ed25519 support; no plaintext fallback is available.",
+    fail(
+      cryptoErrorText(
+        caught,
+        "Encryption setup failed. Use a supported browser with WebCrypto X25519/Ed25519 support; no plaintext fallback is available.",
+      ),
     );
   } finally {
     pending.value = false;
@@ -131,16 +143,15 @@ async function handleSetup(): Promise<void> {
 async function handleFinishBackup(): Promise<void> {
   clearStatus();
   if (localState.value !== "present") {
-    error.value =
-      "No local encryption identity is available on this device to finish backup setup.";
+    fail("No local encryption identity is available on this device to finish backup setup.");
     return;
   }
+  pendingText.value = "Saving encrypted backup...";
   pending.value = true;
   try {
     const local = await loadLocalIdentity(props.viewerAuthSub);
     if (!local) {
-      error.value =
-        "No local encryption identity is available on this device to finish backup setup.";
+      fail("No local encryption identity is available on this device to finish backup setup.");
       return;
     }
     const code = generateRecoveryCode();
@@ -158,15 +169,16 @@ async function handleFinishBackup(): Promise<void> {
       ciphertext: encrypted.metadata.ciphertext,
     });
     if (!result.success || result.error) {
-      error.value = result.error ?? "Backup setup failed.";
+      fail(result.error ?? "Backup setup failed.");
       return;
     }
     recoveryCode.value = code;
-    message.value =
-      "Encrypted backup saved. Store this recovery code now; it is shown once and never stored on the server.";
+    succeed(
+      "Encrypted backup saved. Store this recovery code now; it is shown once and never stored on the server.",
+    );
     emit("updated");
   } catch (caught) {
-    error.value = cryptoErrorText(caught, "Backup setup failed in this browser.");
+    fail(cryptoErrorText(caught, "Backup setup failed in this browser."));
   } finally {
     pending.value = false;
   }
@@ -175,9 +187,10 @@ async function handleFinishBackup(): Promise<void> {
 async function handleRestore(): Promise<void> {
   clearStatus();
   if (!props.identity?.backup) {
-    error.value = "No encrypted backup is available to restore.";
+    fail("No encrypted backup is available to restore.");
     return;
   }
+  pendingText.value = "Restoring encryption identity...";
   pending.value = true;
   try {
     const backup = props.identity.backup;
@@ -202,10 +215,11 @@ async function handleRestore(): Promise<void> {
     await saveLocalIdentity({ authSub: props.viewerAuthSub, identity: restored });
     restoreCode.value = "";
     localState.value = "present";
-    message.value = "Encryption identity restored on this device from backup.";
+    succeed("Encryption identity restored on this device from backup.");
   } catch {
-    error.value =
-      "Recovery code is incorrect or the backup is stale for this identity. No identity was restored.";
+    fail(
+      "Recovery code is incorrect or the backup is stale for this identity. No identity was restored.",
+    );
   } finally {
     pending.value = false;
   }
@@ -214,15 +228,15 @@ async function handleRestore(): Promise<void> {
 async function handleRotateBackup(): Promise<void> {
   clearStatus();
   if (!props.identity?.backup) {
-    error.value = "No encrypted backup exists yet.";
+    fail("No encrypted backup exists yet.");
     return;
   }
+  pendingText.value = "Updating encrypted backup...";
   pending.value = true;
   try {
     const local = await loadLocalIdentity(props.viewerAuthSub);
     if (!local) {
-      error.value =
-        "Restore your local encryption identity on this device before updating its backup.";
+      fail("Restore your local encryption identity on this device before updating its backup.");
       return;
     }
     const code = generateRecoveryCode();
@@ -241,15 +255,16 @@ async function handleRotateBackup(): Promise<void> {
       ciphertext: encrypted.metadata.ciphertext,
     });
     if (!result.success || result.error) {
-      error.value = result.error ?? "Backup update failed.";
+      fail(result.error ?? "Backup update failed.");
       return;
     }
     recoveryCode.value = code;
-    message.value =
-      "Encrypted backup replaced with a new recovery code. The old recovery code no longer restores this account. Store the new code now.";
+    succeed(
+      "Encrypted backup replaced with a new recovery code. The old recovery code no longer restores this account. Store the new code now.",
+    );
     emit("updated");
   } catch (caught) {
-    error.value = cryptoErrorText(caught, "Backup update failed in this browser.");
+    fail(cryptoErrorText(caught, "Backup update failed in this browser."));
   } finally {
     pending.value = false;
   }
@@ -258,14 +273,14 @@ async function handleRotateBackup(): Promise<void> {
 async function handleReset(): Promise<void> {
   clearStatus();
   if (!props.identity?.backup) {
-    error.value =
-      "Identity reset requires an existing encrypted backup to confirm the current state.";
+    fail("Identity reset requires an existing encrypted backup to confirm the current state.");
     return;
   }
   if (confirmReset.value !== "RESET") {
-    error.value = "Type RESET to confirm replacing your encryption identity.";
+    fail("Type RESET to confirm replacing your encryption identity.");
     return;
   }
+  pendingText.value = "Resetting encryption identity...";
   pending.value = true;
   try {
     const generated = await createBrowserIdentity();
@@ -287,18 +302,19 @@ async function handleReset(): Promise<void> {
       ciphertext: encrypted.metadata.ciphertext,
     });
     if (!result.success || result.error) {
-      error.value = result.error ?? "Identity reset failed.";
+      fail(result.error ?? "Identity reset failed.");
       return;
     }
     await saveLocalIdentity({ authSub: props.viewerAuthSub, identity: generated });
     localState.value = "present";
     confirmReset.value = "";
     recoveryCode.value = code;
-    message.value =
-      "Encryption identity reset. Previous encrypted content is unreadable with this identity; start a new encrypted conversation. Store your new recovery code now.";
+    succeed(
+      "Encryption identity reset. Previous encrypted content is unreadable with this identity; start a new encrypted conversation. Store your new recovery code now.",
+    );
     emit("updated");
   } catch (caught) {
-    error.value = cryptoErrorText(caught, "Identity reset failed in this browser.");
+    fail(cryptoErrorText(caught, "Identity reset failed in this browser."));
   } finally {
     pending.value = false;
   }
@@ -329,7 +345,7 @@ async function copyRecoveryCode(): Promise<void> {
     await navigator.clipboard.writeText(recoveryCode.value);
     copied.value = true;
   } catch {
-    error.value = "Clipboard copy failed; download or write down the recovery code instead.";
+    fail("Clipboard copy failed; download or write down the recovery code instead.");
   }
 }
 
@@ -362,8 +378,12 @@ const stateText = computed(() => {
     <p v-if="identity" class="message-meta-line">
       Identity fingerprint: <code>{{ identity.fingerprint.slice(0, 16) }}…</code>
     </p>
-    <p v-if="error" class="message-error" role="alert">{{ error }}</p>
-    <p v-if="message" class="message-notice" role="status">{{ message }}</p>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      :pending-text="pendingText"
+      :success-text="successText"
+    />
 
     <div v-if="recoveryCode" class="message-detail-card" role="status">
       <h3>Recovery code — shown once</h3>
@@ -429,7 +449,7 @@ const stateText = computed(() => {
         browser and is never sent to the server.
       </p>
       <form class="message-form" @submit.prevent="handleRestore">
-        <div class="form-group">
+        <div class="form-field">
           <label for="recovery-code">Recovery code</label>
           <input
             id="recovery-code"
@@ -441,9 +461,11 @@ const stateText = computed(() => {
             required
           />
         </div>
-        <button type="submit" class="btn btn-primary" :disabled="pending">
-          {{ pending ? "Verifying..." : "Restore on this device" }}
-        </button>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="pending">
+            {{ pending ? "Verifying..." : "Restore on this device" }}
+          </button>
+        </div>
       </form>
     </div>
 
@@ -465,7 +487,7 @@ const stateText = computed(() => {
         conversations, and makes old end-to-end encrypted content unreadable by this identity. Other
         members keep access; start a new encrypted conversation after resetting.
       </p>
-      <div class="form-group">
+      <div class="form-field">
         <label for="confirm-reset">Type RESET to confirm</label>
         <input
           id="confirm-reset"
@@ -476,14 +498,16 @@ const stateText = computed(() => {
           spellcheck="false"
         />
       </div>
-      <button
-        type="button"
-        class="btn btn-outline"
-        :disabled="pending || confirmReset !== 'RESET'"
-        @click="handleReset"
-      >
-        {{ pending ? "Resetting..." : "Confirm identity reset" }}
-      </button>
+      <div class="form-actions">
+        <button
+          type="button"
+          class="btn btn-outline"
+          :disabled="pending || confirmReset !== 'RESET'"
+          @click="handleReset"
+        >
+          {{ pending ? "Resetting..." : "Confirm identity reset" }}
+        </button>
+      </div>
     </div>
   </section>
 </template>

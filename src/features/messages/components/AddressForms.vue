@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { removeAddress, saveAddress } from "../api";
 import { displayError } from "../errors";
 
@@ -10,9 +12,11 @@ const props = defineProps<{
 
 const emit = defineEmits<{ updated: [] }>();
 
-const pending = ref<"save" | "remove" | null>(null);
-const error = ref<string | null>(null);
-const outcome = ref<"sent" | "removed" | null>(null);
+type AddressAction = "save" | "resend" | "remove";
+
+const pending = ref<AddressAction | null>(null);
+const state = ref<ActionState | null>(null);
+const successText = ref("");
 const email = ref("");
 
 watch(
@@ -22,56 +26,61 @@ watch(
   },
 );
 
-const statusText = computed(() => {
-  if (pending.value === "save") return "Saving address...";
-  if (pending.value === "remove") return "Removing address...";
-  if (error.value !== null) return error.value;
-  if (outcome.value === "removed") return "Notification address removed.";
-  if (outcome.value === "sent") return "Verification email sent.";
-  return "";
-});
+const PENDING_TEXT: Record<AddressAction, string> = {
+  save: "Saving address...",
+  resend: "Sending verification email...",
+  remove: "Removing address...",
+};
 
-async function save(address: string): Promise<void> {
+const pendingText = computed(() => (pending.value === null ? "" : PENDING_TEXT[pending.value]));
+
+async function submitAddress(action: "save" | "resend", address: string): Promise<void> {
   if (pending.value !== null) return;
-  pending.value = "save";
-  error.value = null;
-  outcome.value = null;
+  pending.value = action;
+  state.value = null;
+  successText.value = "";
   try {
     const result = await saveAddress(address);
     if (result.error) {
-      error.value = result.error;
+      state.value = { success: false, error: result.error };
       return;
     }
-    outcome.value = "sent";
+    successText.value = "Verification email sent.";
+    state.value = { success: true };
     emit("updated");
   } catch (caught) {
-    error.value = displayError(caught);
+    state.value = { success: false, error: displayError(caught) };
   } finally {
     pending.value = null;
   }
 }
 
+async function save(address: string): Promise<void> {
+  await submitAddress("save", address);
+}
+
 async function resend(): Promise<void> {
   if (props.address === null) return;
-  await save(props.address);
+  await submitAddress("resend", props.address);
 }
 
 async function remove(): Promise<void> {
   if (pending.value !== null) return;
   if (!window.confirm("Remove your notification email address?")) return;
   pending.value = "remove";
-  error.value = null;
-  outcome.value = null;
+  state.value = null;
+  successText.value = "";
   try {
     const result = await removeAddress();
     if (result.error) {
-      error.value = result.error;
+      state.value = { success: false, error: result.error };
       return;
     }
-    outcome.value = "removed";
+    successText.value = "Notification address removed.";
+    state.value = { success: true };
     emit("updated");
   } catch (caught) {
-    error.value = displayError(caught);
+    state.value = { success: false, error: displayError(caught) };
   } finally {
     pending.value = null;
   }
@@ -89,7 +98,7 @@ async function remove(): Promise<void> {
     </p>
 
     <form v-if="address === null" class="message-form" @submit.prevent="save(email)">
-      <div class="form-group">
+      <div class="form-field">
         <label for="notification-email">Notification email address</label>
         <input
           id="notification-email"
@@ -97,20 +106,23 @@ async function remove(): Promise<void> {
           name="address"
           type="email"
           autocomplete="email"
+          :disabled="pending !== null"
         />
       </div>
-      <button type="submit" class="btn btn-primary" :disabled="pending === 'save'">
-        {{ pending === "save" ? "Saving..." : "Save notification address" }}
-      </button>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" :disabled="pending !== null">
+          {{ pending === "save" ? "Saving..." : "Save notification address" }}
+        </button>
+      </div>
     </form>
     <form v-else-if="!verified" class="message-inline-form" @submit.prevent="resend">
-      <button type="submit" class="btn btn-outline" :disabled="pending === 'save'">
-        {{ pending === "save" ? "Sending..." : "Resend verification email" }}
+      <button type="submit" class="btn btn-outline" :disabled="pending !== null">
+        {{ pending === "resend" ? "Sending..." : "Resend verification email" }}
       </button>
     </form>
 
     <form v-if="address !== null" class="message-inline-form" @submit.prevent="remove">
-      <button type="submit" class="btn btn-outline" :disabled="pending === 'remove'">
+      <button type="submit" class="btn btn-outline" :disabled="pending !== null">
         {{ pending === "remove" ? "Removing..." : "Remove notification address" }}
       </button>
     </form>
@@ -119,6 +131,11 @@ async function remove(): Promise<void> {
       Notification emails are metadata-only and are sent only when your address is verified and your
       notification preferences and mute lists allow that category and sender.
     </p>
-    <p class="message-status" aria-live="polite">{{ statusText }}</p>
+    <ActionMessage
+      :state="state"
+      :pending="pending !== null"
+      :pending-text="pendingText"
+      :success-text="successText"
+    />
   </section>
 </template>

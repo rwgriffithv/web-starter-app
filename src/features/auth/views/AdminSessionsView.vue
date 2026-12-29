@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import PaginationNav from "@/components/ui/PaginationNav.vue";
 import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
 import RevokeButton from "../components/RevokeButton.vue";
@@ -116,7 +117,12 @@ function onReload(): void {
     <button type="submit" class="btn btn-outline" :disabled="revokeOthersPending">
       {{ revokeOthersPending ? "Revoking…" : "Sign out other sessions" }}
     </button>
-    <ActionMessage :state="revokeOthersState" success-text="Other sessions revoked." />
+    <ActionMessage
+      :state="revokeOthersState"
+      :pending="revokeOthersPending"
+      pending-text="Revoking other sessions..."
+      success-text="Other sessions revoked."
+    />
   </form>
 
   <p v-if="loading" class="admin-note">Loading sessions…</p>
@@ -171,24 +177,17 @@ function onReload(): void {
 </template>
 
 <style scoped>
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-
 .revoke-others-form {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
 }
 
 .current-badge {
-  margin-left: 0.4rem;
+  margin-left: var(--space-2);
+}
+
+.user-agent {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 </style>

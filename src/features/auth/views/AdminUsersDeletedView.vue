@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import PaginationNav from "@/components/ui/PaginationNav.vue";
 import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
 import { fetchDeletedUsers, mapUserActionError, purgeUser } from "../api";
@@ -144,10 +145,12 @@ function onRetry(): void {
                   :disabled="purgePending[user.sub]"
                   :title="`Delete ${user.username} permanently`"
                 >
-                  Delete permanently
+                  {{ purgePending[user.sub] ? "Deleting..." : "Delete permanently" }}
                 </button>
                 <ActionMessage
                   :state="purgeStates[user.sub] ?? null"
+                  :pending="purgePending[user.sub] ?? false"
+                  pending-text="Deleting user permanently..."
                   success-text="Deleted permanently."
                 />
               </form>
@@ -171,26 +174,13 @@ function onRetry(): void {
 
 <style scoped>
 .back-link {
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
-}
-
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
 }
 
 .badge-deleted {
-  margin-left: 0.4rem;
-  background: #f3f4f6;
-  color: #4b5563;
+  margin-left: var(--space-2);
+  background: var(--color-surface);
+  color: var(--color-muted);
 }
 </style>

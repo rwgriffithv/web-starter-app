@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { truncateCodePoints } from "@/lib/speech-format";
 import { deleteSpeechProfile, isSpeechProfileId, mapSpeechError, saveSpeechProfile } from "../api";
 import type { SpeechPhraseProfile } from "../types";
@@ -182,9 +183,9 @@ function onDelete(): void {
     <p v-if="active" class="active-badge">Active for new sessions</p>
     <form :key="`${profileKey}:${revision}`" @submit.prevent="onSave">
       <input type="hidden" name="intent" value="save" />
-      <div class="editor-fields">
-        <div>
-          <label :for="`profile-id-${profileKey}`" class="field-label">ID</label>
+      <div class="form-stack">
+        <div class="form-field">
+          <label :for="`profile-id-${profileKey}`">ID</label>
           <input
             :id="`profile-id-${profileKey}`"
             v-model="id"
@@ -192,32 +193,29 @@ function onDelete(): void {
             :readonly="!isNew"
             pattern="[a-z][a-z0-9_-]{0,31}"
             required
-            class="text-input"
-            :class="{ readonly: !isNew }"
           />
-          <p class="field-hint">
+          <p class="form-hint">
             Lowercase letters, digits, hyphens, or underscores; must start with a letter.
           </p>
         </div>
-        <div>
-          <label :for="`profile-label-${profileKey}`" class="field-label">Label</label>
+        <div class="form-field">
+          <label :for="`profile-label-${profileKey}`">Label</label>
           <input
             :id="`profile-label-${profileKey}`"
             v-model="label"
             name="label"
             maxlength="64"
             required
-            class="text-input"
           />
         </div>
-        <label class="enabled-label">
+        <label class="form-check">
           <input v-model="enabled" type="checkbox" name="enabled" />
           Enabled
         </label>
 
         <fieldset class="phrases-fieldset">
           <legend>Phrases ({{ nonEmpty.length }}/{{ MAX_PHRASES }})</legend>
-          <p class="field-hint">
+          <p class="form-hint">
             One full phrase per row, including multi-word phrases. Detection is OR over the list;
             the first configured match wins, so put longer or more specific phrases first.
           </p>
@@ -231,7 +229,7 @@ function onDelete(): void {
               :value="row"
               :aria-label="`Phrase ${index + 1}`"
               name="phrases"
-              class="text-input phrase-input"
+              class="phrase-input"
               @input="onPhraseInput(index, $event)"
             />
             <span
@@ -243,7 +241,7 @@ function onDelete(): void {
             </span>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="index === 0"
               :aria-label="`Move phrase ${index + 1} up`"
               @click="moveRow(index, -1)"
@@ -252,7 +250,7 @@ function onDelete(): void {
             </button>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="index === rows.length - 1"
               :aria-label="`Move phrase ${index + 1} down`"
               @click="moveRow(index, 1)"
@@ -261,7 +259,7 @@ function onDelete(): void {
             </button>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :aria-label="`Remove phrase ${index + 1}`"
               @click="removeRow(index)"
             >
@@ -270,7 +268,7 @@ function onDelete(): void {
           </div>
           <button
             type="button"
-            class="btn btn-outline"
+            class="btn btn-outline btn-sm"
             :disabled="rows.length >= MAX_PHRASES"
             @click="addRow"
           >
@@ -284,7 +282,7 @@ function onDelete(): void {
 
         <details>
           <summary>Suggested phrases</summary>
-          <p class="field-hint">
+          <p class="form-hint">
             Suggestions only; nothing is added automatically. A phrase is appended once when it is
             not already present.
           </p>
@@ -293,7 +291,7 @@ function onDelete(): void {
               v-for="suggestion in SUGGESTED_PHRASES"
               :key="suggestion"
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="
                 nonEmpty.length >= MAX_PHRASES || suggestionSet.has(normalizePhrase(suggestion))
               "
@@ -305,78 +303,53 @@ function onDelete(): void {
           </div>
         </details>
 
-        <p class="grammar-note">
+        <p class="form-hint">
           Up to 32 phrases, 64 characters each, using letters, digits, spaces, and apostrophes.
           Hyphens normalize to spaces; multi-word phrases match as a consecutive whole-word
           sequence. The service owns the full grammar and rejects invalid content. Disabled profiles
           may be saved with no phrases; enabling requires at least one.
         </p>
       </div>
-      <button type="submit" class="btn btn-primary save-button" :disabled="pending">
-        {{ pending ? "Saving..." : "Save profile" }}
-      </button>
-      <ActionMessage :state="state" success-text="Profile saved." />
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" :disabled="pending">
+          {{ pending ? "Saving..." : "Save profile" }}
+        </button>
+      </div>
+      <ActionMessage
+        :state="state"
+        :pending="pending"
+        pending-text="Saving profile..."
+        success-text="Profile saved."
+      />
     </form>
 
     <form v-if="props.profile !== null" class="delete-form" @submit.prevent="onDelete">
-      <button type="submit" class="btn btn-outline" :disabled="pending">Delete profile</button>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-outline" :disabled="pending">
+          {{ pending ? "Deleting profile..." : "Delete profile" }}
+        </button>
+      </div>
     </form>
   </div>
 </template>
 
 <style scoped>
 .phrase-profile-editor {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  padding: 0.75rem;
-  margin-bottom: 0.75rem;
 }
 
 .active-badge {
   display: inline-block;
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
   padding: 0.1rem 0.45rem;
-  border-radius: var(--radius);
-  background: #e7f4ec;
-  color: #1d7a3a;
-  font-size: 0.7rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  font-size: var(--text-xs);
   font-weight: 600;
-}
-
-.editor-fields {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.field-label {
-  display: block;
-  font-size: 0.8rem;
-}
-
-.text-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.85rem;
-}
-
-.text-input.readonly {
-  background: var(--color-surface);
-}
-
-.field-hint {
-  color: var(--color-muted);
-  font-size: 0.7rem;
-  margin: 0.2rem 0 0;
-}
-
-.enabled-label {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.85rem;
 }
 
 .phrases-fieldset {
@@ -386,27 +359,30 @@ function onDelete(): void {
 }
 
 .phrases-fieldset legend {
-  font-size: 0.8rem;
   padding: 0;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .phrase-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: var(--space-2);
   align-items: center;
-  margin-bottom: 0.35rem;
+  margin-bottom: var(--space-2);
 }
 
 .phrase-input {
   flex: 1 1 12rem;
   min-width: 0;
+  width: auto;
 }
 
 .phrase-count {
   min-width: 2.6rem;
   text-align: right;
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 
@@ -415,33 +391,26 @@ function onDelete(): void {
 }
 
 .duplicate-warning {
-  color: #a65d00;
-  font-size: 0.72rem;
-  margin: 0.35rem 0 0;
+  margin: var(--space-1) 0 0;
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 
 summary {
-  font-size: 0.8rem;
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
 .suggestion-row {
   display: flex;
-  gap: 0.35rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-.grammar-note {
-  color: var(--color-muted);
-  font-size: 0.7rem;
-  margin: 0;
-}
-
-.save-button {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
 }
 
 .delete-form {
-  margin-top: 0.5rem;
+  margin-top: var(--space-3);
 }
 </style>

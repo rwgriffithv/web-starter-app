@@ -245,8 +245,10 @@ const selectedTagReferenceLabel = computed(() => {
   <form class="media-library-filters" @submit.prevent="submitSearch">
     <input v-if="state.visibility === 'public'" type="hidden" name="visibility" value="public" />
     <input v-if="state.tag !== ''" type="hidden" name="tag" :value="state.tag" />
-    <label for="library-filename-search">Search filename</label>
-    <input id="library-filename-search" v-model="searchInput" type="search" name="q" />
+    <div class="form-field media-filter-field">
+      <label for="library-filename-search">Search filename</label>
+      <input id="library-filename-search" v-model="searchInput" type="search" name="q" />
+    </div>
     <button type="submit" class="btn btn-outline">Search</button>
     <RouterLink
       v-if="state.q !== '' || state.tag !== ''"
@@ -367,7 +369,7 @@ const selectedTagReferenceLabel = computed(() => {
 
 <style scoped>
 .media-library-back {
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
 }
 </style>

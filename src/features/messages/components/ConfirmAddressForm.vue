@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { confirmAddress, fetchMessageSettings } from "../api";
 import { displayError } from "../errors";
 
@@ -8,12 +10,7 @@ const props = defineProps<{ token: string }>();
 const router = useRouter();
 
 const pending = ref(false);
-const error = ref<string | null>(null);
-
-const statusText = computed(() => {
-  if (pending.value) return "Confirming email address...";
-  return error.value ?? "";
-});
+const state = ref<ActionState | null>(null);
 
 function isInvalidVerification(caught: unknown): boolean {
   if (typeof caught !== "object" || caught === null) return false;
@@ -27,11 +24,11 @@ function isInvalidVerification(caught: unknown): boolean {
 async function handleSubmit(): Promise<void> {
   if (pending.value) return;
   pending.value = true;
-  error.value = null;
+  state.value = null;
   try {
     const result = await confirmAddress(props.token);
     if (result.error) {
-      error.value = result.error;
+      state.value = { success: false, error: result.error };
       return;
     }
     await router.push("/messages/settings?verified=1");
@@ -47,10 +44,13 @@ async function handleSubmit(): Promise<void> {
         // Fall through to the invalid verification message.
       }
     }
-    error.value = displayError(
-      caught,
-      "This verification link is invalid or has expired. Request a new one in message settings.",
-    );
+    state.value = {
+      success: false,
+      error: displayError(
+        caught,
+        "This verification link is invalid or has expired. Request a new one in message settings.",
+      ),
+    };
   } finally {
     pending.value = false;
   }
@@ -70,9 +70,11 @@ onMounted(() => {
 <template>
   <form class="message-form" @submit.prevent="handleSubmit">
     <input type="hidden" name="token" :value="token" readonly />
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Confirming..." : "Confirm email address" }}
-    </button>
-    <p class="message-status" aria-live="polite">{{ statusText }}</p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Confirming..." : "Confirm email address" }}
+      </button>
+    </div>
+    <ActionMessage :state="state" :pending="pending" pending-text="Confirming email address..." />
   </form>
 </template>

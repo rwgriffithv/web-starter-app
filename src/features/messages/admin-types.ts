@@ -614,11 +614,6 @@ export interface GcResult {
   moderationEventsPurged: number;
 }
 
-export interface ActionState {
-  success: boolean;
-  error?: string;
-}
-
 export type SettingsFormFields = Record<string, string>;
 
 const INTEGER_PATTERN = /^-?\d+$/;
@@ -857,9 +852,7 @@ export interface BroadcastProgress {
   eligibleCount: number;
 }
 
-export interface BroadcastActionOutcome {
-  success: boolean;
-  error?: string;
+interface BroadcastActionFields {
   message?: string;
   broadcastId?: string;
   status?: MessageBroadcastStatus;
@@ -867,6 +860,10 @@ export interface BroadcastActionOutcome {
   progress?: BroadcastProgress;
   redirectTo?: string;
 }
+
+export type BroadcastActionOutcome =
+  | (BroadcastActionFields & { success: true; error?: undefined })
+  | (BroadcastActionFields & { success: false; error: string });
 
 export interface BroadcastStartFields {
   broadcastId: string;

@@ -1,39 +1,51 @@
 <script setup lang="ts">
-export interface ActionState {
-  success: boolean;
-  error?: string;
-}
+import type { ActionState } from "@/lib/action-state";
 
 const props = withDefaults(
   defineProps<{
-    state: ActionState | null;
+    state?: ActionState | null;
+    pending?: boolean;
+    pendingText?: string;
     successText?: string;
   }>(),
-  { successText: "" },
+  {
+    state: null,
+    pending: false,
+    pendingText: "Working…",
+    successText: "",
+  },
 );
 </script>
 
 <template>
-  <template v-if="props.state">
-    <p v-if="props.state.success && props.successText" class="action-success">
-      {{ props.successText }}
-    </p>
-    <p v-else-if="!props.state.success" class="action-error" role="alert">
-      {{ props.state.error }}
-    </p>
-  </template>
+  <p v-if="props.pending" class="action-pending" role="status">{{ props.pendingText }}</p>
+  <p v-else-if="props.state && !props.state.success" class="action-error" role="alert">
+    {{ props.state.error }}
+  </p>
+  <p v-else-if="props.state?.success && props.successText" class="action-success" role="status">
+    {{ props.successText }}
+  </p>
 </template>
 
 <style scoped>
+.action-pending,
+.action-success,
+.action-error {
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.action-pending {
+  color: var(--color-muted);
+}
+
 .action-success {
-  font-size: 0.8rem;
   color: var(--color-success);
-  margin-top: 0.5rem;
 }
 
 .action-error {
-  font-size: 0.8rem;
   color: var(--color-error);
-  margin-top: 0.5rem;
 }
 </style>

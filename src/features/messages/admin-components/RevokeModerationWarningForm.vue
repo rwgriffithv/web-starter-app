@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { revokeAdminModerationWarning } from "../admin-api";
-import { REQUEST_REJECTED_MESSAGE, UNRECOGNIZED_MESSAGE, type ActionState } from "../admin-types";
+import { REQUEST_REJECTED_MESSAGE, UNRECOGNIZED_MESSAGE } from "../admin-types";
 
 const props = withDefaults(
   defineProps<{
@@ -17,10 +19,6 @@ const emit = defineEmits<{ revoked: [] }>();
 
 const state = ref<ActionState | null>(null);
 const pending = ref(false);
-
-function errorMessage(value: string | undefined): string | undefined {
-  return value;
-}
 
 async function onSubmit(): Promise<void> {
   if (pending.value) return;
@@ -58,25 +56,14 @@ async function onSubmit(): Promise<void> {
   <form @submit.prevent="onSubmit">
     <input type="hidden" name="sub" :value="sub" />
     <input type="hidden" name="warningId" :value="warningId" />
-    <button type="submit" class="btn btn-outline" :disabled="pending">
+    <button type="submit" class="btn btn-outline btn-sm" :disabled="pending">
       {{ pending ? "Revoking..." : "Revoke warning" }}
     </button>
-    <p v-if="state?.success" class="moderation-inline-status">Warning revoked.</p>
-    <p v-else-if="errorMessage(state?.error)" class="moderation-inline-error">
-      {{ state?.error }}
-    </p>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Revoking warning..."
+      success-text="Warning revoked."
+    />
   </form>
 </template>
-
-<style scoped>
-.moderation-inline-status {
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
-  color: #1d7a3a;
-}
-.moderation-inline-error {
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
-  color: #c0392b;
-}
-</style>

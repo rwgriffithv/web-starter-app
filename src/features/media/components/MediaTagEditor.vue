@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   MEDIA_TAG_PAGE_SIZE,
   type MediaTagPageView,
@@ -35,6 +37,11 @@ const pending = ref(false);
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const listUnavailable = ref(props.unavailable);
+const feedbackState = computed<ActionState | null>(() => {
+  if (error.value !== null) return { success: false, error: error.value };
+  if (notice.value !== null) return { success: true };
+  return null;
+});
 
 watch(
   () => [props.initialTags, props.initialTotal, props.initialLimit, props.unavailable] as const,
@@ -201,26 +208,18 @@ function clearSearch(): void {
     </p>
 
     <form class="media-tag-create" @submit.prevent="handleCreate">
-      <label for="media-tag-create-input">New tag name</label>
-      <input
-        id="media-tag-create-input"
-        v-model="newName"
-        type="text"
-        :disabled="pending"
-        aria-label="New tag name"
-      />
+      <div class="form-field media-filter-field">
+        <label for="media-tag-create-input">New tag name</label>
+        <input id="media-tag-create-input" v-model="newName" type="text" :disabled="pending" />
+      </div>
       <button type="submit" class="btn btn-outline" :disabled="pending">Create tag</button>
     </form>
 
     <form class="media-tag-search" @submit.prevent="runListChange(queryInput, 0)">
-      <label for="media-tag-search-input">Search tags</label>
-      <input
-        id="media-tag-search-input"
-        v-model="queryInput"
-        type="search"
-        :disabled="pending"
-        aria-label="Search tags"
-      />
+      <div class="form-field media-filter-field">
+        <label for="media-tag-search-input">Search tags</label>
+        <input id="media-tag-search-input" v-model="queryInput" type="search" :disabled="pending" />
+      </div>
       <button type="submit" class="btn btn-outline" :disabled="pending">Search</button>
       <button
         v-if="appliedQuery !== ''"
@@ -233,8 +232,12 @@ function clearSearch(): void {
       </button>
     </form>
 
-    <p v-if="error" class="media-tag-error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="media-tag-notice" role="status">{{ notice }}</p>
+    <ActionMessage
+      :state="feedbackState"
+      :pending="pending"
+      pending-text="Updating tags..."
+      :success-text="notice ?? ''"
+    />
 
     <div v-if="listUnavailable && tags.length === 0" class="media-tag-unavailable" role="status">
       <p>Tags are unavailable right now.</p>

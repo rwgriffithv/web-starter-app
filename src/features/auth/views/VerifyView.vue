@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { confirmVerificationRequest, describeAuthError } from "../api";
 
 const route = useRoute();
@@ -12,23 +14,26 @@ const token = computed(() => {
 
 const pending = ref(false);
 const verifiedUsername = ref<string | null>(null);
-const error = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
 
 watch(token, () => {
   verifiedUsername.value = null;
-  error.value = null;
+  state.value = null;
   pending.value = false;
 });
 
 async function confirm(): Promise<void> {
   if (pending.value || !token.value) return;
   pending.value = true;
-  error.value = null;
+  state.value = null;
   try {
     const result = await confirmVerificationRequest(token.value);
     verifiedUsername.value = result.username;
   } catch (caught) {
-    error.value = describeAuthError(caught, "This link is invalid or has expired.");
+    state.value = {
+      success: false,
+      error: describeAuthError(caught, "This link is invalid or has expired."),
+    };
   } finally {
     pending.value = false;
   }
@@ -50,13 +55,15 @@ function onSubmit(): void {
         </p>
         <form v-else @submit.prevent="onSubmit">
           <input type="hidden" name="token" :value="token" />
-          <p class="verify-help">
+          <p class="form-note">
             This one-time link proves you control the account. Confirm to mark it verified.
           </p>
-          <button type="submit" class="btn btn-primary" :disabled="pending">
-            {{ pending ? "Verifying..." : "Verify account" }}
-          </button>
-          <p v-if="error" class="verify-error" role="alert">{{ error }}</p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="pending">
+              {{ pending ? "Verifying..." : "Verify account" }}
+            </button>
+          </div>
+          <ActionMessage :state="state" :pending="pending" pending-text="Verifying account..." />
         </form>
       </template>
       <p v-else class="verify-missing">This link is missing its token.</p>
@@ -73,17 +80,6 @@ function onSubmit(): void {
   font-size: 1.5rem;
   font-weight: 700;
   margin-bottom: 0.5rem;
-}
-
-.verify-help {
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.verify-error {
-  color: var(--color-error);
-  font-size: 0.8rem;
-  margin-top: 0.75rem;
 }
 
 .verify-missing {

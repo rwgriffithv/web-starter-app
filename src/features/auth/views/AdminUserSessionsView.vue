@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import NotFoundView from "@/components/ui/NotFoundView.vue";
 import PaginationNav from "@/components/ui/PaginationNav.vue";
 import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
@@ -141,7 +142,12 @@ function onRetry(): void {
       <button type="submit" class="btn btn-outline" :disabled="revokeAllPending">
         {{ revokeAllPending ? "Revoking…" : "Sign out everywhere" }}
       </button>
-      <ActionMessage :state="revokeAllState" success-text="All sessions revoked." />
+      <ActionMessage
+        :state="revokeAllState"
+        :pending="revokeAllPending"
+        pending-text="Revoking all sessions..."
+        success-text="All sessions revoked."
+      />
     </form>
 
     <p v-if="loading" class="admin-note">Loading sessions…</p>
@@ -198,23 +204,17 @@ function onRetry(): void {
 </template>
 
 <style scoped>
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
 .back-link {
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
 }
 
 .revoke-all-form {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
 }
 
 .user-agent {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-muted);
   overflow-wrap: anywhere;
 }

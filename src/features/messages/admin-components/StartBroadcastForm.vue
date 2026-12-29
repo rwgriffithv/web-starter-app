@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
 import { startAdminBroadcast } from "../admin-api";
 import {
   UNRECOGNIZED_MESSAGE,
@@ -14,6 +15,7 @@ const subject = ref("");
 const body = ref("");
 const state = ref<BroadcastActionOutcome | null>(null);
 const pending = ref(false);
+const successText = computed(() => state.value?.message ?? "");
 
 function rotateBroadcastId(): void {
   broadcastId.value = globalThis.crypto.randomUUID();
@@ -65,42 +67,45 @@ async function onSubmit(): Promise<void> {
 <template>
   <form class="message-form" @submit.prevent="onSubmit">
     <input type="hidden" name="broadcastId" :value="broadcastId" />
-    <div class="form-group">
-      <label for="broadcast-subject">Subject</label>
-      <input
-        id="broadcast-subject"
-        name="subject"
-        type="text"
-        :value="subject"
-        required
-        @input="onSubjectInput"
-      />
+    <div class="form-stack">
+      <div class="form-field">
+        <label for="broadcast-subject">Subject</label>
+        <input
+          id="broadcast-subject"
+          name="subject"
+          type="text"
+          :value="subject"
+          required
+          @input="onSubjectInput"
+        />
+      </div>
+      <div class="form-field">
+        <label for="broadcast-body">Message</label>
+        <textarea
+          id="broadcast-body"
+          name="body"
+          rows="5"
+          :value="body"
+          required
+          @input="onBodyInput"
+        />
+        <p class="form-hint">
+          Subject 1–200 UTF-8 bytes, message 1–16,384 UTF-8 bytes. Sent as an explicit plaintext
+          envelope to all eligible non-sender users; recipient notification preferences and mutes
+          decide whether a metadata-only email is queued.
+        </p>
+      </div>
     </div>
-    <div class="form-group">
-      <label for="broadcast-body">Message</label>
-      <textarea
-        id="broadcast-body"
-        name="body"
-        rows="5"
-        :value="body"
-        required
-        @input="onBodyInput"
-      />
-      <p class="message-help">
-        Subject 1–200 UTF-8 bytes, message 1–16,384 UTF-8 bytes. Sent as an explicit plaintext
-        envelope to all eligible non-sender users; recipient notification preferences and mutes
-        decide whether a metadata-only email is queued.
-      </p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Starting..." : "Start new broadcast" }}
+      </button>
     </div>
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Starting..." : "Start new broadcast" }}
-    </button>
-    <p class="message-status" aria-live="polite">
-      {{
-        pending
-          ? "Starting a new broadcast and staging its explicit audience..."
-          : (state?.error ?? state?.message ?? "")
-      }}
-    </p>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Starting a new broadcast and staging its explicit audience..."
+      :success-text="successText"
+    />
   </form>
 </template>

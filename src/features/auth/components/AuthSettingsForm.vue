@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { describeAuthError, saveAuthSettings } from "../api";
 import type { AuthSettings, SettingDefinition } from "../types";
 
@@ -129,8 +130,8 @@ function onSubmit(): void {
     <fieldset v-for="group in groups" :key="group.title" class="settings-group">
       <legend>{{ group.title }}</legend>
       <p class="group-description">{{ group.description }}</p>
-      <div class="settings-grid">
-        <div v-for="def in group.defs" :key="def.key" class="setting-field">
+      <div class="form-grid">
+        <div v-for="def in group.defs" :key="def.key" class="form-field">
           <label :for="`setting_${def.key}`">
             {{ def.label }}{{ def.unit ? ` (${def.unit})` : "" }}
           </label>
@@ -143,14 +144,22 @@ function onSubmit(): void {
             :max="def.max"
             :step="inputStep(def)"
           />
-          <p class="setting-hint">{{ def.key }} · {{ def.min }}–{{ def.max }}</p>
+          <p class="form-hint">{{ def.key }} · {{ def.min }}–{{ def.max }}</p>
         </div>
       </div>
     </fieldset>
 
-    <button type="submit" class="btn btn-primary" :disabled="pending">Save</button>
-    <ActionMessage :state="state" />
-    <p v-if="state?.success" class="saved-note">Saved.</p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Saving..." : "Save" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Saving auth settings..."
+      success-text="Saved."
+    />
   </form>
 </template>
 
@@ -159,59 +168,10 @@ function onSubmit(): void {
   max-width: 56rem;
 }
 
-.settings-group {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  padding: 1rem;
-  margin-bottom: 1rem;
-}
-
-.settings-group legend {
-  padding: 0 0.4rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
 .group-description {
-  font-size: 0.75rem;
+  margin-bottom: var(--space-3);
   color: var(--color-muted);
-  margin-bottom: 0.75rem;
-}
-
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: 0.9rem;
-}
-
-.setting-field {
-  min-width: 0;
-}
-
-.setting-field label {
-  display: block;
-  font-size: 0.8rem;
-  margin-bottom: 0.25rem;
-}
-
-.setting-field input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.85rem;
-}
-
-.setting-hint {
-  font-size: 0.7rem;
-  color: var(--color-muted);
-  margin-top: 0.15rem;
-}
-
-.saved-note {
-  font-size: 0.8rem;
-  color: var(--color-success);
-  margin-top: 0.5rem;
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 </style>

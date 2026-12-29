@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { computed, useId } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import type { MediaPickerTagPage } from "@/lib/media-admin-types";
 import { usePickerTagPage } from "../composables/usePickerTagPage";
 
@@ -25,6 +27,9 @@ const { page, query, pending, error, unavailable, load } = usePickerTagPage(
   props.initialTags,
   props.initialTagsUnavailable,
 );
+const feedbackState = computed<ActionState | null>(() =>
+  error.value === null ? null : { success: false, error: error.value },
+);
 </script>
 
 <template>
@@ -35,17 +40,19 @@ const { page, query, pending, error, unavailable, load } = usePickerTagPage(
       tags.
     </p>
     <form class="media-tag-search" @submit.prevent="load(query, 0)">
-      <label :for="`${id}-search`">Search {{ props.label }} tags</label>
-      <input
-        :id="`${id}-search`"
-        v-model="query"
-        type="search"
-        :disabled="pending"
-        :aria-label="`Search tags for new ${props.label} upload`"
-      />
+      <div class="form-field media-filter-field">
+        <label :for="`${id}-search`">Search {{ props.label }} tags</label>
+        <input
+          :id="`${id}-search`"
+          v-model="query"
+          type="search"
+          :disabled="pending"
+          :aria-label="`Search tags for new ${props.label} upload`"
+        />
+      </div>
       <button type="submit" class="btn btn-outline" :disabled="pending">Search tags</button>
     </form>
-    <p v-if="error" class="media-tag-error" role="alert">{{ error }}</p>
+    <ActionMessage :state="feedbackState" :pending="pending" pending-text="Loading tags..." />
     <div v-if="unavailable && page.items.length === 0" class="media-tag-unavailable" role="status">
       <p>Tag options are unavailable right now.</p>
       <button type="button" class="btn btn-outline" :disabled="pending" @click="load('', 0)">

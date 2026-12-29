@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
 import { advanceAdminBroadcast } from "../admin-api";
 
 const props = defineProps<{
@@ -72,12 +73,6 @@ function startRunner(): void {
       emit("refresh");
       return;
     }
-    if (result.error) {
-      notice.value = result.error;
-      release();
-      emit("refresh");
-      return;
-    }
     if (result.progress) {
       const key = `${result.progress.entryCount}:${result.progress.eligibleCount}`;
       if (key === lastProgressKey) {
@@ -125,7 +120,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <p v-if="ownsCurrent && status === 'scanning'" class="message-status" aria-live="polite">
-    {{ notice || "Broadcast runner is scanning auth users in bounded windows..." }}
-  </p>
+  <ActionMessage
+    v-if="ownsCurrent && status === 'scanning'"
+    :pending="true"
+    :pending-text="notice || 'Broadcast runner is scanning auth users in bounded windows...'"
+  />
 </template>

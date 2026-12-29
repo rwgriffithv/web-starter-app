@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   MEDIA_TAG_PAGE_SIZE,
   type MediaReferenceTagView,
@@ -57,6 +59,9 @@ const {
     error.value = message;
   },
 });
+const feedbackState = computed<ActionState | null>(() =>
+  error.value === null ? null : { success: false, error: error.value },
+);
 
 function countLabel(count: number): string {
   return `${count} namespace-wide reference${count === 1 ? "" : "s"}`;
@@ -127,19 +132,21 @@ async function save(): Promise<void> {
       :aria-label="`Choose tags for ${props.label}`"
     >
       <form class="media-tag-search" @submit.prevent="load(queryInput, 0)">
-        <label :for="`tag-assignment-search-${props.mediaId}`">Search tags</label>
-        <input
-          :id="`tag-assignment-search-${props.mediaId}`"
-          v-model="queryInput"
-          type="search"
-          :disabled="pending || selectorPending"
-          :aria-label="`Search tags for ${props.label}`"
-        />
+        <div class="form-field media-filter-field">
+          <label :for="`tag-assignment-search-${props.mediaId}`">Search tags</label>
+          <input
+            :id="`tag-assignment-search-${props.mediaId}`"
+            v-model="queryInput"
+            type="search"
+            :disabled="pending || selectorPending"
+            :aria-label="`Search tags for ${props.label}`"
+          />
+        </div>
         <button type="submit" class="btn btn-outline" :disabled="pending || selectorPending">
           Search
         </button>
       </form>
-      <p v-if="error" class="media-tag-error" role="alert">{{ error }}</p>
+      <ActionMessage :state="feedbackState" :pending="pending" pending-text="Saving tags..." />
       <div v-if="listUnavailable && tags.length === 0" class="media-tag-unavailable" role="status">
         <p>Tag options are unavailable right now.</p>
         <button
@@ -188,14 +195,14 @@ async function save(): Promise<void> {
           Next tags
         </button>
       </div>
-      <div class="media-tag-actions">
+      <div class="form-actions">
         <button
           type="button"
           class="btn btn-outline"
           :disabled="pending || selectorPending"
           @click="save"
         >
-          {{ pending ? "Saving…" : "Save tags" }}
+          {{ pending ? "Saving..." : "Save tags" }}
         </button>
         <button type="button" class="btn btn-outline" :disabled="pending" @click="cancel">
           Cancel

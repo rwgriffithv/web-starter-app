@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { createConversation } from "../api";
 import { explicitContentProtection } from "../conversation-form";
 import { displayError, REQUEST_REJECTED_MESSAGE } from "../errors";
@@ -16,7 +18,7 @@ const props = withDefaults(
 
 const router = useRouter();
 const pending = ref(false);
-const error = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
 const clientKey = ref("");
 const label = ref(props.groups[0]?.label ?? "");
 const displayName = ref("");
@@ -58,11 +60,11 @@ function redirectTarget(result: ActionResult, protection: string): string | null
 async function handleSubmit(): Promise<void> {
   if (pending.value) return;
   pending.value = true;
-  error.value = null;
+  state.value = null;
   try {
     const protection = explicitContentProtection(contentProtection.value);
     if (protection === null) {
-      error.value = REQUEST_REJECTED_MESSAGE;
+      state.value = { success: false, error: REQUEST_REJECTED_MESSAGE };
       return;
     }
     if (!clientKey.value) clientKey.value = globalThis.crypto.randomUUID();
@@ -77,7 +79,10 @@ async function handleSubmit(): Promise<void> {
       clientKey: clientKey.value,
     });
     if (!result.success) {
-      error.value = result.error ?? "The conversation could not be created. Try again.";
+      state.value = {
+        success: false,
+        error: result.error ?? "The conversation could not be created. Try again.",
+      };
       if (result.regenerateKey) rotateClientKey();
       return;
     }
@@ -87,12 +92,15 @@ async function handleSubmit(): Promise<void> {
       return;
     }
     if (result.error) {
-      error.value = result.error;
+      state.value = { success: false, error: result.error };
       return;
     }
     if (result.regenerateKey) rotateClientKey();
   } catch (caught) {
-    error.value = displayError(caught, "The conversation could not be created. Try again.");
+    state.value = {
+      success: false,
+      error: displayError(caught, "The conversation could not be created. Try again."),
+    };
     rotateClientKey();
   } finally {
     pending.value = false;
@@ -103,68 +111,78 @@ async function handleSubmit(): Promise<void> {
 <template>
   <form class="message-form" @submit.prevent="handleSubmit">
     <input type="hidden" name="clientKey" :value="clientKey" />
-    <div class="form-group">
-      <label for="conversation-label">Group type</label>
-      <select id="conversation-label" v-model="label" name="label" required @change="onLabelChange">
-        <option v-for="group in groups" :key="group.label" :value="group.label">
-          {{ group.displayName }}
-        </option>
-      </select>
+    <div class="form-stack">
+      <div class="form-field">
+        <label for="conversation-label">Group type</label>
+        <select
+          id="conversation-label"
+          v-model="label"
+          name="label"
+          required
+          @change="onLabelChange"
+        >
+          <option v-for="group in groups" :key="group.label" :value="group.label">
+            {{ group.displayName }}
+          </option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="conversation-name">Group name</label>
+        <input
+          id="conversation-name"
+          v-model="displayName"
+          name="displayName"
+          type="text"
+          required
+          @input="onDisplayNameInput"
+        />
+      </div>
+      <div class="form-field">
+        <label for="conversation-protection">Content protection</label>
+        <select
+          id="conversation-protection"
+          v-model="contentProtection"
+          name="contentProtection"
+          required
+          @change="onProtectionChange"
+        >
+          <option value="plaintext">Plaintext (server-readable)</option>
+          <option value="managed">Managed encryption (app-held key)</option>
+          <option value="e2ee">End-to-end encrypted (private; requires setup)</option>
+        </select>
+        <p class="form-hint">
+          Content protection is immutable for the conversation. End-to-end encryption requires every
+          participant to set up encryption in Message settings first and keeps the membership fixed.
+        </p>
+      </div>
+      <div class="form-field">
+        <label for="conversation-members">Initial members (optional for non-encrypted)</label>
+        <textarea
+          id="conversation-members"
+          v-model="initialMembers"
+          name="initialMembers"
+          rows="2"
+          @input="onMembersInput"
+        />
+        <p class="form-hint">Enter usernames separated by commas or new lines.</p>
+      </div>
+      <div class="form-field">
+        <label for="conversation-limit">Member limit</label>
+        <input
+          id="conversation-limit"
+          v-model="memberLimit"
+          name="memberLimit"
+          type="number"
+          min="1"
+          @input="onLimitInput"
+        />
+      </div>
     </div>
-    <div class="form-group">
-      <label for="conversation-name">Group name</label>
-      <input
-        id="conversation-name"
-        v-model="displayName"
-        name="displayName"
-        type="text"
-        required
-        @input="onDisplayNameInput"
-      />
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Creating..." : "Create group" }}
+      </button>
     </div>
-    <div class="form-group">
-      <label for="conversation-protection">Content protection</label>
-      <select
-        id="conversation-protection"
-        v-model="contentProtection"
-        name="contentProtection"
-        required
-        @change="onProtectionChange"
-      >
-        <option value="plaintext">Plaintext (server-readable)</option>
-        <option value="managed">Managed encryption (app-held key)</option>
-        <option value="e2ee">End-to-end encrypted (private; requires setup)</option>
-      </select>
-      <p class="message-help">
-        Content protection is immutable for the conversation. End-to-end encryption requires every
-        participant to set up encryption in Message settings first and keeps the membership fixed.
-      </p>
-    </div>
-    <div class="form-group">
-      <label for="conversation-members">Initial members (optional for non-encrypted)</label>
-      <textarea
-        id="conversation-members"
-        v-model="initialMembers"
-        name="initialMembers"
-        rows="2"
-        @input="onMembersInput"
-      />
-      <p class="message-help">Enter usernames separated by commas or new lines.</p>
-    </div>
-    <div class="form-group">
-      <label for="conversation-limit">Member limit</label>
-      <input
-        id="conversation-limit"
-        v-model="memberLimit"
-        name="memberLimit"
-        type="number"
-        min="1"
-        @input="onLimitInput"
-      />
-    </div>
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Creating..." : "Create group" }}
-    </button>
-    <p v-if="error" class="message-error" role="alert">{{ error }}</p>
+    <ActionMessage :state="state" :pending="pending" pending-text="Creating group..." />
   </form>
 </template>

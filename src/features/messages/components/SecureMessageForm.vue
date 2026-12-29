@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   MESSAGE_BODY_MAX_BYTES,
   MESSAGE_SUBJECT_MAX_BYTES,
@@ -55,8 +57,8 @@ const router = useRouter();
 const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
 const pending = ref(false);
-const error = ref<string | null>(null);
-const message = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
+const successText = ref("");
 const subject = ref(props.initialSubject);
 const body = ref("");
 const idempotencyKey = ref("");
@@ -134,25 +136,31 @@ function friendlyCryptoError(caught: unknown): string {
 async function handleSubmit(): Promise<void> {
   if (pending.value) return;
   pending.value = true;
-  error.value = null;
-  message.value = null;
+  state.value = null;
+  successText.value = "";
   try {
     let contentEnvelope: string | undefined;
     if (props.effectiveProtection === "e2ee") {
       if (!props.groupId) {
-        error.value = "End-to-end encryption requires a conversation.";
+        state.value = { success: false, error: "End-to-end encryption requires a conversation." };
         return;
       }
       if (!props.ownWrap) {
-        error.value =
-          "No conversation encryption key is available on this device. Finish encryption setup or ask a member to repair your key.";
+        state.value = {
+          success: false,
+          error:
+            "No conversation encryption key is available on this device. Finish encryption setup or ask a member to repair your key.",
+        };
         return;
       }
       await assertE2eeSupport();
       const local = await loadLocalIdentity(props.viewerAuthSub);
       if (!local) {
-        error.value =
-          "No encryption identity is stored in this browser. Restore it in Message settings first.";
+        state.value = {
+          success: false,
+          error:
+            "No encryption identity is stored in this browser. Restore it in Message settings first.",
+        };
         return;
       }
       const payload = validateMessageStructuredPayload({
@@ -185,7 +193,10 @@ async function handleSubmit(): Promise<void> {
     };
     const result = await props.submit(payload);
     if (!result.success) {
-      error.value = result.error ?? UNRECOGNIZED_MESSAGE;
+      state.value = {
+        success: false,
+        error: result.error ?? UNRECOGNIZED_MESSAGE,
+      };
       if (result.regenerateKey) idempotencyKey.value = newKey();
       if (result.threadId) {
         await router.push(`/messages/threads/${encodeURIComponent(result.threadId)}`);
@@ -196,7 +207,8 @@ async function handleSubmit(): Promise<void> {
       await router.push(`/messages/threads/${encodeURIComponent(result.threadId)}`);
       return;
     }
-    message.value = result.message ?? "Message sent.";
+    successText.value = result.message ?? "Message sent.";
+    state.value = { success: true };
     body.value = "";
     subject.value = props.initialSubject;
     threadLabel.value = "";
@@ -208,7 +220,7 @@ async function handleSubmit(): Promise<void> {
     }
     emit("sent");
   } catch (caught) {
-    error.value = friendlyCryptoError(caught);
+    state.value = { success: false, error: friendlyCryptoError(caught) };
   } finally {
     pending.value = false;
   }
@@ -233,51 +245,59 @@ async function handleSubmit(): Promise<void> {
         <button type="button" class="btn btn-outline" @click="discardDraft">Discard</button>
       </p>
     </div>
-    <div class="form-group">
-      <label :for="`subject-${domKey}`">Subject</label>
-      <input
-        :id="`subject-${domKey}`"
-        v-model="subject"
-        name="subject"
-        type="text"
-        :maxlength="MESSAGE_SUBJECT_MAX_BYTES"
-        required
-      />
+    <div class="form-stack">
+      <div class="form-field">
+        <label :for="`subject-${domKey}`">Subject</label>
+        <input
+          :id="`subject-${domKey}`"
+          v-model="subject"
+          name="subject"
+          type="text"
+          :maxlength="MESSAGE_SUBJECT_MAX_BYTES"
+          required
+        />
+      </div>
+      <div class="form-field">
+        <label :for="`body-${domKey}`">Message</label>
+        <textarea
+          :id="`body-${domKey}`"
+          v-model="body"
+          name="body"
+          rows="4"
+          :maxlength="MESSAGE_BODY_MAX_BYTES"
+          required
+        />
+      </div>
+      <div v-if="showThreadLabel" class="form-field">
+        <label :for="`thread-label-${domKey}`">Thread label (optional)</label>
+        <select :id="`thread-label-${domKey}`" v-model="threadLabel" name="label">
+          <option value="">No label</option>
+          <option v-for="label in threadLabels" :key="label.label" :value="label.label">
+            {{ label.displayName }}
+          </option>
+        </select>
+      </div>
+      <div v-if="replyToOptions.length > 0" class="form-field">
+        <label :for="`reply-to-${domKey}`">Reply context (optional)</label>
+        <select :id="`reply-to-${domKey}`" v-model="replyToMessageId" name="replyToMessageId">
+          <option value="">No quote context</option>
+          <option v-for="option in replyToOptions" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
+      </div>
+      <p class="form-hint">Protection: {{ effectiveProtection }}</p>
     </div>
-    <div class="form-group">
-      <label :for="`body-${domKey}`">Message</label>
-      <textarea
-        :id="`body-${domKey}`"
-        v-model="body"
-        name="body"
-        rows="4"
-        :maxlength="MESSAGE_BODY_MAX_BYTES"
-        required
-      />
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Sending..." : submitLabel }}
+      </button>
     </div>
-    <div v-if="showThreadLabel" class="form-group">
-      <label :for="`thread-label-${domKey}`">Thread label (optional)</label>
-      <select :id="`thread-label-${domKey}`" v-model="threadLabel" name="label">
-        <option value="">No label</option>
-        <option v-for="label in threadLabels" :key="label.label" :value="label.label">
-          {{ label.displayName }}
-        </option>
-      </select>
-    </div>
-    <div v-if="replyToOptions.length > 0" class="form-group">
-      <label :for="`reply-to-${domKey}`">Reply context (optional)</label>
-      <select :id="`reply-to-${domKey}`" v-model="replyToMessageId" name="replyToMessageId">
-        <option value="">No quote context</option>
-        <option v-for="option in replyToOptions" :key="option.value" :value="option.value">
-          {{ option.label }}
-        </option>
-      </select>
-    </div>
-    <p class="message-help">Protection: {{ effectiveProtection }}</p>
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Sending..." : submitLabel }}
-    </button>
-    <p v-if="error" class="message-error" role="alert">{{ error }}</p>
-    <p v-else-if="message" class="message-status" role="status">{{ message }}</p>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Sending message..."
+      :success-text="successText"
+    />
   </form>
 </template>

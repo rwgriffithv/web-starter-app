@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { runAdminMessageGc } from "../admin-api";
-import { UNRECOGNIZED_MESSAGE, type ActionState, type GcResult } from "../admin-types";
+import { UNRECOGNIZED_MESSAGE, type GcResult } from "../admin-types";
 
 const props = withDefaults(defineProps<{ confirm?: (message: string) => boolean }>(), {
   confirm: (message: string) => window.confirm(message),
@@ -58,13 +60,18 @@ async function onSubmit(): Promise<void> {
       sending email jobs are skipped.
     </p>
     <form @submit.prevent="onSubmit">
-      <button type="submit" class="btn btn-outline" :disabled="pending">
-        {{ pending ? "Running cleanup..." : "Run cleanup" }}
-      </button>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-outline" :disabled="pending">
+          {{ pending ? "Running cleanup..." : "Run cleanup" }}
+        </button>
+      </div>
+      <ActionMessage
+        :state="state"
+        :pending="pending"
+        pending-text="Running message cleanup..."
+        success-text="Cleanup completed."
+      />
     </form>
-    <p class="message-status" aria-live="polite">
-      {{ pending ? "Running message cleanup..." : (state?.error ?? "") }}
-    </p>
     <dl
       v-if="state?.success && result"
       class="message-meta-list message-gc-result"

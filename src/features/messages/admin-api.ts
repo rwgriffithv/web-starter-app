@@ -4,6 +4,7 @@
  * here and mapped into domain types from admin-types.
  */
 import { apiGet, apiPatch, apiPost, apiPut } from "../../api/client";
+import type { ActionState } from "@/lib/action-state";
 import { isRecord } from "@/lib/guards";
 import { MESSAGE_MODERATION_MAX_DIRECTORY_AUTH_SUBS } from "@/lib/message-moderation";
 import {
@@ -12,7 +13,6 @@ import {
   MESSAGE_LABEL_CATALOG_MAX_GROUPS,
   MESSAGE_LABEL_CATALOG_MAX_THREADS,
   MESSAGE_GROUP_NON_ADMIN_CAP_DEFAULT,
-  type ActionState,
   type AdminBroadcastRecord,
   type AdminModerationPageData,
   type AdminPayloadError as _AdminPayloadErrorType,
@@ -74,14 +74,14 @@ export interface AdminMessagesPageData {
   maxThreads: number;
 }
 
-export interface LabelCatalogSaveOutcome extends ActionState {
+export type LabelCatalogSaveOutcome = ActionState & {
   catalog?: MessageLabelCatalog;
   nonAdminCap?: number;
-}
+};
 
-export interface GcOutcome extends ActionState {
+export type GcOutcome = ActionState & {
   result?: GcResult;
-}
+};
 
 export interface AdminGroupsPageData {
   configured: boolean;

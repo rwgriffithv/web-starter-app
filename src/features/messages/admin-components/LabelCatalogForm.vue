@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { saveAdminLabelCatalog } from "../admin-api";
 import {
   UNRECOGNIZED_MESSAGE,
   validateLabelCatalogFormFields,
-  type ActionState,
   type MessageGroupLabelConfig,
   type MessageLabelCatalog,
   type MessageThreadLabelConfig,
@@ -209,7 +210,7 @@ async function onSubmit(): Promise<void> {
       <h3 id="message-label-groups-heading">
         Group labels ({{ groupRows.length }}/{{ maxGroups }})
       </h3>
-      <p class="message-help">
+      <p class="form-hint">
         Labels are lowercase tokens (for example, team.chat). The token "direct" is reserved for
         direct conversations. Display names are shown in the UI; row order controls the conversation
         label selector order.
@@ -221,7 +222,7 @@ async function onSubmit(): Promise<void> {
           <div class="message-label-actions">
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="index === 0"
               :aria-label="`Move group ${index + 1} up`"
               @click="moveGroupRow(index, -1)"
@@ -230,7 +231,7 @@ async function onSubmit(): Promise<void> {
             </button>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="index === groupRows.length - 1"
               :aria-label="`Move group ${index + 1} down`"
               @click="moveGroupRow(index, 1)"
@@ -239,15 +240,15 @@ async function onSubmit(): Promise<void> {
             </button>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :aria-label="`Remove group ${index + 1}`"
               @click="removeGroupRow(index)"
             >
               Remove
             </button>
           </div>
-          <div class="message-label-fields">
-            <div class="form-group">
+          <div class="form-grid">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-label`">
                 Group {{ index + 1 }} label token
               </label>
@@ -261,7 +262,7 @@ async function onSubmit(): Promise<void> {
                 @input="onGroupInput(index, 'label', $event)"
               />
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-display-name`">
                 Group {{ index + 1 }} display name
               </label>
@@ -274,7 +275,7 @@ async function onSubmit(): Promise<void> {
                 @input="onGroupInput(index, 'displayName', $event)"
               />
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-post-policy`">
                 Group {{ index + 1 }} who can post
               </label>
@@ -289,7 +290,7 @@ async function onSubmit(): Promise<void> {
                 <option value="owners">Owners only</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-member-visibility`">
                 Group {{ index + 1 }} who can see members
               </label>
@@ -304,7 +305,7 @@ async function onSubmit(): Promise<void> {
                 <option value="owners">Owners only</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-create-policy`">
                 Group {{ index + 1 }} who can create
               </label>
@@ -319,7 +320,7 @@ async function onSubmit(): Promise<void> {
                 <option value="admin">Admins only</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-member-limit`">
                 Group {{ index + 1 }} fallback member limit (optional)
               </label>
@@ -334,7 +335,7 @@ async function onSubmit(): Promise<void> {
                 placeholder="No label-specific limit"
                 @input="onGroupInput(index, 'memberLimit', $event)"
               />
-              <p class="message-help">
+              <p class="form-hint">
                 1–1,000,000; leave blank to use no label-specific fallback limit.
               </p>
             </div>
@@ -343,7 +344,7 @@ async function onSubmit(): Promise<void> {
       </div>
       <button
         type="button"
-        class="btn btn-outline message-label-add"
+        class="btn btn-outline btn-sm message-label-add"
         :disabled="groupRows.length >= maxGroups"
         @click="addGroupRow"
       >
@@ -355,7 +356,7 @@ async function onSubmit(): Promise<void> {
       <h3 id="message-label-threads-heading">
         Thread labels ({{ threadRows.length }}/{{ maxThreads }})
       </h3>
-      <p class="message-help">
+      <p class="form-hint">
         Thread labels are offered as optional context on first-reply thread forms. Display names
         resolve in message views; unknown labels fall back to their token.
       </p>
@@ -366,7 +367,7 @@ async function onSubmit(): Promise<void> {
           <div class="message-label-actions">
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="index === 0"
               :aria-label="`Move thread ${index + 1} up`"
               @click="moveThreadRow(index, -1)"
@@ -375,7 +376,7 @@ async function onSubmit(): Promise<void> {
             </button>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :disabled="index === threadRows.length - 1"
               :aria-label="`Move thread ${index + 1} down`"
               @click="moveThreadRow(index, 1)"
@@ -384,15 +385,15 @@ async function onSubmit(): Promise<void> {
             </button>
             <button
               type="button"
-              class="btn btn-outline"
+              class="btn btn-outline btn-sm"
               :aria-label="`Remove thread ${index + 1}`"
               @click="removeThreadRow(index)"
             >
               Remove
             </button>
           </div>
-          <div class="message-label-fields">
-            <div class="form-group">
+          <div class="form-grid">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-label`">
                 Thread {{ index + 1 }} label token
               </label>
@@ -406,7 +407,7 @@ async function onSubmit(): Promise<void> {
                 @input="onThreadInput(index, 'label', $event)"
               />
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label :for="`message-label-${row.key}-display-name`">
                 Thread {{ index + 1 }} display name
               </label>
@@ -424,7 +425,7 @@ async function onSubmit(): Promise<void> {
       </div>
       <button
         type="button"
-        class="btn btn-outline message-label-add"
+        class="btn btn-outline btn-sm message-label-add"
         :disabled="threadRows.length >= maxThreads"
         @click="addThreadRow"
       >
@@ -432,7 +433,7 @@ async function onSubmit(): Promise<void> {
       </button>
     </section>
 
-    <div class="form-group">
+    <div class="form-field">
       <label for="message-non-admin-cap">Non-admin group member limit cap</label>
       <input
         id="message-non-admin-cap"
@@ -444,17 +445,18 @@ async function onSubmit(): Promise<void> {
         :value="cap"
         @input="onCapInput"
       />
-      <p class="message-help">1–1,000; bounds non-admin group creation and membership.</p>
+      <p class="form-hint">1–1,000; bounds non-admin group creation and membership.</p>
     </div>
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Saving..." : "Save label catalog" }}
-    </button>
-    <p class="message-status" aria-live="polite">
-      {{
-        pending
-          ? "Saving label catalog..."
-          : (state?.error ?? (state?.success ? "Label catalog saved." : ""))
-      }}
-    </p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Saving..." : "Save label catalog" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Saving label catalog..."
+      success-text="Label catalog saved."
+    />
   </form>
 </template>

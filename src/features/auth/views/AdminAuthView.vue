@@ -58,18 +58,3 @@ onBeforeUnmount(() => {
     <button type="button" class="btn btn-outline" @click="reload">Retry</button>
   </div>
 </template>
-
-<style scoped>
-.admin-note {
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-</style>

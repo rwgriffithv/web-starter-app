@@ -171,58 +171,49 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.admin-note {
-  color: var(--color-muted);
-  font-size: 0.8rem;
-  margin-bottom: 1rem;
-}
-
-.admin-unavailable {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-
 .speech-admin {
-  max-width: 900px;
+  max-width: 56rem;
 }
 
 .speech-section {
-  margin-top: 1.5rem;
+  margin-top: var(--space-5);
 }
 
 .speech-section h2 {
-  font-size: 1rem;
-  margin-bottom: 0.35rem;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-base);
+  font-weight: 600;
 }
 
 .speech-section h3 {
-  font-size: 0.9rem;
-  margin-top: 1rem;
-  margin-bottom: 0.35rem;
+  margin: var(--space-4) 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .section-note {
+  margin-bottom: var(--space-2);
   color: var(--color-muted);
-  font-size: 0.8rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 .status-box {
-  padding: 0.6rem 0.75rem;
+  padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  font-size: 0.85rem;
+  background: var(--color-surface);
+  font-size: var(--text-sm);
 }
 
 .active-form-wrap {
-  margin-top: 0.75rem;
+  margin-top: var(--space-3);
 }
 
 .footer-note {
+  margin-top: var(--space-5);
   color: var(--color-muted);
-  font-size: 0.8rem;
-  margin-top: 1.5rem;
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 </style>

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { ApiError } from "../api";
 import {
   MEDIA_PICKER_ALLOWED_KINDS,
@@ -90,6 +92,23 @@ const selectionNotice = ref<string | null>(null);
 const pending = computed(
   () => uploadPending.value || browsePending.value || selectionPending.value,
 );
+const uploadFeedback = computed<ActionState | null>(() => {
+  if (uploadState.value === "error" && uploadError.value !== null) {
+    return { success: false, error: uploadError.value };
+  }
+  if (uploadState.value === "done" && uploadNotice.value !== null) {
+    return { success: true };
+  }
+  return null;
+});
+const uploadPendingText = computed(() =>
+  uploadState.value === "uploading" ? `Uploading... ${uploadProgress.value}%` : "Publishing...",
+);
+const selectionFeedback = computed<ActionState | null>(() => {
+  if (selectionError.value !== null) return { success: false, error: selectionError.value };
+  if (selectionNotice.value !== null) return { success: true };
+  return null;
+});
 
 function toggleUploadTag(tagId: string): void {
   uploadTagIds.value = uploadTagIds.value.includes(tagId)
@@ -372,30 +391,22 @@ const hasActiveBrowseFilters = computed(
         background stays if publishing fails.
       </p>
       <div class="media-picker-upload">
-        <label :for="fileInputId">Select image or video</label>
-        <input
-          :id="fileInputId"
-          type="file"
-          :accept="props.accept"
-          :disabled="uploadPending || selectionPending"
-          @change="handleFileChange"
+        <div class="form-field media-filter-field">
+          <label :for="fileInputId">Select image or video</label>
+          <input
+            :id="fileInputId"
+            type="file"
+            :accept="props.accept"
+            :disabled="uploadPending || selectionPending"
+            @change="handleFileChange"
+          />
+        </div>
+        <ActionMessage
+          :state="uploadFeedback"
+          :pending="uploadPending"
+          :pending-text="uploadPendingText"
+          :success-text="uploadNotice ?? ''"
         />
-        <p v-if="uploadState === 'uploading'" class="media-picker-status" role="status">
-          Uploading… {{ uploadProgress }}%
-        </p>
-        <p v-if="uploadState === 'finalizing'" class="media-picker-status" role="status">
-          Publishing…
-        </p>
-        <p
-          v-if="uploadState === 'done' && uploadNotice"
-          class="media-picker-status media-picker-success"
-          role="status"
-        >
-          {{ uploadNotice }}
-        </p>
-        <p v-if="uploadState === 'error' && uploadError" class="media-picker-error" role="alert">
-          {{ uploadError }}
-        </p>
       </div>
       <PickerUploadTagControls
         :initial-tags="props.initialTags"
@@ -431,14 +442,16 @@ const hasActiveBrowseFilters = computed(
           })
         "
       >
-        <label :for="browseSearchId">Search by filename</label>
-        <input
-          :id="browseSearchId"
-          v-model="browseQueryInput"
-          type="search"
-          :disabled="browsePending || selectionPending"
-          :aria-label="`Search ${visibilityLabel.toLowerCase()} media filenames`"
-        />
+        <div class="form-field media-filter-field">
+          <label :for="browseSearchId">Search by filename</label>
+          <input
+            :id="browseSearchId"
+            v-model="browseQueryInput"
+            type="search"
+            :disabled="browsePending || selectionPending"
+            :aria-label="`Search ${visibilityLabel.toLowerCase()} media filenames`"
+          />
+        </div>
         <fieldset class="media-picker-kinds" aria-label="Media kinds">
           <legend>Media kinds</legend>
           <label v-for="kind in MEDIA_PICKER_ALLOWED_KINDS" :key="kind" class="media-tag-checkbox">
@@ -503,12 +516,12 @@ const hasActiveBrowseFilters = computed(
           Retry loading media
         </button>
       </div>
-      <p v-if="selectionError" class="media-picker-error" role="alert">
-        {{ selectionError }}
-      </p>
-      <p v-if="selectionNotice" class="media-picker-status media-picker-success" role="status">
-        {{ selectionNotice }}
-      </p>
+      <ActionMessage
+        :state="selectionFeedback"
+        :pending="selectionPending"
+        pending-text="Selecting media item..."
+        :success-text="selectionNotice ?? ''"
+      />
 
       <template v-if="browse === null">
         <p v-if="!browseError" class="media-picker-empty">No library media loaded.</p>

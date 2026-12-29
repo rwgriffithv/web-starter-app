@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { useAuthStore } from "@/features/auth/store";
 import {
   addConversationMembers,
@@ -197,11 +199,17 @@ const memberLimitMax = computed(() =>
   Math.min(1_000_000, Math.max(group.value?.memberLimit ?? 20, 20)),
 );
 
-const renameForm = reactive({
-  pending: false,
-  error: null as string | null,
-  message: null as string | null,
-});
+interface FormAction {
+  pending: boolean;
+  state: ActionState | null;
+  successText: string;
+}
+
+function createFormAction(): FormAction {
+  return { pending: false, state: null, successText: "" };
+}
+
+const renameForm = reactive<FormAction>(createFormAction());
 const renameName = ref("");
 watch(
   () => group.value?.displayName,
@@ -211,11 +219,7 @@ watch(
   { immediate: true },
 );
 
-const policyForm = reactive({
-  pending: false,
-  error: null as string | null,
-  message: null as string | null,
-});
+const policyForm = reactive<FormAction>(createFormAction());
 const postPolicy = ref<"members" | "owners">("members");
 const memberLimit = ref("20");
 watch(
@@ -228,30 +232,32 @@ watch(
   { immediate: true },
 );
 
-const addForm = reactive({
-  pending: false,
-  error: null as string | null,
-  message: null as string | null,
-});
+const addForm = reactive<FormAction>(createFormAction());
 const addUsernames = ref("");
-const removeForm = reactive({
-  pending: false,
-  error: null as string | null,
-  message: null as string | null,
-});
+const removeForm = reactive<FormAction>(createFormAction());
 const removeUsernames = ref("");
-const roleForm = reactive({
-  pending: false,
-  error: null as string | null,
-  message: null as string | null,
-});
+const roleForm = reactive<FormAction>(createFormAction());
 const roleUsername = ref("");
 const roleValue = ref<GroupRole>("owner");
-const deletePending = ref(false);
-const deleteError = ref<string | null>(null);
+const deleteAction = reactive<FormAction>(createFormAction());
 
 function formFailure(caught: unknown, fallback: string): string {
   return displayError(caught, fallback);
+}
+
+function beginAction(form: FormAction): void {
+  form.pending = true;
+  form.state = null;
+  form.successText = "";
+}
+
+function failAction(form: FormAction, error: string): void {
+  form.state = { success: false, error };
+}
+
+function succeedAction(form: FormAction, message: string): void {
+  form.successText = message;
+  form.state = { success: true };
 }
 
 function threadHref(threadId: string | undefined): string {
@@ -358,19 +364,17 @@ function submitThread(rootMessageId: string) {
 
 async function saveName(): Promise<void> {
   if (renameForm.pending || !group.value) return;
-  renameForm.pending = true;
-  renameForm.error = null;
-  renameForm.message = null;
+  beginAction(renameForm);
   try {
     const result = await updateConversation(group.value.id, { displayName: renameName.value });
     if (!result.success) {
-      renameForm.error = result.error ?? UNRECOGNIZED_MESSAGE;
+      failAction(renameForm, result.error ?? UNRECOGNIZED_MESSAGE);
       return;
     }
-    renameForm.message = result.message ?? "Conversation settings updated.";
+    succeedAction(renameForm, result.message ?? "Conversation settings updated.");
     await load(false);
   } catch (caught) {
-    renameForm.error = formFailure(caught, "Conversation settings could not be updated.");
+    failAction(renameForm, formFailure(caught, "Conversation settings could not be updated."));
   } finally {
     renameForm.pending = false;
   }
@@ -378,13 +382,11 @@ async function saveName(): Promise<void> {
 
 async function savePolicy(): Promise<void> {
   if (policyForm.pending || !group.value) return;
-  policyForm.pending = true;
-  policyForm.error = null;
-  policyForm.message = null;
+  beginAction(policyForm);
   try {
     const trimmed = memberLimit.value.trim();
     if (!/^\d+$/.test(trimmed)) {
-      policyForm.error = "Member limit must be an integer.";
+      failAction(policyForm, "Member limit must be an integer.");
       return;
     }
     const result = await updateConversation(group.value.id, {
@@ -392,13 +394,13 @@ async function savePolicy(): Promise<void> {
       memberLimit: Number(trimmed),
     });
     if (!result.success) {
-      policyForm.error = result.error ?? UNRECOGNIZED_MESSAGE;
+      failAction(policyForm, result.error ?? UNRECOGNIZED_MESSAGE);
       return;
     }
-    policyForm.message = result.message ?? "Conversation settings updated.";
+    succeedAction(policyForm, result.message ?? "Conversation settings updated.");
     await load(false);
   } catch (caught) {
-    policyForm.error = formFailure(caught, "Conversation settings could not be updated.");
+    failAction(policyForm, formFailure(caught, "Conversation settings could not be updated."));
   } finally {
     policyForm.pending = false;
   }
@@ -406,20 +408,18 @@ async function savePolicy(): Promise<void> {
 
 async function addMembers(): Promise<void> {
   if (addForm.pending || !group.value) return;
-  addForm.pending = true;
-  addForm.error = null;
-  addForm.message = null;
+  beginAction(addForm);
   try {
     const result = await addConversationMembers(group.value.id, addUsernames.value);
     if (!result.success) {
-      addForm.error = result.error ?? UNRECOGNIZED_MESSAGE;
+      failAction(addForm, result.error ?? UNRECOGNIZED_MESSAGE);
       return;
     }
-    addForm.message = result.message ?? "Members added.";
+    succeedAction(addForm, result.message ?? "Members added.");
     addUsernames.value = "";
     await load(false);
   } catch (caught) {
-    addForm.error = formFailure(caught, "Members could not be added.");
+    failAction(addForm, formFailure(caught, "Members could not be added."));
   } finally {
     addForm.pending = false;
   }
@@ -427,20 +427,18 @@ async function addMembers(): Promise<void> {
 
 async function removeMembers(): Promise<void> {
   if (removeForm.pending || !group.value) return;
-  removeForm.pending = true;
-  removeForm.error = null;
-  removeForm.message = null;
+  beginAction(removeForm);
   try {
     const result = await removeConversationMembers(group.value.id, removeUsernames.value);
     if (!result.success) {
-      removeForm.error = result.error ?? UNRECOGNIZED_MESSAGE;
+      failAction(removeForm, result.error ?? UNRECOGNIZED_MESSAGE);
       return;
     }
-    removeForm.message = result.message ?? "Members removed.";
+    succeedAction(removeForm, result.message ?? "Members removed.");
     removeUsernames.value = "";
     await load(false);
   } catch (caught) {
-    removeForm.error = formFailure(caught, "Members could not be removed.");
+    failAction(removeForm, formFailure(caught, "Members could not be removed."));
   } finally {
     removeForm.pending = false;
   }
@@ -448,32 +446,30 @@ async function removeMembers(): Promise<void> {
 
 async function updateRole(): Promise<void> {
   if (roleForm.pending || !group.value) return;
-  roleForm.pending = true;
-  roleForm.error = null;
-  roleForm.message = null;
+  beginAction(roleForm);
   try {
     const trimmed = roleUsername.value.trim();
     if (trimmed === "") {
-      roleForm.error = "Conversation, username, and role are required.";
+      failAction(roleForm, "Conversation, username, and role are required.");
       return;
     }
     const result = await setConversationMemberRole(group.value.id, trimmed, roleValue.value);
     if (!result.success) {
-      roleForm.error = result.error ?? UNRECOGNIZED_MESSAGE;
+      failAction(roleForm, result.error ?? UNRECOGNIZED_MESSAGE);
       return;
     }
-    roleForm.message = result.message ?? "Member role updated.";
+    succeedAction(roleForm, result.message ?? "Member role updated.");
     roleUsername.value = "";
     await load(false);
   } catch (caught) {
-    roleForm.error = formFailure(caught, "Member role could not be updated.");
+    failAction(roleForm, formFailure(caught, "Member role could not be updated."));
   } finally {
     roleForm.pending = false;
   }
 }
 
 async function removeConversation(): Promise<void> {
-  if (deletePending.value || !group.value) return;
+  if (deleteAction.pending || !group.value) return;
   if (
     !window.confirm(
       "Delete this conversation? Members may retain readable history, but writes are disabled.",
@@ -481,19 +477,18 @@ async function removeConversation(): Promise<void> {
   ) {
     return;
   }
-  deletePending.value = true;
-  deleteError.value = null;
+  beginAction(deleteAction);
   try {
     const result = await deleteConversation(group.value.id);
     if (!result.success) {
-      deleteError.value = result.error ?? UNRECOGNIZED_MESSAGE;
+      failAction(deleteAction, result.error ?? UNRECOGNIZED_MESSAGE);
       return;
     }
     await router.push(result.redirectTo ?? "/messages");
   } catch (caught) {
-    deleteError.value = formFailure(caught, "Conversation could not be deleted.");
+    failAction(deleteAction, formFailure(caught, "Conversation could not be deleted."));
   } finally {
-    deletePending.value = false;
+    deleteAction.pending = false;
   }
 }
 
@@ -712,53 +707,59 @@ onBeforeUnmount(() => {
           <h2 id="manage-heading">Conversation settings</h2>
           <h3>Name</h3>
           <form class="message-form" @submit.prevent="saveName">
-            <div class="form-group">
+            <div class="form-field">
               <label for="conversation-rename">Conversation name</label>
               <input id="conversation-rename" v-model="renameName" name="displayName" type="text" />
-              <p v-if="isReservedGroupLabel(group.label)" class="message-help">
+              <p v-if="isReservedGroupLabel(group.label)" class="form-hint">
                 Clear this field to restore the computed direct conversation default.
               </p>
-              <p v-else class="message-help">A name is required for general conversations.</p>
+              <p v-else class="form-hint">A name is required for general conversations.</p>
             </div>
-            <button type="submit" class="btn btn-primary" :disabled="renameForm.pending">
-              {{ renameForm.pending ? "Working..." : "Save name" }}
-            </button>
-            <p v-if="renameForm.error" class="message-error" role="alert">
-              {{ renameForm.error }}
-            </p>
-            <p v-else-if="renameForm.message" class="message-status" role="status">
-              {{ renameForm.message }}
-            </p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" :disabled="renameForm.pending">
+                {{ renameForm.pending ? "Saving..." : "Save name" }}
+              </button>
+            </div>
+            <ActionMessage
+              :state="renameForm.state"
+              :pending="renameForm.pending"
+              pending-text="Saving conversation name..."
+              :success-text="renameForm.successText"
+            />
           </form>
           <h3>Policy</h3>
           <form class="message-form" @submit.prevent="savePolicy">
-            <div class="form-group">
-              <label for="conversation-post-policy">Posting policy</label>
-              <select id="conversation-post-policy" v-model="postPolicy" name="postPolicy">
-                <option value="members">Any member can post</option>
-                <option value="owners">Owners only</option>
-              </select>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="conversation-post-policy">Posting policy</label>
+                <select id="conversation-post-policy" v-model="postPolicy" name="postPolicy">
+                  <option value="members">Any member can post</option>
+                  <option value="owners">Owners only</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="conversation-limit">Member limit</label>
+                <input
+                  id="conversation-limit"
+                  v-model="memberLimit"
+                  name="memberLimit"
+                  type="number"
+                  min="1"
+                  :max="memberLimitMax"
+                />
+              </div>
             </div>
-            <div class="form-group">
-              <label for="conversation-limit">Member limit</label>
-              <input
-                id="conversation-limit"
-                v-model="memberLimit"
-                name="memberLimit"
-                type="number"
-                min="1"
-                :max="memberLimitMax"
-              />
+            <div class="form-actions">
+              <button type="submit" class="btn btn-outline" :disabled="policyForm.pending">
+                {{ policyForm.pending ? "Saving..." : "Save policy" }}
+              </button>
             </div>
-            <button type="submit" class="btn btn-outline" :disabled="policyForm.pending">
-              {{ policyForm.pending ? "Working..." : "Save policy" }}
-            </button>
-            <p v-if="policyForm.error" class="message-error" role="alert">
-              {{ policyForm.error }}
-            </p>
-            <p v-else-if="policyForm.message" class="message-status" role="status">
-              {{ policyForm.message }}
-            </p>
+            <ActionMessage
+              :state="policyForm.state"
+              :pending="policyForm.pending"
+              pending-text="Saving conversation policy..."
+              :success-text="policyForm.successText"
+            />
           </form>
           <template v-if="e2ee">
             <p class="message-notice">
@@ -769,7 +770,7 @@ onBeforeUnmount(() => {
           <template v-else>
             <h3>Add members</h3>
             <form class="message-form" @submit.prevent="addMembers">
-              <div class="form-group">
+              <div class="form-field">
                 <label for="conversation-add-members">Usernames</label>
                 <textarea
                   id="conversation-add-members"
@@ -777,18 +778,23 @@ onBeforeUnmount(() => {
                   name="usernames"
                   rows="2"
                 />
+                <p class="form-hint">Enter usernames separated by commas or new lines.</p>
               </div>
-              <button type="submit" class="btn btn-outline" :disabled="addForm.pending">
-                {{ addForm.pending ? "Working..." : "Add members" }}
-              </button>
-              <p v-if="addForm.error" class="message-error" role="alert">{{ addForm.error }}</p>
-              <p v-else-if="addForm.message" class="message-status" role="status">
-                {{ addForm.message }}
-              </p>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-outline" :disabled="addForm.pending">
+                  {{ addForm.pending ? "Adding..." : "Add members" }}
+                </button>
+              </div>
+              <ActionMessage
+                :state="addForm.state"
+                :pending="addForm.pending"
+                pending-text="Adding members..."
+                :success-text="addForm.successText"
+              />
             </form>
             <h3>Remove members</h3>
             <form class="message-form" @submit.prevent="removeMembers">
-              <div class="form-group">
+              <div class="form-field">
                 <label for="conversation-remove-members">Usernames</label>
                 <textarea
                   id="conversation-remove-members"
@@ -796,51 +802,64 @@ onBeforeUnmount(() => {
                   name="usernames"
                   rows="2"
                 />
+                <p class="form-hint">Enter usernames separated by commas or new lines.</p>
               </div>
-              <button type="submit" class="btn btn-outline" :disabled="removeForm.pending">
-                {{ removeForm.pending ? "Working..." : "Remove members" }}
-              </button>
-              <p v-if="removeForm.error" class="message-error" role="alert">
-                {{ removeForm.error }}
-              </p>
-              <p v-else-if="removeForm.message" class="message-status" role="status">
-                {{ removeForm.message }}
-              </p>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-outline" :disabled="removeForm.pending">
+                  {{ removeForm.pending ? "Removing..." : "Remove members" }}
+                </button>
+              </div>
+              <ActionMessage
+                :state="removeForm.state"
+                :pending="removeForm.pending"
+                pending-text="Removing members..."
+                :success-text="removeForm.successText"
+              />
             </form>
           </template>
           <h3>Change a member role</h3>
           <form class="message-form" @submit.prevent="updateRole">
-            <div class="form-group">
-              <label for="conversation-role-username">Username</label>
-              <input
-                id="conversation-role-username"
-                v-model="roleUsername"
-                name="username"
-                type="text"
-                required
-              />
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="conversation-role-username">Username</label>
+                <input
+                  id="conversation-role-username"
+                  v-model="roleUsername"
+                  name="username"
+                  type="text"
+                  required
+                />
+              </div>
+              <div class="form-field">
+                <label for="conversation-role">Role</label>
+                <select id="conversation-role" v-model="roleValue" name="role">
+                  <option value="owner">Owner</option>
+                  <option value="member">Member</option>
+                </select>
+              </div>
             </div>
-            <div class="form-group">
-              <label for="conversation-role">Role</label>
-              <select id="conversation-role" v-model="roleValue" name="role">
-                <option value="owner">Owner</option>
-                <option value="member">Member</option>
-              </select>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-outline" :disabled="roleForm.pending">
+                {{ roleForm.pending ? "Updating..." : "Update role" }}
+              </button>
             </div>
-            <button type="submit" class="btn btn-outline" :disabled="roleForm.pending">
-              {{ roleForm.pending ? "Working..." : "Update role" }}
-            </button>
-            <p v-if="roleForm.error" class="message-error" role="alert">{{ roleForm.error }}</p>
-            <p v-else-if="roleForm.message" class="message-status" role="status">
-              {{ roleForm.message }}
-            </p>
+            <ActionMessage
+              :state="roleForm.state"
+              :pending="roleForm.pending"
+              pending-text="Updating member role..."
+              :success-text="roleForm.successText"
+            />
           </form>
           <h3>Delete conversation</h3>
           <form class="message-inline-form" @submit.prevent="removeConversation">
-            <button type="submit" class="btn btn-danger" :disabled="deletePending">
-              {{ deletePending ? "Working..." : "Delete conversation" }}
+            <button type="submit" class="btn btn-danger" :disabled="deleteAction.pending">
+              {{ deleteAction.pending ? "Deleting..." : "Delete conversation" }}
             </button>
-            <p v-if="deleteError" class="message-error" role="alert">{{ deleteError }}</p>
+            <ActionMessage
+              :state="deleteAction.state"
+              :pending="deleteAction.pending"
+              pending-text="Deleting conversation..."
+            />
           </form>
         </section>
       </template>

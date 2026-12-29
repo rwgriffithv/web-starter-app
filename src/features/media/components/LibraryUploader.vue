@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue";
+import { onBeforeUnmount, ref, useId } from "vue";
 import { Upload, type DetailedError } from "tus-js-client";
 import { ApiError } from "../api";
 import type { MediaVisibility } from "@/lib/media-manifest";
@@ -18,6 +18,7 @@ import {
 
 const TTL_SECONDS = 900;
 const DEFAULT_MAX_PARALLEL = 3;
+const uploadInputId = useId();
 
 const props = withDefaults(
   defineProps<{
@@ -308,13 +309,16 @@ function handleFiles(event: Event): void {
 
 <template>
   <div class="library-uploader">
-    <input
-      type="file"
-      :accept="LIBRARY_ACCEPT"
-      multiple
-      class="library-uploader-input"
-      @change="handleFiles"
-    />
+    <div class="form-field">
+      <label :for="uploadInputId">Select media files</label>
+      <input
+        :id="uploadInputId"
+        type="file"
+        :accept="LIBRARY_ACCEPT"
+        multiple
+        @change="handleFiles"
+      />
+    </div>
     <ul v-if="rows.length > 0" class="library-uploader-rows">
       <li v-for="row in rows" :key="row.id" class="library-uploader-row">
         {{ row.name }} ·
@@ -328,24 +332,20 @@ function handleFiles(event: Event): void {
 
 <style scoped>
 .library-uploader {
-  margin-bottom: 1rem;
-}
-.library-uploader-input {
-  font-size: 0.85rem;
+  margin-bottom: var(--space-4);
 }
 .library-uploader-rows {
   list-style: none;
-  padding: 0;
-  margin: 0.4rem 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  font-size: 0.8rem;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
 }
 .library-uploader-row {
   color: var(--color-muted);
 }
 .library-uploader-row-error {
-  color: #c0392b;
+  color: var(--color-error);
 }
 </style>

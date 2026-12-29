@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import ActionMessage, { type ActionState } from "@/components/ui/ActionMessage.vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { updateSiteName } from "@/features/site/api";
 import { useSiteStore } from "@/features/site/store";
 import { describeAuthError } from "@/features/auth/api";
@@ -59,46 +60,28 @@ function onSubmit(): void {
 </script>
 
 <template>
-  <form @submit.prevent="onSubmit">
-    <div class="field-block">
-      <h3>Application Name</h3>
-      <p class="current-name">{{ props.siteName }}</p>
+  <form class="form-narrow" @submit.prevent="onSubmit">
+    <div class="form-field">
+      <label for="site-name-input">Application name</label>
       <input
+        id="site-name-input"
         v-model="input"
         type="text"
         name="siteName"
         :maxlength="SITE_NAME_MAX_LENGTH"
-        aria-label="Application name"
       />
+      <p class="form-hint">Current name: {{ props.siteName }}</p>
     </div>
-    <button type="submit" class="btn btn-primary" :disabled="pending">Save</button>
-    <ActionMessage :state="state" />
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Saving..." : "Save" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Saving site name..."
+      success-text="Saved."
+    />
   </form>
 </template>
-
-<style scoped>
-.field-block {
-  margin-bottom: 1.5rem;
-}
-
-h3 {
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin-bottom: 0.25rem;
-}
-
-.current-name {
-  font-size: 0.8rem;
-  color: var(--color-muted);
-  margin-bottom: 0.5rem;
-}
-
-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.875rem;
-}
-</style>

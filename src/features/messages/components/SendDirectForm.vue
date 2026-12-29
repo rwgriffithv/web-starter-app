@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useRouter } from "vue-router";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { saveE2eeDraft } from "@/lib/message-drafts";
 import { sendDirectMessage } from "../api";
 import { explicitContentProtection } from "../conversation-form";
@@ -11,7 +13,7 @@ defineProps<{ viewerReady: boolean }>();
 
 const router = useRouter();
 const pending = ref(false);
-const error = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
 const idempotencyKey = ref("");
 const clientKey = ref("");
 const recipients = ref("");
@@ -39,11 +41,11 @@ function redirectFor(result: ActionResult, protection: string): string | null {
 async function handleSubmit(): Promise<void> {
   if (pending.value) return;
   pending.value = true;
-  error.value = null;
+  state.value = null;
   try {
     const protection = explicitContentProtection(contentProtection.value);
     if (protection === null) {
-      error.value = REQUEST_REJECTED_MESSAGE;
+      state.value = { success: false, error: REQUEST_REJECTED_MESSAGE };
       return;
     }
     if (!idempotencyKey.value) idempotencyKey.value = globalThis.crypto.randomUUID();
@@ -58,7 +60,10 @@ async function handleSubmit(): Promise<void> {
       clientKey: clientKey.value,
     });
     if (!result.success) {
-      error.value = result.error ?? "The conversation could not be started. Try again.";
+      state.value = {
+        success: false,
+        error: result.error ?? "The conversation could not be started. Try again.",
+      };
       if (result.regenerateKey) rotateKeys();
       return;
     }
@@ -71,16 +76,19 @@ async function handleSubmit(): Promise<void> {
       return;
     }
     if (result.error) {
-      error.value = result.error;
+      state.value = { success: false, error: result.error };
       return;
     }
     if (result.regenerateKey) rotateKeys();
   } catch (caught) {
     const failure = actionFailure("direct send", caught, "send");
-    error.value =
-      failure.error === "The message action could not be completed."
-        ? displayError(caught, "The conversation could not be started. Try again.")
-        : failure.error;
+    state.value = {
+      success: false,
+      error:
+        failure.error === "The message action could not be completed."
+          ? displayError(caught, "The conversation could not be started. Try again.")
+          : failure.error,
+    };
     if (failure.regenerateKey) rotateKeys();
   } finally {
     pending.value = false;
@@ -92,71 +100,82 @@ async function handleSubmit(): Promise<void> {
   <form class="message-form" @submit.prevent="handleSubmit">
     <input type="hidden" name="idempotencyKey" :value="idempotencyKey" />
     <input type="hidden" name="clientKey" :value="clientKey" />
-    <div class="form-group">
-      <label for="new-recipients">Recipients (usernames)</label>
-      <textarea
-        id="new-recipients"
-        v-model="recipients"
-        name="recipients"
-        rows="2"
-        placeholder="alice, bob"
-        required
-        @input="onFieldInput"
-      />
-      <p class="message-help">Enter one or more usernames separated by commas or new lines.</p>
+    <div class="form-stack">
+      <div class="form-field">
+        <label for="new-recipients">Recipients (usernames)</label>
+        <textarea
+          id="new-recipients"
+          v-model="recipients"
+          name="recipients"
+          rows="2"
+          placeholder="alice, bob"
+          required
+          @input="onFieldInput"
+        />
+        <p class="form-hint">Enter one or more usernames separated by commas or new lines.</p>
+      </div>
+      <div class="form-field">
+        <label for="new-display-name">Conversation title (optional)</label>
+        <input
+          id="new-display-name"
+          v-model="displayName"
+          name="displayName"
+          type="text"
+          placeholder="Default direct conversation title"
+          @input="onFieldInput"
+        />
+      </div>
+      <div class="form-field">
+        <label for="new-protection">Content protection</label>
+        <select
+          id="new-protection"
+          v-model="contentProtection"
+          name="contentProtection"
+          required
+          @change="onFieldInput"
+        >
+          <option value="plaintext">Plaintext (server-readable)</option>
+          <option value="managed">Managed encryption (app-held key)</option>
+          <option value="e2ee">End-to-end encrypted (private; requires setup)</option>
+        </select>
+        <p class="form-hint">
+          Choose deliberately: content protection is fixed for the conversation. End-to-end
+          encryption is the most private option; every participant must finish encryption setup
+          before the conversation can receive messages, and membership is fixed.
+        </p>
+        <p v-if="!viewerReady" class="message-notice">
+          Your encryption identity and backup are not ready yet. Finish E2EE setup in Message
+          settings before choosing end-to-end encryption.
+        </p>
+      </div>
+      <div class="form-field">
+        <label for="new-subject">Subject</label>
+        <input
+          id="new-subject"
+          v-model="subject"
+          name="subject"
+          type="text"
+          required
+          @input="onFieldInput"
+        />
+      </div>
+      <div class="form-field">
+        <label for="new-body">Message</label>
+        <textarea
+          id="new-body"
+          v-model="body"
+          name="body"
+          rows="5"
+          required
+          @input="onFieldInput"
+        />
+      </div>
     </div>
-    <div class="form-group">
-      <label for="new-display-name">Conversation title (optional)</label>
-      <input
-        id="new-display-name"
-        v-model="displayName"
-        name="displayName"
-        type="text"
-        placeholder="Default direct conversation title"
-        @input="onFieldInput"
-      />
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Starting direct message..." : "Start direct message" }}
+      </button>
     </div>
-    <div class="form-group">
-      <label for="new-protection">Content protection</label>
-      <select
-        id="new-protection"
-        v-model="contentProtection"
-        name="contentProtection"
-        required
-        @change="onFieldInput"
-      >
-        <option value="plaintext">Plaintext (server-readable)</option>
-        <option value="managed">Managed encryption (app-held key)</option>
-        <option value="e2ee">End-to-end encrypted (private; requires setup)</option>
-      </select>
-      <p class="message-help">
-        Choose deliberately: content protection is fixed for the conversation. End-to-end encryption
-        is the most private option; every participant must finish encryption setup before the
-        conversation can receive messages, and membership is fixed.
-      </p>
-      <p v-if="!viewerReady" class="message-notice">
-        Your encryption identity and backup are not ready yet. Finish E2EE setup in Message settings
-        before choosing end-to-end encryption.
-      </p>
-    </div>
-    <div class="form-group">
-      <label for="new-subject">Subject</label>
-      <input
-        id="new-subject"
-        v-model="subject"
-        name="subject"
-        type="text"
-        required
-        @input="onFieldInput"
-      />
-    </div>
-    <div class="form-group">
-      <label for="new-body">Message</label>
-      <textarea id="new-body" v-model="body" name="body" rows="5" required @input="onFieldInput" />
-    </div>
-    <button type="submit" class="btn btn-primary" :disabled="pending">
-      {{ pending ? "Starting direct message..." : "Start direct message" }}
-    </button>
-    <p v-if="error" class="message-error" role="alert">{{ error }}</p>
+    <ActionMessage :state="state" :pending="pending" pending-text="Starting direct message..." />
   </form>
 </template>

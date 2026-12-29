@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
     <section>
       <h2>Speech session</h2>
       <div class="session-row">
-        <div class="profile-field">
+        <div class="form-field profile-field">
           <label for="phrases-profile">Phrase profile</label>
           <select
             id="phrases-profile"
@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </div>
-        <div class="session-actions">
+        <div class="form-actions session-actions">
           <button
             type="button"
             class="btn btn-primary"
@@ -381,35 +381,32 @@ onBeforeUnmount(() => {
       <div aria-live="polite" class="partial-box">
         {{ partial || "Speak to see partial text." }}
       </div>
-      <label for="dictation" class="field-label">Formatted text</label>
-      <textarea
-        id="dictation"
-        v-model="dictation"
-        :maxlength="DEMO_DICTATION_MAX_CHARS"
-        rows="5"
-        class="text-area"
-      />
-      <p class="hint-note">
-        {{ dictationNotice ?? `Up to ${DEMO_DICTATION_MAX_CHARS} characters are kept.` }}
-      </p>
+      <div class="form-field">
+        <label for="dictation">Formatted text</label>
+        <textarea
+          id="dictation"
+          v-model="dictation"
+          :maxlength="DEMO_DICTATION_MAX_CHARS"
+          rows="5"
+        />
+        <p class="form-hint">
+          {{ dictationNotice ?? `Up to ${DEMO_DICTATION_MAX_CHARS} characters are kept.` }}
+        </p>
+      </div>
     </section>
 
     <section>
       <h2>Text to speech</h2>
-      <label for="tts-text" class="field-label">Text to speak</label>
-      <textarea
-        id="tts-text"
-        v-model="ttsText"
-        :maxlength="TTS_MAX_CHARS"
-        rows="3"
-        class="text-area"
-      />
-      <p class="hint-note">
-        Up to {{ TTS_MAX_CHARS }} characters. Line breaks and control characters are collapsed to
-        spaces before synthesis. The deployment may enforce a lower limit; rejected requests show a
-        specific reason when the service provides one.
-      </p>
-      <div class="inline-actions">
+      <div class="form-field">
+        <label for="tts-text">Text to speak</label>
+        <textarea id="tts-text" v-model="ttsText" :maxlength="TTS_MAX_CHARS" rows="3" />
+        <p class="form-hint">
+          Up to {{ TTS_MAX_CHARS }} characters. Line breaks and control characters are collapsed to
+          spaces before synthesis. The deployment may enforce a lower limit; rejected requests show
+          a specific reason when the service provides one.
+        </p>
+      </div>
+      <div class="form-actions">
         <button
           type="button"
           class="btn btn-primary"
@@ -459,7 +456,7 @@ onBeforeUnmount(() => {
       </ul>
     </section>
 
-    <p v-if="props.isDevelopment" class="hint-note">
+    <p v-if="props.isDevelopment" class="form-hint">
       Local Vite dev does not proxy <code>/speech/*</code>. Use the deployed Docker/Caddy stack to
       verify the shared client, microphone, AEC, and audio.
     </p>
@@ -486,26 +483,11 @@ h2 {
 }
 
 .profile-field {
-  display: grid;
-  gap: 0.25rem;
-  flex: 0 1 240px;
-  min-width: 0;
+  flex: 0 1 15rem;
 }
 
-.profile-field label {
-  font-size: 0.85rem;
-}
-
-.profile-field select {
-  padding: 0.4rem 0.5rem;
-  width: 100%;
-}
-
-.session-actions,
-.inline-actions {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+.session-actions {
+  margin-top: 0;
 }
 
 .muted-note {
@@ -553,23 +535,6 @@ h2 {
   border-radius: var(--radius);
   font-size: 0.85rem;
   color: var(--color-muted);
-}
-
-.field-label {
-  display: block;
-  margin-top: 0.75rem;
-  font-size: 0.85rem;
-}
-
-.text-area {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.5rem;
-}
-
-.hint-note {
-  color: var(--color-muted);
-  font-size: 0.75rem;
 }
 
 .notices-list {

@@ -617,7 +617,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   await page.getByLabel("Subject", { exact: true }).fill(unique("Plain self"));
   await page.getByLabel("Message", { exact: true }).fill(`Self body ${runId}`);
   await page.getByRole("button", { name: "Start direct message" }).click();
-  await expect(page.locator(".message-error")).toContainText(
+  await expect(page.locator(".action-error")).toContainText(
     "You cannot add yourself as an initial member.",
   );
   await expect(page).toHaveURL(/\/messages\/new$/);
@@ -1235,7 +1235,7 @@ test("recipient preferences, address verification preservation, metadata-only SM
   await page.locator("#notification-email").fill(address);
   await page.getByRole("button", { name: "Save notification address" }).click();
   await expect(
-    page.locator('section[aria-labelledby="address-heading"] .message-status'),
+    page.locator('section[aria-labelledby="address-heading"] .action-success'),
   ).toHaveText("Verification email sent.");
   const verification = await waitForMail({
     to: address,
@@ -1375,7 +1375,7 @@ test("recipient preferences, address verification preservation, metadata-only SM
   const secondAddress = `notify2-${runId}@example.test`;
   await page.locator("#notification-email").fill(secondAddress);
   await page.getByRole("button", { name: "Save notification address" }).click();
-  await expect(page.locator('section[aria-labelledby="address-heading"] .message-status')).toHaveText(
+  await expect(page.locator('section[aria-labelledby="address-heading"] .action-success')).toHaveText(
     "Verification email sent.",
   );
   const secondVerification = await waitForMail({
@@ -1744,7 +1744,7 @@ test("admin broadcast auto-runner sends one plaintext message to all eligible no
     await recipientPage.locator("#notification-email").fill(address);
     await recipientPage.getByRole("button", { name: "Save notification address" }).click();
     await expect(
-      recipientPage.locator('section[aria-labelledby="address-heading"] .message-status'),
+      recipientPage.locator('section[aria-labelledby="address-heading"] .action-success'),
     ).toHaveText("Verification email sent.");
     const verification = await waitForMail({
       to: address,

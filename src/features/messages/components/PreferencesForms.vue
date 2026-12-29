@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { addMute, removeMute, savePreferences } from "../api";
 import { displayError } from "../errors";
-import type {
-  MuteCandidateView,
-  MuteCategory,
-  MutedSenderView,
-  NotificationPreferences,
-} from "../types";
+import type { MuteCandidateView, MuteCategory, MutedSenderView } from "../types";
 
 const props = defineProps<{
   preferences: {
@@ -94,44 +91,33 @@ watch(
 );
 
 const savePending = ref(false);
-const saveError = ref<string | null>(null);
-const saveMessage = ref<string | null>(null);
+const saveState = ref<ActionState | null>(null);
 
 const pendingAdd = ref<MuteCategory | null>(null);
 const pendingRemove = ref<MuteCategory | null>(null);
-const muteError = reactive<Record<MuteCategory, string | null>>({
+const muteStates = reactive<Record<MuteCategory, ActionState | null>>({
   direct: null,
   group: null,
   thread: null,
 });
-const muteMessage = reactive<Record<MuteCategory, string | null>>({
-  direct: null,
-  group: null,
-  thread: null,
+const muteSuccessText = reactive<Record<MuteCategory, string>>({
+  direct: "",
+  group: "",
+  thread: "",
 });
 
 async function save(): Promise<void> {
   if (savePending.value) return;
   savePending.value = true;
-  saveError.value = null;
-  saveMessage.value = null;
+  saveState.value = null;
   try {
-    const payload: NotificationPreferences = {
-      direct: direct.value,
-      group: group.value,
-      thread: thread.value,
-      mutedDirect: mutedLocal.direct.map((entry) => entry.authSub),
-      mutedGroup: mutedLocal.group.map((entry) => entry.authSub),
-      mutedThread: mutedLocal.thread.map((entry) => entry.authSub),
-    };
-    void payload;
     const result = await savePreferences({
       direct: direct.value,
       group: group.value,
       thread: thread.value,
     });
     if (result.error) {
-      saveError.value = result.error;
+      saveState.value = { success: false, error: result.error };
       return;
     }
     if (result.preferences) {
@@ -139,10 +125,10 @@ async function save(): Promise<void> {
       group.value = result.preferences.group;
       thread.value = result.preferences.thread;
     }
-    saveMessage.value = "Notification preferences saved.";
+    saveState.value = { success: true };
     emit("updated");
   } catch (caught) {
-    saveError.value = displayError(caught);
+    saveState.value = { success: false, error: displayError(caught) };
   } finally {
     savePending.value = false;
   }
@@ -158,16 +144,16 @@ async function addFor(category: MuteCategory): Promise<void> {
   if (pendingAdd.value !== null || pendingRemove.value !== null) return;
   const candidate = selectedCandidate(category);
   if (candidate === undefined) {
-    muteError[category] = "That sender is no longer available.";
+    muteStates[category] = { success: false, error: "That sender is no longer available." };
     return;
   }
   pendingAdd.value = category;
-  muteError[category] = null;
-  muteMessage[category] = null;
+  muteStates[category] = null;
+  muteSuccessText[category] = "";
   try {
     const result = await addMute(category, candidate.index);
     if (result.error) {
-      muteError[category] = result.error;
+      muteStates[category] = { success: false, error: result.error };
       return;
     }
     if (candidate.authSub !== undefined) {
@@ -183,9 +169,10 @@ async function addFor(category: MuteCategory): Promise<void> {
     } else {
       emit("updated");
     }
-    muteMessage[category] = "Sender muted for this category.";
+    muteSuccessText[category] = "Sender muted for this category.";
+    muteStates[category] = { success: true };
   } catch (caught) {
-    muteError[category] = displayError(caught);
+    muteStates[category] = { success: false, error: displayError(caught) };
   } finally {
     pendingAdd.value = null;
   }
@@ -194,36 +181,25 @@ async function addFor(category: MuteCategory): Promise<void> {
 async function removeFor(category: MuteCategory, entry: MutedSenderView): Promise<void> {
   if (pendingAdd.value !== null || pendingRemove.value !== null) return;
   pendingRemove.value = category;
-  muteError[category] = null;
-  muteMessage[category] = null;
+  muteStates[category] = null;
+  muteSuccessText[category] = "";
   try {
     const result = await removeMute(entry.authSub, category, entry.index);
     if (result.error) {
-      muteError[category] = result.error;
+      muteStates[category] = { success: false, error: result.error };
       return;
     }
     mutedLocal[category] = mutedLocal[category]
       .filter((candidate) => candidate !== entry)
       .map((candidate, index) => ({ ...candidate, index }));
-    muteMessage[category] = "Sender unmuted for this category.";
+    muteSuccessText[category] = "Sender unmuted for this category.";
+    muteStates[category] = { success: true };
     emit("updated");
   } catch (caught) {
-    muteError[category] = displayError(caught);
+    muteStates[category] = { success: false, error: displayError(caught) };
   } finally {
     pendingRemove.value = null;
   }
-}
-
-function muteStatus(category: MuteCategory): string {
-  if (pendingAdd.value === category || pendingRemove.value === category) {
-    return "Updating mute list...";
-  }
-  return muteError[category] ?? muteMessage[category] ?? "";
-}
-
-function saveStatus(): string {
-  if (savePending.value) return "Saving notification preferences...";
-  return saveError.value ?? saveMessage.value ?? "";
 }
 </script>
 
@@ -236,32 +212,35 @@ function saveStatus(): string {
     </p>
     <form class="message-form" @submit.prevent="save">
       <input type="hidden" name="preferencesPresent" value="1" />
-      <div class="form-group">
-        <label>
+      <div class="form-stack">
+        <label class="form-check">
           <input v-model="direct" type="checkbox" name="direct" value="true" />
           Direct messages
         </label>
-      </div>
-      <div class="form-group">
-        <label>
+        <label class="form-check">
           <input v-model="group" type="checkbox" name="group" value="true" />
           Group messages
         </label>
-      </div>
-      <div class="form-group">
-        <label>
+        <label class="form-check">
           <input v-model="thread" type="checkbox" name="thread" value="true" />
           Thread replies
         </label>
+        <p class="form-hint">
+          There is no separate master switch; disabling all three categories turns notification
+          emails off.
+        </p>
       </div>
-      <p class="message-help">
-        There is no separate master switch; disabling all three categories turns notification emails
-        off.
-      </p>
-      <button type="submit" class="btn btn-primary" :disabled="savePending">
-        {{ savePending ? "Saving..." : "Save notification preferences" }}
-      </button>
-      <p class="message-status" aria-live="polite">{{ saveStatus() }}</p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" :disabled="savePending">
+          {{ savePending ? "Saving..." : "Save notification preferences" }}
+        </button>
+      </div>
+      <ActionMessage
+        :state="saveState"
+        :pending="savePending"
+        pending-text="Saving notification preferences..."
+        success-text="Notification preferences saved."
+      />
     </form>
   </section>
 
@@ -299,7 +278,7 @@ function saveStatus(): string {
       No visible senders are available to mute in this category yet.
     </p>
     <form v-else class="message-inline-form" @submit.prevent="addFor(entry.category)">
-      <div class="form-group">
+      <div class="form-field">
         <label :for="`add-mute-${entry.category}`">Mute a sender</label>
         <select :id="`add-mute-${entry.category}`" v-model="selections[entry.category]">
           <option
@@ -311,10 +290,17 @@ function saveStatus(): string {
           </option>
         </select>
       </div>
-      <button type="submit" class="btn btn-outline" :disabled="pendingAdd === entry.category">
-        {{ pendingAdd === entry.category ? "Muting..." : "Mute sender" }}
-      </button>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-outline" :disabled="pendingAdd === entry.category">
+          {{ pendingAdd === entry.category ? "Muting..." : "Mute sender" }}
+        </button>
+      </div>
     </form>
-    <p class="message-status" aria-live="polite">{{ muteStatus(entry.category) }}</p>
+    <ActionMessage
+      :state="muteStates[entry.category]"
+      :pending="pendingAdd === entry.category || pendingRemove === entry.category"
+      :pending-text="pendingAdd === entry.category ? 'Muting sender...' : 'Unmuting sender...'"
+      :success-text="muteSuccessText[entry.category]"
+    />
   </section>
 </template>

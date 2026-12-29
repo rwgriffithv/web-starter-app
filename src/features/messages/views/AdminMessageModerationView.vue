@@ -299,8 +299,8 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
           auth usernames and display names; filters and sort apply before pagination.
         </p>
         <form class="message-form moderation-filters" @submit.prevent="applyFilters">
-          <div class="moderation-filter-grid">
-            <div class="form-group">
+          <div class="form-grid moderation-filter-grid">
+            <div class="form-field">
               <label for="moderation-directory-q">Search users</label>
               <input
                 id="moderation-directory-q"
@@ -310,7 +310,7 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
                 autocomplete="off"
               />
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label for="moderation-directory-ban-status">Messaging ban</label>
               <select
                 id="moderation-directory-ban-status"
@@ -322,7 +322,7 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
                 <option value="none">No active ban</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label for="moderation-directory-warning-status">Warning state</label>
               <select
                 id="moderation-directory-warning-status"
@@ -334,7 +334,7 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
                 <option value="none">No active warning</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label for="moderation-directory-min-warnings">Minimum total warnings</label>
               <input
                 id="moderation-directory-min-warnings"
@@ -346,7 +346,7 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
                 step="1"
               />
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label for="moderation-directory-sort">Sort by</label>
               <select id="moderation-directory-sort" v-model="filterDraft.sort" name="sort">
                 <option value="last_warning">Last warning</option>
@@ -356,7 +356,7 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
                 <option value="ban_expiry">Active ban expiry</option>
               </select>
             </div>
-            <div class="form-group">
+            <div class="form-field">
               <label for="moderation-directory-dir">Direction</label>
               <select id="moderation-directory-dir" v-model="filterDraft.direction" name="dir">
                 <option value="desc">Descending</option>
@@ -364,7 +364,7 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
               </select>
             </div>
           </div>
-          <div class="moderation-filter-actions">
+          <div class="form-actions">
             <button type="submit" class="btn btn-primary">Apply filters</button>
             <RouterLink v-if="hasModerationDirectoryControls(directoryParams)" :to="BASE_PATH">
               Clear
@@ -457,8 +457,11 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
 
       <section class="message-section" aria-labelledby="moderation-user-heading">
         <h2 id="moderation-user-heading">User moderation detail</h2>
-        <form class="message-form moderation-user-form" @submit.prevent="submitUserLookup">
-          <div class="form-group">
+        <form
+          class="message-form form-narrow moderation-user-form"
+          @submit.prevent="submitUserLookup"
+        >
+          <div class="form-field">
             <label for="moderation-user-sub">User auth sub</label>
             <input
               id="moderation-user-sub"
@@ -468,11 +471,13 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
               maxlength="128"
               autocomplete="off"
             />
-            <p class="message-help">
+            <p class="form-hint">
               Look up a user's warning history and issue or manage messaging warnings and bans.
             </p>
           </div>
-          <button type="submit" class="btn btn-outline">View user</button>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-outline">View user</button>
+          </div>
         </form>
         <p v-if="data.userError" class="message-error" role="alert">{{ data.userError }}</p>
         <div v-else-if="userDetail" class="message-moderation-detail">
@@ -589,33 +594,13 @@ function warningStateLabel(warning: { revokedAt?: number; acknowledgedAt?: numbe
 
 <style scoped>
 .moderation-filters {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
 }
 .moderation-filter-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 0.75rem;
-}
-.moderation-filter-actions {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-.moderation-filters select {
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-size: 0.875rem;
-}
-.moderation-filters select:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-3);
 }
 .moderation-user-form {
-  max-width: 32rem;
+  margin-top: 0;
 }
 </style>

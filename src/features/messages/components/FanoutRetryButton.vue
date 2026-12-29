@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { retryFanout } from "../api";
 import { displayError } from "../errors";
 
@@ -13,29 +15,25 @@ const props = withDefaults(
 
 const emit = defineEmits<{ retried: [] }>();
 const pending = ref(false);
-const error = ref<string | null>(null);
-const message = ref<string | null>(null);
-
-const statusText = computed(() => {
-  if (pending.value) return "Queueing retry...";
-  return error.value ?? message.value ?? "";
-});
+const state = ref<ActionState | null>(null);
+const successText = ref("");
 
 async function retry(): Promise<void> {
   if (pending.value) return;
   pending.value = true;
-  error.value = null;
-  message.value = null;
+  state.value = null;
+  successText.value = "";
   try {
     const result = await retryFanout(props.messageId);
     if (result.error) {
-      error.value = result.error;
+      state.value = { success: false, error: result.error };
       return;
     }
-    message.value = result.message ?? "Retry queued.";
+    successText.value = result.message ?? "Retry queued.";
+    state.value = { success: true };
     emit("retried");
   } catch (caught) {
-    error.value = displayError(caught);
+    state.value = { success: false, error: displayError(caught) };
   } finally {
     pending.value = false;
   }
@@ -48,6 +46,11 @@ async function retry(): Promise<void> {
     <button type="submit" class="btn btn-outline" :disabled="pending">
       {{ pending ? "Retrying..." : label }}
     </button>
-    <p class="message-status" aria-live="polite">{{ statusText }}</p>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Queueing retry..."
+      :success-text="successText"
+    />
   </form>
 </template>

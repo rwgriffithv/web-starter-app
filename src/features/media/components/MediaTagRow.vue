@@ -34,7 +34,7 @@ function countLabel(count: number): string {
       />
       <button
         type="submit"
-        class="btn btn-outline"
+        class="btn btn-outline btn-sm"
         :disabled="props.pending || name === props.tag.name"
         :aria-label="`Save rename for ${props.tag.name}`"
       >
@@ -44,7 +44,7 @@ function countLabel(count: number): string {
     <span class="media-tag-count">{{ countLabel(props.tag.referenceCount) }}</span>
     <button
       type="button"
-      class="btn btn-outline"
+      class="btn btn-outline btn-sm"
       :disabled="props.pending"
       :aria-label="`Delete tag ${props.tag.name}`"
       @click="emit('delete', props.tag)"

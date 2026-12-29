@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import type { MediaSettings } from "../types";
 import { saveMediaSettings } from "../api";
 import { mediaActionErrorText } from "../errors";
@@ -17,7 +19,8 @@ function buildValues(settings: MediaSettings): Record<string, string> {
 
 const values = ref<Record<string, string>>(buildValues(props.mediaSettings));
 const pending = ref(false);
-const error = ref<string | null>(null);
+const validationError = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
 
 watch(
   () => props.mediaSettings,
@@ -28,6 +31,7 @@ watch(
 
 async function handleSubmit(): Promise<void> {
   if (pending.value) return;
+  state.value = null;
   const patch: Record<string, number> = {};
   const invalid: string[] = [];
   for (const definition of props.mediaSettings.definitions) {
@@ -40,20 +44,24 @@ async function handleSubmit(): Promise<void> {
     patch[definition.key] = parsed;
   }
   if (invalid.length > 0) {
-    error.value = `Invalid value for: ${invalid.join(", ")}.`;
+    validationError.value = `Invalid value for: ${invalid.join(", ")}.`;
     return;
   }
   if (Object.keys(patch).length === 0) {
-    error.value = "No settings provided.";
+    validationError.value = "No settings provided.";
     return;
   }
+  validationError.value = null;
   pending.value = true;
-  error.value = null;
   try {
     await saveMediaSettings(patch);
+    state.value = { success: true };
     emit("changed");
   } catch (caught) {
-    error.value = mediaActionErrorText(caught, "Failed to update media settings.");
+    state.value = {
+      success: false,
+      error: mediaActionErrorText(caught, "Failed to update media settings."),
+    };
   } finally {
     pending.value = false;
   }
@@ -62,11 +70,11 @@ async function handleSubmit(): Promise<void> {
 
 <template>
   <form @submit.prevent="handleSubmit">
-    <div class="media-settings-grid">
+    <div class="form-grid">
       <div
         v-for="definition in props.mediaSettings.definitions"
         :key="definition.key"
-        class="media-setting-field"
+        class="form-field"
       >
         <label :for="`setting_${definition.key}`">
           {{ definition.label }}{{ definition.unit ? ` (${definition.unit})` : "" }}
@@ -80,43 +88,23 @@ async function handleSubmit(): Promise<void> {
           :max="definition.max"
           :disabled="pending"
         />
+        <p class="form-hint">
+          <code>{{ definition.key }}</code> · {{ definition.min }}–{{ definition.max }} · default
+          {{ definition.default }}
+        </p>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary media-settings-submit" :disabled="pending">
-      {{ pending ? "Saving…" : "Save" }}
-    </button>
-    <p v-if="error" class="media-form-error" role="alert">{{ error }}</p>
+    <p v-if="validationError" class="form-error" role="alert">{{ validationError }}</p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" :disabled="pending">
+        {{ pending ? "Saving..." : "Save settings" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="pending"
+      pending-text="Saving media settings..."
+      success-text="Media settings saved."
+    />
   </form>
 </template>
-
-<style scoped>
-.media-settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: 0.75rem;
-}
-.media-setting-field {
-  min-width: 0;
-}
-.media-setting-field label {
-  display: block;
-  font-size: 0.8rem;
-  margin-bottom: 0.25rem;
-}
-.media-setting-field input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-size: 0.85rem;
-}
-.media-settings-submit {
-  margin-top: 0.75rem;
-}
-.media-form-error {
-  font-size: 0.8rem;
-  color: #c0392b;
-  margin-top: 0.5rem;
-}
-</style>

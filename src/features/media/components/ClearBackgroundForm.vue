@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import { clearBackgroundTarget } from "../api";
 import { mediaActionErrorText } from "../errors";
 
@@ -10,7 +12,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ changed: [] }>();
 const pending = ref(false);
-const error = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
 
 async function handleSubmit(): Promise<void> {
   if (pending.value) return;
@@ -18,12 +20,15 @@ async function handleSubmit(): Promise<void> {
     return;
   }
   pending.value = true;
-  error.value = null;
+  state.value = null;
   try {
     await clearBackgroundTarget(props.target);
     emit("changed");
   } catch (caught) {
-    error.value = mediaActionErrorText(caught, "Failed to remove the background.");
+    state.value = {
+      success: false,
+      error: mediaActionErrorText(caught, "Failed to remove the background."),
+    };
   } finally {
     pending.value = false;
   }
@@ -33,17 +38,11 @@ async function handleSubmit(): Promise<void> {
 <template>
   <form @submit.prevent="handleSubmit">
     <input type="hidden" name="target" :value="props.target" />
-    <button type="submit" class="btn btn-outline" :disabled="pending">
-      {{ props.label }}
-    </button>
-    <p v-if="error" class="media-form-error" role="alert">{{ error }}</p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-outline" :disabled="pending">
+        {{ pending ? "Removing..." : props.label }}
+      </button>
+    </div>
+    <ActionMessage :state="state" :pending="pending" pending-text="Removing background..." />
   </form>
 </template>
-
-<style scoped>
-.media-form-error {
-  font-size: 0.8rem;
-  color: #c0392b;
-  margin-top: 0.5rem;
-}
-</style>

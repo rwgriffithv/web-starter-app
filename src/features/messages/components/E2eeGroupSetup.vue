@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
+import ActionMessage from "@/components/ui/ActionMessage.vue";
+import type { ActionState } from "@/lib/action-state";
 import {
   assertE2eeSupport,
   createGroupKeyAndWraps,
@@ -22,9 +24,18 @@ const props = defineProps<{
 const emit = defineEmits<{ updated: [] }>();
 
 const busy = ref(false);
-const message = ref<string | null>(null);
-const error = ref<string | null>(null);
+const state = ref<ActionState | null>(null);
+const successText = ref("");
 let attempted = false;
+
+function fail(error: string): void {
+  state.value = { success: false, error };
+}
+
+function succeed(message: string): void {
+  successText.value = message;
+  state.value = { success: true };
+}
 
 function setupErrorMessage(caught: unknown): string {
   const mapped = messageActionErrorMessage(caught);
@@ -34,35 +45,36 @@ function setupErrorMessage(caught: unknown): string {
 
 async function runSetup(): Promise<void> {
   busy.value = true;
-  error.value = null;
-  message.value = null;
+  state.value = null;
+  successText.value = "";
   try {
     await assertE2eeSupport();
     const local = await loadLocalIdentity(props.viewerAuthSub);
     if (!local) {
-      error.value = "Set up or restore your encryption identity in Message settings first.";
+      fail("Set up or restore your encryption identity in Message settings first.");
       return;
     }
     const context = await fetchWrapSetup(props.groupId);
     if (!context.ok) {
-      error.value = context.error ?? "Encryption setup could not be loaded right now.";
+      fail(context.error ?? "Encryption setup could not be loaded right now.");
       return;
     }
     const members = context.members ?? [];
     if (members.length > 0 && members.every((member) => member.hasWrap)) {
       if (!props.coverageComplete) {
-        error.value =
-          "Conversation encryption keys are stale for one or more members. Start a new encrypted conversation; old keys are not replaced automatically.";
+        fail(
+          "Conversation encryption keys are stale for one or more members. Start a new encrypted conversation; old keys are not replaced automatically.",
+        );
         return;
       }
-      message.value = "Conversation keys are ready.";
+      succeed("Conversation keys are ready.");
       emit("updated");
       return;
     }
     const missing = members.filter((member) => !member.hasWrap);
     if ((context.existingWrapCount ?? 0) === 0) {
       if (!props.isOwner) {
-        error.value = "Ask a conversation owner to finish encryption setup.";
+        fail("Ask a conversation owner to finish encryption setup.");
         return;
       }
       const recipients = members.map((member) => ({
@@ -76,16 +88,17 @@ async function runSetup(): Promise<void> {
       });
       const saved = await submitInitialWraps(props.groupId, created.wraps);
       if (!saved.success || saved.ok === false) {
-        error.value = saved.error ?? "Encryption setup could not be saved.";
+        fail(saved.error ?? "Encryption setup could not be saved.");
         return;
       }
-      message.value = "Encryption keys created for this conversation.";
+      succeed("Encryption keys created for this conversation.");
       emit("updated");
       return;
     }
     if (!props.ownWrap) {
-      error.value =
-        "Your key for this conversation is missing on this account. Restore your identity or ask a member to repair your key.";
+      fail(
+        "Your key for this conversation is missing on this account. Restore your identity or ask a member to repair your key.",
+      );
       return;
     }
     const groupKey = await unwrapGroupKey(props.ownWrap, local.privateIdentity);
@@ -101,13 +114,13 @@ async function runSetup(): Promise<void> {
     });
     const saved = await submitWrapRepairs(props.groupId, created.wraps);
     if (!saved.success || saved.ok === false) {
-      error.value = saved.error ?? "Encryption key repair could not be saved.";
+      fail(saved.error ?? "Encryption key repair could not be saved.");
       return;
     }
-    message.value = "Missing conversation keys repaired.";
+    succeed("Missing conversation keys repaired.");
     emit("updated");
   } catch (caught) {
-    error.value = setupErrorMessage(caught);
+    fail(setupErrorMessage(caught));
   } finally {
     busy.value = false;
   }
@@ -134,10 +147,16 @@ watch(() => [props.autoStart, props.isOwner], maybeAutoStart);
       This encrypted conversation needs one group key wrapped for every member before a message can
       be sent. Missing and stale keys block sends; no plaintext fallback is offered.
     </p>
-    <button type="button" class="btn btn-primary" :disabled="busy" @click="runSetup">
-      {{ busy ? "Finishing setup..." : "Create or repair conversation keys" }}
-    </button>
-    <p v-if="error" class="message-error" role="alert">{{ error }}</p>
-    <p v-else-if="message" class="message-status" role="status">{{ message }}</p>
+    <div class="form-actions">
+      <button type="button" class="btn btn-primary" :disabled="busy" @click="runSetup">
+        {{ busy ? "Finishing setup..." : "Create or repair conversation keys" }}
+      </button>
+    </div>
+    <ActionMessage
+      :state="state"
+      :pending="busy"
+      pending-text="Finishing encryption setup..."
+      :success-text="successText"
+    />
   </section>
 </template>
