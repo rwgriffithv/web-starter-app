@@ -26,8 +26,19 @@ layout and boundaries.
 - Use `<script setup lang="ts">` with explicit imports; no auto-import plugins.
 - Keep views thin: fetch through the feature API, coordinate state in the
   feature store or local composables, and keep reusable logic in pure modules.
-- Use setup stores (`defineStore("domain", () => ...)`) for cross-route state
-  only. Do not persist browser-only E2EE keys/backups in Pinia storage.
+- Follow [`vue-standards.md` §4](../agent-dev-env/rules/vue-standards.md#4-state-management)
+  for the Pinia vs local/props/provide-inject/storage decision criteria.
+- Cross-route API-backed state lives in feature setup stores:
+  `src/features/auth/store.ts` (`useAuthStore`),
+  `src/features/site/store.ts` (`useSiteStore`),
+  `src/features/media/store.ts` (`useAdminBackgroundStore`), and
+  `src/features/messages/store.ts` (`useMessagesLayoutStore`). Do not add ad hoc
+  reactive singletons or fallback composables for shared domain state.
+- Keep route page data, form drafts/validation/actions, uploads and progress,
+  media derivative polling, speech controllers/streaming, message drafts
+  (`src/lib/message-drafts.ts`), and sidebar/drawer UI state component-local or
+  in explicit storage helpers. Do not persist browser-only E2EE keys/backups in
+  Pinia.
 - Router guards are centralized in `src/app/router.ts`. Only `/admin/**`
   redirects unauthenticated/non-admin users to `/login`; `/login` redirects
   admins only; `/messages/**` and `/features/speech` render signed-out states.

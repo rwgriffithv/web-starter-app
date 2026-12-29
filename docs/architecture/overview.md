@@ -55,6 +55,18 @@ The exact BFF route table lives in
 | Deployment     | Multi-stage Docker with separate `prod` and `caddy` targets                                   | Production app image has Go only; Caddy image has static assets only                                                                               |
 | TLS            | Cloudflare edge                                                                               | The tunnel is outbound-only; Caddy serves HTTP behind it                                                                                           |
 
+## Browser State Ownership
+
+Browser state follows the
+[Vue state-management rules](../../agent-dev-env/rules/vue-standards.md#4-state-management).
+Feature Pinia setup stores own API-backed cross-route state: `useAuthStore`,
+`useSiteStore`, `useAdminBackgroundStore`, and `useMessagesLayoutStore`. Route
+page data, forms, uploads and progress, media derivative polling, speech
+controllers, and sidebar UI remain component-local. Per-tab message drafts stay
+in the explicit `sessionStorage` helper `src/lib/message-drafts.ts`. Pinia is
+not a persistence layer or secret store; layout owners reset their stores and
+cancel in-flight requests on unmount.
+
 ## Technology Stack
 
 | Layer         | Technology                                        | Purpose                                                                    |

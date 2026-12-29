@@ -15,6 +15,11 @@ navigation guards are UX only. Unauthorized requests never receive admin data.
 - **Route guard and shell:** `src/app/router.ts` marks `/admin/**` routes with
   `requiresAdmin` and applies the `admin` layout. `src/components/layout/
   AdminShell.vue` provides the collapsible sidebar and admin background.
+- **Admin background refresh:** The shell and `/admin/media` share
+  `useAdminBackgroundStore` so successful admin-background mutations refresh
+  the persistent shell background in place with a fresh private capability.
+  Behavior and lifecycle are owned by
+  [Media Admin & Library](media-admin.md).
 - **Responsive behavior:** At 900px and wider the sidebar is inline; below
   900px it becomes an overlay drawer scoped to the admin area (not covering the
   global site header/footer). The scrim, close button, Escape, or link

@@ -77,6 +77,18 @@ only when the target points at the uploaded asset and the matching library
 reference exists with expected tags. Otherwise it shows an ambiguous failure
 and refreshes so the user can inspect before retrying.
 
+### Admin background shell refresh
+
+`AdminShell` and `/admin/media` share `useAdminBackgroundStore` in
+`src/features/media/store.ts`. Successful admin-target uploads, library
+selections, and removals on `/admin/media` reload the store from
+`GET /api/admin/backgrounds`, which mints a fresh short-lived private
+capability; the persistent shell background and the page preview update or clear
+in place without a document reload. Home-background and media-settings changes
+remain page-local. The admin shell calls `load()` on mount and `reset()` on
+unmount, aborting in-flight requests and clearing private state and
+capabilities. Stale responses cannot overwrite newer loads.
+
 ## Library Management
 
 `/admin/media/library` separates Public and Private views with URL state

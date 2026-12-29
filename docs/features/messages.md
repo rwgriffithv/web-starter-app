@@ -147,6 +147,11 @@ Signed-out visits show a sign-in prompt and fetch no message data; signed-out
 mutation endpoints reject with an authorization error. Admin views are protected
 by the centralized router guard and server-side admin checks.
 
+`/messages/**` layout state (`configured`, `moderationStatus`, and loading
+state) is owned by the Pinia setup store in `src/features/messages/store.ts`.
+`MessagesLayoutShell.vue` loads it on mount and auth-identity changes and resets
+it when the layout unmounts.
+
 ## Server Modules and Boundaries
 
 | Path                                                                                             | Role                                                                                                                  |
