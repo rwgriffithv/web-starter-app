@@ -10,6 +10,7 @@ import type {
 
 export type ImageLoading = "eager" | "lazy";
 export type ImageDecoding = "async" | "sync" | "auto";
+export type ImageFetchPriority = "high" | "low" | "auto";
 
 /** The capability URL scope already rendered for a media element or page. */
 export type MediaUrlScope =

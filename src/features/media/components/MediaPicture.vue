@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import type { ImageDecoding, ImageLoading, PictureImageView } from "@/lib/media-delivery";
+import type {
+  ImageDecoding,
+  ImageFetchPriority,
+  ImageLoading,
+  PictureImageView,
+} from "@/lib/media-delivery";
 
 const props = withDefaults(
   defineProps<{
@@ -7,6 +12,7 @@ const props = withDefaults(
     alt: string;
     loading?: ImageLoading;
     decoding?: ImageDecoding;
+    fetchPriority?: ImageFetchPriority | undefined;
   }>(),
   {
     loading: "lazy",
@@ -32,6 +38,7 @@ const props = withDefaults(
       :height="props.picture.img.height"
       :loading="props.loading"
       :decoding="props.decoding"
+      :fetchpriority="props.fetchPriority"
       :alt="props.alt"
     />
   </picture>

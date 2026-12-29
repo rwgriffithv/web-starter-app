@@ -127,6 +127,12 @@ contain file names only — never URLs, tokens, or paths.
   under those hooks. `MediaPicture`/`MediaVideo` keep internal markup, and
   `MediaVideo` exposes `media-video-background` and `media-video-player`
   variant classes.
+- Page backgrounds are LCP candidates: `MediaBackground` sets
+  `fetchpriority="high"` only for the `page` variant's image or video poster.
+  Preview variants and all other media keep the browser's default priority so
+  thumbnails and previews do not compete with critical JS/CSS or route/API
+  readiness. Page backgrounds use the large viewport height so mobile browser
+  chrome showing or hiding does not rescale the cover image during scroll.
 - `MediaVideo` polls pending derivatives through a bounded composable that
   pauses while user-initiated playback is active; decorative autoplaying
   backgrounds continue refreshing so they adopt ready sources. Audio uses Ogg

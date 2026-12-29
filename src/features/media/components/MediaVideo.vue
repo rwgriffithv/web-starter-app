@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import type { VideoDeliveryView } from "@/lib/media-delivery";
+import type { ImageFetchPriority, VideoDeliveryView } from "@/lib/media-delivery";
 import MediaPicture from "./MediaPicture.vue";
 
 const props = withDefaults(
@@ -10,6 +10,7 @@ const props = withDefaults(
     label?: string;
     showStatus?: boolean;
     statusClassName?: string | undefined;
+    posterFetchPriority?: ImageFetchPriority | undefined;
   }>(),
   {
     variant: "player",
@@ -124,7 +125,13 @@ const statusClass = computed(() =>
         :data-visible="overlayVisible ? 'true' : 'false'"
         aria-hidden="true"
       >
-        <MediaPicture :picture="props.view.poster" alt="" loading="eager" decoding="async" />
+        <MediaPicture
+          :picture="props.view.poster"
+          alt=""
+          loading="eager"
+          decoding="async"
+          :fetch-priority="props.posterFetchPriority"
+        />
       </div>
       <div
         v-else
@@ -133,7 +140,13 @@ const statusClass = computed(() =>
         data-visible="true"
         aria-hidden="true"
       >
-        <MediaPicture :picture="props.view.poster" alt="" loading="eager" decoding="async" />
+        <MediaPicture
+          :picture="props.view.poster"
+          alt=""
+          loading="eager"
+          decoding="async"
+          :fetch-priority="props.posterFetchPriority"
+        />
       </div>
     </template>
 

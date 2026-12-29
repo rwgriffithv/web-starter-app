@@ -4,6 +4,7 @@ import {
   buildMediaDelivery,
   mediaFileUrlBuilder,
   type BackgroundDeliveryView,
+  type ImageFetchPriority,
   type MediaUrlScope,
   type VideoDeliveryView,
 } from "@/lib/media-delivery";
@@ -32,6 +33,10 @@ const className = computed(() => (preview.value ? "media-background-preview" : "
 const showStatus = computed(() => preview.value);
 const statusClassName = computed(() =>
   preview.value ? "media-background-preview-status" : undefined,
+);
+// Only a full-page background is an LCP candidate; previews keep default priority.
+const backgroundFetchPriority = computed<ImageFetchPriority | undefined>(() =>
+  preview.value ? undefined : "high",
 );
 
 const polled = ref<BackgroundDeliveryView | null>(null);
@@ -86,6 +91,7 @@ useMediaDerivativePoll({
         alt=""
         loading="eager"
         decoding="async"
+        :fetch-priority="backgroundFetchPriority"
         class="media-background-picture"
       />
     </template>
@@ -97,6 +103,7 @@ useMediaDerivativePoll({
         class="media-background-video"
         :show-status="showStatus"
         :status-class-name="statusClassName"
+        :poster-fetch-priority="backgroundFetchPriority"
       />
     </template>
     <div class="media-background-overlay" />

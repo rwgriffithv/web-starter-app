@@ -558,7 +558,13 @@ footer {
 
 .media-background {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  left: 0;
+  /* The large viewport height stays constant when mobile browser chrome
+     shows or hides, so the cover-scaled background does not zoom on scroll. */
+  height: 100vh;
+  height: 100lvh;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
