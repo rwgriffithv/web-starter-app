@@ -22,12 +22,12 @@ import {
   toOutboxFanoutProgressView,
 } from "../format";
 import { resolveThreadLabelView, resolveGroupLabelView } from "../labels";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import { parseOpaqueCursor, queryHref } from "../pagination";
 import type { ActionResult, OutboxDetailData, SecureSubmitPayload } from "../types";
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<OutboxDetailData | null>(null);
@@ -43,7 +43,7 @@ const id = computed(() => {
 });
 const basePath = computed(() => `/messages/outbox/${encodeURIComponent(id.value)}`);
 const deliveriesCursor = computed(() => parseOpaqueCursor(route.query.deliveriesCursor));
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 
 const content = computed(() =>
   data.value ? resolveMessageContent(data.value.detail.message) : null,

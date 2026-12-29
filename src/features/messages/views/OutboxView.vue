@@ -11,7 +11,7 @@ import {
   messageActionErrorMessage,
 } from "../errors";
 import { toOutboxListRowView } from "../format";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import {
   nextHrefFor,
   outboxHref,
@@ -23,7 +23,7 @@ import {
 import type { OutboxListData } from "../types";
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<OutboxListData | null>(null);
@@ -34,7 +34,7 @@ let controller: AbortController | null = null;
 
 const parsedStack = computed(() => parseCursorStack(route.query.cursor));
 const stack = computed(() => (parsedStack.value.valid ? parsedStack.value.stack : []));
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 
 const rows = computed(() =>
   (data.value?.items ?? []).map((message) => toOutboxListRowView(message)),

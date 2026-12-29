@@ -20,7 +20,7 @@ import {
   resolveGroupDisplayName,
   resolveThreadLabelView,
 } from "../labels";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import type {
   InboxDetailData,
   ActionResult,
@@ -30,7 +30,7 @@ import type {
 } from "../types";
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<InboxDetailData | null>(null);
@@ -43,7 +43,7 @@ const id = computed(() => {
   const raw = route.params.id;
   return typeof raw === "string" ? raw : "";
 });
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 const reloadPath = computed(() => `/messages/inbox/${encodeURIComponent(id.value)}`);
 
 const content = computed(() =>

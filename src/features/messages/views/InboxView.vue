@@ -11,7 +11,7 @@ import {
   messageActionErrorMessage,
 } from "../errors";
 import { toDisplayLabelMap, toInboxListRowView } from "../format";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import {
   inboxHref,
   nextHrefFor,
@@ -24,7 +24,7 @@ import {
 import type { InboxListData } from "../types";
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<InboxListData | null>(null);
@@ -36,7 +36,7 @@ let controller: AbortController | null = null;
 const state = computed(() => normalizeInboxState(route.query.state));
 const parsedStack = computed(() => parseCursorStack(route.query.cursor));
 const stack = computed(() => (parsedStack.value.valid ? parsedStack.value.stack : []));
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 
 const rows = computed(() => {
   if (!data.value) return [];

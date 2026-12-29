@@ -26,7 +26,7 @@ import {
   type MessageContentView,
 } from "../format";
 import { resolveThreadLabelView } from "../labels";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import { nextCursorHref, parseCursorStack, previousCursorHref, topCursor } from "../pagination";
 import { buildThreadTree } from "../thread-tree";
 import type {
@@ -47,7 +47,7 @@ interface ReplyRow {
 }
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<ThreadDetailData | null>(null);
@@ -62,7 +62,7 @@ const id = computed(() => {
   return typeof raw === "string" ? raw : "";
 });
 const basePath = computed(() => `/messages/threads/${encodeURIComponent(id.value)}`);
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 const parsedStack = computed(() => parseCursorStack(route.query.cursor));
 const stack = computed(() => (parsedStack.value.valid ? parsedStack.value.stack : []));
 

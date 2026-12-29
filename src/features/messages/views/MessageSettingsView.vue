@@ -9,11 +9,11 @@ import DisplayNameForm from "../components/DisplayNameForm.vue";
 import MessageNav from "../components/MessageNav.vue";
 import PreferencesForms from "../components/PreferencesForms.vue";
 import { isAbortError, messageActionErrorMessage } from "../errors";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import type { MessageSettingsData } from "../types";
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<MessageSettingsData | null>(null);
@@ -22,7 +22,7 @@ const error = ref<string | null>(null);
 const displayName = ref("");
 let controller: AbortController | null = null;
 
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 const verifiedNotice = computed(() => route.query.verified === "1");
 const addressState = computed(() => data.value?.address ?? null);
 const preferencesModel = computed(() => {

@@ -7,11 +7,11 @@ import CreateConversationForm from "../components/CreateConversationForm.vue";
 import MessageNav from "../components/MessageNav.vue";
 import SendDirectForm from "../components/SendDirectForm.vue";
 import { isAbortError, messageActionErrorMessage } from "../errors";
-import { useMessagesLayoutState } from "../layout";
+import { useMessagesLayoutStore } from "../store";
 import type { NewMessageData } from "../types";
 
 const auth = useAuthStore();
-const layout = useMessagesLayoutState();
+const layout = useMessagesLayoutStore();
 const route = useRoute();
 
 const data = shallowRef<NewMessageData | null>(null);
@@ -22,7 +22,7 @@ let controller: AbortController | null = null;
 const mode = computed<"direct" | "group">(() =>
   route.query.type === "group" ? "group" : "direct",
 );
-const configured = computed(() => layout.configured.value && data.value?.configured !== false);
+const configured = computed(() => layout.configured && data.value?.configured !== false);
 
 async function load(): Promise<void> {
   controller?.abort();
