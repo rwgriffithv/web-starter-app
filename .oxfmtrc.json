@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "tabWidth": 2,
+  "useTabs": false,
+  "semi": true,
+  "singleQuote": false,
+  "trailingComma": "all",
+  "bracketSpacing": true,
+  "arrowParens": "always",
+  "endOfLine": "lf",
+  "vueIndentScriptAndStyle": false,
+  "ignorePatterns": [
+    "node_modules/**",
+    "dist/**",
+    ".cache/**",
+    "data/**",
+    "backups/**",
+    "web-deploy-env/**",
+    "agent-dev-env/**",
+    "docs/tmp/**",
+    "package-lock.json",
+    "e2e/**/*.ts"
+  ]
+}

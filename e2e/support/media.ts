@@ -67,7 +67,7 @@ export function firstSrcSetUrl(srcSet: string | null): string {
 }
 
 
-/** Collect console/page errors that indicate a React hydration mismatch. */
+/** Collect console/page errors that indicate a client mount or hydration mismatch. */
 export function collectHydrationWarnings(page: Page): string[] {
   const warnings: string[] = [];
   const consider = (text: string): void => {

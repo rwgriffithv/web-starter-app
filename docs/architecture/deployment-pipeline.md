@@ -1,106 +1,125 @@
 # Deployment Pipeline
 
-- **Date:** 2026-12-10
-- **Scope:** How this application plugs into the shared deployment lifecycle.
-  Host setup, images, Compose, deploy mechanics, and backups are owned by
-  [`web-deploy-env`](../../web-deploy-env/README.md).
+- **Date:** 2026-12-29
+- **Scope:** How this Vue/Go application plugs into the shared deployment
+  lifecycle. Host setup, images, Compose, deploy mechanics, and backups are
+  owned by [`web-deploy-env`](../../web-deploy-env/README.md).
 
 ## Ownership
 
 The toolkit is the source of truth for everything outside the application:
 
-| Topic | Authoritative document |
-|---|---|
-| Lifecycle order, service architecture, hardening, operation | [`web-deploy-env/README.md`](../../web-deploy-env/README.md) |
-| `setup-host.sh` → `bootstrap.sh` → `deploy.sh` contracts, copy-vs-symlink, env initialization | [`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md) |
-| Deploy steps, guards, failure behavior | [`web-deploy-env/docs/deploy-script.md`](../../web-deploy-env/docs/deploy-script.md) |
-| Backup/restore and the restore drill | [`web-deploy-env/docs/backup-restore.md`](../../web-deploy-env/docs/backup-restore.md) |
-| Deployment identity and multiple deployments per host | [`web-deploy-env/docs/deployment-identity.md`](../../web-deploy-env/docs/deployment-identity.md), [`host-multi-deployment.md`](../../web-deploy-env/docs/host-multi-deployment.md) |
-| Configuration ownership and precedence | [configuration.md](configuration.md) |
+| Topic                                                                                         | Authoritative document                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lifecycle order, service architecture, hardening, operation                                   | [`web-deploy-env/README.md`](../../web-deploy-env/README.md)                                                                                                                       |
+| App build targets, image contract, env keys, Caddy contract, Dockerfile catalog               | [`web-deploy-env/docs/app-service-contract.md`](../../web-deploy-env/docs/app-service-contract.md)                                                                                 |
+| `setup-host.sh` → `bootstrap.sh` → `deploy.sh` contracts, copy-vs-symlink, env initialization | [`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md)                                                                                       |
+| Deploy steps, guards, failure behavior                                                        | [`web-deploy-env/docs/deploy-script.md`](../../web-deploy-env/docs/deploy-script.md)                                                                                               |
+| Backup/restore and the restore drill                                                          | [`web-deploy-env/docs/backup-restore.md`](../../web-deploy-env/docs/backup-restore.md)                                                                                             |
+| Deployment identity and multiple deployments per host                                         | [`web-deploy-env/docs/deployment-identity.md`](../../web-deploy-env/docs/deployment-identity.md), [`host-multi-deployment.md`](../../web-deploy-env/docs/host-multi-deployment.md) |
+| Configuration ownership and precedence                                                        | [configuration.md](configuration.md)                                                                                                                                               |
 
-The parent repository owns the application code, the build commands, the
-one-shot seed command, and the app health route. It does not maintain a second
-copy of the toolkit's setup or deploy instructions.
+The parent owns the application code, root `Dockerfile` selection symlink,
+`Caddyfile.app` route policy, toolchain config, `server/` Go module, and seed
+entrypoint. It does not maintain a second copy of the toolkit's setup or deploy
+instructions.
 
 ## What the Parent Contributes
 
-### Build commands
+### Build selection and route policy
 
-Inside the devcontainer, the production build is verified with:
+- Root `Dockerfile` is a tracked symlink to
+  `web-deploy-env/templates/Dockerfile.vite-go`. It defines:
+  - `web-build`: Node/ts-base stage running `npm ci` and `npm run build` to
+    produce `dist/`;
+  - `caddy`: Caddy base with `dist/` baked at `/srv/app`;
+  - `server-build`: Go builder stage producing the static `app-server` binary;
+  - `prod`: Go runtime base with `/app/server`, `/app/start`,
+    `/app/healthcheck`, and `/app/seed` (no Node).
+- `Caddyfile.app` is committed in the parent and mounted read-only by Compose.
+  It routes `/api/*` through the shared `(app_proxy)` snippet, serves existing
+  `/assets/*` immutably with 404 for missing assets, and serves `/index.html`
+  (`Cache-Control: no-cache`) for SPA client routes.
+
+### Commands
+
+Inside the devcontainer, verify the same artifacts the image builds:
 
 ```bash
-npm run build         # next build — compiles all routes
-npm run build:seed    # tsc — compiles the one-shot seed command to dist/
-npm run typecheck     # tsc --noEmit
-npm run typecheck:test # tsc --noEmit -p tsconfig.test.json
+npm run lint
+npm run format:check
+npm run typecheck
+npm run typecheck:test
+npm run typecheck:node
+npm run check:toolchain
+npm run test:layout
+npm run check:layout
+npm test
+npm run build
+npm run test:server        # go -C server test -race ./...
 ```
 
-`npm run build:seed` emits `dist/scripts/seed.js`, which the app image copies
-for the Compose `seed` service.
+The Docker `prod` target runs `go build ./cmd/app-server`; no seed bundle is
+compiled into `dist/` because `app-server` owns the seed subcommand.
 
 ### One-shot seed job
 
 `deploy.sh` starts the present backend services and waits for their health
-checks, then runs the compose `seed` service (when the model has one) before
-starting (or restarting) the rest of the stack. The seed follows the stages in
+checks, then runs the Compose `seed` service (`/app/seed` → `/app/server seed`)
+before starting or restarting the stack. The seed follows
 [auth-initialization.md](auth-initialization.md): it registers the first-party
-client and the present services' capability contracts, reconciles the
-configured admin account (`src/lib/initial-admin.ts`), and seeds the optional
-active interrupt profile only when absent. Account reconciliation works as
-follows:
+client and present-service capability contracts, reconciles the configured
+admin account, and seeds the optional active interrupt profile only when
+absent. A seed failure stops the new release; a previously running release
+keeps serving.
 
-- When auth has no accounts, it creates the first admin from
-  `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env.seed`.
-- When `ADMIN_PASSWORD` is set, it enforces that named account (password,
-  active state, app role).
-- A missing username outside development fails closed, even when the password
-  is also empty; a missing password with a username configured skips
-  reconciliation with a warning. Banned or soft-deleted accounts fail instead
-  of being restored.
-- A seed failure stops the new release; a previously running release keeps
-  serving.
-
-The app service loads only `.env.app`; the seed service loads `.env.app` plus
-`.env.seed`. The long-running app therefore never receives the admin password,
-and no entrypoint filter or marker is involved. Local `npm run dev` loads
-`.env.seed` only for the dev-only startup fallback in `src/instrumentation.ts`.
-This is initialization, not migration — see
-[`auth-initialization.md`](auth-initialization.md) and
-[`seeding-standards.md`](../../agent-dev-env/rules/seeding-standards.md).
+The long-running app service loads only `.env.app` and never receives
+`ADMIN_PASSWORD` or `.env.seed`. Local `npm run dev` runs the seed as a
+separate best-effort child with `.env.seed` + dev defaults after backend
+health waits, while `serve` starts without seed credentials.
 
 ### App health route
 
-The parent-owned `/api/health` route verifies that the HTTP server responds
-and SQLite answers `SELECT 1`. Caddy blocks it publicly; Compose probes it
-inside the app container on `PORT`. See
+`GET /api/health` verifies the Go HTTP server responds and SQLite answers
+`SELECT 1`. Caddy blocks it publicly; Compose probes it inside the app
+container via `/app/healthcheck` on `APP_SERVER_PORT`. See
 [`docs/features/api-health.md`](../features/api-health.md).
 
 ## Local Verification
 
-Before deploying, verify the same artifacts the image will build:
-
 ```bash
+npm run config:check -- --allow-incomplete
+npm run check:node
+npm run check:toolchain
+npm run test:layout
+npm run check:layout
 npm run lint
 npm run typecheck
 npm run typecheck:test
+npm run typecheck:node
+npm run format:check
 npm test
 npm run build
-npm run build:seed
-npm run test:seed
-npm run config:check
+cd server && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./... && go build ./...
 ```
 
-After a local dev run or a seed run, inspect the service databases:
+Parent CI also builds the root `Dockerfile` `prod` and `caddy` targets, asserts
+the app contract executables and absence of Node in both production images,
+validates the Compose model and service/security settings, validates the
+toolkit `Caddyfile` with the parent `Caddyfile.app`, and runs the isolated E2E
+suite.
+
+After a local dev or seed run, inspect the app database:
 
 ```bash
-sqlite3 data/app/sqlite/dev.db ".tables"          # user_roles verified_identities site_config message_crypto_identities message_crypto_backups message_crypto_group_wraps message_prepared_sends
-sqlite3 data/auth/db/auth.db "SELECT username, name FROM users;"
-sqlite3 data/message/db/message.db ".tables"
+sqlite3 data/app/sqlite/dev.db ".tables"
+# user_roles verified_identities site_config message_crypto_identities
+# message_crypto_backups message_crypto_group_wraps message_prepared_sends
 ```
 
 ## Release Checklist
 
-The operational checklist and the toolkit's full deployment checklist are owned
-by [`web-deploy-env/README.md`](../../web-deploy-env/README.md#deployment-checklist).
+The operational checklist and full deployment checklist are owned by
+[`web-deploy-env/README.md`](../../web-deploy-env/README.md#deployment-checklist).
 The parent-specific smoke check lives in
 [`README.md`](../../README.md#deploy-smoke-checklist).

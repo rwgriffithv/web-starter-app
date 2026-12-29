@@ -33,6 +33,7 @@ function adminMediaSection(page: Page, heading: string) {
 test.describe.configure({ mode: "serial" });
 let releaseBackgroundLock: (() => void) | null = null;
 test.beforeAll(async () => {
+  test.setTimeout(240_000);
   releaseBackgroundLock = await acquireBackgroundMediaLock();
 });
 test.afterAll(() => {

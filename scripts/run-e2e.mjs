@@ -2,7 +2,7 @@
 // Authoritative E2E entry point. It prepares everything Playwright needs
 // outside webServer.timeout, then launches the project-local Playwright CLI
 // with PLAYWRIGHT_BROWSERS_PATH already set.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +11,6 @@ import { ensureChromium } from "./playwright-browsers.mjs";
 import { findBusyPorts, resolveE2EPorts } from "./ports.mjs";
 
 const root = process.cwd();
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const playwrightCli = path.join(
   root,
   "node_modules",
@@ -24,21 +23,14 @@ function fail(message) {
   process.exit(1);
 }
 
-function usage() {
-  console.log("Usage: node scripts/run-e2e.mjs [--ui]");
-}
-
 const cliArgs = process.argv.slice(2);
 let ui = false;
 for (const arg of cliArgs) {
-  if (arg === "--ui") {
-    ui = true;
-  } else if (arg === "-h" || arg === "--help") {
-    usage();
+  if (arg === "--ui") ui = true;
+  else if (arg === "-h" || arg === "--help") {
+    console.log("Usage: node scripts/run-e2e.mjs [--ui]");
     process.exit(0);
-  } else {
-    fail(`unknown argument: ${arg}; usage: node scripts/run-e2e.mjs [--ui]`);
-  }
+  } else fail(`unknown argument: ${arg}; usage: node scripts/run-e2e.mjs [--ui]`);
 }
 
 const merged = loadEnv([".env", ".env.app", ".env.seed"]);
@@ -66,10 +58,9 @@ try {
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
-for (const [name, value] of Object.entries(ports)) {
-  process.env[name] = value;
-}
-const appPort = ports.E2E_PORT;
+for (const [name, value] of Object.entries(ports)) process.env[name] = value;
+const vitePort = ports.E2E_PORT;
+const serverPort = ports.E2E_SERVER_PORT;
 const mediaPort = ports.E2E_MEDIA_PORT;
 const authPort = ports.E2E_AUTH_PORT;
 const speechPort = ports.E2E_SPEECH_PORT;
@@ -81,7 +72,8 @@ Object.assign(process.env, {
   E2E: "1",
   ADMIN_USERNAME: username,
   ADMIN_PASSWORD: password,
-  PORT: appPort,
+  APP_VITE_PORT: vitePort,
+  APP_SERVER_PORT: serverPort,
   MEDIA_PORT: mediaPort,
   AUTH_PORT: authPort,
   SPEECH_PORT: speechPort,
@@ -96,7 +88,6 @@ Object.assign(process.env, {
   MESSAGE_CURSOR_KEY: crypto.randomBytes(32).toString("hex"),
   MESSAGE_CONTENT_KEY: crypto.randomBytes(32).toString("hex"),
   SPEECH_INTERRUPT_PROFILE: "interrupt",
-  // Fresh message databases read these as first-boot setting seeds.
   MESSAGE_RATE_LIMIT_SEND: "100000",
   MESSAGE_RATE_LIMIT_SEND_GLOBAL: "100000",
   MESSAGE_RATE_LIMIT_READ: "100000",
@@ -114,7 +105,8 @@ Object.assign(process.env, {
 });
 
 const busy = await findBusyPorts([
-  { label: "app", port: appPort, envName: "E2E_PORT" },
+  { label: "vite", port: vitePort, envName: "E2E_PORT" },
+  { label: "app server", port: serverPort, envName: "E2E_SERVER_PORT" },
   { label: "media", port: mediaPort, envName: "E2E_MEDIA_PORT" },
   { label: "auth", port: authPort, envName: "E2E_AUTH_PORT" },
   { label: "speech", port: speechPort, envName: "E2E_SPEECH_PORT" },
@@ -131,21 +123,15 @@ if (busy.length > 0) {
   fail("refusing to start a disposable E2E stack on an occupied port");
 }
 
-console.log("[e2e] building the seed...");
-const seed = spawnSync(npm, ["run", "build:seed"], { cwd: root, env: process.env, stdio: "inherit" });
-if (seed.error) fail(`seed build failed: ${seed.error.message}`);
-if (seed.status !== 0) fail(`seed build failed (exit ${seed.status ?? "unknown"})`);
-
 const binDir = path.join(root, ".cache", "e2e", "bin");
 fs.mkdirSync(binDir, { recursive: true });
 
-// The services are standalone Go modules (web-deploy-env commits no workspace).
-function buildGo(label, dir, output) {
+function buildGo(label, dir, target, output) {
   return new Promise((resolve, reject) => {
     console.log(`[e2e] building ${label}...`);
-    const child = spawn("go", ["build", "-o", output, "./cmd/server"], {
+    const child = spawn("go", ["build", "-o", output, target], {
       cwd: path.join(root, dir),
-      env: { ...process.env, GOWORK: "off" },
+      env: { ...process.env, GOWORK: "off", GOFLAGS: "" },
       stdio: "inherit",
     });
     child.on("error", (error) => reject(new Error(`${label} build failed: ${error.message}`)));
@@ -157,24 +143,33 @@ function buildGo(label, dir, output) {
 }
 
 await Promise.all([
-  buildGo("auth server", "web-deploy-env/auth-server", path.join(binDir, "auth-server")),
-  buildGo("media server", "web-deploy-env/media-server", path.join(binDir, "media-server")),
-  buildGo("message server", "web-deploy-env/message-server", path.join(binDir, "message-server")),
+  buildGo("app server", "server", "./cmd/app-server", path.join(binDir, "app-server")),
+  buildGo(
+    "auth server",
+    "web-deploy-env/auth-server",
+    "./cmd/server",
+    path.join(binDir, "auth-server"),
+  ),
+  buildGo(
+    "media server",
+    "web-deploy-env/media-server",
+    "./cmd/server",
+    path.join(binDir, "media-server"),
+  ),
+  buildGo(
+    "message server",
+    "web-deploy-env/message-server",
+    "./cmd/server",
+    path.join(binDir, "message-server"),
+  ),
 ]);
 
 await ensureChromium();
-
-if (!fs.existsSync(playwrightCli)) {
+if (!fs.existsSync(playwrightCli))
   fail(`Playwright CLI not found at ${playwrightCli}. Run npm ci first.`);
-}
 
 const args = ui ? ["test", "--ui"] : ["test"];
-const child = spawn(playwrightCli, args, {
-  cwd: root,
-  env: process.env,
-  stdio: "inherit",
-});
-
+const child = spawn(playwrightCli, args, { cwd: root, env: process.env, stdio: "inherit" });
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     if (child.exitCode === null) child.kill(signal);

@@ -1,195 +1,191 @@
 # Admin Dashboard
 
-- **Date:** 2026-12-19
-- **Scope:** Admin panel routes, sidebar layout, and page descriptions
+- **Date:** 2026-12-29
+- **Scope:** Admin panel routes, sidebar layout, and page behavior
 
 ## Overview
 
-The admin dashboard is a set of protected routes under `/admin`. Access is controlled at the layout level — all routes within `/admin/*` require a valid admin session. Unauthenticated users are redirected to `/login`.
+The admin dashboard is a set of protected routes under `/admin`. The Vue router
+guard redirects unauthenticated or non-admin users to `/login`; every admin API
+route in the Go app server independently enforces the `admin` role, so client
+navigation guards are UX only. Unauthorized requests never receive admin data.
 
 ## Layout
 
-The admin layout (`src/app/admin/layout.tsx`) provides:
-
-- **Guard** — Calls `isAdmin()`; redirects to `/login` if not authenticated
-- **Admin shell** (`admin-shell.tsx`, a Client Component) — Wraps the page in a collapsible sidebar and its toggle:
-  - At 900px and wider the sidebar is inline; the **Admin menu** toggle collapses or restores it.
-  - Below 900px it is an overlay drawer scoped to the admin area (it never covers the global site header or footer), closed by default. The scrim, the sidebar close button, Escape, or following a link closes it, and the page content is `inert` while it is open.
-- **Sidebar** — Dark-themed navigation panel with links to Dashboard, Users, Sessions, Auth, Media, Library, Speech, Messages, and Settings, plus **Back to Site**
-- Session controls (sign-out) live in the global site header, which stays visible above the admin panel; the sidebar has none. The user marker is a floating translucent-white chip just below the header, left-aligned with the site name; it is hidden on admin routes so it cannot cover the sidebar heading or the Admin menu toggle.
-
-```
-┌─────────────────────────────────────────┐
-│  ┌──────────┐  ┌──────────────────────┐ │
-│  │          │  │                      │ │
-│  │  Admin   │  │  Dashboard           │ │
-│  │  Panel   │  │  Description text    │ │
-│  │          │  │                      │ │
-│  │  ►Dashboard│  │  [Stats Cards]       │ │
-│  │  Users   │  │                      │ │
-│  │  Auth    │  │  Recent Users Table  │ │
-│  │  Media   │  │                      │ │
-│  │  Speech  │  │                      │ │
-│  │  Settings│  │                      │ │
-│  │          │  │                      │ │
-│  │  ← Site  │  │                      │ │
-│  └──────────┘  └──────────────────────┘ │
-└─────────────────────────────────────────┘
-```
-
-Below 900px, admin data tables render as labeled stacked cards (each cell carries its column name in `data-label`); at wider sizes they remain tables inside a `.table-wrap` container so a dense table scrolls within the content column instead of the page.
+- **Route guard and shell:** `src/app/router.ts` marks `/admin/**` routes with
+  `requiresAdmin` and applies the `admin` layout. `src/components/layout/
+  AdminShell.vue` provides the collapsible sidebar and admin background.
+- **Responsive behavior:** At 900px and wider the sidebar is inline; below
+  900px it becomes an overlay drawer scoped to the admin area (not covering the
+  global site header/footer). The scrim, close button, Escape, or link
+  navigation closes it; page content is `inert` while open.
+- **Sidebar links:** Dashboard, Users, Sessions, Auth, Media, Library, Speech,
+  Messages, Groups, Moderation, and Settings, plus **Back to Site**. Session
+  sign-out lives in the global site header.
 
 ## Routes
 
 ### `/admin` — Dashboard Overview
 
-The main dashboard page (`src/app/admin/page.tsx`) renders:
+`src/features/admin/views/AdminDashboardView.vue` reads
+`GET /api/admin/dashboard` and renders:
 
-**Stats Cards** — Three summary metrics:
-
-| Metric | Query |
-|---|---|
-| Total Users | Auth service stats (`GET /auth/api/v1/admin/stats`) |
-| Usable Admins | `countUsableAdmins()` — local admin rows resolved against live, active, unbanned auth identities |
-| Recent Users | Count of last 5 users from the auth service |
-
-**Media Service Cards** — Four additional cards from `getMediaStats()`:
-
-| Metric | Source |
-|---|---|
-| Referenced Media | `storage.media` — assets kept live by a reference |
-| Total Assets | `storage.assets` — all asset rows, referenced or not |
-| Storage Used | `storage.bytes`, formatted as bytes |
-| References | `references` |
-
-The media read is bounded by `MEDIA_READ_TIMEOUT_MS` (3 seconds) and settled
-with `Promise.allSettled`, so an unavailable media service renders `—` on those
-four cards without blocking the auth data.
-
-**Recent Users Table** — The 5 most recently created users, showing:
-
-| Column | Data |
-|---|---|
-| Username | `user.username` |
-| Name | `user.name` |
-| Role | Badge with admin/guest styling |
-| Joined | Formatted date from `user.createdAt` |
-
-Identities and stats are fetched from the auth service over HTTP in the Server Component; roles are read from the local `user_roles` table. Media stats are optional and fetched independently.
+- **Stats cards:** total users, usable admins (local admin roles resolved
+  against live active/unbanned auth identities), recent-user count, and media
+  cards (referenced media, total assets, storage bytes, references). The media
+  read is bounded by the server read timeout so an unavailable media service
+  renders `—` without blocking auth data.
+- **Recent users table:** five most recently created users with username, name,
+  role badge, and join date. Roles come from `user_roles`; identities/stats come
+  from the auth service over HTTP server-side.
 
 ### `/admin/users` — User Management
 
-Paginated user list (`src/app/admin/users/page.tsx`, 20/page via `?page=`) ordered by creation date (descending), plus a create-user form (username, name, password; role defaults to `guest`) and per-row Sessions link, Ban/Unban, Verification link, and Remove actions. Mutations are Server Actions (`actions.ts`) that re-check `isAdmin()`; the account is created/deleted/banned in the auth service and the app role is written/removed in `user_roles`. Removing your own account or the last usable admin is refused (banned, inactive, and deleted identities do not count as usable), and the row shows an inline explanation on the disabled self-action controls; other rule failures render the Server Action error next to the button. Removal is a soft delete: the username stays reserved and the account moves to `/admin/users/deleted`, where an admin can **Delete permanently** to free the username (the create form explains the reservation). Bans are always timed (1 hour/24 hours/7 days/30 days) and revoke the account's sessions immediately. A `verified` badge marks identities that confirmed a one-time verification link (see [authentication.md](authentication.md)).
+`AdminUsersView.vue` lists users (20/page via `?page=`, ordered newest first)
+with a create form (username, name, password; role defaults to `guest`),
+Sessions link, Ban/Unban, Verification link, and Remove actions. API mutations
+re-check admin role server-side; accounts are created/deleted/banned through the
+auth service and roles are written/removed in `user_roles`.
 
-### `/admin/users/[sub]/sessions` — Another User's Sessions
+- Removing yourself or the last usable admin is refused (banned, inactive, and
+  deleted identities do not count); disabled controls explain why and failures
+  render next to the action.
+- Removal is a soft delete: the username stays reserved and the account moves
+  to `/admin/users/deleted`, where an admin can **Delete permanently** to free
+  it.
+- Bans are timed (1 hour/24 hours/7 days/30 days) and revoke sessions
+  immediately.
+- The create form’s password minimum comes from auth config.
+- A `verified` badge marks identities that confirmed a one-time link (see
+  [authentication.md](authentication.md)).
 
-Lists one account's active sessions (`getUser`, `listUserSessions`) with public
+### `/admin/users/:sub/sessions` — Another User’s Sessions
+
+`AdminUserSessionsView.vue` lists one account’s active sessions with public
 session ID, client, created, last seen, idle/absolute expiry, client IP, and
-user agent. Server Actions (`[sub]/sessions/actions.ts`) re-check `isAdmin()`:
-one session is revoked with `DELETE /auth/api/v1/admin/users/{sub}/sessions/{id}`,
-and **Sign out everywhere** calls
-`POST /auth/api/v1/admin/users/{sub}/sessions/revoke-all`. Tokens never reach
-browser JavaScript.
+user agent. Admin-only APIs revoke one session or **Sign out everywhere**; tokens
+never reach browser JavaScript.
 
 ### `/admin/auth` — Auth Runtime Settings
 
-Editable auth policy (`src/app/admin/auth/page.tsx`) backed by the auth service settings API: session idle/absolute lifetimes, access/capability/account-token lifetimes, session last-seen interval, clock skew, and password minimum length. The form renders the service-defined settings and re-checks `isAdmin()` before saving; already-issued sessions and tokens keep their original lifetimes.
+`AdminAuthView.vue` edits auth policy from the auth settings API: session
+idle/absolute lifetimes, access/capability/account-token lifetimes, session
+last-seen interval, clock skew, and password minimum length. Already-issued
+sessions and tokens keep their original lifetimes.
 
 ### `/admin/sessions` — Sessions
 
-Active sessions for the signed-in admin (`src/app/admin/sessions/page.tsx`), listed from `GET /auth/api/v1/sessions` with public session ID, client, created, last seen, idle/absolute expiry, and a current marker. Revoke one with `DELETE /auth/api/v1/sessions/{id}` or **Sign out other sessions** with `POST /auth/api/v1/sessions/revoke-others`; every action re-checks `isAdmin()`. A client panel calls `GET /api/auth/session` (current-session probe) so the app's session route is exercised without exposing tokens to the browser.
+`AdminSessionsView.vue` lists the signed-in admin’s active sessions (public
+session ID, client, created, last seen, idle/absolute expiry, current marker),
+with **Revoke** and **Sign out other sessions** actions. A `SessionProbe` panel
+calls `GET /api/auth/session` to exercise the preserved current-session probe
+without exposing tokens.
 
 ### `/admin/media` — Media
 
-Media configuration (`src/app/admin/media/page.tsx`) with Server Actions, the reusable picker, and upload/finalize route handlers for:
+`AdminMediaView.vue` provides media configuration and background management:
 
-- **Home Page Background** — public image/video uploaded or selected from the public library with the reusable Upload/Browse picker; picker uploads also create a public `library:<assetId>` entry with optional tags
-- **Admin Background** — private image/video uploaded or selected from the private library with the reusable Upload/Browse picker and rendered with a short-lived `media_read_reference` capability
-- **Media Library** — link to `/admin/media/library` for the Public and Private library tabs, filename/tag search, tag management, uploads, and per-card deletion
-- **Media Server Limits** — per-IP rate limits, upload size, quota, capability lifetimes, and transform capacity from the media service
+- **Home Page Background:** public image/video uploaded or selected via the
+  reusable Upload/Browse picker; picker uploads also create a public
+  `library:<assetId>` entry with optional tags.
+- **Admin Background:** private image/video uploaded or selected via the same
+  picker and rendered with a short-lived `media_read_reference` capability.
+- **Media Library:** link to `/admin/media/library` for Public/Private tabs,
+  search, tags, uploads, and per-card deletion.
+- **Media Server Limits:** per-IP rate limits, upload size, quota, capability
+  lifetimes, and transform capacity from the media service.
+
+Upload/finalize/derivative-status use the preserved `/api/admin/media/*` routes;
+all writes and capability mints enforce admin role and same-origin server-side.
 
 ### `/admin/media/library` — Media Library
 
-Splits the app's `library:` references into **Private** and **Public** tabs with
-URL-state search, tag filter, and bounded pagination. Each tab uploads only its
-own visibility through `media_upload`, displays namespace-wide tag counts, and
-supports tag create/rename/delete, card tag assignment, and per-card deletion.
-Private cards share one `media_read_namespace` capability; public cards use
-public delivery URLs without a private capability. Each item links to
-`/admin/media/asset/[id]`, which shows public entries without capabilities and
-mints a single `media_read_asset` capability for private entries.
+`AdminMediaLibraryView.vue` splits `library:` references into **Private** and
+**Public** tabs with URL-state search, tag filter, and bounded pagination. Each
+tab uploads only its own visibility through `media_upload`, displays
+namespace-wide tag counts, supports tag create/rename/delete, card assignment,
+and per-card deletion. Private cards share one `media_read_namespace`
+capability; public cards use public delivery URLs. Cards link to
+`/admin/media/asset/:id`.
+
+### `/admin/media/asset/:id` — Asset Detail
+
+`AdminMediaAssetView.vue` shows one referenced asset from its manifest with
+visibility-appropriate delivery, tags, derivative status, and pending polling.
+Public entries need no capability; private entries mint one
+`media_read_asset` capability.
 
 ### `/admin/speech` — Speech
 
-Speech configuration (`src/app/admin/speech/page.tsx`) backed by the speech service management API: service-defined settings grouped for display, phrase-profile create/edit/disable/delete with a row-based phrase editor (add/remove/order, counts, presets, duplicate hint), and an app-owned active interrupt-profile selector stored in `site_config.speech_interrupt_profile`. The selector applies to **interrupt only**; phrase-detection profiles are requested per feature/page through the capability endpoint and are not globally selected, so no phrases selector appears. The selector includes **None**, keeps a missing or disabled current selection visible, and changes new interrupt sessions and reconnects without an app or speech restart. Reads are bounded and independent; Server Actions re-check `isAdmin()`, map service failures to generic messages, and never stream the management token or raw management responses to the browser. See [speech-demo.md](speech-demo.md).
+`AdminSpeechView.vue` renders service-defined speech settings grouped for
+display, phrase-profile create/edit/disable/delete with row-based phrase
+editing, and an app-owned active interrupt-profile selector stored in
+`site_config.speech_interrupt_profile`. The selector applies to **interrupt
+only**; phrase-detection profiles are requested per feature/page through the
+capability endpoint. The selector includes **None**, keeps a missing/disabled
+current selection visible, and changes new interrupt sessions and reconnects
+without restarting app or speech. Server calls map service errors to generic
+messages and never stream the management token or raw management responses to
+the browser. See [speech-demo.md](speech-demo.md).
 
 ### `/admin/messages` — Messages
 
-Message service administration (`src/app/admin/messages/page.tsx`) behind the
-admin layout guard, with every Server Action re-checking `isAdmin()` and all
-backend calls using the service token server-side only:
+`AdminMessagesView.vue` exposes message-service administration; all backend
+calls use the service token server-side only:
 
-- **Statistics** — uptime, request/rate-limit counters, message/delivery state
+- **Statistics:** uptime, request/rate-limit counters, message/delivery state
   counts, address/preference/tombstone counts, and email-job state counts from
   the service stats API, bounded by the 3 s read timeout.
-- **Settings** — fields are generated from the service's settings definitions
-  (no hardcoded key list). Inputs are validated server-side with strict
-  `/^-?\d+$/` plus each definition's range and sent as a flat numeric PATCH map;
-  invalid values return a friendly validation error.
-- **Maintenance** — retention GC asks for confirmation, validates the
-  `{ result }` envelope, and renders delivery/message/email-job/tombstone and
-  verification-hash counts. The client budget is 12 s, below the service's 15 s
-  write timeout; timeout or mid-call transport failure reports that cleanup may
-  have been partially applied. Email-job retry is not exposed because the
-  service has no failed-job listing endpoint (deferred).
+- **Settings:** fields generated from the service settings definitions;
+  values are validated server-side against each range and sent as a flat numeric
+  PATCH map.
+- **Maintenance:** retention GC asks for confirmation, validates the `{ result }`
+  envelope, and renders delivery/message/email-job/tombstone/verification-hash
+  counts. The client budget is 12 s (below the service’s 15 s write timeout);
+  timeout/mid-call failure reports that cleanup may be partially applied.
 
-Stats and settings load independently, so one failure shows an inline error
-without blanking the other section. An admin service-token 401/403 maps to a
-rejected-app-credentials message, never an expired user session. See
-[messages.md](../features/messages.md).
+Statistics and settings load independently, so one failure shows an inline
+error without blanking the other section. An admin service-token 401/403 maps to
+a rejected-app-credentials message, not an expired user session. The groups and
+moderation views live at `/admin/messages/groups` and
+`/admin/messages/moderation`; broadcasts at `/admin/messages/broadcast`. See
+[messages.md](messages.md).
 
 ### `/admin/settings` — General Settings
 
-General configuration (`src/app/admin/settings/page.tsx`):
-
-- **Application Name** — stored in `site_config` (`site_name`), falling back to `config.siteName` (`APP_NAME`)
-- Read-only details for the database path and build stack
+`AdminSettingsView.vue` edits the application name stored in
+`site_config.site_name` (falling back to `APP_NAME`) and shows read-only
+database/build stack details.
 
 ## Component Architecture
 
 ```
-admin/layout.tsx          ← Server Component (guard + background)
-  └── admin/admin-shell.tsx ← Client Component (collapsible sidebar + mobile drawer)
-        ├── admin/page.tsx      ← Server Component (stats + recent users)
-        ├── admin/users/page.tsx ← Server Component (user list + actions)
-        ├── admin/users/[sub]/sessions/page.tsx ← Server Component (another user's sessions)
-        ├── admin/sessions/page.tsx ← Server Component (session list + client probe)
-        ├── admin/auth/page.tsx ← Server Component (auth settings + client form)
-        ├── admin/media/page.tsx ← Server Component (background pickers, settings, and forms)
-        ├── admin/media/library/page.tsx ← Server Component (Public/Private tabs, tags, filters, uploader, cards)
-        ├── admin/media/asset/[id]/page.tsx ← Server Component (asset detail and delivery)
-        ├── admin/speech/page.tsx ← Server Component (speech settings + profile forms)
-        ├── admin/messages/page.tsx ← Server Component (message stats + settings/GC client forms)
-        └── admin/settings/page.tsx ← Server Component (general settings + client form)
+src/app/router.ts                  ← route table + centralized guards
+src/components/layout/AdminShell.vue ← collapsible sidebar + mobile drawer
+src/features/admin/views/          ← dashboard + settings views
+src/features/auth/views/           ← users, deleted users, user sessions, auth, sessions
+src/features/media/views/          ← media, library, asset detail
+src/features/speech/views/         ← speech admin
+src/features/messages/views/       ← admin messages, groups, moderation, broadcast
 ```
 
-All admin pages are Server Components. `AdminShell` is the admin chrome Client Component that owns only the sidebar/drawer state; the media page renders leaf Client Components (`BackgroundUploader`, `media-forms.tsx`), the library page renders `MediaTagFilter`, `MediaTagEditor`, `LibraryUploader`, and `MediaLibraryGrid` leaves, the messages page renders `message-settings-form.tsx` and `gc-form.tsx`, and the settings page renders `settings-forms.tsx`. Data fetching and mutations stay on the server.
+Views fetch through their feature `api.ts` modules (which call
+`src/api/client.ts`) and coordinate cross-route state in setup Pinia stores.
+There is no server-side rendering of admin views; all authorization and data
+validation is enforced by the Go app server endpoints in
+[`docs/architecture/api-parity-inventory.md`](../architecture/api-parity-inventory.md).
 
 ## Styling
 
-The admin panel uses CSS custom properties scoped to the `.admin-layout` and `.admin-sidebar` classes in `globals.css`:
-
-| Variable | Value | Usage |
-|---|---|---|
-| `--color-sidebar` | `#1e293b` | Dark sidebar background |
-| `--color-sidebar-text` | `#cbd5e1` | Sidebar link text |
-| `--color-sidebar-active` | `#ffffff` | Active/hover link text |
-
-The responsive rules live in `globals.css`: 900px switches the sidebar between inline and drawer and turns admin tables into labeled cards; 600px tightens page and header padding. `.table-wrap` keeps a dense table inside the content column at any width, `.user-overlay` places the floating header chip, and `.user-marker` styles it.
+Admin styling uses CSS custom properties in `src/app/styles/tokens.css` and
+layout/component rules in `src/app/styles/base.css` and scoped SFC styles:
+dark sidebar tokens, a 900px breakpoint switching the sidebar to a drawer and
+admin tables to labeled stacked cards, and a 600px breakpoint tightening page
+and header padding. `.table-wrap` keeps dense tables inside the content column.
 
 ## Future Extensions
 
-| Feature | Approach |
-|---|---|
-| Search | The auth list API supports `q`/`username`; wire a search form to it |
-| Chart visualizations | Client Component with chart library |
+| Feature              | Approach                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| Search               | The auth list API supports `q`/`username`; add a search input to the users view and feature API |
+| Chart visualizations | Add a chart dependency to the Vue app and render a dashboard component                          |

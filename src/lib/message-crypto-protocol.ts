@@ -169,9 +169,7 @@ export interface MessageSendHashInput {
 }
 
 export function isMessageContentProtection(value: unknown): value is MessageContentProtection {
-  return (
-    value === "e2ee" || value === "managed" || value === "plaintext"
-  );
+  return value === "e2ee" || value === "managed" || value === "plaintext";
 }
 
 /** True when the string has no lone UTF-16 surrogates. */
@@ -224,18 +222,16 @@ export function canonicalStringArray(values: readonly string[]): string[] {
   return [...new Set(values)].sort(compareUtf8Bytes);
 }
 
-const BASE64URL_ALPHABET =
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const BASE64URL_LOOKUP: Record<string, number> = Object.fromEntries(
-  [...BASE64URL_ALPHABET].map((char, index) => [char, index]),
+  Array.from(BASE64URL_ALPHABET).map((char, index) => [char, index]),
 );
 
 export function encodeBase64Url(bytes: Uint8Array): string {
   let out = "";
   let index = 0;
   while (index + 3 <= bytes.length) {
-    const value =
-      (bytes[index]! << 16) | (bytes[index + 1]! << 8) | bytes[index + 2]!;
+    const value = (bytes[index]! << 16) | (bytes[index + 1]! << 8) | bytes[index + 2]!;
     out += BASE64URL_ALPHABET[(value >> 18) & 63];
     out += BASE64URL_ALPHABET[(value >> 12) & 63];
     out += BASE64URL_ALPHABET[(value >> 6) & 63];
@@ -264,11 +260,7 @@ export function decodeBase64UrlStrict(
   value: string,
   errorCode: MessageProtocolErrorCode = "invalid_envelope",
 ): Uint8Array<ArrayBuffer> {
-  if (
-    typeof value !== "string" ||
-    value.length % 4 === 1 ||
-    /[^A-Za-z0-9_-]/.test(value)
-  ) {
+  if (typeof value !== "string" || value.length % 4 === 1 || /[^A-Za-z0-9_-]/.test(value)) {
     throw new MessageProtocolError(errorCode, "invalid canonical base64url value");
   }
   const bytes = new Uint8Array(Math.floor((value.length * 3) / 4));
@@ -372,14 +364,7 @@ function assertPlainObject(
   return value;
 }
 
-const PAYLOAD_KEYS = new Set([
-  "kind",
-  "subject",
-  "body",
-  "data",
-  "actionUrl",
-  "sourceRef",
-]);
+const PAYLOAD_KEYS = new Set(["kind", "subject", "body", "data", "actionUrl", "sourceRef"]);
 
 export function isValidActionUrl(value: string): boolean {
   if (value.length === 0) return false;
@@ -406,7 +391,11 @@ export function validateMessageStructuredPayload(input: unknown): MessageStructu
     throw new MessageProtocolError("invalid_payload", "subject is required");
   }
   const subjectBytes = utf8ByteLength(record.subject);
-  if (!Number.isFinite(subjectBytes) || subjectBytes < 1 || subjectBytes > MESSAGE_SUBJECT_MAX_BYTES) {
+  if (
+    !Number.isFinite(subjectBytes) ||
+    subjectBytes < 1 ||
+    subjectBytes > MESSAGE_SUBJECT_MAX_BYTES
+  ) {
     throw new MessageProtocolError("invalid_payload", "subject must be 1–200 UTF-8 bytes");
   }
   if (typeof record.body !== "string") {
@@ -572,7 +561,9 @@ export function writeCanonicalEnvelopeJson(body: MessageEnvelopeBody): string {
 function validateEnvelopeBody(body: unknown): MessageEnvelopeBody {
   const record = assertPlainObject(
     body,
-    body && typeof body === "object" && (body as { protection?: unknown }).protection === "plaintext"
+    body &&
+      typeof body === "object" &&
+      (body as { protection?: unknown }).protection === "plaintext"
       ? new Set(["v", "protection", "payload"])
       : new Set(["v", "protection", "suite", "nonce", "ciphertext"]),
     "envelope",
@@ -594,10 +585,7 @@ function validateEnvelopeBody(body: unknown): MessageEnvelopeBody {
   if (typeof record.suite !== "string" || record.suite.length < 1 || record.suite.length > 64) {
     throw new MessageProtocolError("invalid_envelope", "invalid envelope suite");
   }
-  if (
-    typeof record.nonce !== "string" ||
-    typeof record.ciphertext !== "string"
-  ) {
+  if (typeof record.nonce !== "string" || typeof record.ciphertext !== "string") {
     throw new MessageProtocolError("invalid_envelope", "envelope nonce/ciphertext are required");
   }
   const nonce = decodeBase64UrlStrict(record.nonce, "invalid_envelope");
@@ -652,7 +640,10 @@ export function decodeContentEnvelope(envelope: string): {
 
 export function validateNotificationPath(value: unknown): string {
   if (typeof value !== "string") {
-    throw new MessageProtocolError("invalid_notification_path", "notificationPath must be a string");
+    throw new MessageProtocolError(
+      "invalid_notification_path",
+      "notificationPath must be a string",
+    );
   }
   if (
     value.length < 1 ||
@@ -689,7 +680,10 @@ export function encodePayloadAad(input: MessagePayloadAadInput): Uint8Array<Arra
 }
 
 export function writeIdentityUnsignedJson(
-  document: Pick<MessageIdentityUnsignedDocument, "suite" | "agreementPublicKey" | "signingPublicKey">,
+  document: Pick<
+    MessageIdentityUnsignedDocument,
+    "suite" | "agreementPublicKey" | "signingPublicKey"
+  >,
 ): string {
   return `{"v":1,"suite":${escapeJsonString(document.suite)},"agreementPublicKey":${escapeJsonString(
     document.agreementPublicKey,
@@ -805,10 +799,7 @@ export function validateBackupMetadata(input: unknown): MessageBackupMetadata {
     throw new MessageProtocolError("invalid_backup", "backup salt is required");
   }
   const salt = decodeBase64UrlStrict(record.salt, "invalid_backup");
-  if (
-    salt.length < MESSAGE_BACKUP_SALT_MIN_BYTES ||
-    salt.length > MESSAGE_BACKUP_SALT_MAX_BYTES
-  ) {
+  if (salt.length < MESSAGE_BACKUP_SALT_MIN_BYTES || salt.length > MESSAGE_BACKUP_SALT_MAX_BYTES) {
     throw new MessageProtocolError("invalid_backup", "backup salt must be 16–32 bytes");
   }
   if (typeof record.nonce !== "string") {
@@ -907,9 +898,7 @@ export function validateWrapFields(input: unknown): MessageWrapFields {
   if (typeof record.wrappedKey !== "string") {
     throw new MessageProtocolError("invalid_wrap", "wrap key is required");
   }
-  if (
-    decodeBase64UrlStrict(record.wrappedKey, "invalid_wrap").length !== MESSAGE_WRAP_KEY_BYTES
-  ) {
+  if (decodeBase64UrlStrict(record.wrappedKey, "invalid_wrap").length !== MESSAGE_WRAP_KEY_BYTES) {
     throw new MessageProtocolError("invalid_wrap", "wrapped key must be 48 bytes");
   }
   return {
@@ -927,9 +916,7 @@ export function validateWrapFields(input: unknown): MessageWrapFields {
 export async function sha256Hex(input: Uint8Array | string): Promise<string> {
   const bytes = typeof input === "string" ? utf8Encode(input) : new Uint8Array(input);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function writeMessageSendHashInput(
@@ -946,8 +933,7 @@ export function writeMessageSendHashInput(
     input.notificationPath === undefined || input.notificationPath === null
       ? null
       : validateNotificationPath(input.notificationPath);
-  const recipients =
-    input.recipients === undefined ? null : canonicalStringArray(input.recipients);
+  const recipients = input.recipients === undefined ? null : canonicalStringArray(input.recipients);
   return `{"sourceApp":${escapeJsonString(input.sourceApp)},"groupId":${
     input.groupId == null ? "null" : escapeJsonString(input.groupId)
   },"rootMessageId":${

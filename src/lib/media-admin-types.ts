@@ -1,7 +1,7 @@
 import type { MediaKind, MediaVisibility } from "./media-manifest";
 
 /**
- * Client-safe result and view types shared by media Server Actions and the
+ * Client-safe result and view types shared by the Go media routes and the
  * client components that call them. Server-only service types stay in
  * `media-client.ts`.
  */

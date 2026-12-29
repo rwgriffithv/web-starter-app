@@ -1,0 +1,140 @@
+export const MESSAGE_PAGE_LIMIT = 20;
+export const MAX_CURSOR_STACK = 20;
+
+export type MessageListState = "active" | "archived";
+export type MessageListPath = "/messages/inbox" | "/messages/outbox";
+
+export function normalizeInboxState(raw: unknown): MessageListState {
+  return raw === "archived" ? "archived" : "active";
+}
+
+function isVisibleCursor(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const chars = Array.from(value);
+  if (chars.length < 1 || chars.length > 256) return false;
+  return chars.every((ch) => !/\s/u.test(ch) && !/[\p{Cc}\p{Cf}]/u.test(ch));
+}
+
+export type ParsedCursorStack = { valid: true; stack: string[] } | { valid: false };
+
+export function parseCursorStack(raw: unknown): ParsedCursorStack {
+  if (raw === undefined || raw === null) return { valid: true, stack: [] };
+  if (typeof raw !== "string" && !Array.isArray(raw)) return { valid: false };
+  const rawValues: unknown[] = typeof raw === "string" ? [raw] : raw;
+  const values: string[] = [];
+  for (const value of rawValues) {
+    if (typeof value !== "string") return { valid: false };
+    values.push(value);
+  }
+  if (values.length > MAX_CURSOR_STACK) return { valid: false };
+  for (const value of values) {
+    if (!isVisibleCursor(value)) return { valid: false };
+  }
+  return { valid: true, stack: [...values] };
+}
+
+export function topCursor(stack: string[]): string | undefined {
+  return stack.length > 0 ? stack[stack.length - 1] : undefined;
+}
+
+export function nextCursorStack(stack: string[], nextCursor: string): string[] {
+  if (stack.length >= MAX_CURSOR_STACK) {
+    return [...stack.slice(1), nextCursor];
+  }
+  return [...stack, nextCursor];
+}
+
+export function previousCursorStack(stack: string[]): string[] {
+  return stack.slice(0, -1);
+}
+
+function buildListHref(path: MessageListPath, state: MessageListState, cursors: string[]): string {
+  const params = new URLSearchParams();
+  if (path === "/messages/inbox" && state === "archived") params.set("state", "archived");
+  for (const cursor of cursors) params.append("cursor", cursor);
+  const query = params.toString();
+  return query === "" ? path : `${path}?${query}`;
+}
+
+export function inboxHref(state: MessageListState, cursors: string[] = []): string {
+  return buildListHref("/messages/inbox", state, cursors);
+}
+
+export function outboxHref(cursors: string[] = []): string {
+  return buildListHref("/messages/outbox", "active", cursors);
+}
+
+export function listHref(
+  path: MessageListPath,
+  state: MessageListState,
+  cursors: string[] = [],
+): string {
+  return buildListHref(path, state, cursors);
+}
+
+export function nextHrefFor(
+  path: MessageListPath,
+  state: MessageListState,
+  stack: string[],
+  nextCursor: string | undefined,
+): string | null {
+  if (nextCursor === undefined) return null;
+  return listHref(path, state, nextCursorStack(stack, nextCursor));
+}
+
+export function previousHrefFor(
+  path: MessageListPath,
+  state: MessageListState,
+  stack: string[],
+): string | null {
+  if (stack.length === 0) return null;
+  return listHref(path, state, previousCursorStack(stack));
+}
+
+export function startOverHrefFor(path: MessageListPath, state: MessageListState): string {
+  return listHref(path, state, []);
+}
+
+export function parseOpaqueCursor(
+  raw: unknown,
+  maxLength = 1024,
+): { valid: true; cursor?: string } | { valid: false } {
+  if (raw === undefined || raw === null) return { valid: true };
+  if (typeof raw !== "string") return { valid: false };
+  const chars = Array.from(raw);
+  if (chars.length < 1 || chars.length > maxLength) return { valid: false };
+  if (!chars.every((ch) => !/\s/u.test(ch) && !/[\p{Cc}\p{Cf}]/u.test(ch))) {
+    return { valid: false };
+  }
+  return { valid: true, cursor: raw };
+}
+
+export function queryHref(path: string, entries: Array<[string, string | undefined]>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of entries) {
+    if (value !== undefined && value !== "") params.set(key, value);
+  }
+  const query = params.toString();
+  return query === "" ? path : `${path}?${query}`;
+}
+
+export function cursorStackHref(path: string, cursors: string[]): string {
+  const params = new URLSearchParams();
+  for (const cursor of cursors) params.append("cursor", cursor);
+  const query = params.toString();
+  return query === "" ? path : `${path}?${query}`;
+}
+
+export function nextCursorHref(
+  path: string,
+  stack: string[],
+  nextCursor: string | undefined,
+): string | null {
+  if (nextCursor === undefined) return null;
+  return cursorStackHref(path, nextCursorStack(stack, nextCursor));
+}
+
+export function previousCursorHref(path: string, stack: string[]): string | null {
+  if (stack.length === 0) return null;
+  return cursorStackHref(path, previousCursorStack(stack));
+}

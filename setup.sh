@@ -125,10 +125,35 @@ if [[ "$CHECK" == true ]]; then
             fi
         done
     done
-    if ((failures > 0)); then
-        fail "$failures lifecycle stage script(s) failed the contract check."
+
+    # Parent-owned deployment surface: the root Dockerfile selection must
+    # resolve and Caddyfile.app must be committed locally. This is additive to
+    # the submodule stage contract and never creates or rewrites either file.
+    if [[ -f "$PWD/Caddyfile.app" ]]; then
+        success "Parent: Caddyfile.app is present"
+    else
+        warn "Parent: missing Caddyfile.app (parent-owned app route policy)"
+        failures=$((failures + 1))
     fi
-    success "All selected lifecycle stage scripts are present and executable."
+    if [[ -L "$PWD/Dockerfile" ]]; then
+        dockerfile_target="$(readlink "$PWD/Dockerfile")"
+        if [[ -e "$PWD/Dockerfile" ]]; then
+            success "Parent: Dockerfile symlink resolves to $dockerfile_target"
+        else
+            warn "Parent: Dockerfile symlink target does not exist: $dockerfile_target"
+            failures=$((failures + 1))
+        fi
+    elif [[ -f "$PWD/Dockerfile" ]]; then
+        success "Parent: Dockerfile is a parent-owned file"
+    else
+        warn "Parent: missing Dockerfile (select a toolkit template or own the file)"
+        failures=$((failures + 1))
+    fi
+
+    if ((failures > 0)); then
+        fail "$failures contract check(s) failed."
+    fi
+    success "All selected lifecycle stage scripts are present and executable and the parent deployment surface is intact."
     exit 0
 fi
 
@@ -257,8 +282,8 @@ done <"$SEED_ENV_FILE"
 # No data seeding here: bootstrap.sh creates the service directories and
 # auth/media self-initialize schemas/settings at startup. Production creates
 # the first admin with the one-shot seed service run by deploy.sh using
-# .env.seed; only local `npm run dev` uses the startup fallback in
-# src/instrumentation.ts.
+# .env.seed; local `npm run dev` runs the app-server seed child in
+# best-effort mode with the same seed-only file.
 
 ########################################
 # Summary

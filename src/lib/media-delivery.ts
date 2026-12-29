@@ -145,10 +145,7 @@ interface PictureFormat {
   files: MediaImageFormatSet["files"];
 }
 
-function usableFormats(
-  imageSet: MediaImageSet,
-  materializedOnly: boolean,
-): PictureFormat[] {
+function usableFormats(imageSet: MediaImageSet, materializedOnly: boolean): PictureFormat[] {
   const formats: PictureFormat[] = [];
   for (const format of imageSet.formats) {
     const files = materializedOnly
@@ -160,10 +157,7 @@ function usableFormats(
   return formats;
 }
 
-function srcSetFor(
-  files: MediaImageFormatSet["files"],
-  fileUrl: (file: string) => string,
-): string {
+function srcSetFor(files: MediaImageFormatSet["files"], fileUrl: (file: string) => string): string {
   return files.map((entry) => `${fileUrl(entry.file)} ${entry.width}w`).join(", ");
 }
 
@@ -216,9 +210,10 @@ function buildPoster(
   return { poster, jpegUrl: options.fileUrl(jpegFile.file) };
 }
 
-function derivativeStatus(
-  entries: ReadonlyArray<{ status: string }>,
-): { status: "ready" | "processing" | "failed"; hasPending: boolean } {
+function derivativeStatus(entries: ReadonlyArray<{ status: string }>): {
+  status: "ready" | "processing" | "failed";
+  hasPending: boolean;
+} {
   const hasReady = entries.some((entry) => entry.status === "ready");
   const hasPending = entries.some(
     (entry) => entry.status === "pending" || entry.status === "running",

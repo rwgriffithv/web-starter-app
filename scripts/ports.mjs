@@ -5,6 +5,7 @@ import net from "node:net";
 
 const E2E_PORT_SETTINGS = [
   { envName: "E2E_PORT", fallback: "3100", developerDefault: 3000 },
+  { envName: "E2E_SERVER_PORT", fallback: "3187", developerDefault: 3001 },
   { envName: "E2E_MEDIA_PORT", fallback: "3181", developerDefault: 8081 },
   { envName: "E2E_AUTH_PORT", fallback: "3182", developerDefault: 8082 },
   { envName: "E2E_SPEECH_PORT", fallback: "3183", developerDefault: null },
@@ -39,7 +40,7 @@ export async function portInUse(port) {
 }
 
 /**
- * Resolve and validate the seven disposable E2E ports. Empty values are unset.
+ * Resolve and validate the eight disposable E2E ports. Empty values are unset.
  * Refuse invalid ports, developer defaults, and duplicate ports before any
  * process starts.
  */
@@ -53,9 +54,7 @@ export function resolveE2EPorts(env = process.env) {
     const text = String(raw).trim();
     const port = Number(text);
     if (!/^\d+$/.test(text) || !Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error(
-        `${setting.envName} must be a port between 1 and 65535 (got "${raw}").`,
-      );
+      throw new Error(`${setting.envName} must be a port between 1 and 65535 (got "${raw}").`);
     }
     if (setting.developerDefault !== null && port === setting.developerDefault) {
       throw new Error(
@@ -95,7 +94,8 @@ export async function assertPortsFree(checks) {
   const busy = await findBusyPorts(checks);
   if (busy.length === 0) return;
   for (const { label, port, envName } of busy) {
-    const variable = envName ?? (label === "app" ? "PORT" : `${label.toUpperCase()}_PORT`);
+    const variable =
+      envName ?? (label === "app" ? "APP_SERVER_PORT" : `${label.toUpperCase()}_PORT`);
     console.error(
       `[dev] ${label} port ${port} is already in use. Stop the process holding it, ` +
         `or set ${variable} to a free port.`,

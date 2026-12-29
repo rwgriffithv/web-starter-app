@@ -18,6 +18,7 @@ test("creating a user with a taken username shows an error and adds no row", asy
   // Password policy hint comes from the auth service config endpoint; assert
   // the form exposes the configured value instead of a baked-in default.
   const passwordInput = page.locator("#new-user-password");
+  await expect(passwordInput).toHaveAttribute("minlength", /^[0-9]+$/);
   const configuredMinimum = await passwordInput.getAttribute("minlength");
   expect(configuredMinimum).toBeTruthy();
   await expect(page.getByText(`Minimum ${configuredMinimum} characters.`)).toBeVisible();

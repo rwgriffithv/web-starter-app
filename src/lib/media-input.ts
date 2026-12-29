@@ -19,10 +19,7 @@ export function isValidTagId(value: unknown): value is string {
  * Validate and deduplicate a tag-id array with the same ordering as the media
  * service's request contract: shape, format, then distinct-count limit.
  */
-export function parseTagIdList(
-  value: unknown,
-  options: { required?: boolean } = {},
-): ParsedTagIds {
+export function parseTagIdList(value: unknown, options: { required?: boolean } = {}): ParsedTagIds {
   if (value === undefined && !options.required) {
     return { ok: true, tagIds: [] };
   }
@@ -48,9 +45,7 @@ export function parseTagIdList(
   return { ok: true, tagIds: distinct };
 }
 
-export type ParsedSearchQuery =
-  | { ok: true; value?: string }
-  | { ok: false; code: "invalid_query" };
+export type ParsedSearchQuery = { ok: true; value?: string } | { ok: false; code: "invalid_query" };
 
 /**
  * Bound a search query before it crosses the service boundary. Normalization
@@ -67,11 +62,7 @@ export function parseSearchQuery(value: unknown): ParsedSearchQuery {
   return { ok: true, value };
 }
 
-export function parseLimitOption(
-  value: unknown,
-  fallback: number,
-  max: number,
-): number | null {
+export function parseLimitOption(value: unknown, fallback: number, max: number): number | null {
   if (value === undefined) return Math.min(fallback, max);
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) return null;
   return Math.min(value, max);

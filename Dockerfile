@@ -1,1 +1,1 @@
-web-deploy-env/templates/Dockerfile.ts
+web-deploy-env/templates/Dockerfile.vite-go

@@ -1,0 +1,75 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "import", "unicorn", "oxc", "vue", "vitest"],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": [
+    "node_modules/**",
+    "dist/**",
+    ".cache/**",
+    "data/**",
+    "backups/**",
+    "web-deploy-env/**",
+    "agent-dev-env/**",
+    "docs/**",
+    "e2e/**"
+  ],
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "@/api/client",
+            "message": "Import the API client only from src/api/** or a feature api.ts."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["next/*", "react", "react-dom", "react/*"],
+            "message": "This legacy framework package is not part of this application."
+          }
+        ]
+      }
+    ],
+    "no-restricted-globals": ["error", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]
+  },
+  "overrides": [
+    {
+      "files": ["src/api/**", "src/features/*/api.ts"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.vue"],
+      "rules": {
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": ["scripts/**"],
+      "rules": {
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": [
+        "src/lib/speech-format.ts",
+        "src/lib/message-crypto-protocol.ts",
+        "src/features/messages/format.ts"
+      ],
+      "rules": {
+        "no-control-regex": "off"
+      }
+    }
+  ]
+}

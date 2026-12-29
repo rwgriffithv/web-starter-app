@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Disposable E2E stack runner used as Playwright's webServer.command. It owns
-// only .cache/e2e state: no developer data, no shared .next, no reuse.
+// only .cache/e2e state: isolated data roots, Vite cache, and fresh DBs.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +11,7 @@ import { assertPortsFree, resolveE2EPorts } from "./ports.mjs";
 const root = process.cwd();
 const e2eRoot = path.join(root, ".cache", "e2e");
 const dataRoot = path.join(e2eRoot, "data");
-const nextDir = path.join(e2eRoot, "next");
+const viteCacheDir = path.join(e2eRoot, "vite");
 const binDir = path.join(e2eRoot, "bin");
 const lockPath = path.join(e2eRoot, "runner.lock");
 
@@ -22,7 +22,8 @@ try {
   console.error(`[e2e] ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
-const appPort = ports.E2E_PORT;
+const vitePort = ports.E2E_PORT;
+const serverPort = ports.E2E_SERVER_PORT;
 const mediaPort = ports.E2E_MEDIA_PORT;
 const authPort = ports.E2E_AUTH_PORT;
 const speechPort = ports.E2E_SPEECH_PORT;
@@ -47,9 +48,7 @@ function insideE2E(target) {
 }
 
 function removeDisposable(target) {
-  if (!insideE2E(target)) {
-    fail(`refusing to delete ${target}; it is not under ${e2eRoot}`);
-  }
+  if (!insideE2E(target)) fail(`refusing to delete ${target}; it is not under ${e2eRoot}`);
   fs.rmSync(path.resolve(target), { recursive: true, force: true });
 }
 
@@ -93,7 +92,7 @@ function cleanupLock() {
   try {
     fs.rmSync(lockPath, { force: true });
   } catch {
-    // Best effort during process teardown.
+    /* best effort */
   }
   lockOwned = false;
 }
@@ -111,7 +110,7 @@ function killChildren(signal) {
     try {
       child.kill(signal);
     } catch {
-      // The process already exited.
+      /* exited */
     }
   }
 }
@@ -167,15 +166,13 @@ async function waitFor(url, timeoutMs, label) {
 async function createPhraseProfiles() {
   const token = process.env.SPEECH_API_TOKEN;
   if (!token) throw new Error("SPEECH_API_TOKEN is not set; run npm run test:e2e");
-  const headers = {
-    authorization: `Bearer ${token}`,
-    "content-type": "application/json",
-  };
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const base = `http://127.0.0.1:${speechPort}/speech/api/v1/phrase-profiles`;
-  for (const [id, label, phrases] of [
-    ["interrupt", "Interrupt", ["stop"]],
-    ["commands", "Commands", ["next step", "go back"]],
-  ]) {
+  const fixtures = [
+    { id: "interrupt", label: "Interrupt", phrases: ["stop"] },
+    { id: "commands", label: "Commands", phrases: ["next step", "go back"] },
+  ];
+  for (const { id, label, phrases } of fixtures) {
     const put = await fetch(`${base}/${id}`, {
       method: "PUT",
       headers,
@@ -186,7 +183,12 @@ async function createPhraseProfiles() {
     const read = await fetch(`${base}/${id}`, { headers, signal: AbortSignal.timeout(5000) });
     if (!read.ok) throw new Error(`could not read back the ${id} profile (HTTP ${read.status})`);
     const profile = await read.json();
-    if (!profile || profile.enabled !== true) {
+    if (
+      typeof profile !== "object" ||
+      profile === null ||
+      !("enabled" in profile) ||
+      profile.enabled !== true
+    ) {
       throw new Error(`the ${id} profile was created but is not enabled`);
     }
   }
@@ -197,7 +199,8 @@ async function main() {
   fs.mkdirSync(e2eRoot, { recursive: true });
 
   await assertPortsFree([
-    { label: "app", port: appPort, envName: "E2E_PORT" },
+    { label: "vite", port: vitePort, envName: "E2E_PORT" },
+    { label: "app server", port: serverPort, envName: "E2E_SERVER_PORT" },
     { label: "media", port: mediaPort, envName: "E2E_MEDIA_PORT" },
     { label: "auth", port: authPort, envName: "E2E_AUTH_PORT" },
     { label: "speech", port: speechPort, envName: "E2E_SPEECH_PORT" },
@@ -207,11 +210,9 @@ async function main() {
   ]);
 
   removeDisposable(dataRoot);
-  removeDisposable(nextDir);
+  removeDisposable(viteCacheDir);
 
-  const seedPath = path.join(root, "dist", "scripts", "seed.js");
-  if (!fs.existsSync(seedPath)) fail(`missing ${seedPath}; run npm run test:e2e`);
-  for (const binary of ["auth-server", "media-server", "message-server"]) {
+  for (const binary of ["app-server", "auth-server", "media-server", "message-server"]) {
     const target = path.join(binDir, binary);
     if (!fs.existsSync(target)) fail(`missing ${target}; run npm run test:e2e`);
   }
@@ -227,26 +228,27 @@ async function main() {
   });
   await waitFor(`http://127.0.0.1:${smtpHttpPort}/healthz`, 30_000, "fake smtp");
 
-  const fakeSpeech = start(process.execPath, [path.join(root, "e2e", "support", "fake-speech.mjs")], {
+  start(process.execPath, [path.join(root, "e2e", "support", "fake-speech.mjs")], {
     ...stripEnvKey(process.env, "MESSAGE_CONTENT_KEY"),
     SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,
   });
-  void fakeSpeech;
   await waitFor(`http://127.0.0.1:${speechPort}/speech/healthz`, 30_000, "fake speech");
   await createPhraseProfiles();
 
   const appEnv = {
     ...process.env,
     E2E: "1",
-    PORT: appPort,
+    APP_VITE_PORT: vitePort,
+    APP_SERVER_PORT: serverPort,
+    VITE_CACHE_DIR: viteCacheDir,
     MEDIA_PORT: mediaPort,
     AUTH_PORT: authPort,
     SPEECH_PORT: speechPort,
     MESSAGE_PORT: messagePort,
     DEV_BIN_DIR: binDir,
     E2E_SKIP_GO_BUILD: "1",
-    PUBLIC_ORIGIN: `http://127.0.0.1:${appPort}`,
-    DATABASE_URL: `file:${path.join(dataRoot, "app", "e2e.db")}`,
+    PUBLIC_ORIGIN: `http://127.0.0.1:${vitePort}`,
+    DATABASE_URL: `file:${path.join(dataRoot, "app", "sqlite", "e2e.db")}`,
     AUTH_DATA_DIR: path.join(dataRoot, "auth"),
     AUTH_DB_PATH: path.join(dataRoot, "auth", "db", "e2e.db"),
     AUTH_KEY_DIR: path.join(dataRoot, "auth", "keys"),
@@ -279,10 +281,11 @@ async function main() {
     MEDIA_RATE_LIMIT_UPLOAD: "1000",
     MEDIA_RATE_LIMIT_API: "1000",
   };
+  // Keep MESSAGE_CONTENT_KEY app-only.
 
   start(process.execPath, [path.join(root, "scripts", "dev.mjs")], appEnv);
-  await waitFor(`http://127.0.0.1:${appPort}/api/health`, 180_000, "app");
-  console.log(`[e2e] ready http://127.0.0.1:${appPort} data=${dataRoot}`);
+  await waitFor(`http://127.0.0.1:${vitePort}/api/health`, 180_000, "app (via Vite proxy)");
+  console.log(`[e2e] ready http://127.0.0.1:${vitePort} data=${dataRoot}`);
 }
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

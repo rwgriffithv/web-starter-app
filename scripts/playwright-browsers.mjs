@@ -77,9 +77,7 @@ function installChromium(env) {
     process.platform === "win32" ? "playwright.cmd" : "playwright",
   );
   if (!fs.existsSync(cli)) {
-    throw new Error(
-      `Playwright CLI not found at ${cli}. Run npm ci before installing Chromium.`,
-    );
+    throw new Error(`Playwright CLI not found at ${cli}. Run npm ci before installing Chromium.`);
   }
   console.log(`[e2e] installing Chromium into ${env.PLAYWRIGHT_BROWSERS_PATH}...`);
   const result = spawnSync(cli, ["install", "chromium"], {

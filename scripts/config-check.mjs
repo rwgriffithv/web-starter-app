@@ -97,12 +97,7 @@ const COMPOSE_CONTRACTS = [
     name: "primary Compose",
     file: "web-deploy-env/templates/docker-compose.yml",
     example: "web-deploy-env/templates/.env.example",
-    allow: [
-      "SPEECH_SERVICE_URL",
-      "SPEECH_AUTH_SERVICE_URL",
-      "SPEECH_DATA_DIR",
-      "SPEECH_DB_PATH",
-    ],
+    allow: ["SPEECH_SERVICE_URL", "SPEECH_AUTH_SERVICE_URL", "SPEECH_DATA_DIR", "SPEECH_DB_PATH"],
   },
   {
     name: "remote-dev Compose",
@@ -143,12 +138,7 @@ const SOURCE_CONTRACTS = [
       "web-deploy-env/templates/.env.example",
     ],
     // Compose owns the container paths, the public origin, and the auth origin.
-    allow: [
-      "SPEECH_DATA_DIR",
-      "SPEECH_DB_PATH",
-      "PUBLIC_ORIGIN",
-      "SPEECH_AUTH_SERVICE_URL",
-    ],
+    allow: ["SPEECH_DATA_DIR", "SPEECH_DB_PATH", "PUBLIC_ORIGIN", "SPEECH_AUTH_SERVICE_URL"],
   },
   {
     name: "message service",
@@ -168,6 +158,30 @@ const SOURCE_CONTRACTS = [
     ],
   },
   {
+    name: "app server",
+    dir: "server",
+    examples: [
+      "web-deploy-env/templates/.env.example",
+      "web-deploy-env/templates/.env.app.example",
+      "web-deploy-env/templates/.env.seed.example",
+      ".env.example",
+      ".env.seed.example",
+    ],
+    // Compose and the local dev runner supply runtime wiring.
+    allow: [
+      "DATABASE_URL",
+      "APP_SERVER_PORT",
+      "PUBLIC_ORIGIN",
+      "APP_NAME",
+      "AUTH_CLIENT_ID",
+      "AUTH_SERVICE_URL",
+      "MEDIA_SERVICE_URL",
+      "SPEECH_SERVICE_URL",
+      "MESSAGE_SERVICE_URL",
+      "AUTH_SERVICE_URL",
+    ],
+  },
+  {
     name: "remote-dev service",
     file: "agent-dev-env/remote-dev/internal/config/config.go",
     examples: ["agent-dev-env/remote-dev/.env.remote-dev.example"],
@@ -181,15 +195,18 @@ const SOURCE_CONTRACTS = [
 const GLOBAL_SOURCE_ALLOW = new Set([
   // Framework/runtime selectors.
   "NODE_ENV",
-  "NEXT_RUNTIME",
   // CI switch used by Playwright.
   "CI",
   // Test-only process wiring for the disposable E2E stack. These never belong
   // in deployment env files.
   "E2E",
   "E2E_PORT",
-  "DEV_BIN_DIR",
+  "E2E_SERVER_PORT",
   "E2E_SKIP_GO_BUILD",
+  "DEV_BIN_DIR",
+  "VITE_CACHE_DIR",
+  "APP_VITE_PORT",
+  "AUTH_KEY_DIR",
   // Compose-owned container paths, runtime URLs, and shared public origin,
   // overridden by the dev runner.
   "PUBLIC_ORIGIN",
@@ -262,9 +279,7 @@ export function parseExample(contents) {
   const documented = new Map();
   for (const rawLine of contents.split("\n")) {
     const line = rawLine.replace(/\r$/, "");
-    const match = line.match(
-      /^\s*(#)?\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/,
-    );
+    const match = line.match(/^\s*(#)?\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
     if (!match) continue;
     const commented = Boolean(match[1]);
     const key = match[2];
@@ -304,14 +319,14 @@ export function extractGoEnvKeys(contents) {
   const keys = new Set();
   for (const line of contents.split("\n")) {
     if (isSlashCommentLine(line)) continue;
-    if (!/\b(getenv|stringEnv|intEnv|intRangeEnv|boolEnv|trimmedEnv|secondsEnv|env)\s*\(/.test(line)) {
+    if (!/\b[A-Za-z0-9_]*[Ee]nv[A-Za-z0-9_]*\s*\(/.test(line)) {
       continue;
     }
     for (const match of line.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {
       keys.add(match[1]);
     }
   }
-  return [...keys].sort();
+  return [...keys].sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -333,7 +348,7 @@ export function extractJsEnvKeys(contents) {
       keys.add(match[1]);
     }
   }
-  return [...keys].sort();
+  return [...keys].sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -350,7 +365,7 @@ export function extractComposeVars(contents) {
       vars.add(match[1]);
     }
   }
-  return [...vars].sort();
+  return [...vars].sort((a, b) => a.localeCompare(b));
 }
 
 function walkFiles(dir, predicate) {
@@ -359,7 +374,7 @@ function walkFiles(dir, predicate) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === ".next") continue;
+      if (entry.name === "node_modules" || entry.name === ".cache") continue;
       files.push(...walkFiles(file, predicate));
     } else if (predicate(file)) {
       files.push(file);
@@ -369,11 +384,7 @@ function walkFiles(dir, predicate) {
 }
 
 function isProductionJs(file) {
-  return (
-    (file.endsWith(".ts") || file.endsWith(".tsx") || file.endsWith(".mjs")) &&
-    !file.endsWith(".test.ts") &&
-    !file.endsWith(".test.tsx")
-  );
+  return (file.endsWith(".ts") || file.endsWith(".mjs")) && !file.endsWith(".test.ts");
 }
 
 function addIssue(list, message) {
@@ -451,7 +462,10 @@ function checkRealFile(root, contract, documented, allowIncomplete, errors, warn
   if (!allowIncomplete) {
     for (const key of contract.required) {
       if (!Object.hasOwn(parsed, key) || parsed[key] === "") {
-        addIssue(errors, `${contract.name}: required key ${key} is missing or empty in ${contract.real}`);
+        addIssue(
+          errors,
+          `${contract.name}: required key ${key} is missing or empty in ${contract.real}`,
+        );
       }
     }
   }
@@ -505,11 +519,26 @@ function checkCompose(root, contract, errors) {
   }
 }
 
+function goSourceEntries(root, contract) {
+  if (contract.dir) {
+    const dir = path.join(root, contract.dir);
+    if (!fs.existsSync(dir)) return [{ relativePath: contract.dir, contents: null }];
+    return walkFiles(dir, (file) => file.endsWith(".go") && !file.endsWith("_test.go")).map(
+      (file) => ({
+        relativePath: relative(root, file),
+        contents: fs.readFileSync(file, "utf8"),
+      }),
+    );
+  }
+  const contents = readText(path.join(root, contract.file));
+  return [{ relativePath: contract.file, contents }];
+}
+
 function checkGoSource(root, contract, errors) {
-  const file = path.join(root, contract.file);
-  const contents = readText(file);
-  if (contents === null) {
-    addIssue(errors, `${contract.name}: missing ${contract.file}`);
+  const entries = goSourceEntries(root, contract);
+  const missing = entries.find((entry) => entry.contents === null);
+  if (missing) {
+    addIssue(errors, `${contract.name}: missing ${missing.relativePath}`);
     return;
   }
   const allowed = new Set(contract.allow);
@@ -521,12 +550,14 @@ function checkGoSource(root, contract, errors) {
     }
     for (const key of parseExample(exampleContents).documented.keys()) allowed.add(key);
   }
-  for (const key of extractGoEnvKeys(contents)) {
-    if (!allowed.has(key)) {
-      addIssue(
-        errors,
-        `${contract.name}: ${key} is read by ${contract.file} but is not documented in its examples and is not an intentional exception`,
-      );
+  for (const entry of entries) {
+    for (const key of extractGoEnvKeys(entry.contents)) {
+      if (!allowed.has(key)) {
+        addIssue(
+          errors,
+          `${contract.name}: ${key} is read by ${entry.relativePath} but is not documented in its examples and is not an intentional exception`,
+        );
+      }
     }
   }
 }
@@ -534,9 +565,7 @@ function checkGoSource(root, contract, errors) {
 function collectJsSourceKeys(root) {
   const files = [
     ...walkFiles(path.join(root, "src"), isProductionJs),
-    path.join(root, "next.config.mjs"),
     path.join(root, "scripts/dev.mjs"),
-    path.join(root, "scripts/seed.ts"),
     path.join(root, "playwright.config.ts"),
     path.join(root, "e2e/credentials.ts"),
   ].filter((file) => fs.existsSync(file));
@@ -567,7 +596,7 @@ function checkJsSources(root, allowed, errors) {
 
 function parseShellEnv(root, fixture) {
   const script = [
-    'set -euo pipefail',
+    "set -euo pipefail",
     'source "$ROOT/web-deploy-env/scripts/lib/env.sh"',
     'while IFS= read -r line || [[ -n "$line" ]]; do',
     '  parse_env_line "$line" || continue',
@@ -618,10 +647,7 @@ function compareParsedMap(label, actual, expected, errors) {
   }
   for (const key of actual.keys()) {
     if (!expected.has(key)) {
-      addIssue(
-        errors,
-        `parser conformance: ${label} parser returned unexpected key ${key}`,
-      );
+      addIssue(errors, `parser conformance: ${label} parser returned unexpected key ${key}`);
     }
   }
 }
@@ -711,10 +737,7 @@ export function checkConfiguration(options = {}) {
         ".env: MESSAGE_CONTENT_KEY must be exactly 64 lowercase hex characters (32 bytes)",
       );
     } else if (contentKey === "" && !allowIncomplete) {
-      addIssue(
-        errors,
-        ".env: required key MESSAGE_CONTENT_KEY is missing or empty in .env",
-      );
+      addIssue(errors, ".env: required key MESSAGE_CONTENT_KEY is missing or empty in .env");
     }
   } else if (!allowIncomplete) {
     addIssue(
@@ -725,12 +748,12 @@ export function checkConfiguration(options = {}) {
 
   // Redacted Compose key-isolation check: interpolation appears exactly once,
   // inside the app service block. Never prints Compose contents.
-  const primaryCompose = readText(
-    path.join(root, "web-deploy-env/templates/docker-compose.yml"),
-  );
+  const primaryCompose = readText(path.join(root, "web-deploy-env/templates/docker-compose.yml"));
   if (primaryCompose !== null) {
     const matches = [
-      ...primaryCompose.matchAll(/^[ \t]*-?[ \t]*MESSAGE_CONTENT_KEY=\$\{MESSAGE_CONTENT_KEY:-\}$/gm),
+      ...primaryCompose.matchAll(
+        /^[ \t]*-?[ \t]*MESSAGE_CONTENT_KEY=\$\{MESSAGE_CONTENT_KEY:-\}$/gm,
+      ),
     ];
     let inApp = false;
     if (matches.length === 1 && matches[0]?.index !== undefined) {
@@ -757,6 +780,38 @@ export function checkConfiguration(options = {}) {
         `${forbidden}: must not document or assign MESSAGE_CONTENT_KEY (app-only .env key)`,
       );
     }
+  }
+
+  // Stale port names are a breaking configuration change (A8=A): every owner
+  // uses APP_SERVER_PORT; reject PORT/APP_PORT assignments outright.
+  for (const example of [
+    "web-deploy-env/templates/.env.example",
+    "web-deploy-env/templates/.env.app.example",
+    ".env.example",
+  ]) {
+    const contents = readText(path.join(root, example));
+    if (contents === null) continue;
+    const { active, documented } = parseExample(contents);
+    for (const stale of ["PORT", "APP_PORT"]) {
+      if (active.has(stale) || documented.has(stale)) {
+        addIssue(errors, `${example}: stale key ${stale} must be replaced by APP_SERVER_PORT`);
+      }
+    }
+  }
+  const caddyApp = path.join(root, "Caddyfile.app");
+  if (!fs.existsSync(caddyApp)) {
+    addIssue(errors, "parent Caddyfile.app is required; bootstrap never creates it");
+  } else if (!/\bhandle\s+\/api\/\*/.test(readText(caddyApp) ?? "")) {
+    addIssue(errors, "Caddyfile.app must route /api/* through the shared app_proxy snippet");
+  }
+  const toolkitCaddy = readText(path.join(root, "web-deploy-env/templates/Caddyfile")) ?? "";
+  if (!/import\s+\/etc\/caddy\/Caddyfile\.app/.test(toolkitCaddy)) {
+    addIssue(errors, "toolkit Caddyfile must import /etc/caddy/Caddyfile.app");
+  }
+  const composeText =
+    readText(path.join(root, "web-deploy-env/templates/docker-compose.yml")) ?? "";
+  if (!composeText.includes("./Caddyfile.app:/etc/caddy/Caddyfile.app:ro")) {
+    addIssue(errors, "Compose must mount ./Caddyfile.app read-only at /etc/caddy/Caddyfile.app");
   }
 
   for (const contract of COMPOSE_CONTRACTS) {
@@ -792,9 +847,10 @@ export function checkConfiguration(options = {}) {
     }
   }
   for (const contract of SOURCE_CONTRACTS) {
-    const contents = readText(path.join(root, contract.file));
-    if (contents !== null) {
-      for (const key of extractGoEnvKeys(contents)) consumed.add(key);
+    for (const entry of goSourceEntries(root, contract)) {
+      if (entry.contents !== null) {
+        for (const key of extractGoEnvKeys(entry.contents)) consumed.add(key);
+      }
     }
   }
   for (const { keys } of collectJsSourceKeys(root)) {
@@ -827,7 +883,9 @@ function main() {
     console.error(`error: ${error}`);
   }
   if (errors.length > 0) {
-    console.error(`\nConfiguration check failed: ${errors.length} error(s), ${warnings.length} warning(s).`);
+    console.error(
+      `\nConfiguration check failed: ${errors.length} error(s), ${warnings.length} warning(s).`,
+    );
     process.exitCode = 1;
     return;
   }

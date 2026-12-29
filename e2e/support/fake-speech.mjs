@@ -14,31 +14,200 @@ const port = Number(process.env.SPEECH_PORT || "3183");
 const host = "127.0.0.1";
 
 const definitions = [
-  { key: "interrupt_confirm_timeout_ms", label: "ASR confirmation timeout", type: "int", default: 500, min: 50, max: 5000, unit: "ms" },
-  { key: "interrupt_confirm_window_ms", label: "Post-hit confirmation window", type: "int", default: 800, min: 100, max: 5000, unit: "ms" },
-  { key: "interrupt_confirm_silence_ms", label: "Silence that ends the confirmation window", type: "int", default: 300, min: 50, max: 5000, unit: "ms" },
-  { key: "interrupt_confirm_budget_per_10s", label: "Confirmation decodes per session per 10s", type: "int", default: 3, min: 1, max: 60 },
-  { key: "interrupt_ring_buffer_ms", label: "Interrupt pre-hit ring buffer", type: "int", default: 2000, min: 500, max: 10000, unit: "ms" },
-  { key: "asr_partial_interval_ms", label: "Minimum partial interval", type: "int", default: 500, min: 100, max: 5000, unit: "ms" },
-  { key: "max_sessions", label: "Maximum recognition sessions", type: "int", default: 4, min: 1, max: 64 },
-  { key: "max_sessions_per_subject", label: "Maximum recognition sessions per subject", type: "int", default: 2, min: 1, max: 32 },
-  { key: "max_session_seconds", label: "Maximum recognition session duration", type: "int", default: 3600, min: 60, max: 86400, unit: "seconds" },
-  { key: "max_frame_bytes", label: "Maximum audio frame size", type: "int", default: 8192, min: 1024, max: 1048576, unit: "bytes" },
-  { key: "max_queued_audio_ms", label: "Maximum queued audio", type: "int", default: 2000, min: 100, max: 60000, unit: "ms" },
-  { key: "idle_timeout_seconds", label: "Session idle timeout", type: "int", default: 120, min: 30, max: 3600, unit: "seconds" },
-  { key: "mode_switches_per_minute", label: "Mode switches per session per minute", type: "int", default: 30, min: 1, max: 600 },
-  { key: "tts_speed", label: "TTS speaking speed", type: "float", default: 1.0, min: 0.5, max: 2.0 },
-  { key: "tts_max_chars", label: "Maximum TTS characters per request", type: "int", default: 1000, min: 1, max: 4000 },
-  { key: "tts_max_requests", label: "Live ceiling on TTS requests per capability", type: "int", default: 100, min: 1, max: 1000 },
-  { key: "tts_requests_per_minute_per_subject", label: "TTS requests per subject per minute", type: "int", default: 30, min: 1, max: 600 },
-  { key: "rate_limit_assets_per_ip", label: "Client asset requests per IP", type: "int", default: 240, min: 1, max: 100000, unit: "req/window" },
-  { key: "rate_limit_recognition_per_ip", label: "Recognition requests per IP", type: "int", default: 30, min: 1, max: 100000, unit: "req/window" },
-  { key: "rate_limit_synthesis_per_ip", label: "Synthesis requests per IP", type: "int", default: 60, min: 1, max: 100000, unit: "req/window" },
-  { key: "rate_limit_window_seconds", label: "Per-IP rate-limit window", type: "int", default: 60, min: 1, max: 3600, unit: "seconds" },
-  { key: "rate_limit_max_entries", label: "Rate-limit tracked entries per map", type: "int", default: 10000, min: 100, max: 1000000 },
+  {
+    key: "interrupt_confirm_timeout_ms",
+    label: "ASR confirmation timeout",
+    type: "int",
+    default: 500,
+    min: 50,
+    max: 5000,
+    unit: "ms",
+  },
+  {
+    key: "interrupt_confirm_window_ms",
+    label: "Post-hit confirmation window",
+    type: "int",
+    default: 800,
+    min: 100,
+    max: 5000,
+    unit: "ms",
+  },
+  {
+    key: "interrupt_confirm_silence_ms",
+    label: "Silence that ends the confirmation window",
+    type: "int",
+    default: 300,
+    min: 50,
+    max: 5000,
+    unit: "ms",
+  },
+  {
+    key: "interrupt_confirm_budget_per_10s",
+    label: "Confirmation decodes per session per 10s",
+    type: "int",
+    default: 3,
+    min: 1,
+    max: 60,
+  },
+  {
+    key: "interrupt_ring_buffer_ms",
+    label: "Interrupt pre-hit ring buffer",
+    type: "int",
+    default: 2000,
+    min: 500,
+    max: 10000,
+    unit: "ms",
+  },
+  {
+    key: "asr_partial_interval_ms",
+    label: "Minimum partial interval",
+    type: "int",
+    default: 500,
+    min: 100,
+    max: 5000,
+    unit: "ms",
+  },
+  {
+    key: "max_sessions",
+    label: "Maximum recognition sessions",
+    type: "int",
+    default: 4,
+    min: 1,
+    max: 64,
+  },
+  {
+    key: "max_sessions_per_subject",
+    label: "Maximum recognition sessions per subject",
+    type: "int",
+    default: 2,
+    min: 1,
+    max: 32,
+  },
+  {
+    key: "max_session_seconds",
+    label: "Maximum recognition session duration",
+    type: "int",
+    default: 3600,
+    min: 60,
+    max: 86400,
+    unit: "seconds",
+  },
+  {
+    key: "max_frame_bytes",
+    label: "Maximum audio frame size",
+    type: "int",
+    default: 8192,
+    min: 1024,
+    max: 1048576,
+    unit: "bytes",
+  },
+  {
+    key: "max_queued_audio_ms",
+    label: "Maximum queued audio",
+    type: "int",
+    default: 2000,
+    min: 100,
+    max: 60000,
+    unit: "ms",
+  },
+  {
+    key: "idle_timeout_seconds",
+    label: "Session idle timeout",
+    type: "int",
+    default: 120,
+    min: 30,
+    max: 3600,
+    unit: "seconds",
+  },
+  {
+    key: "mode_switches_per_minute",
+    label: "Mode switches per session per minute",
+    type: "int",
+    default: 30,
+    min: 1,
+    max: 600,
+  },
+  {
+    key: "tts_speed",
+    label: "TTS speaking speed",
+    type: "float",
+    default: 1.0,
+    min: 0.5,
+    max: 2.0,
+  },
+  {
+    key: "tts_max_chars",
+    label: "Maximum TTS characters per request",
+    type: "int",
+    default: 1000,
+    min: 1,
+    max: 4000,
+  },
+  {
+    key: "tts_max_requests",
+    label: "Live ceiling on TTS requests per capability",
+    type: "int",
+    default: 100,
+    min: 1,
+    max: 1000,
+  },
+  {
+    key: "tts_requests_per_minute_per_subject",
+    label: "TTS requests per subject per minute",
+    type: "int",
+    default: 30,
+    min: 1,
+    max: 600,
+  },
+  {
+    key: "rate_limit_assets_per_ip",
+    label: "Client asset requests per IP",
+    type: "int",
+    default: 240,
+    min: 1,
+    max: 100000,
+    unit: "req/window",
+  },
+  {
+    key: "rate_limit_recognition_per_ip",
+    label: "Recognition requests per IP",
+    type: "int",
+    default: 30,
+    min: 1,
+    max: 100000,
+    unit: "req/window",
+  },
+  {
+    key: "rate_limit_synthesis_per_ip",
+    label: "Synthesis requests per IP",
+    type: "int",
+    default: 60,
+    min: 1,
+    max: 100000,
+    unit: "req/window",
+  },
+  {
+    key: "rate_limit_window_seconds",
+    label: "Per-IP rate-limit window",
+    type: "int",
+    default: 60,
+    min: 1,
+    max: 3600,
+    unit: "seconds",
+  },
+  {
+    key: "rate_limit_max_entries",
+    label: "Rate-limit tracked entries per map",
+    type: "int",
+    default: 10000,
+    min: 100,
+    max: 1000000,
+  },
 ];
 const definitionsByKey = new Map(definitions.map((definition) => [definition.key, definition]));
-const settings = Object.fromEntries(definitions.map((definition) => [definition.key, definition.default]));
+const settings = Object.fromEntries(
+  definitions.map((definition) => [definition.key, definition.default]),
+);
 const profiles = new Map();
 
 const sttSchema = {
@@ -63,10 +232,50 @@ const contract = {
   version: 1,
   audience: "speech",
   purposes: [
-    { name: "speech_stt", description: "Stream one recognition session for STT.", audience: "speech", defaultTtlSeconds: 600, maxTtlSeconds: 3600, claimSchema: sttSchema, revocable: false, requireIntrospection: false, maxMintsPerMinute: 120 },
-    { name: "speech_interrupt", description: "Stream one ASR interrupt session with one phrase profile.", audience: "speech", defaultTtlSeconds: 600, maxTtlSeconds: 3600, claimSchema: phraseProfileSchema, revocable: false, requireIntrospection: false, maxMintsPerMinute: 120 },
-    { name: "speech_phrases", description: "Stream one recognition session with phrase matches on finalized text.", audience: "speech", defaultTtlSeconds: 600, maxTtlSeconds: 3600, claimSchema: phraseProfileSchema, revocable: false, requireIntrospection: false, maxMintsPerMinute: 120 },
-    { name: "speech_tts", description: "Synthesize bounded text to streaming audio.", audience: "speech", defaultTtlSeconds: 600, maxTtlSeconds: 3600, claimSchema: ttsSchema, revocable: false, requireIntrospection: false, maxMintsPerMinute: 120 },
+    {
+      name: "speech_stt",
+      description: "Stream one recognition session for STT.",
+      audience: "speech",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: sttSchema,
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 120,
+    },
+    {
+      name: "speech_interrupt",
+      description: "Stream one ASR interrupt session with one phrase profile.",
+      audience: "speech",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: phraseProfileSchema,
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 120,
+    },
+    {
+      name: "speech_phrases",
+      description: "Stream one recognition session with phrase matches on finalized text.",
+      audience: "speech",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: phraseProfileSchema,
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 120,
+    },
+    {
+      name: "speech_tts",
+      description: "Synthesize bounded text to streaming audio.",
+      audience: "speech",
+      defaultTtlSeconds: 600,
+      maxTtlSeconds: 3600,
+      claimSchema: ttsSchema,
+      revocable: false,
+      requireIntrospection: false,
+      maxMintsPerMinute: 120,
+    },
   ],
 };
 
@@ -333,8 +542,11 @@ function validateStart(grants, message) {
     return { code: "unsupported_codec" };
   }
   const profile = message.phraseProfile;
-  if (profile !== undefined && profile !== null &&
-      (typeof profile !== "string" || !PROFILES_PATTERN.test(profile))) {
+  if (
+    profile !== undefined &&
+    profile !== null &&
+    (typeof profile !== "string" || !PROFILES_PATTERN.test(profile))
+  ) {
     return { code: "bad_message" };
   }
   const purpose =
@@ -479,8 +691,7 @@ function handleRecognitionUpgrade(request, socket) {
         }
         mode = message.mode;
         codec = message.codec;
-        sampleRate =
-          typeof message.sampleRate === "number" ? message.sampleRate : sampleRate;
+        sampleRate = typeof message.sampleRate === "number" ? message.sampleRate : sampleRate;
         activeProfile =
           mode === "interrupt"
             ? grants.get("speech_interrupt")?.claims.phrase_profile
@@ -504,7 +715,11 @@ function handleRecognitionUpgrade(request, socket) {
               ? "speech_interrupt"
               : "speech_phrases";
         if (!grants.has(purpose)) {
-          sendJson(socket, { type: "error", code: "mode_not_allowed", message: "Mode not allowed." });
+          sendJson(socket, {
+            type: "error",
+            code: "mode_not_allowed",
+            message: "Mode not allowed.",
+          });
           closeSocket(socket, 1002);
           return;
         }

@@ -8,17 +8,20 @@ browser integration, formatting, capability routing, and admin proxies.
 
 ## Browser surfaces
 
-| Route | Access | Purpose |
-|---|---|---|
-| `/features/speech` | Any signed-in user | Dictation, text to speech, phrase detection, and ASR-only voice interrupt. |
-| `/admin/speech` | Admin layout guard | Read/save service settings and manage phrase profiles. |
-| `POST /api/speech/capability` | Signed-in session | Mint short-lived speech capabilities for the shared client, including an optional request-scoped phrases profile. |
+| Route                         | Access             | Purpose                                                                                                           |
+| ----------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `/features/speech`            | Any signed-in user | Dictation, text to speech, phrase detection, and ASR-only voice interrupt.                                        |
+| `/admin/speech`               | Admin layout guard | Read/save service settings and manage phrase profiles.                                                            |
+| `POST /api/speech/capability` | Signed-in session  | Mint short-lived speech capabilities for the shared client, including an optional request-scoped phrases profile. |
 
 The demo loads the deployment-served client script from
-`/speech/client/v1/speech-client.js` with `next/script`
-(`strategy="afterInteractive"`). It does not vendor, fork, or rebundle the
-client or its sibling capture worklet. The script is loaded only after sign-in
-and only when `SPEECH_SERVICE_URL` is configured.
+`/speech/client/v1/speech-client.js` with an idempotent Vue loader
+(`src/features/speech/`): it reuses an already-loaded script across
+remounts/navigation, loads only after sign-in and only when
+`SPEECH_SERVICE_URL` is configured, and exposes a retryable load-failure state
+(“The speech client could not be loaded”) without issuing a request when signed
+out. It does not vendor, fork, or rebundle the client or its sibling capture
+worklet.
 
 ### Demo behavior
 
@@ -104,8 +107,18 @@ The response contains only the short-lived capabilities:
 ```json
 {
   "stt": { "token": "...", "expiresAt": 1760000000, "maxSessionSeconds": 600 },
-  "interrupt": { "token": "...", "expiresAt": 1760000000, "phraseProfile": "interrupt", "maxSessionSeconds": 600 },
-  "phrases": { "token": "...", "expiresAt": 1760000000, "phraseProfile": "commands", "maxSessionSeconds": 600 },
+  "interrupt": {
+    "token": "...",
+    "expiresAt": 1760000000,
+    "phraseProfile": "interrupt",
+    "maxSessionSeconds": 600
+  },
+  "phrases": {
+    "token": "...",
+    "expiresAt": 1760000000,
+    "phraseProfile": "commands",
+    "maxSessionSeconds": 600
+  },
   "tts": { "token": "...", "expiresAt": 1760000000, "maxChars": 1000, "maxRequests": 100 },
   "modes": ["stt", "interrupt", "phrases"]
 }
@@ -121,19 +134,22 @@ settings; the admin page shows service settings by design through its
 server-rendered form. The separate recognition `phrase` event intentionally
 carries only the single matched configured phrase.
 
-The speech management client lives in `src/lib/speech-contract.ts`; the
-app-owned active selection lives in `src/lib/speech-active-profile.ts`. Server
-components, the BFF, the seed, and tests may import them; client components
-import types only. A source-boundary test scans every `"use client"` file for runtime
-imports, management helper calls, and `SPEECH_API_TOKEN`. The G4 host check
-also grepped the built static assets for the configured token value.
+The speech management client lives in `server/internal/clients/speech.go`;
+`server/internal/speech/` owns active-profile parsing and phrase-profile input
+normalization; and the app-owned active selection lives in
+`server/internal/store/` (`site_config`).
+The browser feature calls only `/api/speech/*` and `/api/admin/speech/*`
+through `src/api/client.ts`; it never references `SPEECH_API_TOKEN` or service
+management responses. Oxlint boundary rules and the client-safe module split
+prevent management code/secrets from entering `src/`. The G4 host check also
+grepped the built static assets for the configured token value.
 
 ## Admin behavior
 
-`/admin/speech` runs inside the existing admin layout and re-checks `isAdmin()`
-in each Server Action. Reads are bounded and independent: if settings or
+`/admin/speech` runs inside the admin shell; every admin API route re-checks
+the admin role server-side. Reads are bounded and independent: if settings or
 profiles fail, that section shows an unavailable message instead of failing the
-page.
+page. The Vue view is `src/features/speech/views/AdminSpeechView.vue`.
 
 - Settings render from the service's definitions, grouped as interrupt
   detection, recognition and sessions, text to speech, and Other. Each field
@@ -165,11 +181,11 @@ page.
 
 ## Configuration
 
-| Owner | Variable | Effect |
-|---|---|---|
-| App | `SPEECH_SERVICE_URL` | Enables speech on the demo/BFF; unset returns a disabled state. |
-| App | `SPEECH_API_TOKEN` | Server-only management credential for profile checks and admin reads/writes. |
-| Seed | `SPEECH_INTERRUPT_PROFILE` | Optional first-boot active **interrupt** profile in `.env.seed`. It is written only when `site_config.speech_interrupt_profile` is absent; existing selections, including an admin **None**, are never rewritten. The app runtime does not read it. |
+| Owner | Variable                   | Effect                                                                                                                                                                                                                                              |
+| ----- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App   | `SPEECH_SERVICE_URL`       | Enables speech on the demo/BFF; unset returns a disabled state.                                                                                                                                                                                     |
+| App   | `SPEECH_API_TOKEN`         | Server-only management credential for profile checks and admin reads/writes.                                                                                                                                                                        |
+| Seed  | `SPEECH_INTERRUPT_PROFILE` | Optional first-boot active **interrupt** profile in `.env.seed`. It is written only when `site_config.speech_interrupt_profile` is absent; existing selections, including an admin **None**, are never rewritten. The app runtime does not read it. |
 
 An empty `speech_interrupt_profile` value is the admin's explicit **None** for
 interrupt: it disables interrupt for new sessions and prevents a later seed
@@ -183,16 +199,17 @@ does not expose the speech management API or health endpoint.
 
 ## Local development and E2E
 
-Plain `next dev` has no `/speech/*` proxy, so the demo page shows a deployment
-note and the shared client will fail to load; real audio verification uses the
-Docker/Caddy stack. This is intentional: there is no WebSocket dev proxy.
+Plain `npm run dev` does not start or proxy speech, so the demo page shows a
+deployment note and the shared client will fail to load; real audio verification
+uses the Docker/Caddy stack or the E2E stack. This is intentional: there is no
+WebSocket dev proxy.
 
-`npm run test:e2e` starts a disposable stack under `.cache/e2e` with auth,
-media, Next.js, and a test-only speech fixture. The fixture serves the
-management contract/settings/phrase-profile routes plus a scripted recognition
-WebSocket for protocol-level tests; it deliberately does not serve the browser
-client or synthesis. It seeds enabled `interrupt` and `commands` profiles. The
-suite covers:
+`npm run test:e2e` starts a disposable stack under `.cache/e2e` with the Go app
+server, auth, media, message, Vite, and a test-only speech fixture. The fixture
+serves the management contract/settings/phrase-profile routes plus a scripted
+recognition WebSocket for protocol-level tests; it deliberately does not serve
+the browser client or synthesis. It seeds enabled `interrupt` and `commands`
+profiles. The suite covers:
 
 - signed-out demo/admin gates and unauthenticated `401` with `no-store`;
 - signed-in capability success with no request body omitting `phrases`,
@@ -208,7 +225,7 @@ suite covers:
 - settings grouping/save/persistence and cross-field rejection;
 - phrase-profile create, row ordering, presets, counts, disable with zero
   phrases, re-enable validation, and delete;
-- guest redirect from `/admin/speech`;
+- guest redirect from `/admin/speech` (client guard) and server-side 401/403;
 - demo phrase-profile selector listing enabled IDs/labels, starting at None,
   without phrase arrays in HTML, and the graceful shared-client load notice;
 - a phrases capability connecting to the speech fixture and receiving `final`

@@ -1,0 +1,61 @@
+package http
+
+import "net/http"
+
+func (s *Server) registerMessageRoutes(mux *http.ServeMux) {
+	// User message reads.
+	mux.HandleFunc("GET /api/messages/layout", s.handleMessagesLayout)
+	mux.HandleFunc("GET /api/messages/groups", s.handleMessageGroupsList)
+	mux.HandleFunc("GET /api/messages/groups/{id}", s.handleMessageConversationDetail)
+	mux.HandleFunc("GET /api/messages/groups/{id}/wrap-setup", s.handleMessageWrapSetup)
+	mux.HandleFunc("GET /api/messages/new", s.handleMessageNewData)
+	mux.HandleFunc("GET /api/messages/inbox", s.handleMessageInboxList)
+	mux.HandleFunc("GET /api/messages/inbox/{id}", s.handleMessageInboxDetail)
+	mux.HandleFunc("GET /api/messages/outbox", s.handleMessageOutboxList)
+	mux.HandleFunc("GET /api/messages/outbox/{id}", s.handleMessageOutboxDetail)
+	mux.HandleFunc("GET /api/messages/threads/{id}", s.handleMessageThreadDetail)
+	mux.HandleFunc("GET /api/messages/settings", s.handleMessageSettings)
+	mux.HandleFunc("GET /api/messages/settings/confirm", s.handleMessageConfirmAddressRead)
+
+	// User message mutations.
+	mux.HandleFunc("POST /api/messages/groups", s.handleMessageCreateConversation)
+	mux.HandleFunc("PATCH /api/messages/groups/{id}", s.handleMessageUpdateConversation)
+	mux.HandleFunc("DELETE /api/messages/groups/{id}", s.handleMessageDeleteConversation)
+	mux.HandleFunc("POST /api/messages/groups/{id}/messages", s.handleMessageSendConversation)
+	mux.HandleFunc("POST /api/messages/groups/{id}/members", s.handleMessageAddMembers)
+	mux.HandleFunc("DELETE /api/messages/groups/{id}/members", s.handleMessageRemoveMembers)
+	mux.HandleFunc("PATCH /api/messages/groups/{id}/members/{sub}", s.handleMessageSetMemberRole)
+	mux.HandleFunc("POST /api/messages/groups/{id}/wraps", s.handleMessageSubmitWraps)
+	mux.HandleFunc("POST /api/messages/groups/{id}/wrap-repairs", s.handleMessageSubmitWrapRepairs)
+	mux.HandleFunc("POST /api/messages/moderation/warnings/{id}/dismiss", s.handleMessageDismissWarning)
+	mux.HandleFunc("PATCH /api/messages/inbox/{id}", s.handleMessageInboxPatch)
+	mux.HandleFunc("DELETE /api/messages/inbox/{id}", s.handleMessageInboxDelete)
+	mux.HandleFunc("POST /api/messages/direct", s.handleMessageSendDirect)
+	mux.HandleFunc("POST /api/messages/outbox/{id}/retry", s.handleMessageRetryFanout)
+	mux.HandleFunc("PATCH /api/messages/settings/profile", s.handleMessageSaveDisplayName)
+	mux.HandleFunc("PUT /api/messages/settings/address", s.handleMessageSaveAddress)
+	mux.HandleFunc("DELETE /api/messages/settings/address", s.handleMessageRemoveAddress)
+	mux.HandleFunc("POST /api/messages/settings/address/confirm", s.handleMessageConfirmAddress)
+	mux.HandleFunc("PUT /api/messages/settings/preferences", s.handleMessageSavePreferences)
+	mux.HandleFunc("POST /api/messages/settings/mutes", s.handleMessageAddMute)
+	mux.HandleFunc("DELETE /api/messages/settings/mutes/{sub}", s.handleMessageRemoveMute)
+	mux.HandleFunc("POST /api/messages/crypto/identity", s.handleMessageRegisterCryptoIdentity)
+	mux.HandleFunc("PUT /api/messages/crypto/backup", s.handleMessageUpdateCryptoBackup)
+	mux.HandleFunc("POST /api/messages/crypto/identity/reset", s.handleMessageResetCryptoIdentity)
+	mux.HandleFunc("POST /api/messages/threads", s.handleMessageCreateThread)
+	mux.HandleFunc("POST /api/messages/threads/{id}/replies", s.handleMessageReplyThread)
+
+	// Admin message routes.
+	mux.HandleFunc("GET /api/admin/messages", s.handleAdminMessagesGet)
+	mux.HandleFunc("PUT /api/admin/messages/label-catalog", s.handleAdminMessageLabelCatalogPut)
+	mux.HandleFunc("PATCH /api/admin/messages/settings", s.handleAdminMessageSettingsPatch)
+	mux.HandleFunc("POST /api/admin/messages/gc", s.handleAdminMessageGcPost)
+	mux.HandleFunc("GET /api/admin/messages/groups", s.handleAdminMessageGroupsGet)
+	mux.HandleFunc("GET /api/admin/messages/moderation", s.handleAdminMessageModerationGet)
+	mux.HandleFunc("PUT /api/admin/messages/moderation/block-words", s.handleAdminModerationBlockWordsPut)
+	mux.HandleFunc("POST /api/admin/messages/moderation/warnings/revoke", s.handleAdminModerationWarningRevoke)
+	mux.HandleFunc("GET /api/admin/messages/broadcast", s.handleAdminBroadcastGet)
+	mux.HandleFunc("POST /api/admin/messages/broadcast/start", s.handleAdminBroadcastStart)
+	mux.HandleFunc("POST /api/admin/messages/broadcast/advance", s.handleAdminBroadcastAdvance)
+	mux.HandleFunc("POST /api/admin/messages/broadcast/abandon", s.handleAdminBroadcastAbandon)
+}

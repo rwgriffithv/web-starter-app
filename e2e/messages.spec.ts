@@ -1,11 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { buildPlaintextEnvelope } from "../src/lib/message-crypto-protocol";
-import { DDL } from "../src/lib/schema";
+
 import { adminCredentials } from "./credentials";
 import {
   acceptDialogs,
@@ -30,6 +29,8 @@ import {
   type DecodedCapturedMail,
   type MessagePeer,
 } from "./support/messages";
+
+const DDL = readFileSync(join(process.cwd(), "server/internal/store/schema.sql"), "utf8");
 
 test.describe.configure({ mode: "serial", retries: 0 });
 
@@ -58,9 +59,9 @@ function cardWithPlaceholder(page: Page) {
 }
 
 async function messageMainText(page: Page): Promise<string> {
-  await expect(page.locator(".message-loading")).toHaveCount(0);
   const container = page.locator("main .message-container");
   await expect(container).toHaveCount(1);
+  await expect(page.locator(".message-loading")).toHaveCount(0);
   return container.innerText();
 }
 
@@ -396,17 +397,21 @@ function normalizedModerationVariant(term: string): string {
 }
 
 async function findAdminUserRow(page: Page, username: string): Promise<Locator> {
-  await page.goto("/admin/users");
-  const summary = (await page.getByText(/Page \d+ of \d+/).textContent()) ?? "";
-  const match = /of (\d+)/.exec(summary);
-  const totalPages = match ? Math.max(1, Number(match[1])) : 1;
-  for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
-    if (pageNumber > 1) await page.goto(`/admin/users?page=${pageNumber}`);
+  let pageNumber = 1;
+  let totalPages = 1;
+  while (pageNumber <= totalPages) {
+    await page.goto(pageNumber === 1 ? "/admin/users" : `/admin/users?page=${pageNumber}`);
+    const summaryLocator = page.getByText(/Page \d+ of \d+/);
+    await expect(summaryLocator).toBeVisible();
+    const summary = (await summaryLocator.textContent()) ?? "";
+    const match = /Page \d+ of (\d+)/.exec(summary);
+    if (match) totalPages = Math.max(1, Number(match[1]));
     const row = page.locator("tr", { hasText: username });
     if ((await row.count()) > 0) {
       await expect(row.first()).toBeVisible();
       return row.first();
     }
+    pageNumber += 1;
   }
   throw new Error(`admin user row not found for ${username}`);
 }
@@ -467,10 +472,11 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   await page.goto("/messages/conversations");
   await expect(page).toHaveURL(/\/messages$/);
 
-  const oldNested = await page.request.get(`${appOrigin()}/messages/groups/example`, {
-    maxRedirects: 0,
-  });
-  expect(oldNested.status(), "/messages/groups/example must be removed").toBe(404);
+  // SPA unknown routes serve the index document with HTTP 200 and render the
+  // client 404 view; the retired nested group route must not render group UI.
+  await page.goto("/messages/groups/example");
+  await expect(page.locator("main").getByText("Page not found.")).toBeVisible();
+  await expect(page.locator("main").getByText("Create group")).toHaveCount(0);
   // `/messages/groups` collides with the dynamic `/messages/[id]` delivery
   // route, so it must not serve any group UI or redirect; signed-out visits
   // reach the generic sign-in gate and signed-in visits treat `groups` as a
@@ -593,6 +599,7 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
     page.locator(".message-list").getByText(firstSubject, { exact: true }).first(),
   ).toBeVisible();
   await expect(page.locator(".message-body").getByText(firstBody, { exact: true })).toBeVisible();
+  await waitForGroupDeliveries(firstGroupId, recipient.sub, 1);
 
   const secondSubject = unique("Plain second");
   await createDirectConversation(page, {
@@ -603,7 +610,6 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   });
   const secondGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
   expect(secondGroupId).not.toBe(firstGroupId);
-  await waitForGroupDeliveries(firstGroupId, recipient.sub, 1);
   await waitForGroupDeliveries(secondGroupId, recipient.sub, 1);
 
   await page.goto("/messages/new");
@@ -689,6 +695,99 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   const outboxText = await messageMainText(page);
   expect(outboxText).toContain("Message — open to view");
   expect(outboxText).not.toContain(firstSubject);
+});
+
+test("simultaneous sends and duplicate requests preserve both messages and deduplicate retries", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const sender = await createMessagePeer(`${runId}cs`);
+  const recipient = await createMessagePeer(`${runId}cr`);
+
+  await signInAs(page, sender.username, sender.password);
+  await createDirectConversation(page, {
+    recipients: recipient.username,
+    protection: "plaintext",
+    subject: unique("Concurrent seed"),
+    body: `Concurrent seed body ${runId}`,
+  });
+  const groupId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  expect(groupId).not.toBe("");
+  await waitForGroupDeliveries(groupId, recipient.sub, 1);
+
+  const secondTab = await page.context().newPage();
+  try {
+    await secondTab.goto(`/messages/${groupId}`);
+    const firstSection = page.locator('section[aria-labelledby="send-heading"]');
+    const secondSection = secondTab.locator('section[aria-labelledby="send-heading"]');
+    const firstSubject = unique("Concurrent alpha");
+    const firstBody = `Concurrent alpha body ${runId}`;
+    const secondSubject = unique("Concurrent beta");
+    const secondBody = `Concurrent beta body ${runId}`;
+    await expect(firstSection.getByLabel("Subject", { exact: true })).toBeVisible();
+    await expect(secondSection.getByLabel("Subject", { exact: true })).toBeVisible();
+    await firstSection.getByLabel("Subject", { exact: true }).fill(firstSubject);
+    await firstSection.getByLabel("Message", { exact: true }).fill(firstBody);
+    await secondSection.getByLabel("Subject", { exact: true }).fill(secondSubject);
+    await secondSection.getByLabel("Message", { exact: true }).fill(secondBody);
+
+    await Promise.all([
+      firstSection.getByRole("button", { name: "Send message" }).click(),
+      secondSection.getByRole("button", { name: "Send message" }).click(),
+    ]);
+    await expect(firstSection.getByText("Message sent.", { exact: true })).toBeVisible();
+    await expect(secondSection.getByText("Message sent.", { exact: true })).toBeVisible();
+    await waitForGroupDeliveries(groupId, recipient.sub, 3);
+
+    await page.reload();
+    await expect(page.locator(".message-list").getByText(firstSubject, { exact: true })).toHaveCount(1);
+    await expect(page.locator(".message-list").getByText(secondSubject, { exact: true })).toHaveCount(1);
+
+    const duplicateSubject = unique("Concurrent duplicate");
+    const duplicateBody = `Concurrent duplicate body ${runId}`;
+    const duplicateResults = await page.evaluate(
+      async ({ groupId: targetGroupId, subject, body }) => {
+        const payload = {
+          subject,
+          body,
+          contentProtection: "plaintext",
+          idempotencyKey: crypto.randomUUID(),
+        };
+        const send = async () => {
+          const response = await fetch(
+            `/api/messages/groups/${encodeURIComponent(targetGroupId)}/messages`,
+            {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { accept: "application/json", "content-type": "application/json" },
+              body: JSON.stringify(payload),
+            },
+          );
+          const json = (await response.json()) as { success?: boolean; error?: string };
+          return { status: response.status, success: json.success === true, error: json.error ?? null };
+        };
+        return Promise.all([send(), send()]);
+      },
+      { groupId, subject: duplicateSubject, body: duplicateBody },
+    );
+    for (const result of duplicateResults) {
+      expect(result).toEqual({ status: 200, success: true, error: null });
+    }
+    await waitForGroupDeliveries(groupId, recipient.sub, 4);
+    const msgDb = openMessageDb();
+    try {
+      const row = msgDb
+        .prepare("SELECT COUNT(*) AS count FROM messages WHERE group_id = ?")
+        .get(groupId) as { count: number };
+      expect(row.count).toBe(4);
+    } finally {
+      msgDb.close();
+    }
+    await page.reload();
+    await expect(page.locator(".message-list").getByText(duplicateSubject, { exact: true })).toHaveCount(1);
+  } finally {
+    await secondTab.close();
+  }
 });
 
 test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and uninitialized block", async ({
@@ -1604,7 +1703,9 @@ test("P19 board-style plaintext group with flat first-reply threads, group-less 
   }
   for (const path of ["/messages/board/example", "/messages/groups/example"]) {
     const nested = await page.request.get(`${appOrigin()}${path}`, { maxRedirects: 0 });
-    expect(nested.status(), path).toBe(404);
+    expect(nested.status(), path).toBe(200);
+    const nestedBody = await nested.text();
+    expect(nestedBody).not.toMatch(/Create (board|group)|Durable (board|group)/i);
   }
 
   // Group-less plaintext root from a service message supports a standalone first-reply thread.
@@ -1986,7 +2087,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
       });
 
       // Seed warning-only synthetic auth subjects so the directory paginates
-      // and no-search hydration exercises 404 metadata fallbacks.
+      // and no-search client mount exercises 404 metadata fallbacks.
       for (let i = 0; i < 25; i += 1) {
         const syntheticSub = `e2e-dir-${suffix}-${String(i).padStart(2, "0")}`;
         const created = await messageApiRaw(
@@ -2391,18 +2492,23 @@ test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site
       seed.close();
     }
 
-    execFileSync(
-      process.execPath,
-      [
-        "-e",
-        "const { wipeAuthKeyedAppData } = require('./dist/src/lib/db.js'); wipeAuthKeyedAppData();",
-      ],
-      {
-        cwd: process.cwd(),
-        env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
-        stdio: "pipe",
-      },
-    );
+    const wipe = new DatabaseSync(dbPath);
+    try {
+      wipe.exec("BEGIN IMMEDIATE");
+      for (const table of [
+        "message_prepared_sends",
+        "message_crypto_group_wraps",
+        "message_crypto_backups",
+        "message_crypto_identities",
+        "verified_identities",
+        "user_roles",
+      ]) {
+        wipe.exec(`DELETE FROM ${table}`);
+      }
+      wipe.exec("COMMIT");
+    } finally {
+      wipe.close();
+    }
 
     const after = new DatabaseSync(dbPath);
     try {

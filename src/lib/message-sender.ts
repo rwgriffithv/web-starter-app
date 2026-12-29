@@ -22,7 +22,7 @@ export function trimAsciiSpaces(value: string): string {
 }
 
 export function countCodePoints(value: string): number {
-  return [...value].length;
+  return Array.from(value).length;
 }
 
 /**
@@ -65,7 +65,7 @@ export function sanitizeNotificationMetadata(
     .replace(/\s+/gu, " ")
     .trim();
   if (cleaned.length === 0) return fallback;
-  const points = [...cleaned];
+  const points = Array.from(cleaned);
   if (points.length <= maxCodePoints) return cleaned;
   return points.slice(0, maxCodePoints).join("").trim() || fallback;
 }
@@ -103,7 +103,7 @@ export function truncateGroupDisplayName(value: string): string {
     MESSAGE_GROUP_DISPLAY_NAME_MAX_CODE_POINTS,
     "Group",
   );
-  const points = [...cleaned];
+  const points = Array.from(cleaned);
   let result = "";
   let usedBytes = 0;
   for (const point of points) {
@@ -123,14 +123,11 @@ export function defaultDirectGroupDisplayName(
   totalParticipants: number,
   ownerDisplayName?: string | null,
 ): string {
-  const total = Number.isSafeInteger(totalParticipants) && totalParticipants >= 2
-    ? totalParticipants
-    : 2;
+  const total =
+    Number.isSafeInteger(totalParticipants) && totalParticipants >= 2 ? totalParticipants : 2;
   if (total === 2) return DIRECT_CONVERSATION_DEFAULT_NAME;
   const owner = sanitizeSenderDisplayName(ownerDisplayName ?? null);
-  const title = owner !== null
-    ? `New Group (${total}) by ${owner}`
-    : `New Group (${total})`;
+  const title = owner !== null ? `New Group (${total}) by ${owner}` : `New Group (${total})`;
   return truncateGroupDisplayName(title);
 }
 

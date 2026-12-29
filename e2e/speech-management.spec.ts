@@ -130,8 +130,8 @@ async function chooseActive(page: Page, id: string): Promise<void> {
   await page.locator("#active-profile").selectOption(id);
   const response = page.waitForResponse(
     (candidate) =>
-      candidate.request().method() === "POST" &&
-      new URL(candidate.url()).pathname === "/admin/speech",
+      candidate.request().method() === "PUT" &&
+      new URL(candidate.url()).pathname === "/api/admin/speech/active-profile",
   );
   await page.getByRole("button", { name: "Save active profile" }).click();
   expect((await response).ok()).toBe(true);
@@ -175,11 +175,14 @@ async function submitProfile(
   target: ReturnType<typeof editor>,
   name = "Save profile",
 ): Promise<void> {
-  const response = page.waitForResponse(
-    (candidate) =>
-      candidate.request().method() === "POST" &&
-      new URL(candidate.url()).pathname === "/admin/speech",
-  );
+  const response = page.waitForResponse((candidate) => {
+    const pathname = new URL(candidate.url()).pathname;
+    const method = candidate.request().method();
+    return (
+      (method === "PUT" && pathname.startsWith("/api/admin/speech/profiles/")) ||
+      (method === "DELETE" && pathname.startsWith("/api/admin/speech/profiles/"))
+    );
+  });
   await target.getByRole("button", { name }).click();
   expect((await response).ok()).toBe(true);
 }
@@ -260,7 +263,7 @@ test("capability BFF issues bounded capabilities and rejects a foreign origin", 
     });
     expect(response.status()).toBe(403);
     expect(response.headers()["cache-control"]).toBe("no-store");
-    expect(await response.json()).toEqual({ error: "cross_origin_request" });
+    expect(await response.json()).toEqual({ success: false, error: "cross_origin_request" });
   } finally {
     await api.dispose();
   }
@@ -517,7 +520,7 @@ test("admin edits phrase rows, order, presets, and disabled drafts", async ({ pa
   expect((await readProfile(id)).phrases).toEqual([]);
 
   await profileEditor.getByRole("checkbox").check();
-  await submitProfile(page, profileEditor);
+  await profileEditor.getByRole("button", { name: "Save profile" }).click();
   await expect(page.getByText("Enabled profiles need at least one phrase.")).toBeVisible();
 
   profileEditor = editor(page, id);

@@ -140,7 +140,7 @@ export function e2eDataRoot(): string {
 }
 
 export function appDbPath(): string {
-  return path.join(e2eDataRoot(), "app", "e2e.db");
+  return path.join(e2eDataRoot(), "app", "sqlite", "e2e.db");
 }
 
 export function messageDbPath(): string {

@@ -1,0 +1,590 @@
+<script setup lang="ts">
+import { computed, ref, useId } from "vue";
+import { ApiError } from "../api";
+import {
+  MEDIA_PICKER_ALLOWED_KINDS,
+  MEDIA_PICKER_PAGE_SIZE,
+  type MediaPickerBrowseItem,
+  type MediaPickerBrowseResult,
+  type MediaPickerTagPage,
+  type MediaPickerTarget,
+} from "@/lib/media-admin-types";
+import type { MediaKind } from "@/lib/media-manifest";
+import {
+  BackgroundUploadError,
+  browseMediaPicker,
+  finalizePickerUpload,
+  reconcileMediaPickerUpload,
+  selectMediaPicker,
+  uploadBackgroundFile,
+} from "../api";
+import { mediaActionErrorText } from "../errors";
+import {
+  friendlyPickerFinalizeError,
+  friendlyPickerUploadFailure,
+  pickerSimpleFileError,
+} from "../uploadErrors";
+import PickerTagFilterControls from "./PickerTagFilterControls.vue";
+import PickerUploadTagControls from "./PickerUploadTagControls.vue";
+
+const TARGET_TITLE: Record<MediaPickerTarget, string> = {
+  home: "Home Page Background",
+  admin: "Admin Background",
+};
+
+const FRIENDLY_VISIBILITY: Record<MediaPickerTarget, string> = {
+  home: "Public",
+  admin: "Private",
+};
+
+const props = withDefaults(
+  defineProps<{
+    target: MediaPickerTarget;
+    accept: string;
+    initialBrowse?: MediaPickerBrowseResult | null;
+    initialBrowseUnavailable?: boolean;
+    initialTags?: MediaPickerTagPage | null;
+    initialTagsUnavailable?: boolean;
+  }>(),
+  {
+    initialBrowse: null,
+    initialBrowseUnavailable: false,
+    initialTags: null,
+    initialTagsUnavailable: false,
+  },
+);
+
+const emit = defineEmits<{ changed: [] }>();
+
+const tab = ref<"upload" | "browse">("upload");
+
+type UploadState = "idle" | "uploading" | "finalizing" | "error" | "done";
+const uploadState = ref<UploadState>("idle");
+const uploadProgress = ref(0);
+const uploadError = ref<string | null>(null);
+const uploadNotice = ref<string | null>(null);
+const uploadTagIds = ref<string[]>([]);
+const uploadPending = computed(
+  () => uploadState.value === "uploading" || uploadState.value === "finalizing",
+);
+
+const browse = ref<MediaPickerBrowseResult | null>(
+  props.initialBrowse === null ? null : { ...props.initialBrowse },
+);
+const browsePending = ref(false);
+const browseError = ref<string | null>(
+  props.initialBrowseUnavailable ? "Library media is unavailable right now." : null,
+);
+const browseQueryInput = ref("");
+const browseTagId = ref("");
+const browseTagName = ref<string | null>(null);
+const browseKinds = ref<MediaKind[]>([...MEDIA_PICKER_ALLOWED_KINDS]);
+const appliedFilters = ref<{ q: string; tag: string; kinds: MediaKind[] }>({
+  q: "",
+  tag: "",
+  kinds: [...MEDIA_PICKER_ALLOWED_KINDS],
+});
+const selectionPending = ref(false);
+const selectionError = ref<string | null>(null);
+const selectionNotice = ref<string | null>(null);
+const pending = computed(
+  () => uploadPending.value || browsePending.value || selectionPending.value,
+);
+
+function toggleUploadTag(tagId: string): void {
+  uploadTagIds.value = uploadTagIds.value.includes(tagId)
+    ? uploadTagIds.value.filter((id) => id !== tagId)
+    : [...uploadTagIds.value, tagId];
+}
+
+async function reconcileUpload(assetId: string, tagIds: string[]): Promise<boolean> {
+  try {
+    await reconcileMediaPickerUpload({ assetId, target: props.target, tagIds });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function markDone(): void {
+  uploadState.value = "done";
+  uploadProgress.value = 0;
+  uploadTagIds.value = [];
+  uploadNotice.value = "Upload complete.";
+}
+
+function markError(message: string): void {
+  uploadState.value = "error";
+  uploadProgress.value = 0;
+  uploadError.value = message;
+}
+
+async function finalizeUpload(assetId: string): Promise<void> {
+  uploadState.value = "finalizing";
+  uploadError.value = null;
+  uploadNotice.value = null;
+  const tagIds = [...uploadTagIds.value];
+  let shouldRefresh = false;
+  try {
+    await finalizePickerUpload(assetId, props.target, tagIds);
+    markDone();
+    shouldRefresh = true;
+  } catch (caught) {
+    const isTimeout =
+      caught instanceof ApiError && (caught.status === 504 || caught.code === "finalize_timeout");
+    const isNetwork = caught instanceof ApiError && caught.status === 0;
+    if (isTimeout) {
+      const confirmed = await reconcileUpload(assetId, tagIds);
+      if (confirmed) {
+        markDone();
+      } else {
+        markError(
+          "The upload timed out and could not be confirmed. Refresh to check before retrying.",
+        );
+      }
+      shouldRefresh = true;
+    } else if (isNetwork) {
+      const confirmed = await reconcileUpload(assetId, tagIds);
+      if (confirmed) {
+        markDone();
+      } else {
+        markError("The upload could not be confirmed. Refresh to check before retrying.");
+      }
+      shouldRefresh = true;
+    } else {
+      markError(friendlyPickerFinalizeError(caught instanceof ApiError ? caught.code : null));
+    }
+  } finally {
+    if (shouldRefresh) emit("changed");
+  }
+}
+
+async function startUpload(file: File): Promise<void> {
+  if (pending.value) return;
+  const rejection = pickerSimpleFileError(file);
+  if (rejection !== null) {
+    uploadState.value = "error";
+    uploadError.value = rejection;
+    return;
+  }
+  uploadState.value = "uploading";
+  uploadProgress.value = 0;
+  uploadError.value = null;
+  uploadNotice.value = null;
+
+  let assetId: string;
+  try {
+    const result = await uploadBackgroundFile({
+      target: props.target,
+      file,
+      onProgress(percent) {
+        uploadProgress.value = percent;
+      },
+    });
+    assetId = result.assetId;
+  } catch (caught) {
+    if (caught instanceof BackgroundUploadError) {
+      if (caught.kind === "missing_asset") {
+        markError("The media service did not return the created asset.");
+      } else if (caught.kind === "network") {
+        markError("Network error while uploading.");
+      } else if (caught.kind === "timeout") {
+        markError(
+          "The media service did not respond in time. The upload may have completed; refresh to check.",
+        );
+      } else {
+        markError(friendlyPickerUploadFailure(caught.code) ?? caught.message);
+      }
+    } else {
+      markError("Upload failed. Try again.");
+    }
+    return;
+  }
+  await finalizeUpload(assetId);
+}
+
+function handleFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void startUpload(file);
+}
+
+interface BrowseParams {
+  q: string;
+  tag: string;
+  kinds: MediaKind[];
+  offset: number;
+}
+
+async function loadBrowse(params: BrowseParams): Promise<void> {
+  if (browsePending.value || selectionPending.value) return;
+  if (params.kinds.length === 0) {
+    browseError.value = "Select at least one media kind.";
+    return;
+  }
+  browsePending.value = true;
+  browseError.value = null;
+  selectionError.value = null;
+  selectionNotice.value = null;
+  try {
+    const result = await browseMediaPicker({
+      target: props.target,
+      kinds: params.kinds,
+      offset: params.offset,
+      limit: MEDIA_PICKER_PAGE_SIZE,
+      ...(params.q === "" ? {} : { q: params.q }),
+      ...(params.tag === "" ? {} : { tag: params.tag }),
+    });
+    browse.value = result;
+    appliedFilters.value = { q: params.q, tag: params.tag, kinds: [...params.kinds] };
+  } catch (caught) {
+    browseError.value = mediaActionErrorText(caught, "Could not load media items.");
+    browse.value = null;
+  } finally {
+    browsePending.value = false;
+  }
+}
+
+async function selectItem(item: MediaPickerBrowseItem): Promise<void> {
+  if (pending.value) return;
+  selectionPending.value = true;
+  selectionError.value = null;
+  selectionNotice.value = null;
+  try {
+    await selectMediaPicker({ assetId: item.assetId, target: props.target });
+    selectionNotice.value = `Selected ${item.originalName}.`;
+    emit("changed");
+  } catch (caught) {
+    selectionError.value = mediaActionErrorText(caught, "Could not select the media item.");
+  } finally {
+    selectionPending.value = false;
+  }
+}
+
+function clearBrowseFilters(): void {
+  browseQueryInput.value = "";
+  browseTagId.value = "";
+  browseTagName.value = null;
+  browseKinds.value = [...MEDIA_PICKER_ALLOWED_KINDS];
+  void loadBrowse({
+    q: "",
+    tag: "",
+    kinds: [...MEDIA_PICKER_ALLOWED_KINDS],
+    offset: 0,
+  });
+}
+
+function selectBrowseTag(tagId: string, name: string): void {
+  if (pending.value) return;
+  browseTagId.value = tagId;
+  browseTagName.value = name;
+  void loadBrowse({
+    q: browseQueryInput.value,
+    tag: tagId,
+    kinds: [...browseKinds.value],
+    offset: 0,
+  });
+}
+
+function clearTagFilter(): void {
+  browseTagId.value = "";
+  browseTagName.value = null;
+  void loadBrowse({
+    q: browseQueryInput.value,
+    tag: "",
+    kinds: [...browseKinds.value],
+    offset: 0,
+  });
+}
+
+function toggleKind(kind: MediaKind): void {
+  browseKinds.value = browseKinds.value.includes(kind)
+    ? browseKinds.value.filter((item) => item !== kind)
+    : [...browseKinds.value, kind];
+}
+
+const title = computed(() => TARGET_TITLE[props.target]);
+const visibilityLabel = computed(() => FRIENDLY_VISIBILITY[props.target]);
+const visibility = computed(() =>
+  props.target === "home" ? ("public" as const) : ("private" as const),
+);
+const tabId = useId();
+const uploadPanelId = computed(() => `${tabId}-upload`);
+const browsePanelId = computed(() => `${tabId}-browse`);
+const tabUploadId = computed(() => `${tabId}-tab-upload`);
+const tabBrowseId = computed(() => `${tabId}-tab-browse`);
+const fileInputId = computed(() => `${tabId}-file`);
+const browseSearchId = computed(() => `${tabId}-browse-q`);
+
+const browseItems = computed(() => browse.value?.items ?? []);
+const browseTotal = computed(() => browse.value?.total ?? 0);
+const browseOffset = computed(() => browse.value?.offset ?? 0);
+const browseLimit = computed(() => browse.value?.limit ?? MEDIA_PICKER_PAGE_SIZE);
+const hasActiveBrowseFilters = computed(
+  () =>
+    appliedFilters.value.q !== "" || appliedFilters.value.tag !== "" || browseTagId.value !== "",
+);
+</script>
+
+<template>
+  <div class="media-picker" :data-target="props.target" :data-visibility="visibility">
+    <p class="media-picker-context">
+      Target: <strong>{{ title }}</strong> · Visibility: <strong>{{ visibilityLabel }}</strong>
+    </p>
+    <div class="media-picker-tabs" role="tablist" :aria-label="`${title} media picker`">
+      <button
+        type="button"
+        role="tab"
+        :id="tabUploadId"
+        :aria-selected="tab === 'upload'"
+        :aria-controls="uploadPanelId"
+        class="media-picker-tab"
+        :disabled="uploadPending"
+        @click="tab = 'upload'"
+      >
+        Upload
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :id="tabBrowseId"
+        :aria-selected="tab === 'browse'"
+        :aria-controls="browsePanelId"
+        class="media-picker-tab"
+        :disabled="uploadPending"
+        @click="tab = 'browse'"
+      >
+        Browse
+      </button>
+    </div>
+
+    <div
+      v-if="tab === 'upload'"
+      role="tabpanel"
+      :id="uploadPanelId"
+      :aria-labelledby="tabUploadId"
+      class="media-picker-panel"
+    >
+      <p class="media-picker-hint">
+        Upload an image or video for this {{ visibilityLabel.toLowerCase() }} target. The file first
+        becomes a same-visibility library entry, then the background reference is updated; the old
+        background stays if publishing fails.
+      </p>
+      <div class="media-picker-upload">
+        <label :for="fileInputId">Select image or video</label>
+        <input
+          :id="fileInputId"
+          type="file"
+          :accept="props.accept"
+          :disabled="uploadPending || selectionPending"
+          @change="handleFileChange"
+        />
+        <p v-if="uploadState === 'uploading'" class="media-picker-status" role="status">
+          Uploading… {{ uploadProgress }}%
+        </p>
+        <p v-if="uploadState === 'finalizing'" class="media-picker-status" role="status">
+          Publishing…
+        </p>
+        <p
+          v-if="uploadState === 'done' && uploadNotice"
+          class="media-picker-status media-picker-success"
+          role="status"
+        >
+          {{ uploadNotice }}
+        </p>
+        <p v-if="uploadState === 'error' && uploadError" class="media-picker-error" role="alert">
+          {{ uploadError }}
+        </p>
+      </div>
+      <PickerUploadTagControls
+        :initial-tags="props.initialTags"
+        :initial-tags-unavailable="props.initialTagsUnavailable"
+        :selected-tag-ids="uploadTagIds"
+        :label="title"
+        legend="Tags for the new library entry"
+        :disabled="pending"
+        @toggle="toggleUploadTag"
+      />
+    </div>
+
+    <div
+      v-else
+      role="tabpanel"
+      :id="browsePanelId"
+      :aria-labelledby="tabBrowseId"
+      class="media-picker-panel"
+    >
+      <p class="media-picker-hint">
+        Choose from {{ visibilityLabel.toLowerCase() }} library media allowed for {{ title }}
+        (image or video). Selecting updates only the target reference; it never changes asset
+        visibility.
+      </p>
+      <form
+        class="media-picker-search"
+        @submit.prevent="
+          loadBrowse({
+            q: browseQueryInput,
+            tag: browseTagId,
+            kinds: [...browseKinds],
+            offset: 0,
+          })
+        "
+      >
+        <label :for="browseSearchId">Search by filename</label>
+        <input
+          :id="browseSearchId"
+          v-model="browseQueryInput"
+          type="search"
+          :disabled="browsePending || selectionPending"
+          :aria-label="`Search ${visibilityLabel.toLowerCase()} media filenames`"
+        />
+        <fieldset class="media-picker-kinds" aria-label="Media kinds">
+          <legend>Media kinds</legend>
+          <label v-for="kind in MEDIA_PICKER_ALLOWED_KINDS" :key="kind" class="media-tag-checkbox">
+            <input
+              type="checkbox"
+              :checked="browseKinds.includes(kind)"
+              :disabled="browsePending || selectionPending"
+              :aria-label="`Include ${kind} media`"
+              @change="toggleKind(kind)"
+            />
+            <span>{{ kind }}</span>
+          </label>
+        </fieldset>
+        <button type="submit" class="btn btn-outline" :disabled="browsePending || selectionPending">
+          {{ browsePending ? "Searching…" : "Search" }}
+        </button>
+        <button
+          v-if="hasActiveBrowseFilters"
+          type="button"
+          class="btn btn-outline"
+          :disabled="browsePending || selectionPending"
+          @click="clearBrowseFilters"
+        >
+          Clear filters
+        </button>
+      </form>
+
+      <PickerTagFilterControls
+        :initial-tags="props.initialTags"
+        :initial-tags-unavailable="props.initialTagsUnavailable"
+        :selected-tag-id="browseTagId"
+        :disabled="pending"
+        @select="selectBrowseTag"
+      />
+      <p v-if="browseTagId !== ''" class="media-picker-active-filter">
+        Active tag filter: <strong>{{ browseTagName ?? browseTagId }}</strong>
+        <button
+          type="button"
+          class="btn btn-outline"
+          :disabled="browsePending || selectionPending"
+          @click="clearTagFilter"
+        >
+          Clear tag filter
+        </button>
+      </p>
+
+      <div v-if="browseError" class="media-picker-unavailable" role="alert">
+        <p>{{ browseError }}</p>
+        <button
+          type="button"
+          class="btn btn-outline"
+          :disabled="browsePending || selectionPending"
+          @click="
+            loadBrowse({
+              q: browseQueryInput,
+              tag: browseTagId,
+              kinds: [...browseKinds],
+              offset: browse ? browse.offset : 0,
+            })
+          "
+        >
+          Retry loading media
+        </button>
+      </div>
+      <p v-if="selectionError" class="media-picker-error" role="alert">
+        {{ selectionError }}
+      </p>
+      <p v-if="selectionNotice" class="media-picker-status media-picker-success" role="status">
+        {{ selectionNotice }}
+      </p>
+
+      <template v-if="browse === null">
+        <p v-if="!browseError" class="media-picker-empty">No library media loaded.</p>
+      </template>
+      <p v-else-if="browseItems.length === 0" class="media-picker-empty">
+        {{
+          hasActiveBrowseFilters
+            ? "No matches for the active filters."
+            : "No library items are available for this target visibility. Upload one from the Upload tab first."
+        }}
+      </p>
+      <ul v-else class="media-picker-items">
+        <li v-for="item in browseItems" :key="item.key" class="media-picker-item">
+          <div class="media-picker-item-info">
+            <strong>{{ item.originalName }}</strong>
+            <span class="media-tag-count">
+              {{ item.kind }} · {{ item.visibility === "public" ? "Public" : "Private" }}
+            </span>
+            <span v-if="item.tags.length > 0" class="media-picker-item-tags">
+              {{ item.tags.map((tag) => tag.name).join(", ") }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-outline"
+            :disabled="pending"
+            :aria-label="`Select ${item.originalName}`"
+            @click="selectItem(item)"
+          >
+            {{ selectionPending ? "Selecting…" : "Select" }}
+          </button>
+        </li>
+      </ul>
+
+      <div v-if="browse !== null" class="media-picker-pagination">
+        <button
+          type="button"
+          class="btn btn-outline"
+          :disabled="browsePending || selectionPending || browseOffset === 0"
+          @click="
+            loadBrowse({
+              q: appliedFilters.q,
+              tag: appliedFilters.tag,
+              kinds: appliedFilters.kinds,
+              offset: Math.max(0, browseOffset - browseLimit),
+            })
+          "
+        >
+          Previous
+        </button>
+        <span class="media-tag-range">
+          {{
+            browseTotal === 0
+              ? "Showing 0 of 0 media"
+              : `Showing ${browseOffset + 1}–${Math.min(
+                  browseTotal,
+                  browseOffset + browseItems.length,
+                )} of ${browseTotal} media`
+          }}
+        </span>
+        <button
+          type="button"
+          class="btn btn-outline"
+          :disabled="browsePending || selectionPending || browseOffset + browseLimit >= browseTotal"
+          @click="
+            loadBrowse({
+              q: appliedFilters.q,
+              tag: appliedFilters.tag,
+              kinds: appliedFilters.kinds,
+              offset: browseOffset + browseLimit,
+            })
+          "
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

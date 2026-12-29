@@ -8,13 +8,13 @@ Additionally, the Dockerfile's build stage defaulted to `agent-dev-env` as its b
 
 ## Design Decisions
 
-| Decision | Choice | Rationale |
-|---|---|---|
-| Flag name | `--deploy-only` | Explicit about what it skips (agent = deploy-*only*, not just deploy-adjacent). |
-| Submodule filtering | Skip by path matching `*agent-dev-env*` | Simple, no new data structures needed. The submodule registry already separates concerns by path. |
-| Default `APP_DEV_BASE_IMAGE` | `web-deploy-ts-base` | The agent image adds only dev tools; `web-deploy-ts-base` has everything needed for building (Node.js, npm). Smaller, faster, fewer dependencies. |
-| Override mechanism | `.env` via `docker-compose.yml` `build.args` | Docker Compose resolves `${VAR:-default}` from `.env` automatically. No script or template changes needed for customization. |
-| `deploy.sh` changes | None | The default is now correct, and overrides flow through `.env`. No reason to touch the deploy orchestrator. |
+| Decision                     | Choice                                       | Rationale                                                                                                                                         |
+| ---------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flag name                    | `--deploy-only`                              | Explicit about what it skips (agent = deploy-_only_, not just deploy-adjacent).                                                                   |
+| Submodule filtering          | Skip by path matching `*agent-dev-env*`      | Simple, no new data structures needed. The submodule registry already separates concerns by path.                                                 |
+| Default `APP_DEV_BASE_IMAGE` | `web-deploy-ts-base`                         | The agent image adds only dev tools; `web-deploy-ts-base` has everything needed for building (Node.js, npm). Smaller, faster, fewer dependencies. |
+| Override mechanism           | `.env` via `docker-compose.yml` `build.args` | Docker Compose resolves `${VAR:-default}` from `.env` automatically. No script or template changes needed for customization.                      |
+| `deploy.sh` changes          | None                                         | The default is now correct, and overrides flow through `.env`. No reason to touch the deploy orchestrator.                                        |
 
 ## Blueprint
 
@@ -26,7 +26,7 @@ Additionally, the Dockerfile's build stage defaulted to `agent-dev-env` as its b
 ## Compliance
 
 - [x] `agent-dev-env/rules/scripting-standards.md` — idempotent arg parsing (`--deploy-only` follows same pattern as `--force`)
-- [x] `rules/typescript-nextjs.md` — not applicable (infrastructure change)
+- [x] `rules/typescript-vue.md` — not applicable (infrastructure change)
 - [x] `web-deploy-env/docs/deployment-strategy.md` — updated to reflect new defaults
 - [x] No secrets or credentials introduced
 - [x] No compatibility/migration path — `--deploy-only` is an optional flag; callers use the current interface

@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "source": "server/internal/http",
+  "envelopes": {
+    "success": { "success": true, "data": {} },
+    "error": { "success": false, "error": "invalid_request" }
+  },
+  "responses": {
+    "health": { "status": "ok", "database": "connected" },
+    "authSessionSignedOut": { "authenticated": false },
+    "authMeSignedOut": { "user": null },
+    "logoutSuccess": {},
+    "siteConfig": {
+      "siteName": "ContractApp",
+      "description": "A production-ready starter with media, speech, messages, and agentic development.",
+      "speech": { "configured": false, "managementConfigured": false }
+    },
+    "siteSpeechUnauthorized": { "success": false, "error": "unauthorized" },
+    "speechCapabilityUnauthorized": { "error": "unauthorized" },
+    "adminSpeechUnconfigured": {
+      "managementConfigured": false,
+      "active": { "raw": null, "id": null },
+      "activeAvailable": true,
+      "settings": null,
+      "profiles": null
+    },
+    "messagesLayoutUnconfigured": { "configured": false, "moderationStatus": null },
+    "messagesInboxUnconfigured": {
+      "configured": false,
+      "items": [],
+      "labels": {}
+    },
+    "messagesOutboxUnconfigured": { "configured": false, "items": [] },
+    "messagesGroupsUnconfigured": {
+      "configured": false,
+      "groups": [],
+      "labels": {}
+    }
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "response": "health"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/session",
+      "response": "authSessionSignedOut"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "response": "authMeSignedOut",
+      "envelope": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "response": "logoutSuccess",
+      "envelope": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/site/config",
+      "response": "siteConfig",
+      "envelope": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/site/speech",
+      "response": "siteSpeechUnauthorized",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "path": "/api/speech/capability",
+      "response": "speechCapabilityUnauthorized",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/speech",
+      "response": "adminSpeechUnconfigured",
+      "envelope": true,
+      "admin": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/messages/layout",
+      "response": "messagesLayoutUnconfigured",
+      "envelope": true,
+      "authenticated": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/messages/inbox",
+      "response": "messagesInboxUnconfigured",
+      "envelope": true,
+      "authenticated": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/messages/outbox",
+      "response": "messagesOutboxUnconfigured",
+      "envelope": true,
+      "authenticated": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/messages/groups",
+      "response": "messagesGroupsUnconfigured",
+      "envelope": true,
+      "authenticated": true
+    }
+  ]
+}

@@ -1,198 +1,74 @@
 # Error Handling
 
-- **Date:** 2026-06-29
-- **Scope:** 404 page and error boundary implementation
+- **Date:** 2026-12-29
+- **Scope:** SPA error views, not-found routing, and API error responses
 
 ## Overview
 
-Next.js App Router provides two built-in error handling mechanisms:
+The Vue SPA owns two visible error surfaces, while the Go app server owns HTTP
+error semantics:
 
-| File | Type | Purpose |
-|---|---|---|
-| `not-found.tsx` | Server Component | Rendered when `notFound()` is called or route is unmatched |
-| `error.tsx` | Client Component | Rendered when a runtime error is thrown during render |
+| Surface                                  | Owner                                         | Purpose                                              |
+| ---------------------------------------- | --------------------------------------------- | ---------------------------------------------------- |
+| `src/components/ui/NotFoundView.vue`     | Vue Router catch-all and dynamic entity views | Unknown routes and missing dynamic entities          |
+| `src/components/ui/ErrorView.vue`        | `src/app/App.vue` error capture               | Unexpected render/runtime errors with retry          |
+| `{ success:false, error }` / HTTP status | Go HTTP handlers                              | Validation, auth, service, and missing-entity errors |
 
-## 404 — Not Found (`src/app/not-found.tsx`)
+## 404 — Not Found
 
-The custom 404 page handles two scenarios:
+The catch-all route in `src/app/router.ts` maps unknown paths to
+`NotFoundView`, which renders the “404 / Page not found.” panel with a “Go Home”
+link inside the site shell. Dynamic views (for example a missing conversation,
+message, media asset, or user) also render the not-found state when their API
+response reports a missing entity.
 
-1. **Unmatched routes** — Any URL that doesn't match a route file
-2. **Explicit `notFound()` calls** — From Server Components or Server Actions
+Route coverage includes public pages, `/login`, `/verify`, all `/admin/**`
+views, all `/messages/**` views (including `/messages/new?type=group`,
+`/messages/settings/confirm`, and dynamic detail routes), plus the `/api/*`
+endpoints listed in
+[`docs/architecture/api-parity-inventory.md`](../architecture/api-parity-inventory.md).
+`/messages/conversations` is a client redirect to `/messages`.
 
-```typescript
-export default function NotFound() {
-  return (
-    <main>
-      <h1>404</h1>
-      <p>Page not found.</p>
-      <Link href="/">Go Home</Link>
-    </main>
-  );
-}
-```
+Because Caddy serves `/srv/app/index.html` for client routes (HTTP 200 by
+design), the not-found view is client-rendered; missing `/assets/*` files stay
+an HTTP 404 from Caddy and never fall back to the index document.
 
-This is a **Server Component** — no client-side JavaScript is required to render the 404 page. It reuses the root layout (header, footer) automatically through Next.js layout nesting.
+## Error Boundary
 
-### Route Coverage
+`src/app/App.vue` uses `onErrorCaptured` to catch unexpected errors from routed
+views and renders `ErrorView` with the error and a retry action. `ErrorView`:
 
-```
-/                    →  Landing page
-/about               →  About page
-/features            →  Features page
-/features/speech     →  Signed-in speech demo
-/login               →  Login page
-/verify              →  One-time verification page
-/admin               →  Admin dashboard
-/admin/users         →  User management
-/admin/users/deleted →  Deleted accounts and permanent delete
-/admin/users/[sub]/sessions → Another user's active sessions
-/admin/sessions      →  Active sessions and session probe
-/admin/auth          →  Auth runtime settings
-/admin/media         →  Media backgrounds (Upload/Browse picker) and limits
-/admin/media/library →  Public/Private media library, search, tags, uploads, delete
-/admin/media/asset/[id] →  Public/private asset detail
-/admin/speech        →  Speech settings and phrase profiles
-/admin/settings      →  General settings
-/admin/messages      →  Message settings, labels, and moderation directory
-/admin/messages/broadcast → Admin message broadcast composer and runner
-/admin/messages/groups → Read-only message groups and failed fan-out
-/admin/messages/moderation → Moderation block-word list and warnings
-/messages            →  Signed-in messages area
-/messages/inbox      →  Message inbox
-/messages/inbox/[id] →  Delivery detail
-/messages/outbox     →  Message outbox
-/messages/outbox/[id] →  Outbox detail and sender retry
-/messages/conversations → Unified conversations
-/messages/threads/[id] →  Flat thread
-/messages/new        →  New conversation creation (Direct message / Group)
-/messages/[id]       →  Conversation detail
-/messages/settings   →  Display name, notification preferences, and E2EE settings
-/messages/settings/confirm → Notification address confirmation
-/api/health          →  Health check
-/api/auth/session    →  Current-session probe
-/api/speech/capability →  Signed-in speech capability mint
-/api/admin/media/upload           →  Admin picker upload staging
-/api/admin/media/upload-capability →  Admin media_upload capability
-/api/admin/media/finalize         →  Admin picker target or library publication
-/api/admin/media/derivative-status → Admin derivative status polling
-/api/media/background-status      →  Public home background video status
-/anything-else       →  404
-```
+- always shows the fixed user-facing message and “Try Again” button;
+- shows raw error details only when `import.meta.env.DEV` is true;
+- emits `retry`, which clears the captured error and lets the router re-render
+  the current route.
 
-Any route not listed above triggers `not-found.tsx`.
+## API Error Contract
 
-## Error Boundary (`src/app/error.tsx`)
+Browser feature APIs throw `ApiError` from `src/api/client.ts`:
 
-The error boundary catches **runtime errors** thrown during rendering of any route or its layout. This includes:
+- non-2xx responses carry the HTTP status and the server error code (or
+  `request_failed_<status>`), with `Cache-Control: no-store` set by the Go
+  server;
+- action-derived endpoints return `{ success: false, error: "..." }` with HTTP
+  200 in the structured-envelope style, and `apiEnvelope` converts that into an
+  `ApiError(200, code)`;
+- network failures map to `ApiError(0, "network_error")`; aborted requests keep
+  the `AbortError`;
+- preserved endpoints keep their documented payload/status shapes and views
+  normalize them locally.
 
-- Database connection failures
-- Unexpected `null`/`undefined` dereferences
-- Rendering errors in Server Components
-
-```typescript
-"use client";
-
-export default function Error({ error, reset }: ErrorProps) {
-  return (
-    <main>
-      <h1>Something went wrong</h1>
-      <p>An unexpected error occurred. Please try again.</p>
-      {error.digest && <p>Reference: {error.digest}</p>}
-      {process.env.NODE_ENV !== "production" && (
-        <details>
-          <summary>Error details (development only)</summary>
-          <pre>{error.message}</pre>
-        </details>
-      )}
-      <button onClick={reset}>Try Again</button>
-    </main>
-  );
-}
-```
-
-The boundary always renders a fixed user-facing message; the raw message is
-shown only in development, and `error.digest` is surfaced so a user can quote
-it when reporting the failure.
-
-This must be a **Client Component** (`"use client"`) because the `error` and `reset` props are provided by the React error boundary runtime, which only works on the client.
-
-### Props
-
-| Prop | Type | Description |
-|---|---|---|
-| `error` | `Error & { digest?: string }` | The thrown error object. `digest` is a Next.js-generated hash for log correlation. |
-| `reset` | `() => void` | Callback to re-render the failed segment. |
-
-### Recovery Flow
-
-```
-Error thrown in render
-  │
-  ▼
-error.tsx mounts (client)
-  │  Shows error message + "Try Again" button
-  │
-  User clicks "Try Again"
-  │
-  reset() called
-  │
-  Next.js re-renders the segment
-  │
-  ┌── Success → page resumes normal operation
-  │
-  └── Error again → error.tsx re-mounts
-```
+Views display action/API errors inline near the triggering form or action and
+use the shared `errorMessage` helper for consistent fallbacks. Server-side
+authorization and validation are authoritative; client checks are UX only.
 
 ## Error Handling Strategy
 
-| Scenario | Mechanism | User Experience |
-|---|---|---|
-| Route not found | `not-found.tsx` | Clean 404 page with "Go Home" link |
-| Runtime error in page | `error.tsx` | Friendly message with "Try Again" button |
-| Database connection failure | `error.tsx` | Caught by error boundary, retryable |
-| Server Action error | Structured return `{ success, error }` | Error message displayed in form |
-| API route error | `try/catch` → JSON error with an appropriate status | JSON error response |
-
-### Server Action Errors
-
-Server Actions do NOT throw errors to the client. Instead, they return structured responses:
-
-```typescript
-interface ActionResponse<T = undefined> {
-  success: boolean;
-  data?: T;
-  error?: string;
-}
-```
-
-The login action (`src/app/login/actions.ts`) returns `{ error }` for service rejections instead of throwing, for example:
-
-```typescript
-let result;
-try {
-  result = await authLogin(
-    username,
-    password,
-    configuredClientId(),
-    await forwardedClientIp(),
-  );
-} catch (error) {
-  if (error instanceof AuthServiceError) {
-    if (error.status === 429) {
-      return { error: "Too many sign-in attempts. Please try again shortly." };
-    }
-    if (error instanceof BannedLoginError) {
-      return { error: bannedLoginMessage(error.bannedUntil) };
-    }
-    if (error.status === 403) {
-      return { error: "This account is disabled." };
-    }
-    if (error.status === 401) {
-      return { error: "Invalid username or password." };
-    }
-  }
-  return { error: "Sign-in is unavailable right now. Please try again later." };
-}
-```
-
-See [authentication.md](authentication.md) for the flow; the error is displayed inline in the form via the Client Component's `useActionState` state.
+| Scenario                                 | Mechanism                                                       | User Experience                              |
+| ---------------------------------------- | --------------------------------------------------------------- | -------------------------------------------- |
+| Unknown client route / missing entity    | `NotFoundView`                                                  | Clean 404 panel with “Go Home” link          |
+| Unexpected render/runtime error          | `App.vue` error capture + `ErrorView`                           | Friendly message with “Try Again”            |
+| Validation/auth/service failure from API | `ApiError` + envelope handling                                  | Inline error near the control                |
+| Invalid/cross-origin mutation            | Go same-origin check returns 403                                | Error message displayed by the view          |
+| Missing/deleted session                  | API returns 401; router guard redirects `/admin/**` to `/login` | Login prompt                                 |
+| Infrastructure failure                   | Container healthcheck / `deployment-check.sh`                   | Operator-visible failure, no silent fallback |

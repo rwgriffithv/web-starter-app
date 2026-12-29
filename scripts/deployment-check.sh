@@ -158,7 +158,7 @@ fi
 DOMAIN="$(env_or_default DOMAIN "")"
 DEPLOYMENT_NAME="$(env_or_default DEPLOYMENT_NAME "")"
 IMAGE_REGISTRY="$(env_or_default IMAGE_REGISTRY "local")"
-APP_PORT_NUM="$(env_or_default PORT "3000")"
+APP_SERVER_PORT_NUM="$(env_or_default APP_SERVER_PORT "3000")"
 MEDIA_PORT_NUM="$(env_or_default MEDIA_PORT "8081")"
 AUTH_PORT_NUM="$(env_or_default AUTH_PORT "8082")"
 SPEECH_PORT_NUM="$(env_or_default SPEECH_PORT "8083")"
@@ -241,7 +241,7 @@ run_check "All long-running services are healthy/running" check_stack_status
 
 check_images() {
   local ok=0 svc image expected_tunnel expected_caddy base
-  for svc in app media auth speech message; do
+  for svc in app media auth speech message caddy; do
     image="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-${svc}:latest"
     if docker image inspect "$image" >/dev/null 2>&1; then
       info "Image present: $image"
@@ -268,11 +268,11 @@ check_images() {
     ok=1
   fi
 
-  expected_caddy="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(caddy:[^[:space:]]*\).*/\1/p' "$PROJECT_DIR/docker-compose.yml" | head -n1)"
+  expected_caddy="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-caddy:latest"
   actual_caddy="$(docker inspect "$("${compose_cmd[@]}" ps -q caddy)" --format '{{.Config.Image}}' 2>/dev/null || true)"
   info "Caddy image: ${actual_caddy:-unknown} (expected ${expected_caddy:-unknown})"
-  if [[ -z "$expected_caddy" || "$actual_caddy" != "$expected_caddy" ]]; then
-    warn "Caddy container is not using the compose-pinned image"
+  if [[ "$actual_caddy" != "$expected_caddy" ]]; then
+    warn "Caddy container is not using the deployment-built Caddy image"
     ok=1
   fi
   return "$ok"
@@ -280,16 +280,8 @@ check_images() {
 run_check "Expected deployment and base images exist and pinned images match" check_images
 
 check_runtime_versions() {
-  local ok=0 expected_node actual_node svc os_release os_id os_version
-  expected_node="$(tr -d '[:space:]' < "$PROJECT_DIR/.nvmrc")"
-  actual_node="$("${compose_cmd[@]}" exec -T app node --version 2>/dev/null | tr -d '[:space:]' || true)"
-  info "App Node: ${actual_node:-unknown} (expected v${expected_node})"
-  if [[ "$actual_node" != "v${expected_node}" && "$actual_node" != "$expected_node" ]]; then
-    warn "App Node version does not match .nvmrc"
-    ok=1
-  fi
-
-  for svc in auth media speech message; do
+  local ok=0 svc os_release os_id os_version
+  for svc in app auth media speech message; do
     os_release="$("${compose_cmd[@]}" exec -T "$svc" cat /etc/os-release 2>/dev/null || true)"
     os_id="$(printf '%s\n' "$os_release" | sed -n 's/^ID=//p' | head -n1 | tr -d '"')"
     os_version="$(printf '%s\n' "$os_release" | sed -n 's/^VERSION_ID=//p' | head -n1 | tr -d '"')"
@@ -299,24 +291,40 @@ check_runtime_versions() {
       ok=1
     fi
   done
+
+  for svc in app caddy; do
+    if "${compose_cmd[@]}" exec -T "$svc" sh -c 'command -v node >/dev/null 2>&1'; then
+      warn "$svc image contains a Node runtime"
+      ok=1
+    else
+      info "OK: $svc image contains no Node runtime"
+    fi
+  done
+
+  if "${compose_cmd[@]}" exec -T app sh -c 'test -x /app/server && test -x /app/start && test -x /app/healthcheck && test -x /app/seed'; then
+    info "OK: app image provides the app-service contract executables"
+  else
+    warn "App image is missing /app/server, /app/start, /app/healthcheck, or /app/seed"
+    ok=1
+  fi
+
+  if "${compose_cmd[@]}" exec -T caddy sh -c 'test -f /srv/app/index.html'; then
+    info "OK: caddy image contains baked SPA assets at /srv/app"
+  else
+    warn "Caddy image is missing /srv/app/index.html"
+    ok=1
+  fi
   return "$ok"
 }
 run_check "Runtime versions match the approved pins" check_runtime_versions
 
 check_internal_health() {
-  local ok=0 output
-  if ! "${compose_cmd[@]}" exec -T app node -e '
-    fetch("http://127.0.0.1:" + (process.env.PORT || 3000) + "/api/health")
-      .then(async (r) => {
-        const body = await r.text();
-        console.log(r.status, body);
-        if (!r.ok) process.exit(1);
-        const parsed = JSON.parse(body);
-        if (parsed.status !== "ok") process.exit(1);
-      })
-      .catch((err) => { console.error(err); process.exit(1); });
-  '; then
+  local ok=0 output svc url label
+  if ! "${compose_cmd[@]}" exec -T app /app/healthcheck; then
+    warn "App /app/healthcheck failed"
     ok=1
+  else
+    info "OK: app /app/healthcheck passed"
   fi
 
   output="$("${compose_cmd[@]}" exec -T caddy wget -qO- http://localhost:80/healthz 2>/dev/null || true)"
@@ -326,46 +334,26 @@ check_internal_health() {
     ok=1
   fi
 
-  output="$("${compose_cmd[@]}" exec -T caddy wget -qO- "http://speech:${SPEECH_PORT_NUM}/speech/healthz" 2>/dev/null || true)"
-  info "Speech health: ${output:-error}"
-  if [[ "$output" != *'"status":"ok"'* ]]; then
-    warn "Speech health check failed"
-    ok=1
-  fi
-
-  info "App-to-service internal health:"
-  if ! "${compose_cmd[@]}" exec -T \
-    -e CHECK_APP_HEALTH="http://127.0.0.1:${APP_PORT_NUM}/api/health" \
-    -e CHECK_AUTH_HEALTH="http://auth:${AUTH_PORT_NUM}/healthz" \
-    -e CHECK_MEDIA_HEALTH="http://media:${MEDIA_PORT_NUM}/healthz" \
-    -e CHECK_SPEECH_HEALTH="http://speech:${SPEECH_PORT_NUM}/speech/healthz" \
-    -e CHECK_MESSAGE_HEALTH="http://message:${MESSAGE_PORT_NUM}/healthz" \
-    app node -e '
-      const targets = [
-        ["app", process.env.CHECK_APP_HEALTH],
-        ["auth", process.env.CHECK_AUTH_HEALTH],
-        ["media", process.env.CHECK_MEDIA_HEALTH],
-        ["speech", process.env.CHECK_SPEECH_HEALTH],
-        ["message", process.env.CHECK_MESSAGE_HEALTH],
-      ];
-      (async () => {
-        let failed = false;
-        for (const [name, url] of targets) {
-          try {
-            const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
-            const body = await r.text();
-            console.log(name, r.status, body);
-            if (!r.ok) failed = true;
-          } catch (error) {
-            console.error(name, "unreachable:", error.message);
-            failed = true;
-          }
-        }
-        process.exit(failed ? 1 : 0);
-      })();
-    '; then
-    ok=1
-  fi
+  info "Internal service health from caddy:"
+  for spec in \
+    "app|http://app:${APP_SERVER_PORT_NUM}/api/health" \
+    "auth|http://auth:${AUTH_PORT_NUM}/healthz" \
+    "media|http://media:${MEDIA_PORT_NUM}/healthz" \
+    "speech|http://speech:${SPEECH_PORT_NUM}/speech/healthz" \
+    "message|http://message:${MESSAGE_PORT_NUM}/healthz"; do
+    IFS='|' read -r svc url <<<"$spec"
+    output="$("${compose_cmd[@]}" exec -T caddy wget -qO- -T 5 "$url" 2>/dev/null || true)"
+    if [[ -z "$output" ]]; then
+      warn "$svc health check failed at $url"
+      ok=1
+      continue
+    fi
+    info "$svc: $output"
+    if [[ "$svc" == "app" || "$svc" == "speech" ]] && [[ "$output" != *'"status":"ok"'* ]]; then
+      warn "$svc health endpoint did not report status ok"
+      ok=1
+    fi
+  done
   return "$ok"
 }
 run_check "Internal health endpoints and inter-service connectivity pass" check_internal_health
@@ -471,7 +459,7 @@ run_check "Message database uses the current schema" check_message_schema
 
 check_public_routes() {
   local ok=0 path code
-  for path in /healthz /api/health /auth/anything /message/anything /media/api/v1/settings /speech/api/v1/settings /speech/healthz; do
+  for path in /healthz /api/health /auth/anything /message/anything /media/api/v1/settings /speech/api/v1/settings /speech/healthz /assets/missing-check.js; do
     code="$(http_code "https://${DOMAIN}${path}")"
     info "GET ${path} -> ${code:-error} (expect 404)"
     if [[ "$code" != "404" ]]; then

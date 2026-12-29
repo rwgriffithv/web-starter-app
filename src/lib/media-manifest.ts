@@ -1,9 +1,4 @@
-import {
-  isArrayOf,
-  isFiniteNumber,
-  isRecord,
-  isString,
-} from "./guards";
+import { isArrayOf, isFiniteNumber, isRecord, isString } from "./guards";
 
 export type MediaKind = "image" | "video" | "audio" | "document";
 export type MediaVisibility = "public" | "private";

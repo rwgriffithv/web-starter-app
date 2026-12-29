@@ -1,7 +1,4 @@
-import {
-  utf8ByteLength,
-  type MessageStructuredPayload,
-} from "./message-crypto-protocol";
+import { utf8ByteLength, type MessageStructuredPayload } from "./message-crypto-protocol";
 
 /**
  * Hard bound shared with the message-server send contract for the transient
@@ -56,10 +53,7 @@ export function moderationTextForPayload(payload: MessageStructuredPayload): str
 
 /** Validate the transient `moderationText` request field bounds. */
 export function isModerationText(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    utf8ByteLength(value) <= MESSAGE_MODERATION_TEXT_MAX_BYTES
-  );
+  return typeof value === "string" && utf8ByteLength(value) <= MESSAGE_MODERATION_TEXT_MAX_BYTES;
 }
 
 /**
@@ -112,10 +106,7 @@ export function parseModerationBanDurationInput(raw: string): number | null {
   return value;
 }
 
-export function moderationWarningSelfError(
-  actorSub: string,
-  targetSub: string,
-): string | null {
+export function moderationWarningSelfError(actorSub: string, targetSub: string): string | null {
   if (actorSub === targetSub) {
     return "You cannot issue a messaging moderation warning to your own account.";
   }

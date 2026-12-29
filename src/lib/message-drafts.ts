@@ -40,11 +40,7 @@ export function parseE2eeDraft(raw: string | null): E2eeMessageDraft | null {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return null;
     const { subject, body, savedAt } = value as Record<string, unknown>;
-    if (
-      typeof subject !== "string" ||
-      typeof body !== "string" ||
-      typeof savedAt !== "number"
-    ) {
+    if (typeof subject !== "string" || typeof body !== "string" || typeof savedAt !== "number") {
       return null;
     }
     if (Date.now() - savedAt > E2EE_DRAFT_MAX_AGE_MS) return null;
@@ -54,10 +50,7 @@ export function parseE2eeDraft(raw: string | null): E2eeMessageDraft | null {
   }
 }
 
-export function saveE2eeDraft(
-  groupId: string,
-  draft: { subject: string; body: string },
-): void {
+export function saveE2eeDraft(groupId: string, draft: { subject: string; body: string }): void {
   const store = storage();
   if (!store) return;
   store.setItem(e2eeDraftKey(groupId), JSON.stringify({ ...draft, savedAt: Date.now() }));

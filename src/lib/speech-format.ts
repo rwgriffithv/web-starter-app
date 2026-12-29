@@ -44,7 +44,7 @@ function isCasedLetter(character: string): boolean {
  * nouns are not recovered.
  */
 export function normalizeDictationCase(text: string): string {
-  const letters = [...text].filter(isCasedLetter);
+  const letters = Array.from(text).filter(isCasedLetter);
   if (letters.length === 0) return text;
   if (letters.some((letter) => letter !== letter.toUpperCase())) return text;
   const lower = text.toLowerCase();
@@ -89,10 +89,7 @@ export interface SpokenLineBreakResult {
 export function extractSpokenLineBreak(text: string): SpokenLineBreakResult {
   const trimmed = text.trim();
   for (const command of SPOKEN_LINE_BREAKS) {
-    const pattern = new RegExp(
-      `(?:^|\\s)(${escapeRegExp(command)})(?:[.,!?;:])?\\s*$`,
-      "i",
-    );
+    const pattern = new RegExp(`(?:^|\\s)(${escapeRegExp(command)})(?:[.,!?;:])?\\s*$`, "i");
     const match = pattern.exec(trimmed);
     if (!match || match.index === undefined) continue;
     return {
@@ -111,10 +108,7 @@ export function extractSpokenLineBreak(text: string): SpokenLineBreakResult {
 export function applySpokenPunctuation(text: string): string {
   const trimmed = text.trim();
   for (const [command, symbol] of SPOKEN_PUNCTUATION) {
-    const pattern = new RegExp(
-      `(?:^|\\s)(${escapeRegExp(command)})(?:[.,!?;:])?\\s*$`,
-      "i",
-    );
+    const pattern = new RegExp(`(?:^|\\s)(${escapeRegExp(command)})(?:[.,!?;:])?\\s*$`, "i");
     const match = pattern.exec(trimmed);
     if (!match || match.index === undefined) continue;
     const before = trimmed.slice(0, match.index).replace(/\s+$/, "");
@@ -147,8 +141,7 @@ export function appendDictation(
   if (clean.length === 0) {
     return { text: current, appended: false, overflow: false };
   }
-  const boundary =
-    current.length > 0 && !/\s$/.test(current) && !clean.startsWith("\n") ? " " : "";
+  const boundary = current.length > 0 && !/\s$/.test(current) && !clean.startsWith("\n") ? " " : "";
   const next = `${current}${boundary}${clean}`.replace(/[ \t]+(?=\n$)/, "");
   if (codePointLength(current) > maxChars || codePointLength(next) > maxChars) {
     return { text: current, appended: false, overflow: true };

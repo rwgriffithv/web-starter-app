@@ -12,7 +12,7 @@ jobs:
         with:
           submodules: recursive
       - name: ShellCheck parent scripts
-        run: shellcheck -x setup.sh
+        run: shellcheck -x setup.sh scripts/deployment-check.sh scripts/check-layout.sh scripts/tests/layout_test.sh
 
   contract:
     runs-on: ubuntu-latest
@@ -20,14 +20,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
-      - name: Verify toolkit stage contract
+      - name: Verify toolkit stage contract and parent deployment surface
         run: ./setup.sh --check
 
   dev-base:
-    # Build the shared Node/Go development base once, verify it, and share it
-    # with the image builds and the browser E2E through an artifact. Jobs run
-    # on separate runners, so a locally built image cannot be reused without
-    # exporting it.
+    # Build the shared bases once, verify them, and share them with the image
+    # builds and the browser E2E through an artifact. Jobs run on separate
+    # runners, so a locally built image cannot be reused without exporting it.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,6 +36,7 @@ jobs:
       - name: Build the shared bases
         run: |
           docker build -t local/web-deploy-ts-base:latest -f web-deploy-env/Dockerfile.ts-base web-deploy-env
+          docker build -t local/web-deploy-go-base:latest -f web-deploy-env/Dockerfile.go-base web-deploy-env
           docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/Dockerfile.dev-base web-deploy-env
       - name: Verify the Node runtime and Debian release
         run: |
@@ -45,8 +45,13 @@ jobs:
             test "$(docker run --rm --entrypoint node "$image" --version)" = "v${node_version}"
             test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
           done
+          test "$(docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
+          if docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c 'command -v node >/dev/null 2>&1'; then
+            echo 'Go runtime base must not contain Node.' >&2
+            exit 1
+          fi
       - name: Export the bases
-        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-dev-base:latest
+        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-go-base:latest local/web-deploy-dev-base:latest
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: web-deploy-bases
@@ -54,10 +59,9 @@ jobs:
           retention-days: 1
 
   images:
-    # Build the two images that are not covered by the web-deploy-env image
-    # job: the production app image and the agent/devcontainer image. Local
-    # base and agent images are :latest only; the app image uses a CI-only test
-    # tag.
+    # Build the production app + caddy images and the agent/devcontainer image.
+    # Local base and agent images are :latest only; the app images use CI-only
+    # test tags.
     needs: dev-base
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -72,20 +76,52 @@ jobs:
       - name: Load the shared bases
         run: docker load -i /tmp/web-deploy-bases.tar
       - name: Build the production app image
-        run: docker build -t local/web-starter-app:ci .
+        run: |
+          docker build -t local/web-starter-app:ci-prod \
+            --target prod \
+            --build-arg IMAGE_REGISTRY=local \
+            --build-arg APP_PROD_BASE_IMAGE=web-deploy-go-base:latest \
+            --build-arg GO_IMAGE=golang:1.27.5-trixie \
+            .
+      - name: Build the caddy image
+        run: |
+          docker build -t local/web-starter-app:ci-caddy \
+            --target caddy \
+            --build-arg IMAGE_REGISTRY=local \
+            --build-arg CADDY_IMAGE=caddy:2.11.9-alpine \
+            .
       - name: Build the agent image
         run: |
           docker build -t local/agent-dev-env:latest \
             --build-arg IMAGE_REGISTRY=local \
             --build-arg AGENT_DEV_BASE_IMAGE=web-deploy-dev-base:latest \
             -f agent-dev-env/.devcontainer/base/Dockerfile agent-dev-env
-      - name: Verify the Node runtime and Debian release
+      - name: Verify production images have no Node and satisfy the app contract
+        run: |
+          for image in local/web-starter-app:ci-prod local/web-starter-app:ci-caddy; do
+            if docker run --rm --entrypoint sh "$image" -c 'command -v node >/dev/null 2>&1'; then
+              echo "$image contains a Node runtime." >&2
+              exit 1
+            fi
+          done
+          docker run --rm --entrypoint sh local/web-starter-app:ci-prod -c '
+            set -eu
+            test -x /app/server
+            test -x /app/start
+            test -x /app/healthcheck
+            test -x /app/seed
+            . /etc/os-release
+            test "$VERSION_ID" = "13"
+          '
+          docker run --rm --entrypoint sh local/web-starter-app:ci-caddy -c '
+            set -eu
+            test -f /srv/app/index.html
+          '
+      - name: Verify the agent image Node runtime and Debian release
         run: |
           node_version="$(cat .nvmrc)"
-          for image in local/web-starter-app:ci local/agent-dev-env:latest; do
-            test "$(docker run --rm --entrypoint node "$image" --version)" = "v${node_version}"
-            test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
-          done
+          test "$(docker run --rm --entrypoint node local/agent-dev-env:latest --version)" = "v${node_version}"
+          test "$(docker run --rm --entrypoint sh local/agent-dev-env:latest -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
 
   compose:
     runs-on: ubuntu-latest
@@ -115,14 +151,31 @@ jobs:
             --profile seed config --format json > /tmp/primary-compose.json
           jq -e '.services | keys | sort == ["app","auth","caddy","media","message","seed","speech","tunnel"]' \
             /tmp/primary-compose.json
-          jq -e '.services.message.environment.MESSAGE_PORT == "8084" and
-            .services.message.environment.MESSAGE_API_TOKEN == "ci-message-token" and
+          jq -e '.services.app.command == ["/app/start"] and
+            .services.app.build.target == "prod" and
+            .services.app.environment.APP_SERVER_PORT == "3000" and
+            .services.app.environment.MESSAGE_SERVICE_URL == "http://message:8084" and
+            .services.app.healthcheck.test == ["CMD", "/app/healthcheck"] and
+            .services.seed.entrypoint == ["/app/seed"] and
             .services.seed.depends_on.message.condition == "service_healthy" and
-            .services.app.environment.MESSAGE_SERVICE_URL == "http://message:8084"' \
+            .services.caddy.build.target == "caddy" and
+            .services.caddy.environment.APP_SERVER_PORT == "3000" and
+            .services.message.environment.MESSAGE_PORT == "8084" and
+            .services.message.environment.MESSAGE_API_TOKEN == "ci-message-token"' \
             /tmp/primary-compose.json
           jq -e 'all(.services[]; (has("ports") | not))' /tmp/primary-compose.json
           jq -e '.services.caddy.environment.MEDIA_MAX_UPLOAD_MB == "100"' \
             /tmp/primary-compose.json
+          jq -e '.services.caddy.volumes | map(.target) | index("/etc/caddy/Caddyfile.app") != null' \
+            /tmp/primary-compose.json
+          if jq -e '.. | strings | select(test("\\.next"))' /tmp/primary-compose.json >/dev/null; then
+            echo 'Compose must not contain legacy framework build paths.' >&2
+            exit 1
+          fi
+          if jq -e '.services.app.environment | has("PORT") or has("APP_PORT")' /tmp/primary-compose.json >/dev/null; then
+            echo 'App environment must use APP_SERVER_PORT, not PORT/APP_PORT.' >&2
+            exit 1
+          fi
           if jq -e '.services.app.environment | to_entries[]
             | select((.key | test("ADMIN_PASSWORD|SIGNING_SECRET|TUNNEL_TOKEN")) and (.value != ""))' \
             /tmp/primary-compose.json >/dev/null; then
@@ -133,9 +186,24 @@ jobs:
             echo 'docker.sock must not be referenced by the Compose model.' >&2
             exit 1
           fi
+      - name: Validate toolkit Caddyfile with parent Caddyfile.app
+        run: |
+          grep -F 'import /etc/caddy/Caddyfile.app' Caddyfile >/dev/null
+          mkdir -p /tmp/caddy-config
+          cp -L Caddyfile /tmp/caddy-config/Caddyfile
+          cp Caddyfile.app /tmp/caddy-config/Caddyfile.app
+          docker run --rm \
+            -v /tmp/caddy-config/Caddyfile:/etc/caddy/Caddyfile:ro \
+            -v /tmp/caddy-config/Caddyfile.app:/etc/caddy/Caddyfile.app:ro \
+            -e DOMAIN=example.test \
+            -e MEDIA_MAX_UPLOAD_MB=100 \
+            caddy:2.11.9-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   test:
     runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -144,30 +212,43 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - run: npm ci
       - run: npm run check:node
       - run: npm run config:check -- --allow-incomplete
+      - run: npm run check:toolchain
+      - run: npm run test:layout
+      - run: npm run check:layout
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run typecheck:test
+      - run: npm run typecheck:node
+      - run: npm run format:check
       - run: npm test
       - run: npm run build
-      - run: npm run build:seed
-      - run: npm run test:seed
+      - name: Go format, vet, test, and build
+        run: |
+          cd server
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+          go build ./...
 
   e2e:
-    # The only integration gate across the app, auth service, media service,
-    # and the isolated speech fixture (management routes plus scripted
-    # recognition WebSocket). It runs inside the development base so the test
-    # toolchain (Node, Go, libvips, ffmpeg, libheif) matches local development
-    # instead of drifting with the runner's apt packages.
+    # The only integration gate across the Vue SPA, Go app server, auth
+    # service, media service, message service, and the isolated speech fixture.
+    # It runs inside the development base so the test toolchain matches local
+    # development instead of drifting with the runner's apt packages.
     needs: dev-base
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # The dev-only startup fallback bootstraps this first admin, and
-      # Playwright signs in with the same credentials. CI has no env files, so
-      # provide both directly.
+      # The disposable E2E runner seeds this first admin from .env.seed
+      # defaults, and Playwright signs in with the same credentials. CI has no
+      # env files, so provide both directly.
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: admin-password
     steps:

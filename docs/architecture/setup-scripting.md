@@ -11,16 +11,16 @@
 
 ## Design Decisions
 
-| Decision | Choice | Rationale |
-|---|---|---|
-| Script location | Root (`setup.sh`) | Matches existing `deploy.sh`, `backup.sh` convention |
-| Submodule order | web-deploy-env → agent-dev-env | web-deploy base image must exist before agent-dev-env devcontainer builds on it |
-| Submodule registry | Flat array with `path\|label` format | One line per submodule; easy to add more. The registry is the contract: every selected toolkit must provide executable `scripts/setup-host.sh` and `scripts/bootstrap.sh` at those exact paths. |
-| Force flag | `--force` → passes through as `--force` (array, not a string) | Leverages existing flag in submodule scripts; an array keeps ShellCheck clean and avoids word splitting |
-| Missing stage | Fails the run | A selected toolkit that cannot provide a stage is a broken checkout, not a skip |
-| Contract check | `--check` over the same registry | Read-only verification in CI and locally; no Docker, no state changes, no registry metadata |
-| No idempotency reimplementation | Delegates entirely | Submodule scripts already guarantee idempotency |
-| Root guard | Checks `.gitmodules` | Ensures correct CWD without guessing |
+| Decision                        | Choice                                                        | Rationale                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Script location                 | Root (`setup.sh`)                                             | Matches existing `deploy.sh`, `backup.sh` convention                                                                                                                                            |
+| Submodule order                 | web-deploy-env → agent-dev-env                                | web-deploy base image must exist before agent-dev-env devcontainer builds on it                                                                                                                 |
+| Submodule registry              | Flat array with `path\|label` format                          | One line per submodule; easy to add more. The registry is the contract: every selected toolkit must provide executable `scripts/setup-host.sh` and `scripts/bootstrap.sh` at those exact paths. |
+| Force flag                      | `--force` → passes through as `--force` (array, not a string) | Leverages existing flag in submodule scripts; an array keeps ShellCheck clean and avoids word splitting                                                                                         |
+| Missing stage                   | Fails the run                                                 | A selected toolkit that cannot provide a stage is a broken checkout, not a skip                                                                                                                 |
+| Contract check                  | `--check` over the same registry                              | Read-only verification in CI and locally; no Docker, no state changes, no registry metadata                                                                                                     |
+| No idempotency reimplementation | Delegates entirely                                            | Submodule scripts already guarantee idempotency                                                                                                                                                 |
+| Root guard                      | Checks `.gitmodules`                                          | Ensures correct CWD without guessing                                                                                                                                                            |
 
 ## Usage
 

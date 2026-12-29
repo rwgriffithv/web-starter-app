@@ -221,7 +221,9 @@ try {
   await listen(smtpServer, smtpPort);
   await listen(controlServer, httpPort);
 } catch (error) {
-  console.error(`[fake-smtp] failed to listen: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(
+    `[fake-smtp] failed to listen: ${error instanceof Error ? error.message : String(error)}`,
+  );
   process.exit(1);
 }
 const actualSmtpPort = smtpServer.address().port;

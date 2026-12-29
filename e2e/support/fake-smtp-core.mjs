@@ -81,7 +81,11 @@ function decodeMimeWords(value) {
     /=\?([^?]+)\?([qQbB])\?([^?]*)\?=/g,
     (match, charset, encoding, encoded) => {
       const normalizedCharset = String(charset).toLowerCase();
-      if (normalizedCharset !== "utf-8" && normalizedCharset !== "us-ascii" && normalizedCharset !== "ascii") {
+      if (
+        normalizedCharset !== "utf-8" &&
+        normalizedCharset !== "us-ascii" &&
+        normalizedCharset !== "ascii"
+      ) {
         return match;
       }
       if (String(encoding).toLowerCase() === "b") {
@@ -254,8 +258,7 @@ export function parseSmtpPath(argument) {
  * @returns {string}
  */
 export function decodeSmtpDataLine(line) {
-  const withoutCr = line.length > 0 && line[line.length - 1] === 0x0d
-    ? line.subarray(0, line.length - 1)
-    : line;
+  const withoutCr =
+    line.length > 0 && line[line.length - 1] === 0x0d ? line.subarray(0, line.length - 1) : line;
   return withoutCr.toString("utf8");
 }

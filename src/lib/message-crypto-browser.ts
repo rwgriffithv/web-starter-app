@@ -59,7 +59,10 @@ function resolveCrypto(options: BrowserCryptoOptions = {}): Crypto {
   return cryptoImpl;
 }
 
-export function randomBytes(length: number, options: BrowserCryptoOptions = {}): Uint8Array<ArrayBuffer> {
+export function randomBytes(
+  length: number,
+  options: BrowserCryptoOptions = {},
+): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(length);
   resolveCrypto(options).getRandomValues(bytes);
   return bytes;
@@ -80,16 +83,13 @@ export async function detectE2eeSupport(options: BrowserCryptoOptions = {}): Pro
   const check = (async () => {
     try {
       const cryptoImpl = resolveCrypto(options);
-      const agreement = await cryptoImpl.subtle.generateKey(
-        { name: "X25519" },
-        true,
-        ["deriveBits"],
-      );
-      const signing = await cryptoImpl.subtle.generateKey(
-        { name: "Ed25519" },
-        true,
-        ["sign", "verify"],
-      );
+      const agreement = await cryptoImpl.subtle.generateKey({ name: "X25519" }, true, [
+        "deriveBits",
+      ]);
+      const signing = await cryptoImpl.subtle.generateKey({ name: "Ed25519" }, true, [
+        "sign",
+        "verify",
+      ]);
       const probe = new Uint8Array([1, 2, 3]);
       const signature = await cryptoImpl.subtle.sign("Ed25519", signing.privateKey, probe);
       const verified = await cryptoImpl.subtle.verify(
@@ -98,11 +98,7 @@ export async function detectE2eeSupport(options: BrowserCryptoOptions = {}): Pro
         signature,
         probe,
       );
-      const other = await cryptoImpl.subtle.generateKey(
-        { name: "X25519" },
-        true,
-        ["deriveBits"],
-      );
+      const other = await cryptoImpl.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
       const shared = await cryptoImpl.subtle.deriveBits(
         { name: "X25519", public: other.publicKey },
         agreement.privateKey,
@@ -190,7 +186,10 @@ export function parsePrivateIdentity(raw: string): BrowserPrivateIdentity {
 }
 
 export async function computeIdentityFingerprint(
-  unsigned: Pick<MessageIdentityUnsignedDocument, "suite" | "agreementPublicKey" | "signingPublicKey">,
+  unsigned: Pick<
+    MessageIdentityUnsignedDocument,
+    "suite" | "agreementPublicKey" | "signingPublicKey"
+  >,
 ): Promise<string> {
   return sha256Hex(writeIdentityUnsignedJson(unsigned));
 }
@@ -201,16 +200,11 @@ export async function createBrowserIdentity(
 ): Promise<GeneratedBrowserIdentity> {
   const cryptoImpl = resolveCrypto(options);
   await assertE2eeSupport(options);
-  const agreement = await cryptoImpl.subtle.generateKey(
-    { name: "X25519" },
-    true,
-    ["deriveBits"],
-  );
-  const signing = await cryptoImpl.subtle.generateKey(
-    { name: "Ed25519" },
-    true,
-    ["sign", "verify"],
-  );
+  const agreement = await cryptoImpl.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const signing = await cryptoImpl.subtle.generateKey({ name: "Ed25519" }, true, [
+    "sign",
+    "verify",
+  ]);
   const agreementPublicKey = encodeBase64Url(
     new Uint8Array(await cryptoImpl.subtle.exportKey("raw", agreement.publicKey)),
   );
@@ -371,7 +365,7 @@ export function isValidRecoveryCode(input: string): boolean {
   const normalized = normalizeRecoveryCode(input);
   return (
     normalized.length === RECOVERY_CODE_LENGTH &&
-    [...normalized].every((char) => RECOVERY_ALPHABET.includes(char))
+    Array.from(normalized).every((char) => RECOVERY_ALPHABET.includes(char))
   );
 }
 
@@ -432,13 +426,8 @@ export async function createEncryptedBackup(
   ) {
     throw new MessageProtocolError("invalid_backup", "invalid backup iteration count");
   }
-  const salt =
-    input.salt ??
-    randomBytes(MESSAGE_BACKUP_SALT_MIN_BYTES, options);
-  if (
-    salt.length < MESSAGE_BACKUP_SALT_MIN_BYTES ||
-    salt.length > MESSAGE_BACKUP_SALT_MAX_BYTES
-  ) {
+  const salt = input.salt ?? randomBytes(MESSAGE_BACKUP_SALT_MIN_BYTES, options);
+  if (salt.length < MESSAGE_BACKUP_SALT_MIN_BYTES || salt.length > MESSAGE_BACKUP_SALT_MAX_BYTES) {
     throw new MessageProtocolError("invalid_backup", "backup salt must be 16–32 bytes");
   }
   const nonce = input.nonce ?? randomBytes(MESSAGE_BACKUP_NONCE_BYTES, options);
@@ -523,12 +512,7 @@ export async function restoreIdentityFromBackup(
   const salt = decodeBase64UrlStrict(metadata.salt, "invalid_backup");
   const nonce = decodeBase64UrlStrict(metadata.nonce, "invalid_backup");
   const ciphertext = decodeBase64UrlStrict(metadata.ciphertext, "invalid_backup");
-  const key = await deriveBackupKey(
-    input.recoveryCode,
-    salt,
-    metadata.kdfIterations,
-    cryptoImpl,
-  );
+  const key = await deriveBackupKey(input.recoveryCode, salt, metadata.kdfIterations, cryptoImpl);
   let plaintext: ArrayBuffer;
   try {
     plaintext = await cryptoImpl.subtle.decrypt(
@@ -556,9 +540,7 @@ export async function restoreIdentityFromBackup(
       "recovery code or backup metadata is incorrect",
     );
   }
-  const privateIdentity = parsePrivateIdentity(
-    utf8DecodeStrict(new Uint8Array(plaintext)),
-  );
+  const privateIdentity = parsePrivateIdentity(utf8DecodeStrict(new Uint8Array(plaintext)));
   const restored = await reconstructPublicIdentity(privateIdentity, options);
   const registered = await verifyPublicIdentityJson(
     input.expectedPublicIdentityJson,
@@ -626,10 +608,7 @@ export async function reconstructPublicIdentity(
   };
 }
 
-async function importAgreementPublicKey(
-  encoded: string,
-  cryptoImpl: Crypto,
-): Promise<CryptoKey> {
+async function importAgreementPublicKey(encoded: string, cryptoImpl: Crypto): Promise<CryptoKey> {
   const bytes = decodeBase64UrlStrict(encoded, "invalid_identity");
   if (bytes.length !== MESSAGE_IDENTITY_KEY_BYTES) {
     throw new MessageProtocolError("invalid_identity", "invalid X25519 public key");
@@ -637,10 +616,7 @@ async function importAgreementPublicKey(
   return cryptoImpl.subtle.importKey("raw", bytes, { name: "X25519" }, false, []);
 }
 
-async function importAgreementPrivateKey(
-  encoded: string,
-  cryptoImpl: Crypto,
-): Promise<CryptoKey> {
+async function importAgreementPrivateKey(encoded: string, cryptoImpl: Crypto): Promise<CryptoKey> {
   return cryptoImpl.subtle.importKey(
     "pkcs8",
     decodeBase64UrlStrict(encoded, "invalid_identity"),
@@ -652,16 +628,17 @@ async function importAgreementPrivateKey(
 
 async function deriveWrapKey(
   sharedSecret: Uint8Array<ArrayBuffer>,
-  aadInput: { suite: string; groupId: string; recipientAuthSub: string; recipientFingerprint: string },
+  aadInput: {
+    suite: string;
+    groupId: string;
+    recipientAuthSub: string;
+    recipientFingerprint: string;
+  },
   cryptoImpl: Crypto,
 ): Promise<CryptoKey> {
-  const baseKey = await cryptoImpl.subtle.importKey(
-    "raw",
-    sharedSecret,
-    "HKDF",
-    false,
-    ["deriveKey"],
-  );
+  const baseKey = await cryptoImpl.subtle.importKey("raw", sharedSecret, "HKDF", false, [
+    "deriveKey",
+  ]);
   return cryptoImpl.subtle.deriveKey(
     {
       name: "HKDF",
@@ -721,11 +698,7 @@ export async function createGroupKeyAndWraps(
         ? recipient.publicIdentity
         : writePublicIdentityJson(recipient.publicIdentity);
     const verified = await verifyPublicIdentityJson(publicJson, undefined, options);
-    const ephemeral = await cryptoImpl.subtle.generateKey(
-      { name: "X25519" },
-      true,
-      ["deriveBits"],
-    );
+    const ephemeral = await cryptoImpl.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
     const ephemeralPublicKey = encodeBase64Url(
       new Uint8Array(await cryptoImpl.subtle.exportKey("raw", ephemeral.publicKey)),
     );
@@ -792,10 +765,7 @@ export async function unwrapGroupKey(
       "wrap is bound to a different identity fingerprint",
     );
   }
-  const ephemeralPublic = await importAgreementPublicKey(
-    wrap.ephemeralPublicKey,
-    cryptoImpl,
-  );
+  const ephemeralPublic = await importAgreementPublicKey(wrap.ephemeralPublicKey, cryptoImpl);
   const privateKey = await importAgreementPrivateKey(
     privateIdentity.agreementPrivateKey,
     cryptoImpl,
@@ -863,13 +833,9 @@ export async function encryptE2eeEnvelope(
     groupId: context.groupId,
     ...(context.rootMessageId === undefined ? {} : { rootMessageId: context.rootMessageId }),
   });
-  const key = await cryptoImpl.subtle.importKey(
-    "raw",
-    groupKey,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt"],
-  );
+  const key = await cryptoImpl.subtle.importKey("raw", groupKey, { name: "AES-GCM" }, false, [
+    "encrypt",
+  ]);
   const ciphertext = new Uint8Array(
     await cryptoImpl.subtle.encrypt(
       { name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 },
@@ -909,13 +875,9 @@ export async function decryptE2eeEnvelope(
     groupId: context.groupId,
     ...(context.rootMessageId === undefined ? {} : { rootMessageId: context.rootMessageId }),
   });
-  const key = await cryptoImpl.subtle.importKey(
-    "raw",
-    groupKey,
-    { name: "AES-GCM" },
-    false,
-    ["decrypt"],
-  );
+  const key = await cryptoImpl.subtle.importKey("raw", groupKey, { name: "AES-GCM" }, false, [
+    "decrypt",
+  ]);
   let plaintext: ArrayBuffer;
   try {
     plaintext = await cryptoImpl.subtle.decrypt(
@@ -1015,9 +977,7 @@ export const indexedDbIdentityStorage: BrowserIdentityStorage = {
     const database = await openIdentityDb();
     try {
       const transaction = database.transaction(IDB_STORE, "readonly");
-      const value = await requestToPromise(
-        transaction.objectStore(IDB_STORE).get(authSub),
-      );
+      const value = await requestToPromise(transaction.objectStore(IDB_STORE).get(authSub));
       return isStoredLocalIdentity(value) ? value : null;
     } finally {
       database.close();

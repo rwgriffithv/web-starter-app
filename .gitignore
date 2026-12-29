@@ -43,7 +43,6 @@ yarn-error.log*
 # Dependencies & Build
 # =========================
 node_modules/
-.next/
 dist/
 
 # =========================
@@ -54,10 +53,8 @@ data/
 /backups/
 
 # =========================
-# Build Artifacts
+# Build/Tool Cache
 # =========================
-*.tsbuildinfo
-next-env.d.ts
 /.cache/
 
 # =========================
