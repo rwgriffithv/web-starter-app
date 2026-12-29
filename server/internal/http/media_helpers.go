@@ -361,7 +361,7 @@ func (s *Server) privateBackgroundDelivery(ctx context.Context, sessionToken, ke
 		return nil
 	}
 	if manifest.Kind != "image" && manifest.Kind != "video" {
-		s.Logger.Warn("admin background capability", "error", "unsupported background kind")
+		s.Logger.Warn("admin background capability", "code", "unsupported_background_kind")
 		return nil
 	}
 	capability, ok := s.privateReferenceCapability(ctx, sessionToken, key)
@@ -372,7 +372,7 @@ func (s *Server) privateBackgroundDelivery(ctx context.Context, sessionToken, ke
 		return mediamodel.PrivateMediaURL(reference.Ref.AssetID, file, capability)
 	})
 	if view == nil {
-		s.Logger.Warn("admin background capability", "error", "background manifest has no deliveryable image/video view")
+		s.Logger.Warn("admin background capability", "code", "background_view_unavailable")
 		return nil
 	}
 	return map[string]any{

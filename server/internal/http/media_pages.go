@@ -104,11 +104,11 @@ func (s *Server) listLibraryPage(ctx context.Context, visibility, q, tag string,
 	for _, entry := range parsed.Items {
 		item, ok := toLibraryItem(entry)
 		if !ok {
-			s.Logger.Warn("library reference read", "error", "asset mismatch")
+			s.Logger.Warn("library reference read", "code", "asset_mismatch")
 			continue
 		}
 		if item.Visibility != visibility {
-			s.Logger.Warn("library reference read", "error", "visibility mismatch")
+			s.Logger.Warn("library reference read", "code", "visibility_mismatch")
 			continue
 		}
 		items = append(items, item)

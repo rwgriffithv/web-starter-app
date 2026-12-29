@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadDefaultsAndOverrides(t *testing.T) {
 	for _, key := range []string{
@@ -8,6 +11,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		"AUTH_API_TOKEN", "AUTH_CLIENT_ID", "MEDIA_SERVICE_URL", "MEDIA_API_TOKEN",
 		"SPEECH_SERVICE_URL", "SPEECH_API_TOKEN", "MESSAGE_SERVICE_URL", "MESSAGE_API_TOKEN",
 		"MESSAGE_CONTENT_KEY", "MEDIA_UPLOAD_CAPABILITIES_PER_USER", "MEDIA_UPLOAD_WINDOW_MS",
+		"LOG_LEVEL",
 	} {
 		t.Setenv(key, "")
 	}
@@ -27,6 +31,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	}
 	if cfg.AuthClientID != "app" || cfg.MediaUploadCapabilitiesPerUser != 10 || cfg.MediaUploadWindowMillis != 60000 {
 		t.Fatalf("limits = %+v", cfg)
+	}
+	if cfg.LogLevel != "info" {
+		t.Fatalf("default log level = %q", cfg.LogLevel)
 	}
 
 	t.Setenv("APP_SERVER_PORT", "3187")
@@ -73,6 +80,33 @@ func TestLoadRejectsInvalidPortAndOrigin(t *testing.T) {
 			if _, err := Load(); err != nil {
 				t.Errorf("empty PUBLIC_ORIGIN should be allowed: %v", err)
 			}
+		}
+	}
+}
+
+func TestLoadLogLevel(t *testing.T) {
+	for input, want := range map[string]string{
+		"":        "info",
+		"info":    "info",
+		"  INFO ": "info",
+		"Debug":   "debug",
+		"WARN":    "warn",
+		"error":   "error",
+	} {
+		t.Setenv("LOG_LEVEL", input)
+		cfg, err := Load()
+		if err != nil {
+			t.Errorf("LOG_LEVEL=%q: %v", input, err)
+			continue
+		}
+		if cfg.LogLevel != want {
+			t.Errorf("LOG_LEVEL=%q loaded %q, want %q", input, cfg.LogLevel, want)
+		}
+	}
+	for _, input := range []string{"verbose", "trace", "1", "warning"} {
+		t.Setenv("LOG_LEVEL", input)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") {
+			t.Errorf("LOG_LEVEL=%q error = %v, want LOG_LEVEL validation error", input, err)
 		}
 	}
 }

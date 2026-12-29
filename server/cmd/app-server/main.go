@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,9 +27,8 @@ func main() {
 	}
 	switch command {
 	case "serve":
-		if err := serve(); err != nil {
-			slog.Error("server failed", "error", err)
-			os.Exit(1)
+		if code := serve(); code != 0 {
+			os.Exit(code)
 		}
 	case "seed":
 		bestEffort := len(os.Args) > 2 && os.Args[2] == "--best-effort"
@@ -46,14 +47,32 @@ func main() {
 	}
 }
 
-func serve() error {
+func newLogger(level string, out io.Writer) *slog.Logger {
+	var slogLevel slog.Level
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		slogLevel = slog.LevelDebug
+	case "warn":
+		slogLevel = slog.LevelWarn
+	case "error":
+		slogLevel = slog.LevelError
+	default:
+		slogLevel = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: slogLevel}))
+}
+
+func serve() int {
 	cfg, err := config.Load()
 	if err != nil {
-		return err
+		fmt.Fprintln(os.Stderr, "app-server:", err)
+		return 1
 	}
+	logger := newLogger(cfg.LogLevel, os.Stdout)
 	st, err := store.Open(cfg.DatabaseURL)
 	if err != nil {
-		return err
+		logger.Error("failed to start", "err", err)
+		return 1
 	}
 	defer st.Close()
 
@@ -65,6 +84,7 @@ func serve() error {
 		clients.NewSpeechClient(cfg.SpeechServiceURL, cfg.SpeechAPIToken),
 		clients.NewMessageClient(cfg.MessageServiceURL, cfg.MessageAPIToken, authClient),
 	)
+	app.SetLogger(logger)
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           app,
@@ -73,22 +93,27 @@ func serve() error {
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("app server listening", "addr", cfg.ListenAddr)
+		logger.Info("app server listening", "addr", cfg.ListenAddr)
 		errCh <- server.ListenAndServe()
 	}()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	select {
 	case sig := <-stop:
-		slog.Info("shutting down", "signal", sig.String())
+		logger.Info("shutting down", "signal", sig.String())
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return server.Shutdown(ctx)
+		if err := server.Shutdown(ctx); err != nil {
+			logger.Error("shutdown failed", "err", err)
+			return 1
+		}
+		return 0
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			return 0
 		}
-		return err
+		logger.Error("server failed", "err", err)
+		return 1
 	}
 }
 

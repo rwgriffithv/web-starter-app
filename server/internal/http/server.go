@@ -65,10 +65,16 @@ func New(cfg config.Config, st *store.Store, authClient *clients.AuthClient, med
 	}
 	s := &Server{
 		Cfg: cfg, Store: st, Auth: authClient, Media: mediaClient, Speech: speechClient, Message: messageClient,
-		mux: http.NewServeMux(), Logger: slog.Default(), uploadLimiter: newUploadLimiter(),
+		mux: http.NewServeMux(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), uploadLimiter: newUploadLimiter(),
 	}
 	s.registerRoutes()
 	return s
+}
+
+func (s *Server) SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		s.Logger = logger
+	}
 }
 
 func (s *Server) registerRoutes() {
@@ -86,7 +92,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
 		if auth.IsStateChanging(r.Method) && auth.IsCrossOrigin(r) {
-			slog.Warn("rejected cross-origin request", "method", r.Method, "path", r.URL.Path,
+			s.Logger.Warn("rejected cross-origin request", "method", r.Method, "path", r.URL.Path,
 				"origin", sanitizeLog(r.Header.Get("Origin")), "host", sanitizeLog(r.Host),
 				"forwarded_host", sanitizeLog(r.Header.Get("X-Forwarded-Host")))
 			WriteError(w, r, http.StatusForbidden, "cross_origin_request")
@@ -100,7 +106,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err == nil && user != nil {
 				r = r.WithContext(context.WithValue(r.Context(), ctxKeyUser, user))
 			} else if err != nil {
-				logAuthResolutionFailure(err)
+				s.logAuthResolutionFailure(err)
 			}
 		}
 	}
@@ -127,13 +133,13 @@ func (s *Server) resolveUser(ctx context.Context, token string) (*AppUser, error
 	}, nil
 }
 
-func logAuthResolutionFailure(err error) {
+func (s *Server) logAuthResolutionFailure(err error) {
 	var se *clients.ServiceError
 	if errors.As(err, &se) {
-		slog.Warn("session lookup failed", "status", se.Status)
+		s.Logger.Warn("session lookup failed", "status", se.Status)
 		return
 	}
-	slog.Warn("session lookup failed", "error", err.Error())
+	s.Logger.Warn("session lookup failed", "err", err)
 }
 
 func UserFrom(r *http.Request) *AppUser {

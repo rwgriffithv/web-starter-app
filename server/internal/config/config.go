@@ -26,6 +26,7 @@ type Config struct {
 	MessageServiceURL string
 	MessageAPIToken   string
 	MessageContentKey string
+	LogLevel          string
 
 	MediaUploadCapabilitiesPerUser int
 	MediaUploadWindowMillis        int
@@ -45,6 +46,10 @@ func Load() (Config, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return Config{}, errors.New("APP_SERVER_PORT must be a TCP port number")
 	}
+	logLevel, err := parseLogLevel(os.Getenv("LOG_LEVEL"))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		AppServerPort:     port,
@@ -60,6 +65,7 @@ func Load() (Config, error) {
 		MessageServiceURL: strings.TrimRight(envOr("MESSAGE_SERVICE_URL", "http://message:8084"), "/"),
 		MessageAPIToken:   strings.TrimSpace(os.Getenv("MESSAGE_API_TOKEN")),
 		MessageContentKey: strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_KEY")),
+		LogLevel:          logLevel,
 	}
 	cfg.MediaUploadCapabilitiesPerUser = positiveIntEnv("MEDIA_UPLOAD_CAPABILITIES_PER_USER", 10)
 	cfg.MediaUploadWindowMillis = positiveIntEnv("MEDIA_UPLOAD_WINDOW_MS", 60000)
@@ -73,6 +79,19 @@ func Load() (Config, error) {
 	}
 	cfg.ListenAddr = net.JoinHostPort("0.0.0.0", strconv.Itoa(port))
 	return cfg, nil
+}
+
+func parseLogLevel(raw string) (string, error) {
+	level := strings.ToLower(strings.TrimSpace(raw))
+	if level == "" {
+		return "info", nil
+	}
+	switch level {
+	case "debug", "info", "warn", "error":
+		return level, nil
+	default:
+		return "", errors.New("LOG_LEVEL must be one of debug, info, warn, error")
+	}
 }
 
 func positiveIntEnv(key string, fallback int) int {
