@@ -93,3 +93,84 @@ export function loadEnv(files, defaults = {}, env = process.env) {
     ...withoutEmpty(env),
   };
 }
+
+// Non-application process environment needed to run child binaries and
+// Node tooling. Application values are passed only through owned env files and
+// explicit wiring so one child never inherits another service's secrets.
+const SYSTEM_ENV_KEYS = [
+  "PATH",
+  "Path",
+  "HOME",
+  "USERPROFILE",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "SystemRoot",
+  "WINDIR",
+  "ComSpec",
+  "PATHEXT",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "COLORTERM",
+  "NO_COLOR",
+  "FORCE_COLOR",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_RUNTIME_DIR",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+];
+
+/**
+ * Build a child environment from system pass-through keys, then owned env
+ * files (with defaults), then shell overrides for only the allowed keys, then
+ * explicit wiring. Empty values are unset and never override a lower layer.
+ * @param {{
+ *   env?: Record<string, string | undefined>,
+ *   files?: string[],
+ *   defaults?: EnvRecord,
+ *   shellKeys?: string[],
+ *   shellPrefixes?: string[],
+ *   exclude?: string[],
+ *   explicit?: EnvRecord,
+ * }} [options]
+ * @returns {EnvRecord}
+ */
+export function buildScopedEnv(options = {}) {
+  const env = options.env ?? process.env;
+  /** @type {EnvRecord} */
+  const result = {};
+  for (const key of SYSTEM_ENV_KEYS) {
+    const value = env[key];
+    if (value !== undefined && value !== "") result[key] = value;
+  }
+  const fileEnv = Object.assign(
+    {},
+    ...(options.files ?? []).map((file) => withoutEmpty(parseEnvFile(file))),
+  );
+  Object.assign(result, withoutEmpty(options.defaults ?? {}), fileEnv);
+
+  const excluded = new Set(options.exclude ?? []);
+  const allowedShell = new Set([...Object.keys(fileEnv), ...(options.shellKeys ?? [])]);
+  for (const key of Object.keys(env)) {
+    if ((options.shellPrefixes ?? []).some((prefix) => key.startsWith(prefix))) {
+      allowedShell.add(key);
+    }
+  }
+  for (const key of excluded) allowedShell.delete(key);
+  for (const key of allowedShell) {
+    const value = env[key];
+    if (value !== undefined && value !== "") result[key] = value;
+  }
+  Object.assign(result, withoutEmpty(options.explicit ?? {}));
+  for (const key of excluded) delete result[key];
+  return result;
+}

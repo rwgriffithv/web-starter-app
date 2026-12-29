@@ -4,7 +4,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadEnv } from "./env.mjs";
+import { LOCAL_DEV_PORTS } from "./dev-defaults.mjs";
+import { buildScopedEnv, loadEnv } from "./env.mjs";
 import { assertPortsFree } from "./ports.mjs";
 
 const mode = process.argv[2] ?? "all";
@@ -20,99 +21,279 @@ if (process.argv.length > 3) {
 }
 
 const e2e = process.env.E2E === "1";
-const baseEnv = loadEnv([".env"]);
-const mediaPort = process.env.MEDIA_PORT || loadEnv([".env", ".env.media"]).MEDIA_PORT || "8081";
-const authPort = process.env.AUTH_PORT || loadEnv([".env", ".env.auth"]).AUTH_PORT || "8082";
-const messagePort =
-  process.env.MESSAGE_PORT || loadEnv([".env", ".env.message"]).MESSAGE_PORT || "8084";
-const vitePort = process.env.APP_VITE_PORT || loadEnv([".env", ".env.app"]).APP_VITE_PORT || "3000";
-const serverPort =
-  process.env.APP_SERVER_PORT || loadEnv([".env", ".env.app"]).APP_SERVER_PORT || "3001";
-const messageToken =
-  process.env.MESSAGE_API_TOKEN?.trim() || baseEnv.MESSAGE_API_TOKEN?.trim() || "dev-message-token";
-const messageCursorKey =
-  process.env.MESSAGE_CURSOR_KEY?.trim() ||
-  loadEnv([".env.message"], {}, {}).MESSAGE_CURSOR_KEY?.trim() ||
-  "dev-message-cursor-key-32-bytes-minimum";
-const messageContentKey =
-  process.env.MESSAGE_CONTENT_KEY?.trim() || baseEnv.MESSAGE_CONTENT_KEY?.trim() || "";
 
-const appRuntimeEnv = {
-  ...loadEnv([".env", ".env.app"], {
-    MEDIA_API_TOKEN: "dev-media-token",
-    AUTH_API_TOKEN: "dev-auth-token",
+function firstValue(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return "";
+}
+
+const sharedEnv = loadEnv([".env"], {}, {});
+const mediaFileEnv = loadEnv([".env.media"], {}, {});
+const authFileEnv = loadEnv([".env.auth"], {}, {});
+const messageFileEnv = loadEnv([".env.message"], {}, {});
+
+// Local ports are shell-only overrides with dev-runner defaults; production
+// values live in .env and never drive the local dev stack.
+const vitePort = firstValue(process.env.APP_VITE_PORT, String(LOCAL_DEV_PORTS.vite));
+const serverPort = firstValue(process.env.APP_SERVER_PORT, String(LOCAL_DEV_PORTS.appServer));
+const mediaPort = firstValue(
+  process.env.MEDIA_PORT,
+  sharedEnv.MEDIA_PORT,
+  mediaFileEnv.MEDIA_PORT,
+  String(LOCAL_DEV_PORTS.media),
+);
+const authPort = firstValue(
+  process.env.AUTH_PORT,
+  sharedEnv.AUTH_PORT,
+  authFileEnv.AUTH_PORT,
+  String(LOCAL_DEV_PORTS.auth),
+);
+const messagePort = firstValue(
+  process.env.MESSAGE_PORT,
+  sharedEnv.MESSAGE_PORT,
+  messageFileEnv.MESSAGE_PORT,
+  String(LOCAL_DEV_PORTS.message),
+);
+
+const mediaToken = firstValue(
+  process.env.MEDIA_API_TOKEN,
+  sharedEnv.MEDIA_API_TOKEN,
+  "dev-media-token",
+);
+const authToken = firstValue(
+  process.env.AUTH_API_TOKEN,
+  sharedEnv.AUTH_API_TOKEN,
+  "dev-auth-token",
+);
+const messageToken = firstValue(
+  process.env.MESSAGE_API_TOKEN,
+  sharedEnv.MESSAGE_API_TOKEN,
+  "dev-message-token",
+);
+const speechToken = firstValue(process.env.SPEECH_API_TOKEN, sharedEnv.SPEECH_API_TOKEN);
+const messageCursorKey = firstValue(
+  process.env.MESSAGE_CURSOR_KEY,
+  messageFileEnv.MESSAGE_CURSOR_KEY,
+  "dev-message-cursor-key-32-bytes-minimum",
+);
+const messageContentKey = firstValue(
+  process.env.MESSAGE_CONTENT_KEY,
+  sharedEnv.MESSAGE_CONTENT_KEY,
+);
+
+const mediaServiceUrl = firstValue(process.env.MEDIA_SERVICE_URL, `http://127.0.0.1:${mediaPort}`);
+const authServiceUrl = firstValue(process.env.AUTH_SERVICE_URL, `http://127.0.0.1:${authPort}`);
+const messageServiceUrl = firstValue(
+  process.env.MESSAGE_SERVICE_URL,
+  `http://127.0.0.1:${messagePort}`,
+);
+const speechServiceUrl = firstValue(process.env.SPEECH_SERVICE_URL);
+const publicOrigin = firstValue(process.env.PUBLIC_ORIGIN, `http://localhost:${vitePort}`);
+
+const APP_SHELL_KEYS = [
+  "APP_NAME",
+  "DATABASE_URL",
+  "AUTH_CLIENT_ID",
+  "AUTH_CLIENT_AUDIENCES",
+  "MEDIA_REF_NAMESPACE",
+  "MEDIA_UPLOAD_CAPABILITIES_PER_USER",
+  "MEDIA_UPLOAD_WINDOW_MS",
+  "MEDIA_UPLOAD_MAX_PARALLEL",
+  "LOG_LEVEL",
+];
+const APP_EXCLUDED_KEYS = [
+  "APP_VITE_PORT",
+  "MESSAGE_CONTENT_KEY",
+  "MESSAGE_CURSOR_KEY",
+  "ADMIN_USERNAME",
+  "ADMIN_PASSWORD",
+  "ADMIN_NAME",
+  "MEDIA_CAPABILITY_SESSION_MINTERS",
+  "MEDIA_CAPABILITY_SERVICE_MINTERS",
+  "AUTH_VERIFIER_CLIENT_SECRET",
+  "SPEECH_INTERRUPT_PROFILE",
+  "DOMAIN",
+  "TUNNEL_TOKEN",
+  "DEPLOYMENT_NAME",
+];
+const baseAppEnv = buildScopedEnv({
+  files: [".env.app"],
+  shellKeys: [...APP_SHELL_KEYS, "SPEECH_SERVICE_URL"],
+  explicit: {
+    MEDIA_SERVICE_URL: mediaServiceUrl,
+    AUTH_SERVICE_URL: authServiceUrl,
+    MESSAGE_SERVICE_URL: messageServiceUrl,
+    PUBLIC_ORIGIN: publicOrigin,
+    MEDIA_API_TOKEN: mediaToken,
+    AUTH_API_TOKEN: authToken,
+    MESSAGE_API_TOKEN: messageToken,
+    APP_SERVER_PORT: serverPort,
+    ...(speechToken ? { SPEECH_API_TOKEN: speechToken } : {}),
+    ...(speechServiceUrl ? { SPEECH_SERVICE_URL: speechServiceUrl } : {}),
+  },
+  exclude: APP_EXCLUDED_KEYS,
+});
+const appRuntimeEnv = { ...baseAppEnv };
+if (messageContentKey) appRuntimeEnv.MESSAGE_CONTENT_KEY = messageContentKey;
+
+// Seed child gets the curated app env plus .env.seed and seed-only shell
+// overrides; the long-running app/Vite children never see seed credentials.
+const seedEnv = {
+  ...baseAppEnv,
+  ...buildScopedEnv({
+    files: [".env.seed"],
+    defaults: { ADMIN_PASSWORD: "admin-password" },
+    shellKeys: [
+      "ADMIN_USERNAME",
+      "ADMIN_PASSWORD",
+      "ADMIN_NAME",
+      "MEDIA_CAPABILITY_SESSION_MINTERS",
+      "MEDIA_CAPABILITY_SERVICE_MINTERS",
+      "AUTH_VERIFIER_CLIENT_SECRET",
+      "SPEECH_INTERRUPT_PROFILE",
+    ],
   }),
-  MEDIA_SERVICE_URL: process.env.MEDIA_SERVICE_URL || `http://127.0.0.1:${mediaPort}`,
-  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
-  MESSAGE_SERVICE_URL: process.env.MESSAGE_SERVICE_URL || `http://127.0.0.1:${messagePort}`,
-  PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN?.trim() || `http://localhost:${vitePort}`,
+  MEDIA_SERVICE_URL: mediaServiceUrl,
+  AUTH_SERVICE_URL: authServiceUrl,
+  MESSAGE_SERVICE_URL: messageServiceUrl,
+  MEDIA_API_TOKEN: mediaToken,
+  AUTH_API_TOKEN: authToken,
   MESSAGE_API_TOKEN: messageToken,
   APP_SERVER_PORT: serverPort,
-  APP_VITE_PORT: vitePort,
 };
-if (messageContentKey) {
-  appRuntimeEnv.MESSAGE_CONTENT_KEY = messageContentKey;
-} else {
-  delete appRuntimeEnv.MESSAGE_CONTENT_KEY;
-}
-delete appRuntimeEnv.MESSAGE_CURSOR_KEY;
-
-// Seed child gets .env.app + .env.seed plus dev fallbacks; serve never sees it.
-const seedEnv = {
-  ...appRuntimeEnv,
-  ...loadEnv([".env", ".env.seed"], {
-    ADMIN_PASSWORD: "admin-password",
-  }),
-  MEDIA_API_TOKEN: appRuntimeEnv.MEDIA_API_TOKEN,
-  AUTH_API_TOKEN: appRuntimeEnv.AUTH_API_TOKEN,
-  APP_SERVER_PORT: serverPort,
-};
+if (speechServiceUrl) seedEnv.SPEECH_SERVICE_URL = speechServiceUrl;
+else delete seedEnv.SPEECH_SERVICE_URL;
+if (speechToken) seedEnv.SPEECH_API_TOKEN = speechToken;
+else delete seedEnv.SPEECH_API_TOKEN;
 delete seedEnv.MESSAGE_CONTENT_KEY;
 delete seedEnv.MESSAGE_CURSOR_KEY;
 
 const mediaRoot = path.resolve("data", "media");
-const mediaEnv = {
-  ...loadEnv([".env", ".env.media"], {
-    MEDIA_API_TOKEN: "dev-media-token",
+const mediaShellExcluded = [
+  "MEDIA_REF_NAMESPACE",
+  "MEDIA_UPLOAD_CAPABILITIES_PER_USER",
+  "MEDIA_UPLOAD_WINDOW_MS",
+  "MEDIA_UPLOAD_MAX_PARALLEL",
+  "MEDIA_E2E_ADMIN_USERNAME",
+  "MEDIA_E2E_ADMIN_PASSWORD",
+  "MESSAGE_CONTENT_KEY",
+  "MESSAGE_CURSOR_KEY",
+  "MESSAGE_API_TOKEN",
+  "AUTH_API_TOKEN",
+  "SPEECH_API_TOKEN",
+  "ADMIN_USERNAME",
+  "ADMIN_PASSWORD",
+  "TUNNEL_TOKEN",
+];
+const mediaEnv = buildScopedEnv({
+  files: [".env.media"],
+  defaults: {
     MEDIA_RATE_LIMIT_API: "1000",
-  }),
-  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
-  MEDIA_DATA_DIR: process.env.MEDIA_DATA_DIR || mediaRoot,
-  MEDIA_DB_PATH: process.env.MEDIA_DB_PATH || path.join(mediaRoot, "db", "media.db"),
-  MEDIA_TUS_DIR: process.env.MEDIA_TUS_DIR || path.join(mediaRoot, "tmp", "tus"),
-};
-delete mediaEnv.MESSAGE_CURSOR_KEY;
-delete mediaEnv.MESSAGE_CONTENT_KEY;
+  },
+  shellKeys: ["AUTH_SERVICE_URL", "AUTH_JWKS_URL", "AUTH_VERIFIER_CLIENT_SECRET", "LOG_LEVEL"],
+  shellPrefixes: ["MEDIA_"],
+  explicit: {
+    MEDIA_API_TOKEN: mediaToken,
+    AUTH_SERVICE_URL: authServiceUrl,
+    MEDIA_DATA_DIR: firstValue(process.env.MEDIA_DATA_DIR, mediaRoot),
+    MEDIA_DB_PATH: firstValue(process.env.MEDIA_DB_PATH, path.join(mediaRoot, "db", "media.db")),
+    MEDIA_TUS_DIR: firstValue(process.env.MEDIA_TUS_DIR, path.join(mediaRoot, "tmp", "tus")),
+    MEDIA_PORT: mediaPort,
+    ...(firstValue(process.env.AUTH_JWKS_URL)
+      ? { AUTH_JWKS_URL: firstValue(process.env.AUTH_JWKS_URL) }
+      : {}),
+    ...(firstValue(process.env.AUTH_VERIFIER_CLIENT_SECRET)
+      ? { AUTH_VERIFIER_CLIENT_SECRET: firstValue(process.env.AUTH_VERIFIER_CLIENT_SECRET) }
+      : {}),
+  },
+  exclude: mediaShellExcluded,
+});
 
 const authRoot = path.resolve("data", "auth");
-const authEnv = {
-  ...loadEnv([".env", ".env.auth"], {
-    AUTH_API_TOKEN: "dev-auth-token",
+const authEnv = buildScopedEnv({
+  files: [".env.auth"],
+  defaults: {
     AUTH_LOGIN_RATE_LIMIT_PER_IP: "1000",
     AUTH_LOGIN_RATE_LIMIT_PER_IDENTIFIER: "1000",
     AUTH_CAPABILITY_MINT_RATE_LIMIT_PER_CLIENT: "6000",
-  }),
-  AUTH_DATA_DIR: process.env.AUTH_DATA_DIR || authRoot,
-  AUTH_DB_PATH: process.env.AUTH_DB_PATH || path.join(authRoot, "db", "auth.db"),
-};
-if (process.env.AUTH_KEY_DIR) authEnv.AUTH_KEY_DIR = process.env.AUTH_KEY_DIR;
-delete authEnv.MESSAGE_CURSOR_KEY;
-delete authEnv.MESSAGE_CONTENT_KEY;
+  },
+  shellKeys: ["AUTH_API_TOKEN", "LOG_LEVEL"],
+  shellPrefixes: ["AUTH_"],
+  explicit: {
+    AUTH_API_TOKEN: authToken,
+    AUTH_DATA_DIR: firstValue(process.env.AUTH_DATA_DIR, authRoot),
+    AUTH_DB_PATH: firstValue(process.env.AUTH_DB_PATH, path.join(authRoot, "db", "auth.db")),
+    AUTH_PORT: authPort,
+    ...(firstValue(process.env.AUTH_KEY_DIR)
+      ? { AUTH_KEY_DIR: firstValue(process.env.AUTH_KEY_DIR) }
+      : {}),
+  },
+  exclude: [
+    "AUTH_SERVICE_URL",
+    "AUTH_JWKS_URL",
+    "AUTH_VERIFIER_CLIENT_SECRET",
+    "AUTH_CLIENT_ID",
+    "AUTH_CLIENT_AUDIENCES",
+    "MESSAGE_CONTENT_KEY",
+    "MESSAGE_CURSOR_KEY",
+    "MESSAGE_API_TOKEN",
+    "MEDIA_API_TOKEN",
+    "SPEECH_API_TOKEN",
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "TUNNEL_TOKEN",
+  ],
+});
 
 const messageRoot = path.resolve("data", "message");
-const messageEnv = {
-  ...loadEnv([".env", ".env.message"], {
+const messageEnv = buildScopedEnv({
+  files: [".env.message"],
+  defaults: {
     MESSAGE_API_TOKEN: messageToken,
     MESSAGE_CURSOR_KEY: messageCursorKey,
-  }),
-  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://127.0.0.1:${authPort}`,
-  MESSAGE_API_TOKEN: messageToken,
-  MESSAGE_CURSOR_KEY: messageCursorKey,
-  MESSAGE_DATA_DIR: process.env.MESSAGE_DATA_DIR || messageRoot,
-  MESSAGE_DB_PATH: process.env.MESSAGE_DB_PATH || path.join(messageRoot, "db", "message.db"),
-};
-messageEnv.PUBLIC_ORIGIN = appRuntimeEnv.PUBLIC_ORIGIN;
-delete messageEnv.MESSAGE_CONTENT_KEY;
+  },
+  shellKeys: ["AUTH_SERVICE_URL", "AUTH_JWKS_URL", "LOG_LEVEL"],
+  shellPrefixes: ["MESSAGE_"],
+  explicit: {
+    AUTH_SERVICE_URL: authServiceUrl,
+    MESSAGE_API_TOKEN: messageToken,
+    MESSAGE_CURSOR_KEY: messageCursorKey,
+    MESSAGE_DATA_DIR: firstValue(process.env.MESSAGE_DATA_DIR, messageRoot),
+    MESSAGE_DB_PATH: firstValue(
+      process.env.MESSAGE_DB_PATH,
+      path.join(messageRoot, "db", "message.db"),
+    ),
+    MESSAGE_PORT: messagePort,
+    PUBLIC_ORIGIN: publicOrigin,
+    ...(firstValue(process.env.AUTH_JWKS_URL)
+      ? { AUTH_JWKS_URL: firstValue(process.env.AUTH_JWKS_URL) }
+      : {}),
+  },
+  exclude: [
+    "MESSAGE_CONTENT_KEY",
+    "MESSAGE_SERVICE_URL",
+    "MEDIA_API_TOKEN",
+    "AUTH_API_TOKEN",
+    "SPEECH_API_TOKEN",
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "TUNNEL_TOKEN",
+  ],
+});
+
+const viteEnv = buildScopedEnv({
+  explicit: {
+    APP_VITE_PORT: vitePort,
+    APP_SERVER_PORT: serverPort,
+    MEDIA_SERVICE_URL: mediaServiceUrl,
+    ...(e2e ? { E2E: "1", VITE_CACHE_DIR: path.resolve(".cache/e2e/vite") } : {}),
+    ...(!e2e && firstValue(process.env.VITE_CACHE_DIR)
+      ? { VITE_CACHE_DIR: firstValue(process.env.VITE_CACHE_DIR) }
+      : {}),
+  },
+});
 
 const children = new Set();
 let stopping = false;
@@ -297,12 +478,6 @@ const viteUrl = `http://127.0.0.1:${vitePort}`;
 const startVite = () => {
   const viteBin = path.join("node_modules", "vite", "bin", "vite.js");
   if (!fs.existsSync(viteBin)) fatal(`Vite CLI not found at ${viteBin}; run npm ci`);
-  const viteEnv = {
-    ...appRuntimeEnv,
-    ...(process.env.E2E === "1"
-      ? { E2E: "1", VITE_CACHE_DIR: path.resolve(".cache/e2e/vite") }
-      : {}),
-  };
   return start(
     process.execPath,
     [viteBin, "--host", "127.0.0.1", "--port", vitePort, "--strictPort"],

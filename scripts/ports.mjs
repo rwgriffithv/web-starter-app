@@ -2,14 +2,15 @@
 // must produce a clear message before any child process starts, not a raw
 // bind error buried in service output.
 import net from "node:net";
+import { LOCAL_DEV_PORTS } from "./dev-defaults.mjs";
 
 const E2E_PORT_SETTINGS = [
-  { envName: "E2E_PORT", fallback: "3100", developerDefault: 3000 },
-  { envName: "E2E_SERVER_PORT", fallback: "3187", developerDefault: 3001 },
-  { envName: "E2E_MEDIA_PORT", fallback: "3181", developerDefault: 8081 },
-  { envName: "E2E_AUTH_PORT", fallback: "3182", developerDefault: 8082 },
+  { envName: "E2E_PORT", fallback: "3100", developerDefault: LOCAL_DEV_PORTS.vite },
+  { envName: "E2E_SERVER_PORT", fallback: "3187", developerDefault: LOCAL_DEV_PORTS.appServer },
+  { envName: "E2E_MEDIA_PORT", fallback: "3181", developerDefault: LOCAL_DEV_PORTS.media },
+  { envName: "E2E_AUTH_PORT", fallback: "3182", developerDefault: LOCAL_DEV_PORTS.auth },
   { envName: "E2E_SPEECH_PORT", fallback: "3183", developerDefault: null },
-  { envName: "E2E_MESSAGE_PORT", fallback: "3184", developerDefault: 8084 },
+  { envName: "E2E_MESSAGE_PORT", fallback: "3184", developerDefault: LOCAL_DEV_PORTS.message },
   { envName: "E2E_SMTP_PORT", fallback: "3185", developerDefault: null },
   { envName: "E2E_SMTP_HTTP_PORT", fallback: "3186", developerDefault: null },
 ];

@@ -205,8 +205,10 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "E2E_SKIP_GO_BUILD",
   "DEV_BIN_DIR",
   "VITE_CACHE_DIR",
-  "APP_VITE_PORT",
   "AUTH_KEY_DIR",
+  // Parent-local dev-server port; production uses Compose-owned
+  // APP_SERVER_PORT and never reads APP_VITE_PORT.
+  "APP_VITE_PORT",
   // Compose-owned container paths, runtime URLs, and shared public origin,
   // overridden by the dev runner.
   "PUBLIC_ORIGIN",
@@ -228,7 +230,7 @@ const GLOBAL_SOURCE_ALLOW = new Set([
 // Service-only keys that the local dev runner wires to a backend child process
 // from that service's env file/shell. This exception is limited to
 // scripts/dev.mjs; app code must never read these keys.
-const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY"]);
+const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY", "AUTH_JWKS_URL"]);
 
 // Values consumed only by host lifecycle scripts, not by a service or by
 // Compose interpolation. Keep this list explicit; an unused documented key is
@@ -566,6 +568,7 @@ function collectJsSourceKeys(root) {
   const files = [
     ...walkFiles(path.join(root, "src"), isProductionJs),
     path.join(root, "scripts/dev.mjs"),
+    path.join(root, "vite.config.ts"),
     path.join(root, "playwright.config.ts"),
     path.join(root, "e2e/credentials.ts"),
   ].filter((file) => fs.existsSync(file));

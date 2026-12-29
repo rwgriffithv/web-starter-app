@@ -1,14 +1,15 @@
 import { fileURLToPath, URL } from "node:url";
 import vue from "@vitejs/plugin-vue";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
+import { LOCAL_DEV_PORTS } from "./scripts/dev-defaults.mjs";
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), "");
-  const appPort = env.APP_VITE_PORT || "3000";
-  const serverPort = env.APP_SERVER_PORT || "3001";
-  const mediaServiceUrl = env.MEDIA_SERVICE_URL;
+export default defineConfig(() => {
+  const appPort = process.env.APP_VITE_PORT?.trim() || String(LOCAL_DEV_PORTS.vite);
+  const serverPort = process.env.APP_SERVER_PORT?.trim() || String(LOCAL_DEV_PORTS.appServer);
+  const mediaServiceUrl = process.env.MEDIA_SERVICE_URL?.trim();
   const cacheDir =
-    env.VITE_CACHE_DIR || (env.E2E === "1" ? ".cache/e2e/vite" : "node_modules/.vite");
+    process.env.VITE_CACHE_DIR?.trim() ||
+    (process.env.E2E === "1" ? ".cache/e2e/vite" : "node_modules/.vite");
 
   const proxy: Record<string, string | { target: string; changeOrigin: boolean; ws?: boolean }> = {
     "/api": {

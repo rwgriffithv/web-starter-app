@@ -11,7 +11,12 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["src/**/*.test.ts", "src/**/*.test.vue", "e2e/support/**/*.test.ts"],
+    include: [
+      "src/**/*.test.ts",
+      "src/**/*.test.vue",
+      "e2e/support/**/*.test.ts",
+      "scripts/**/*.test.mjs",
+    ],
     globals: true,
   },
 });
