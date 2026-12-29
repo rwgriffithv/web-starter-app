@@ -136,12 +136,62 @@ resolve_project_path() {
   fi
 }
 
+service_cid() {
+  "${compose_cmd[@]}" ps -q "$1" | head -n1
+}
+
 http_code() {
   curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$1" || true
 }
 
-http_code_with_redirect() {
-  curl -sS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' "$1" || true
+http_headers() {
+  curl -sS --max-time 20 -D - -o /dev/null "$1" | tr -d '\r' || true
+}
+
+header_value() {
+  local headers="$1" name="$2"
+  printf '%s\n' "$headers" | awk -v name="$name" '
+    BEGIN { name = tolower(name) }
+    {
+      sep = index($0, ":")
+      if (sep == 0) next
+      key = tolower(substr($0, 1, sep - 1))
+      if (key != name) next
+      value = substr($0, sep + 1)
+      sub(/^[[:space:]]+/, "", value)
+      print tolower(value)
+      exit
+    }
+  '
+}
+
+container_env_value() {
+  local cid="$1" key="$2"
+  docker inspect "$cid" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
+    awk -v prefix="${key}=" 'index($0, prefix) == 1 { print substr($0, length(prefix) + 1); exit }' || true
+}
+
+check_env_presence() {
+  local svc="$1" key="$2" want="$3" cid value
+  cid="$(service_cid "$svc")"
+  if [[ -z "$cid" ]]; then
+    warn "No container found for $svc"
+    return 1
+  fi
+  value="$(container_env_value "$cid" "$key")"
+  if [[ "$want" == "present" ]]; then
+    if [[ -n "$value" ]]; then
+      info "OK: $key is present in $svc"
+      return 0
+    fi
+    warn "$key must be present and non-empty in $svc"
+    return 1
+  fi
+  if [[ -n "$value" ]]; then
+    warn "$key must not be present in $svc"
+    return 1
+  fi
+  info "OK: $key is absent from $svc"
 }
 
 section "Deployment check"
@@ -233,6 +283,17 @@ check_stack_status() {
     warn "Leftover stopped seed container found; deploy.sh should use run --rm"
     ok=1
   fi
+
+  while IFS= read -r svc; do
+    [[ -z "$svc" || "$svc" == "seed" ]] && continue
+    case "$svc" in
+      app|media|auth|speech|message|caddy|tunnel) ;;
+      *)
+        warn "Unexpected Compose service container present: $svc"
+        ok=1
+        ;;
+    esac
+  done < <(printf '%s\n' "$ps_out" | awk -F'|' '{ print $1 }' | sort -u)
   return "$ok"
 }
 
@@ -240,14 +301,24 @@ section "Stack status and images"
 run_check "All long-running services are healthy/running" check_stack_status
 
 check_images() {
-  local ok=0 svc image expected_tunnel expected_caddy base
+  local ok=0 svc image expected_tunnel expected_caddy base cid local_id container_id
+  local expected_tunnel_id actual_tunnel_id actual_caddy
   for svc in app media auth speech message caddy; do
     image="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-${svc}:latest"
-    if docker image inspect "$image" >/dev/null 2>&1; then
-      info "Image present: $image"
-    else
+    local_id="$(docker image inspect "$image" --format '{{.Id}}' 2>/dev/null || true)"
+    if [[ -z "$local_id" ]]; then
       warn "Missing image: $image"
       ok=1
+      continue
+    fi
+    info "Image present: $image ($local_id)"
+    cid="$(service_cid "$svc")"
+    container_id="$(docker inspect "$cid" --format '{{.Image}}' 2>/dev/null || true)"
+    if [[ -z "$cid" || "$container_id" != "$local_id" ]]; then
+      warn "$svc container is not using the current $image image"
+      ok=1
+    else
+      info "OK: $svc container uses current $image"
     fi
   done
   for base in web-deploy-ts-base web-deploy-go-base; do
@@ -261,15 +332,21 @@ check_images() {
   done
 
   expected_tunnel="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(cloudflare\/cloudflared:[^[:space:]]*\).*/\1/p' "$PROJECT_DIR/docker-compose.yml" | head -n1)"
-  actual_tunnel="$(docker inspect "$("${compose_cmd[@]}" ps -q tunnel)" --format '{{.Config.Image}}' 2>/dev/null || true)"
+  cid="$(service_cid tunnel)"
+  actual_tunnel="$(docker inspect "$cid" --format '{{.Config.Image}}' 2>/dev/null || true)"
+  expected_tunnel_id="$(docker image inspect "$expected_tunnel" --format '{{.Id}}' 2>/dev/null || true)"
+  actual_tunnel_id="$(docker inspect "$cid" --format '{{.Image}}' 2>/dev/null || true)"
   info "Tunnel image: ${actual_tunnel:-unknown} (expected ${expected_tunnel:-unknown})"
-  if [[ -z "$expected_tunnel" || "$actual_tunnel" != "$expected_tunnel" ]]; then
-    warn "Tunnel container is not using the compose-pinned image"
+  if [[ -z "$expected_tunnel" || "$actual_tunnel" != "$expected_tunnel" ||
+    -z "$expected_tunnel_id" || "$actual_tunnel_id" != "$expected_tunnel_id" ]]; then
+    warn "Tunnel container is not using the current compose-pinned image"
     ok=1
+  else
+    info "OK: tunnel container uses current $expected_tunnel"
   fi
 
   expected_caddy="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-caddy:latest"
-  actual_caddy="$(docker inspect "$("${compose_cmd[@]}" ps -q caddy)" --format '{{.Config.Image}}' 2>/dev/null || true)"
+  actual_caddy="$(docker inspect "$(service_cid caddy)" --format '{{.Config.Image}}' 2>/dev/null || true)"
   info "Caddy image: ${actual_caddy:-unknown} (expected ${expected_caddy:-unknown})"
   if [[ "$actual_caddy" != "$expected_caddy" ]]; then
     warn "Caddy container is not using the deployment-built Caddy image"
@@ -277,10 +354,10 @@ check_images() {
   fi
   return "$ok"
 }
-run_check "Expected deployment and base images exist and pinned images match" check_images
+run_check "Expected deployment/base images exist and containers use current images" check_images
 
 check_runtime_versions() {
-  local ok=0 svc os_release os_id os_version
+  local ok=0 svc os_release os_id os_version uid gid stale
   for svc in app auth media speech message; do
     os_release="$("${compose_cmd[@]}" exec -T "$svc" cat /etc/os-release 2>/dev/null || true)"
     os_id="$(printf '%s\n' "$os_release" | sed -n 's/^ID=//p' | head -n1 | tr -d '"')"
@@ -288,6 +365,13 @@ check_runtime_versions() {
     info "$svc base OS: ${os_id:-unknown} ${os_version:-unknown}"
     if [[ "$os_id" != "debian" || "$os_version" != "13" ]]; then
       warn "$svc runtime is not Debian 13"
+      ok=1
+    fi
+    uid="$("${compose_cmd[@]}" exec -T "$svc" id -u 2>/dev/null | tr -d '[:space:]' || true)"
+    gid="$("${compose_cmd[@]}" exec -T "$svc" id -g 2>/dev/null | tr -d '[:space:]' || true)"
+    info "$svc runtime UID/GID: ${uid:-unknown}/${gid:-unknown}"
+    if [[ "$uid" != "1000" || "$gid" != "1000" ]]; then
+      warn "$svc runtime must run as UID/GID 1000:1000"
       ok=1
     fi
   done
@@ -300,6 +384,23 @@ check_runtime_versions() {
       info "OK: $svc image contains no Node runtime"
     fi
   done
+  if "${compose_cmd[@]}" exec -T caddy sh -c 'command -v go >/dev/null 2>&1'; then
+    warn "Caddy image contains a Go toolchain"
+    ok=1
+  else
+    info "OK: caddy image contains no Go toolchain"
+  fi
+
+  for svc in app caddy; do
+    for stale in PORT APP_PORT APP_VITE_PORT; do
+      if [[ -n "$(container_env_value "$(service_cid "$svc")" "$stale")" ]]; then
+        warn "$svc still receives stale port variable $stale; use APP_SERVER_PORT"
+        ok=1
+      else
+        info "OK: $svc does not receive stale port variable $stale"
+      fi
+    done
+  done
 
   if "${compose_cmd[@]}" exec -T app sh -c 'test -x /app/server && test -x /app/start && test -x /app/healthcheck && test -x /app/seed'; then
     info "OK: app image provides the app-service contract executables"
@@ -308,18 +409,18 @@ check_runtime_versions() {
     ok=1
   fi
 
-  if "${compose_cmd[@]}" exec -T caddy sh -c 'test -f /srv/app/index.html'; then
-    info "OK: caddy image contains baked SPA assets at /srv/app"
+  if "${compose_cmd[@]}" exec -T caddy sh -c 'test -f /srv/app/index.html && test -d /srv/app/assets && find /srv/app/assets -type f | grep -q .'; then
+    info "OK: caddy image contains baked SPA index and hashed assets at /srv/app"
   else
-    warn "Caddy image is missing /srv/app/index.html"
+    warn "Caddy image is missing /srv/app/index.html or /srv/app/assets files"
     ok=1
   fi
   return "$ok"
 }
-run_check "Runtime versions match the approved pins" check_runtime_versions
+run_check "Runtime versions, app contract, non-root users, and no-Node checks pass" check_runtime_versions
 
 check_internal_health() {
-  local ok=0 output svc url label
+  local ok=0 output svc url
   if ! "${compose_cmd[@]}" exec -T app /app/healthcheck; then
     warn "App /app/healthcheck failed"
     ok=1
@@ -359,33 +460,30 @@ check_internal_health() {
 run_check "Internal health endpoints and inter-service connectivity pass" check_internal_health
 
 check_credentials() {
-  local ok=0 svc presence
-  if "${compose_cmd[@]}" exec -T app printenv ADMIN_PASSWORD >/dev/null 2>&1; then
-    warn "ADMIN_PASSWORD is present in the app container"
-    ok=1
-  else
-    info "OK: app container has no ADMIN_PASSWORD"
-  fi
+  local ok=0 svc key
+  local services=(app media auth speech message caddy tunnel)
 
-  for svc in app media auth speech message; do
-    if "${compose_cmd[@]}" exec -T "$svc" printenv MESSAGE_CONTENT_KEY >/dev/null 2>&1; then
-      presence="present"
-    else
-      presence="absent"
-    fi
-    info "MESSAGE_CONTENT_KEY in $svc: $presence"
-    if [[ "$svc" == "app" && "$presence" != "present" ]]; then
-      warn "MESSAGE_CONTENT_KEY must be present in app"
-      ok=1
-    fi
-    if [[ "$svc" != "app" && "$presence" != "absent" ]]; then
-      warn "MESSAGE_CONTENT_KEY must not be present in $svc"
-      ok=1
-    fi
+  for svc in "${services[@]}"; do
+    if ! check_env_presence "$svc" ADMIN_PASSWORD absent; then ok=1; fi
+    if ! check_env_presence "$svc" TUNNEL_TOKEN "$([[ "$svc" == tunnel ]] && printf present || printf absent)"; then ok=1; fi
+    if ! check_env_presence "$svc" MESSAGE_CONTENT_KEY "$([[ "$svc" == app ]] && printf present || printf absent)"; then ok=1; fi
+    if ! check_env_presence "$svc" MESSAGE_CURSOR_KEY "$([[ "$svc" == message ]] && printf present || printf absent)"; then ok=1; fi
+  done
+
+  for key in MEDIA_API_TOKEN AUTH_API_TOKEN SPEECH_API_TOKEN MESSAGE_API_TOKEN; do
+    local owner="${key%%_API_TOKEN}"
+    owner="${owner,,}"
+    for svc in "${services[@]}"; do
+      if [[ "$svc" == app || "$svc" == "$owner" ]]; then
+        if ! check_env_presence "$svc" "$key" present; then ok=1; fi
+      else
+        if ! check_env_presence "$svc" "$key" absent; then ok=1; fi
+      fi
+    done
   done
   return "$ok"
 }
-run_check "Seed and message content credentials are isolated" check_credentials
+run_check "Service tokens, seed credentials, and message keys are isolated" check_credentials
 
 check_message_schema() {
   local raw_dir message_dir message_db result
@@ -458,7 +556,7 @@ PY
 run_check "Message database uses the current schema" check_message_schema
 
 check_public_routes() {
-  local ok=0 path code
+  local ok=0 path code headers status cache_control body asset_path asset_headers asset_code
   for path in /healthz /api/health /auth/anything /message/anything /media/api/v1/settings /speech/api/v1/settings /speech/healthz /assets/missing-check.js; do
     code="$(http_code "https://${DOMAIN}${path}")"
     info "GET ${path} -> ${code:-error} (expect 404)"
@@ -468,7 +566,10 @@ check_public_routes() {
     fi
   done
 
-  for path in / /about /features /features/speech /login /messages; do
+  # SPA routes, including /admin and unknown client routes, return index.html
+  # with HTTP 200. Admin protection is enforced by the Vue router after the
+  # app loads, not by an HTTP redirect.
+  for path in / /about /features /features/speech /login /messages /admin /admin/users /deployment-check-missing-route; do
     code="$(http_code "https://${DOMAIN}${path}")"
     info "GET ${path} -> ${code:-error} (expect 200)"
     if [[ "$code" != "200" ]]; then
@@ -477,14 +578,35 @@ check_public_routes() {
     fi
   done
 
-  local redirect_result code_redirect redirect_url
-  redirect_result="$(http_code_with_redirect "https://${DOMAIN}/admin")"
-  code_redirect="${redirect_result%% *}"
-  redirect_url="${redirect_result#* }"
-  info "GET /admin -> ${redirect_result:-error} (expect redirect to /login)"
-  if [[ ! "$code_redirect" =~ ^3[0-9][0-9]$ || "$redirect_url" != *"/login"* ]]; then
-    warn "Unauthenticated /admin did not redirect to /login"
+  headers="$(http_headers "https://${DOMAIN}/")"
+  status="$(printf '%s\n' "$headers" | head -n1 | awk '{print $2}')"
+  cache_control="$(header_value "$headers" Cache-Control)"
+  info "Root cache policy: ${cache_control:-none} (expect no-cache)"
+  if [[ "$status" != "200" || "$cache_control" != *"no-cache"* ]]; then
+    warn "Root document is not served with Cache-Control: no-cache"
     ok=1
+  fi
+
+  body="$(curl -sS --max-time 20 "https://${DOMAIN}/" || true)"
+  if [[ "$body" == *'<div id="app">'* ]]; then
+    info "OK: root serves the SPA index document"
+  else
+    warn "Root response does not contain the SPA index document"
+    ok=1
+  fi
+  asset_path="$(printf '%s' "$body" | grep -oE '/assets/[A-Za-z0-9._-]+' | head -n1 || true)"
+  if [[ -z "$asset_path" ]]; then
+    warn "Root HTML does not reference a hashed /assets/ file"
+    ok=1
+  else
+    asset_headers="$(http_headers "https://${DOMAIN}${asset_path}")"
+    asset_code="$(printf '%s\n' "$asset_headers" | head -n1 | awk '{print $2}')"
+    cache_control="$(header_value "$asset_headers" Cache-Control)"
+    info "Hashed asset ${asset_path}: status=${asset_code:-error} cache-control=${cache_control:-none}"
+    if [[ "$asset_code" != "200" || "$cache_control" != *"immutable"* || "$cache_control" != *"max-age=31536000"* ]]; then
+      warn "Hashed assets are not served 200 with immutable one-year caching"
+      ok=1
+    fi
   fi
 
   code="$(curl -sSL --max-time 25 -o /dev/null -w '%{http_code}' "http://${DOMAIN}/" || true)"
@@ -495,7 +617,7 @@ check_public_routes() {
   fi
   return "$ok"
 }
-run_check "Public routing, hidden paths, and auth redirects are correct" check_public_routes
+run_check "Public routing, hidden paths, SPA fallback, and cache policy are correct" check_public_routes
 
 check_security_headers() {
   local ok=0 headers header
@@ -520,7 +642,7 @@ check_security_headers() {
 run_check "Public security headers are present" check_security_headers
 
 check_public_auth_surfaces() {
-  local ok=0 jwks_code jwks_body key_count session_body code
+  local ok=0 jwks_code jwks_body key_count session_body headers cache_control code
   jwks_code="$(http_code "https://${DOMAIN}/.well-known/jwks.json")"
   jwks_body="$(curl -sS --max-time 20 "https://${DOMAIN}/.well-known/jwks.json" || true)"
   key_count="$(printf '%s' "$jwks_body" | grep -o '"kty"' | wc -l | tr -d '[:space:]')"
@@ -530,6 +652,13 @@ check_public_auth_surfaces() {
     ok=1
   fi
 
+  headers="$(http_headers "https://${DOMAIN}/api/auth/session")"
+  cache_control="$(header_value "$headers" Cache-Control)"
+  info "Session cache policy: ${cache_control:-none} (expect no-store)"
+  if [[ "$cache_control" != *"no-store"* ]]; then
+    warn "Session API response is missing Cache-Control: no-store"
+    ok=1
+  fi
   session_body="$(curl -sS --max-time 20 "https://${DOMAIN}/api/auth/session" || true)"
   info "Unauthenticated session probe: ${session_body:-error}"
   if [[ "$session_body" != *'"authenticated":false'* ]]; then
@@ -554,7 +683,7 @@ check_public_auth_surfaces() {
     ok=1
   fi
 
-  code="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' \
+  code="$(curl --http1.1 -sS --max-time 20 -o /dev/null -w '%{http_code}' \
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
     -H 'Sec-WebSocket-Version: 13' \
     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
@@ -571,9 +700,12 @@ check_public_auth_surfaces() {
 run_check "Public auth/JWKS/capability surfaces fail closed" check_public_auth_surfaces
 
 check_hardening() {
-  local ok=0 svc cid readonly_flag cap_drop security_opt port_bindings networks
+  local ok=0 svc cid readonly_flag cap_drop cap_add security_opt port_bindings networks privileged
+  local frontend_net="${DEPLOYMENT_NAME}_frontend"
+  local backend_net="${DEPLOYMENT_NAME}_backend"
+  local egress_net="${DEPLOYMENT_NAME}_egress"
   for svc in app media auth speech message caddy tunnel; do
-    cid="$("${compose_cmd[@]}" ps -q "$svc" | head -n1)"
+    cid="$(service_cid "$svc")"
     if [[ -z "$cid" ]]; then
       warn "No container found for $svc"
       ok=1
@@ -581,17 +713,32 @@ check_hardening() {
     fi
     readonly_flag="$(docker inspect "$cid" --format '{{.HostConfig.ReadonlyRootfs}}')"
     cap_drop="$(docker inspect "$cid" --format '{{json .HostConfig.CapDrop}}')"
+    cap_add="$(docker inspect "$cid" --format '{{json .HostConfig.CapAdd}}')"
     security_opt="$(docker inspect "$cid" --format '{{json .HostConfig.SecurityOpt}}')"
     port_bindings="$(docker inspect "$cid" --format '{{json .HostConfig.PortBindings}}')"
+    privileged="$(docker inspect "$cid" --format '{{.HostConfig.Privileged}}')"
     networks="$(docker inspect "$cid" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')"
-    info "$svc: readonly=$readonly_flag capDrop=$cap_drop securityOpt=$security_opt portBindings=$port_bindings networks=$networks"
+    info "$svc: readonly=$readonly_flag capDrop=$cap_drop capAdd=$cap_add securityOpt=$security_opt portBindings=$port_bindings networks=$networks"
 
     if [[ "$readonly_flag" != "true" ]]; then
       warn "$svc is not read-only"
       ok=1
     fi
+    if [[ "$privileged" == "true" ]]; then
+      warn "$svc is running privileged"
+      ok=1
+    fi
     if [[ "$cap_drop" != *'"ALL"'* ]]; then
       warn "$svc does not drop ALL capabilities"
+      ok=1
+    fi
+    if [[ "$svc" == "caddy" ]]; then
+      if [[ "$cap_add" != *'"CAP_NET_BIND_SERVICE"'* && "$cap_add" != *'"NET_BIND_SERVICE"'* ]]; then
+        warn "Caddy is missing the CAP_NET_BIND_SERVICE/NET_BIND_SERVICE capability"
+        ok=1
+      fi
+    elif [[ "$cap_add" != "null" && "$cap_add" != "[]" && -n "$cap_add" ]]; then
+      warn "$svc adds capabilities: $cap_add"
       ok=1
     fi
     if [[ "$security_opt" != *'no-new-privileges'* ]]; then
@@ -602,34 +749,40 @@ check_hardening() {
       warn "$svc publishes host ports: $port_bindings"
       ok=1
     fi
-    if [[ " $networks " == *" ${DEPLOYMENT_NAME}_backend "* && " $networks " == *" ${DEPLOYMENT_NAME}_frontend "* ]]; then
-      case "$svc" in
-        caddy) ;;
-        *)
-          warn "$svc should not be on both frontend and backend networks"
+
+    case "$svc" in
+      caddy)
+        if [[ " $networks " != *" $frontend_net "* || " $networks " != *" $backend_net "* ]]; then
+          warn "Caddy must be on both frontend and backend networks"
           ok=1
-          ;;
-      esac
-    fi
-    if [[ "$svc" == "tunnel" && " $networks " != *" ${DEPLOYMENT_NAME}_frontend "* ]]; then
-      warn "Tunnel is not on the frontend network"
-      ok=1
-    fi
-    if [[ "$svc" == "tunnel" && " $networks " == *" ${DEPLOYMENT_NAME}_backend "* ]]; then
-      warn "Tunnel must not be on the backend network"
-      ok=1
-    fi
-    if [[ "$svc" == "message" && " $networks " != *" ${DEPLOYMENT_NAME}_egress "* ]]; then
-      warn "Message service is not on the egress network"
-      ok=1
-    fi
+        fi
+        ;;
+      tunnel)
+        if [[ " $networks " != *" $frontend_net "* || " $networks " == *" $backend_net "* || " $networks " == *" $egress_net "* ]]; then
+          warn "Tunnel must be on the frontend network only"
+          ok=1
+        fi
+        ;;
+      message)
+        if [[ " $networks " != *" $backend_net "* || " $networks " != *" $egress_net "* || " $networks " == *" $frontend_net "* ]]; then
+          warn "Message service must be on the backend and egress networks only"
+          ok=1
+        fi
+        ;;
+      app|media|auth|speech)
+        if [[ " $networks " != *" $backend_net "* || " $networks " == *" $frontend_net "* || " $networks " == *" $egress_net "* ]]; then
+          warn "$svc must be on the backend network only"
+          ok=1
+        fi
+        ;;
+    esac
   done
   return "$ok"
 }
 run_check "Container hardening and network isolation are intact" check_hardening
 
 check_data_dirs() {
-  local ok=0 svc env_key default_path path mode owner
+  local ok=0 svc env_key default_path path mode owner seen_paths=" "
   for svc in app media auth speech message; do
     case "$svc" in
       app) env_key="HOST_APP_DATA_DIR" ;;
@@ -644,6 +797,12 @@ check_data_dirs() {
       warn "Missing data directory for $svc: $path"
       ok=1
       continue
+    fi
+    if [[ "$seen_paths" == *" $path "* ]]; then
+      warn "$svc data directory collides with another service: $path"
+      ok=1
+    else
+      seen_paths+="$path "
     fi
     mode="$(stat -c '%a' "$path")"
     owner="$(stat -c '%u:%g' "$path")"

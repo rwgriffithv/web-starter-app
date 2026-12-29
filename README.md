@@ -419,8 +419,9 @@ and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.m
    public `/healthz` and `/api/health` return 404.
 3. The public site loads over the Cloudflare tunnel with expected security
    headers, and missing `/assets/*` files return 404.
-4. `scripts/deployment-check.sh` passes on the host (Go app health, no Node in
-   app/caddy, hardening, public routes, credentials isolation, backups).
+4. `scripts/deployment-check.sh` passes on the host (Go app health, current
+   images, no Node in app/caddy, runtime hardening, SPA/cache routing,
+   credential/token isolation, and message schema).
 5. Run `./backup.sh` and confirm the checksum/restore drill still passes.
 
 ---
