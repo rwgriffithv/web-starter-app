@@ -316,13 +316,22 @@ test.describe("media picker", () => {
     const adminPreview = adminSection.locator(".media-background-preview");
     await expect(adminPreview).toBeVisible({ timeout: 15000 });
     const adminUrls = await collectMediaUrls(adminPreview);
-    assertSharedCapability(adminUrls, page.url());
+    const adminCapability = assertSharedCapability(adminUrls, page.url());
+    const shellBackground = page.locator(".media-background");
+    await expect(shellBackground).toBeVisible({ timeout: 15000 });
+    const previewImg = adminPreview.locator("picture img");
+    await expect(previewImg).toBeVisible();
+    const previewSrc = await previewImg.getAttribute("src");
+    await expect(shellBackground.locator("picture img")).toHaveAttribute("src", previewSrc ?? "");
+    const shellUrls = await collectMediaUrls(shellBackground);
+    expect(assertSharedCapability(shellUrls, page.url())).toBe(adminCapability);
 
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove admin background" }).click();
     await expect(
       mediaSection(page, "Admin Background").locator(".media-background-preview"),
     ).toHaveCount(0, { timeout: 15000 });
+    await expect(shellBackground).toHaveCount(0, { timeout: 15000 });
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");

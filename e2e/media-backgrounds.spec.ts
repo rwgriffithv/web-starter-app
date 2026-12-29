@@ -143,6 +143,8 @@ test.describe("media backgrounds", () => {
     const preview = adminSection.locator(".media-background-preview");
     await expect(preview).toBeVisible({ timeout: 30000 });
     await expect(adminSection.getByText("Upload complete.")).toBeVisible();
+    const shellBackground = page.locator(".media-background");
+    await expect(shellBackground).toBeVisible({ timeout: 15000 });
 
     // The poster is generated at ingest, gated by the same capability.
     await expect(preview.locator(".media-video-poster-static img")).toHaveAttribute(
@@ -195,6 +197,28 @@ test.describe("media backgrounds", () => {
     const previewUrls = await collectMediaUrls(preview);
     expect(assertSharedCapability(previewUrls, page.url())).toBe(pendingCapability);
 
+    // The persistent admin shell updates in place from the shared store with
+    // the same asset and freshly minted private capability.
+    await expect(shellBackground.locator(".media-background-video")).toHaveCSS(
+      "position",
+      "absolute",
+    );
+    const shellSources = shellBackground.locator("video source");
+    await expect(shellSources).toHaveCount(2, { timeout: 60000 });
+    const previewAssetId = previewSrcs[0]?.match(/\/media\/private\/([a-f0-9]{64})\//)?.[1];
+    expect(previewAssetId).toBeTruthy();
+    const shellSrcs = await shellSources.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("src") ?? ""),
+    );
+    expect(shellSrcs[0]).toMatch(
+      new RegExp(`^/media/private/${previewAssetId}/av1\\.webm\\?cap=`),
+    );
+    expect(shellSrcs[1]).toMatch(
+      new RegExp(`^/media/private/${previewAssetId}/h264\\.mp4\\?cap=`),
+    );
+    const shellUrls = await collectMediaUrls(shellBackground);
+    expect(assertSharedCapability(shellUrls, page.url())).toBe(pendingCapability);
+
     await page.goto("/admin");
     const background = page.locator(".media-background");
     await expect(background).toBeVisible();
@@ -219,11 +243,13 @@ test.describe("media backgrounds", () => {
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
+    await expect(page.locator(".media-background")).toBeVisible({ timeout: 15000 });
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove admin background" }).click();
     await expect(
       adminMediaSection(page, "Admin Background").locator(".media-background-preview"),
     ).toHaveCount(0, { timeout: 15000 });
+    await expect(page.locator(".media-background")).toHaveCount(0, { timeout: 15000 });
     expect(hydrationWarnings).toEqual([]);
   });
 
