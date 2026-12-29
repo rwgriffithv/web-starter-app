@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
-import MediaBackground, {
-  type BackgroundPollTarget,
-} from "@/features/media/components/MediaBackground.vue";
-import type { BackgroundDeliveryView } from "@/lib/media-delivery";
-import type { MediaManifest } from "@/lib/media-manifest";
-import { fetchAdminBackgrounds } from "@/features/admin/api";
-import { buildBackgroundView } from "@/features/site/background";
+import MediaBackground from "@/features/media/components/MediaBackground.vue";
+import { useAdminBackgroundStore } from "@/features/media/store";
 
 const DESKTOP_MEDIA = "(min-width: 900px)";
 
@@ -33,12 +28,7 @@ const links = [
 
 const expanded = computed(() => open.value ?? isDesktop.value);
 const drawerOpen = computed(() => expanded.value && !isDesktop.value);
-
-const background = ref<BackgroundDeliveryView | null>(null);
-const backgroundMediaId = ref<string | null>(null);
-const backgroundCapability = ref<string | null>(null);
-let backgroundController: AbortController | null = null;
-let disposed = false;
+const adminBackground = useAdminBackgroundStore();
 
 function updateDesktop(): void {
   if (mediaQuery) isDesktop.value = mediaQuery.matches;
@@ -72,76 +62,28 @@ watch(
   { flush: "post" },
 );
 
-function clearBackground(): void {
-  background.value = null;
-  backgroundMediaId.value = null;
-  backgroundCapability.value = null;
-}
-
-function applyBackground(
-  admin: {
-    mediaId: string;
-    manifest: MediaManifest;
-    capability?: string;
-  } | null,
-): void {
-  if (!admin || !admin.capability) {
-    clearBackground();
-    return;
-  }
-  const view = buildBackgroundView(admin.manifest, admin.mediaId, {
-    visibility: "private",
-    capability: admin.capability,
-  });
-  if (!view) {
-    clearBackground();
-    return;
-  }
-  background.value = view;
-  backgroundMediaId.value = admin.mediaId;
-  backgroundCapability.value = admin.capability;
-}
-
-async function loadBackground(): Promise<void> {
-  backgroundController?.abort();
-  backgroundController = new AbortController();
-  try {
-    const { admin } = await fetchAdminBackgrounds(backgroundController.signal);
-    if (disposed) return;
-    applyBackground(admin);
-  } catch {
-    if (disposed) return;
-    clearBackground();
-  }
-}
-
-const backgroundPoll = computed<BackgroundPollTarget | undefined>(() => {
-  const mediaId = backgroundMediaId.value;
-  const capability = backgroundCapability.value;
-  if (!mediaId || !capability) return undefined;
-  return { mediaId, urlScope: { visibility: "private", capability } };
-});
-
 onMounted(() => {
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     mediaQuery = window.matchMedia(DESKTOP_MEDIA);
     updateDesktop();
     mediaQuery.addEventListener("change", updateDesktop);
   }
-  void loadBackground();
+  void adminBackground.load();
 });
 
 onBeforeUnmount(() => {
-  disposed = true;
-  backgroundController?.abort();
-  backgroundController = null;
+  adminBackground.reset();
   if (mediaQuery) mediaQuery.removeEventListener("change", updateDesktop);
   mediaQuery = null;
 });
 </script>
 
 <template>
-  <MediaBackground v-if="background" :view="background" :poll="backgroundPoll" />
+  <MediaBackground
+    v-if="adminBackground.view"
+    :view="adminBackground.view"
+    :poll="adminBackground.poll"
+  />
   <div class="admin-layout" data-hydrated="true">
     <div class="admin-drawer">
       <button

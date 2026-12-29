@@ -1,6 +1,5 @@
 import { ApiError, apiGet } from "@/api/client";
 import { isFiniteNumber, isRecord, isString } from "@/lib/guards";
-import { isMediaManifest, MEDIA_ID_PATTERN, type MediaManifest } from "@/lib/media-manifest";
 import type { AdminUserRow, AppRole } from "@/features/auth/types";
 
 export interface DashboardMediaStats {
@@ -16,12 +15,6 @@ export interface DashboardData {
   recentUsers: AdminUserRow[];
   roles: Record<string, AppRole>;
   mediaStats: DashboardMediaStats | null;
-}
-
-export interface AdminBackground {
-  mediaId: string;
-  manifest: MediaManifest;
-  capability?: string;
 }
 
 export interface AdminSettingsData {
@@ -185,30 +178,4 @@ function parseAdminSettings(value: unknown): AdminSettingsData {
 
 export async function fetchAdminSettings(signal?: AbortSignal): Promise<AdminSettingsData> {
   return parseAdminSettings(await apiGet<unknown>("/api/admin/settings", signal));
-}
-
-function parseAdminBackground(value: unknown): AdminBackground | null {
-  if (value === null || value === undefined) return null;
-  if (
-    !isRecord(value) ||
-    !isString(value.mediaId) ||
-    !MEDIA_ID_PATTERN.test(value.mediaId) ||
-    !isMediaManifest(value.manifest) ||
-    (value.capability !== undefined && !isString(value.capability))
-  ) {
-    invalidResponse();
-  }
-  return {
-    mediaId: value.mediaId,
-    manifest: value.manifest,
-    ...(value.capability === undefined ? {} : { capability: value.capability }),
-  };
-}
-
-export async function fetchAdminBackgrounds(
-  signal?: AbortSignal,
-): Promise<{ admin: AdminBackground | null }> {
-  const payload = await apiGet<unknown>("/api/admin/backgrounds", signal);
-  if (!isRecord(payload) || !("admin" in payload)) invalidResponse();
-  return { admin: parseAdminBackground(payload.admin) };
 }

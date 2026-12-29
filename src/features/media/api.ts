@@ -370,9 +370,6 @@ function normalizeAdminMediaPage(raw: unknown): AdminMediaPageData {
   const picker = isRecord(record.picker) ? record.picker : null;
   const homeBackgroundRaw =
     pickFromRecord(record, ["homeBackground", "homeBackgroundRef", "home"]) ?? backgrounds?.home;
-  const adminBackgroundRaw =
-    pickFromRecord(record, ["adminBackground", "adminBackgroundRef", "admin"]) ??
-    backgrounds?.admin;
 
   const mediaSettingsRaw = record.mediaSettings ?? record.settings;
   let mediaSettings = normalizeMediaSettings(
@@ -401,7 +398,6 @@ function normalizeAdminMediaPage(raw: unknown): AdminMediaPageData {
 
   return {
     homeBackground: normalizeBackgroundRef(homeBackgroundRaw),
-    adminBackground: normalizeBackgroundRef(adminBackgroundRaw),
     homePicker: toBrowsePreload(homePickerRaw, record.homePickerUnavailable),
     adminPicker: toBrowsePreload(adminPickerRaw, record.adminPickerUnavailable),
     pickerTags: toTagsPreload(tagsRaw, record.pickerTagsUnavailable ?? record.tagsUnavailable),
@@ -581,6 +577,34 @@ function addPickerBrowseQuery(params: URLSearchParams, input: MediaPickerBrowseI
   }
   params.set("offset", String(input.offset ?? 0));
   params.set("limit", String(input.limit ?? MEDIA_PICKER_PAGE_SIZE));
+}
+
+function parseAdminBackground(value: unknown): MediaBackgroundRef | null {
+  if (value === null || value === undefined) return null;
+  if (
+    !isRecord(value) ||
+    !isString(value.mediaId) ||
+    !MEDIA_ID_PATTERN.test(value.mediaId) ||
+    !isMediaManifest(value.manifest) ||
+    (value.capability !== undefined && value.capability !== null && !isString(value.capability))
+  ) {
+    throw new ApiError(200, "invalid_response");
+  }
+  return {
+    mediaId: value.mediaId,
+    manifest: value.manifest,
+    ...(typeof value.capability === "string" ? { capability: value.capability } : {}),
+  };
+}
+
+export async function fetchAdminBackground(
+  signal?: AbortSignal,
+): Promise<MediaBackgroundRef | null> {
+  const payload = await apiGet<unknown>("/api/admin/backgrounds", signal);
+  if (!isRecord(payload) || !("admin" in payload)) {
+    throw new ApiError(200, "invalid_response");
+  }
+  return parseAdminBackground(payload.admin);
 }
 
 export async function fetchAdminMediaPage(signal?: AbortSignal): Promise<AdminMediaPageData> {

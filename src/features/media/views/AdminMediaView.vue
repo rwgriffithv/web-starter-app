@@ -2,21 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
-import {
-  buildMediaDelivery,
-  mediaFileUrlBuilder,
-  type BackgroundDeliveryView,
-  type MediaUrlScope,
-} from "@/lib/media-delivery";
+import { buildBackgroundView } from "@/lib/background";
+import type { BackgroundDeliveryView } from "@/lib/media-delivery";
 import BackgroundUploader from "../components/BackgroundUploader.vue";
 import ClearBackgroundForm from "../components/ClearBackgroundForm.vue";
 import MediaBackground, { type BackgroundPollTarget } from "../components/MediaBackground.vue";
 import MediaSettingsForm from "../components/MediaSettingsForm.vue";
 import { fetchAdminMediaPage } from "../api";
-import type { AdminMediaPageData, MediaBackgroundRef } from "../types";
+import { useAdminBackgroundStore } from "../store";
+import type { AdminMediaPageData } from "../types";
 import { PICKER_ACCEPT } from "../uploadErrors";
 
 const data = ref<AdminMediaPageData | null>(null);
+const adminBackground = useAdminBackgroundStore();
 const loading = ref(true);
 const error = ref<string | null>(null);
 let controller: AbortController | null = null;
@@ -54,50 +52,21 @@ onBeforeUnmount(() => {
   controller = null;
 });
 
-function buildBackgroundView(
-  background: MediaBackgroundRef | null,
-  scope: MediaUrlScope,
-): BackgroundDeliveryView | null {
-  if (!background) return null;
-  const view = buildMediaDelivery(background.manifest, {
-    fileUrl: mediaFileUrlBuilder(scope, background.mediaId),
-    sizes: "100vw",
-    alt: "",
-    loading: "eager",
-    decoding: "async",
-  });
-  if (view.kind === "image") return view.picture ? view : null;
-  if (view.kind === "video") return view;
-  return null;
+function reloadAdminBackground(): void {
+  void load();
+  void adminBackground.load();
 }
 
-const homeView = computed<BackgroundDeliveryView | null>(() =>
-  buildBackgroundView(data.value?.homeBackground ?? null, { visibility: "public" }),
-);
-
-const adminScope = computed<MediaUrlScope | null>(() => {
-  const background = data.value?.adminBackground;
-  if (!background || !background.capability) return null;
-  return { visibility: "private", capability: background.capability };
-});
-
-const adminView = computed<BackgroundDeliveryView | null>(() => {
-  const scope = adminScope.value;
-  if (!scope) return null;
-  return buildBackgroundView(data.value?.adminBackground ?? null, scope);
+const homeView = computed<BackgroundDeliveryView | null>(() => {
+  const background = data.value?.homeBackground;
+  if (!background) return null;
+  return buildBackgroundView(background.manifest, background.mediaId, { visibility: "public" });
 });
 
 const homePoll = computed<BackgroundPollTarget | undefined>(() => {
   const background = data.value?.homeBackground;
   if (!background) return undefined;
   return { mediaId: background.mediaId, urlScope: { visibility: "public" } };
-});
-
-const adminPoll = computed<BackgroundPollTarget | undefined>(() => {
-  const background = data.value?.adminBackground;
-  const scope = adminScope.value;
-  if (!background || !scope) return undefined;
-  return { mediaId: background.mediaId, urlScope: scope };
 });
 </script>
 
@@ -146,7 +115,12 @@ const adminPoll = computed<BackgroundPollTarget | undefined>(() => {
         image, video, audio, and poster derivative of the asset. Uploads are stored as private; the
         same bytes can still be public if a public reference to them exists.
       </p>
-      <MediaBackground v-if="adminView" :view="adminView" variant="preview" :poll="adminPoll" />
+      <MediaBackground
+        v-if="adminBackground.view"
+        :view="adminBackground.view"
+        variant="preview"
+        :poll="adminBackground.poll"
+      />
       <BackgroundUploader
         target="admin"
         :accept="PICKER_ACCEPT"
@@ -154,13 +128,13 @@ const adminPoll = computed<BackgroundPollTarget | undefined>(() => {
         :initial-browse-unavailable="data.adminPicker.unavailable"
         :initial-tags="data.pickerTags.data"
         :initial-tags-unavailable="data.pickerTags.unavailable"
-        @changed="load"
+        @changed="reloadAdminBackground"
       />
       <ClearBackgroundForm
-        v-if="data.adminBackground"
+        v-if="adminBackground.background"
         target="admin"
         label="Remove admin background"
-        @changed="load"
+        @changed="reloadAdminBackground"
       />
     </section>
 

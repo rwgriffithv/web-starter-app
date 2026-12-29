@@ -6,12 +6,6 @@ import {
 } from "@/lib/media-delivery";
 import type { MediaManifest } from "@/lib/media-manifest";
 
-export interface BackgroundMediaView {
-  mediaId: string;
-  view: BackgroundDeliveryView;
-  scope: MediaUrlScope;
-}
-
 /**
  * Map a background manifest into an image/video delivery view for the given
  * URL scope. Non-image/video or undeliverable manifests return null.

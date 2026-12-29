@@ -6,8 +6,8 @@ import MediaBackground, {
 } from "@/features/media/components/MediaBackground.vue";
 import type { BackgroundDeliveryView } from "@/lib/media-delivery";
 import type { MediaManifest } from "@/lib/media-manifest";
+import { buildBackgroundView } from "@/lib/background";
 import { fetchSiteBackgrounds } from "../api";
-import { buildBackgroundView } from "../background";
 
 const background = ref<BackgroundDeliveryView | null>(null);
 const backgroundMediaId = ref<string | null>(null);

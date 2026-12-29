@@ -83,7 +83,6 @@ export interface MediaPickerPreload<T> {
 
 export interface AdminMediaPageData {
   homeBackground: MediaBackgroundRef | null;
-  adminBackground: MediaBackgroundRef | null;
   homePicker: MediaPickerPreload<MediaPickerBrowseResult>;
   adminPicker: MediaPickerPreload<MediaPickerBrowseResult>;
   pickerTags: MediaPickerPreload<MediaPickerTagPage>;
