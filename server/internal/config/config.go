@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Config struct {
@@ -112,7 +113,9 @@ func ParsePublicOrigin(raw string) (string, error) {
 	if raw == "" || len(raw) > 512 {
 		return "", errors.New("invalid origin length")
 	}
-	if strings.ContainsAny(raw, " \t\r\n\u0000-") || strings.ContainsAny(raw, "\u2028\u2029") {
+	if strings.ContainsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
 		return "", errors.New("origin contains whitespace or control characters")
 	}
 	if strings.ContainsAny(raw, ",?#\\") {

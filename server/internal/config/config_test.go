@@ -113,13 +113,28 @@ func TestLoadLogLevel(t *testing.T) {
 
 func TestParsePublicOrigin(t *testing.T) {
 	for input, want := range map[string]string{
-		"http://localhost:3000":     "http://localhost:3000",
-		"https://example.test/":     "https://example.test",
-		"https://example.test:8443": "https://example.test:8443",
+		"http://localhost:3000":           "http://localhost:3000",
+		"https://example.test/":           "https://example.test",
+		"https://example.test:8443":       "https://example.test:8443",
+		"https://griffith-dev.com":        "https://griffith-dev.com",
+		"https://sub-domain.example.test": "https://sub-domain.example.test",
 	} {
 		got, err := ParsePublicOrigin(input)
 		if err != nil || got != want {
 			t.Errorf("ParsePublicOrigin(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{
+		"https://example.test\x00",
+		"https://example.test\x1f",
+		"https://example.test\n",
+		"https://example.test\t",
+		"https://example.test\u2028",
+		"https://example.test\u2029",
+		"https://bad host.test",
+	} {
+		if got, err := ParsePublicOrigin(input); err == nil {
+			t.Errorf("ParsePublicOrigin(%q) = %q, want error", input, got)
 		}
 	}
 	if _, err := ParsePublicOrigin("https://" + string(make([]byte, 513))); err == nil {
