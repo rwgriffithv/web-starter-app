@@ -15,18 +15,18 @@ a complete Docker-based deployment pipeline with no Node runtime in production.
 
 ## What You Get
 
-| Layer              | Technology                                                                                                                                                                                    | Provided By                              |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| **Application UI** | Vue 3.5, Vue Router 5, Pinia 4, Vite 8.4, TypeScript 7 (bridge alias) strict, Oxlint/Oxfmt                                                                                                    | Parent project                           |
-| **App server**     | Go 1.27.5 `server/`, stdlib HTTP, SQLite via `modernc.org/sqlite` (WAL mode)                                                                                                                  | Parent project                           |
-| **Build/runtime**  | Node.js 26.15.1 on Debian 13 for build/dev only; Go runtime image with Caddy static image in production                                                                                       | Parent pins + `web-deploy-env` templates |
-| **Auth**           | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles                                                                                           | `web-deploy-env` + parent Go server      |
-| **Media**          | Shared media service (uploads, derivatives, public/private delivery, tags, capabilities)                                                                                                      | `web-deploy-env` + parent Go server/UI   |
-| **Speech**         | Shared speech service (streaming STT, phrase matching, ASR interrupt, TTS); capability-gated recognition/synthesis routes, backend-only management                                            | `web-deploy-env` + parent Go server/UI   |
-| **Messages**       | Shared message service (backend-only opaque envelope storage, groups/threads, notifications, moderation) plus Vue inbox/outbox/threads/settings E2EE/managed/plaintext flows and admin panels | `web-deploy-env` + parent Go server/UI   |
-| **Development**    | Dev Container, agent skills                                                                                                                                                                   | `agent-dev-env`                          |
-| **Testing**        | Vitest + Vue Test Utils (unit/component), Playwright (E2E), Go `testing`                                                                                                                      | Parent project                           |
-| **Deployment**     | Docker Compose, Caddy, Cloudflare Tunnel, backups                                                                                                                                             | `web-deploy-env`                         |
+| Layer              | Technology                                                                                                                                                                                                 | Provided By                              |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| **Application UI** | Vue 3 + Vite SPA with Vue Router and Pinia, strict TypeScript via the bridge alias, Oxlint/Oxfmt (pins owned by `package.json`/`package-lock.json`; see [Node runtime](docs/architecture/node-runtime.md)) | Parent project                           |
+| **App server**     | Go `server/`, stdlib HTTP, SQLite via `modernc.org/sqlite` (WAL mode); Go pin owned by `server/go.mod`                                                                                                     | Parent project                           |
+| **Build/runtime**  | Node.js for build/dev only; Go runtime image with Caddy static image in production (pins owned by `.nvmrc`, package manifests, and toolkit bases)                                                          | Parent pins + `web-deploy-env` templates |
+| **Auth**           | Shared auth service (accounts, password login, opaque sessions, JWKS access tokens); app owns roles                                                                                                        | `web-deploy-env` + parent Go server      |
+| **Media**          | Shared media service (uploads, derivatives, public/private delivery, tags, capabilities)                                                                                                                   | `web-deploy-env` + parent Go server/UI   |
+| **Speech**         | Shared speech service (streaming STT, phrase matching, ASR interrupt, TTS); capability-gated recognition/synthesis routes, backend-only management                                                         | `web-deploy-env` + parent Go server/UI   |
+| **Messages**       | Shared message service (backend-only opaque envelope storage, groups/threads, notifications, moderation) plus Vue inbox/outbox/threads/settings E2EE/managed/plaintext flows and admin panels              | `web-deploy-env` + parent Go server/UI   |
+| **Development**    | Dev Container, agent skills                                                                                                                                                                                | `agent-dev-env`                          |
+| **Testing**        | Vitest + Vue Test Utils (unit/component), Playwright (E2E), Go `testing`                                                                                                                                   | Parent project                           |
+| **Deployment**     | Docker Compose, Caddy, Cloudflare Tunnel, backups                                                                                                                                                          | `web-deploy-env`                         |
 
 ---
 
@@ -90,14 +90,14 @@ npm run dev
 
 ### Quick Start
 
-Host-only npm commands require Node `26.15.1` (`.nvmrc`); `npm ci` fails on the
-wrong major because `engines.node` is enforced by `.npmrc`. Run
+Host-only npm commands require the Node version pinned in `.nvmrc`; `npm ci`
+fails on the wrong major because `engines.node` is enforced by `.npmrc`. Run
 `npm run check:node` to verify the host, CI, and container pins agree, and
 `npm run check:toolchain` to verify the Vue/Vite/TS7/Oxc and Go/Caddy pins.
 
 ```bash
 npm ci             # install locked dependencies inside the devcontainer
-npm run dev        # Vite (APP_VITE_PORT=3000) + Go app server (APP_SERVER_PORT=3001) + backends
+npm run dev        # Vite + Go app server + backends (dev ports are shell overrides)
 npm test           # Vitest unit/component tests
 npm run test:server # Go tests with race detector
 npm run test:e2e   # Playwright headless E2E tests (isolated .cache/e2e stack)
@@ -111,16 +111,19 @@ and restore remain host-only commands.
 and message servers when their `go.mod` files are present (the Go toolchain
 must be on `PATH`; `npm run media:dev`, `npm run auth:dev`, and
 `npm run message:dev` start only that service, and `npm run dev:app` starts the
-app server + Vite only). In `all` mode the backends start and are health-waited
-before the app server and Vite; after the app health check, a separate
-`app-server seed --best-effort` child loads `.env.seed` plus dev defaults and
-logs per-stage warnings without blocking startup. `app-server serve` receives
-only `.env.app` values and never seed credentials. Local dev uses loopback
-`PUBLIC_ORIGIN=http://localhost:3000` (`APP_VITE_PORT`), resolves the app-only
-`MESSAGE_CONTENT_KEY` from the shell or `.env` (stripped from
-media/auth/message/seed children; when absent it is omitted so managed/plaintext
-server operations fail closed), and runs message with SMTP disabled unless
-`.env.message` configures it. Speech is not started or proxied in local dev.
+app server + Vite only). Local port defaults are owned by
+`scripts/dev-defaults.mjs`. In `all` mode the backends start and are
+health-waited before the app server and Vite; after the app health check, a
+separate `app-server seed --best-effort` child loads `.env.seed` plus dev
+defaults and logs per-stage warnings without blocking startup. `app-server
+serve` receives only `.env.app` values, app-owned shell overrides, and explicit
+local wiring; it never receives seed credentials or another service's env.
+Local dev defaults `PUBLIC_ORIGIN` to `http://localhost:<APP_VITE_PORT>` on
+loopback, resolves the app-only `MESSAGE_CONTENT_KEY` from the shell or `.env`
+(stripped from media/auth/message/seed/Vite children; when absent it is omitted
+so managed/plaintext server operations fail closed), and runs message with SMTP
+disabled unless `.env.message` configures it. Speech is not started or proxied
+in local dev.
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by
 setting loopback ports in its own shell (each directory has its own `.env*`,
@@ -139,13 +142,13 @@ app server and `/media` proxying to the E2E media service. All state (data,
 Vite cache, binaries) stays under `.cache/e2e`; it never reads or deletes
 `data/`.
 
-`npm run test:e2e` uses fixed non-default ports (`E2E_PORT=3100`,
-`E2E_SERVER_PORT=3187`, `E2E_MEDIA_PORT=3181`, `E2E_AUTH_PORT=3182`,
-`E2E_SPEECH_PORT=3183`, `E2E_MESSAGE_PORT=3184`, `E2E_SMTP_PORT=3185`,
-`E2E_SMTP_HTTP_PORT=3186`), refuses developer default ports, and refuses to
-start when one is occupied. Two E2E runs in one workspace are also blocked by a
-PID lock; set the `E2E_*` port variables in a second checkout only when the
-other run has finished.
+`npm run test:e2e` uses fixed non-default ports owned by `scripts/ports.mjs`
+(`E2E_PORT`, `E2E_SERVER_PORT`, `E2E_MEDIA_PORT`, `E2E_AUTH_PORT`,
+`E2E_SPEECH_PORT`, `E2E_MESSAGE_PORT`, `E2E_SMTP_PORT`,
+`E2E_SMTP_HTTP_PORT`), refuses developer default ports, and refuses to start
+when one is occupied. Two E2E runs in one workspace are also blocked by a PID
+lock; set the `E2E_*` port variables in a second checkout only when the other
+run has finished.
 
 The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with shell precedence,
 including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults
@@ -172,10 +175,12 @@ first (for example `npm run auth:dev`, `npm run media:dev`, and
 
 ```bash
 set -a; . ./.env; . ./.env.app; . ./.env.seed; set +a
+# Uses the local defaults from scripts/dev-defaults.mjs; substitute any shell
+# overrides you started the service processes with.
 export APP_SERVER_PORT="3001"
-export AUTH_SERVICE_URL="http://127.0.0.1:${AUTH_PORT:-8082}"
-export MEDIA_SERVICE_URL="http://127.0.0.1:${MEDIA_PORT:-8081}"
-export MESSAGE_SERVICE_URL="http://127.0.0.1:${MESSAGE_PORT:-8084}"
+export AUTH_SERVICE_URL="http://127.0.0.1:8082"
+export MEDIA_SERVICE_URL="http://127.0.0.1:8081"
+export MESSAGE_SERVICE_URL="http://127.0.0.1:8084"
 npm run seed
 ```
 
@@ -191,13 +196,16 @@ Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`,
 The `.env*.example` files are the authoritative key lists;
 [Configuration Architecture](docs/architecture/configuration.md) owns the
 ownership model, precedence, and the media upload-cap behavior. Production and
-Compose use `APP_SERVER_PORT` (default `3000`, with no legacy port alias); local Vite dev uses `APP_VITE_PORT=3000` and `APP_SERVER_PORT=3001`
-as dev-runner defaults. After toolkit bootstrap, `setup.sh` appends the parent’s
-active `.env.example` keys to `.env.app` and `.env.seed.example` keys to
-`.env.seed` additively. Lifecycle scripts and Compose do not preflight
-consumer-owned configuration; each consuming process validates its own values,
-while `deploy.sh` checks only that `DOMAIN` is non-empty to derive deployment
-identity.
+Compose use `APP_SERVER_PORT` (with no legacy port alias); local dev uses
+`APP_VITE_PORT` and `APP_SERVER_PORT` shell overrides around dev-runner
+defaults (for example `APP_VITE_PORT=3100 APP_SERVER_PORT=3101 ... npm run dev`).
+App-server logging is documented in
+[App Server Logging](docs/architecture/logging.md).
+After toolkit bootstrap, `setup.sh` appends the parent’s active `.env.example`
+keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
+Lifecycle scripts and Compose do not preflight consumer-owned configuration;
+each consuming process validates its own values, while `deploy.sh` checks only
+that `DOMAIN` is non-empty to derive deployment identity.
 
 Validate the contract before deploying:
 
@@ -334,7 +342,7 @@ commands; version values stay in the owning files.
 
 | Pin class                   | Authoritative owner(s)                                                                                                                                   | Mirrors / references                                                                                                           |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                      | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, `docs/architecture/node-runtime.md` references                   |
+| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                      | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners    |
 | Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/Dockerfile.ts-base`                               | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                     |
 | Go app/server pins          | `server/go.mod`; `web-deploy-env/Dockerfile.go-base`/`Dockerfile.dev-base`; `web-deploy-env/templates/Dockerfile.vite-go` `GO_IMAGE`; Compose `GO_IMAGE` | `scripts/check-toolchain-pins.mjs` verifies agreement                                                                          |
 | Caddy and base images       | `web-deploy-env/templates/Dockerfile.vite-go` `CADDY_IMAGE`; `web-deploy-env/templates/docker-compose.yml`; `Dockerfile.go-base`; `Dockerfile.ts-base`   | `scripts/check-toolchain-pins.mjs` and toolkit base-arg checks                                                                 |
@@ -367,10 +375,10 @@ npm run test:e2e   # when UI behavior is affected
 When shell scripts change, run `shellcheck -x` on them (enforced in parent CI
 and available in the devcontainer).
 
-The TypeScript package is the npm alias
-`typescript-native-bridge@6.0.3-tsgo.7.1.2.bridge.3` with `tsrs@7.1.0` for
-Oxlint type-aware checks; `vue-tsc` uses the bridge compiler API while the
-TS 7.1.2 checker type-checks `.vue` files. Do not add an alternate compiler or linter
+The TypeScript package is the npm `typescript-native-bridge` alias with `tsrs`
+for Oxlint type-aware checks (exact pins are owned by `package.json` and
+`package-lock.json`); `vue-tsc` uses the bridge compiler API while the TS native
+checker type-checks `.vue` files. Do not add an alternate compiler or linter
 toolchain. See
 [`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md).
 
@@ -390,11 +398,10 @@ Local toolkit images are `:latest` only; there is no image version tag or
 release process. Pulling an update is manual: review the changes and run the
 bootstraps with `--force` so Dockerfile changes are applied.
 
-Review each submodule’s `TODO.md` for outstanding items. Toolkit changes are
-made and committed in the submodule’s own repository first; the parent then
-records the new SHA. The parent never patches submodule files in place or
-depends on uncommitted submodule edits. The authoritative task tracking for
-submodule work lives in `agent-dev-env/TODO.md` and `web-deploy-env/TODO.md`.
+Review each submodule’s own `README.md` and `docs/` for its contracts and
+outstanding work. Toolkit changes are made and committed in the submodule’s own
+repository first; the parent then records the new SHA. The parent never patches
+submodule files in place or depends on uncommitted submodule edits.
 
 A submodule directory that contains only `.git` is a failed checkout, not an
 initialized submodule. `setup.sh` detects it, retries the update, and stops with

@@ -54,9 +54,9 @@ healthcheck:
 ```
 
 `/app/healthcheck` runs `app-server healthcheck`, which requests
-`http://127.0.0.1:${APP_SERVER_PORT}/api/health` (default port 3000) and exits
-nonzero on an unreachable or non-200 response. This verifies the app server
-independently of Caddy and requires no Node or curl in the image.
+`http://127.0.0.1:${APP_SERVER_PORT}/api/health` using the Compose-provided
+port and exits nonzero on an unreachable or non-200 response. This verifies the
+app server independently of Caddy and requires no Node or curl in the image.
 
 Local scripts and `scripts/deployment-check.sh` use the same endpoint.
 

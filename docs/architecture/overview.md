@@ -47,7 +47,7 @@ The exact BFF route table lives in
 
 | Decision       | Choice                                                                                        | Rationale                                                                                                                                          |
 | -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser UI     | Vue 3 + Vite 8 SPA with Vue Router and Pinia                                                  | Static assets, no server rendering dependency, explicit feature boundaries                                                                         |
+| Browser UI     | Vue 3 + Vite SPA with Vue Router and Pinia                                                    | Static assets, no server rendering dependency, explicit feature boundaries                                                                         |
 | Server tier    | App-owned Go module in `server/`                                                              | Keeps the BFF, SQLite, crypto, and service orchestration in one process with no Node production runtime                                            |
 | Database       | SQLite via `modernc.org/sqlite` (WAL mode)                                                    | File-based storage without a separate database process                                                                                             |
 | Auth           | Shared auth service issues opaque sessions and short-lived JWKS access tokens; app owns roles | Auth answers identity, the app answers permissions (see [Authentication](../features/authentication.md))                                           |
@@ -57,19 +57,24 @@ The exact BFF route table lives in
 
 ## Technology Stack
 
-| Layer         | Technology                                          | Purpose                                                                    |
-| ------------- | --------------------------------------------------- | -------------------------------------------------------------------------- |
-| Frontend      | Vue 3.5, Vue Router 5, Pinia 4                      | Client-rendered SPA and feature state                                      |
-| Build         | Vite 8.4                                            | Dev server, `/api` + `/media` proxy, production bundle                     |
-| Language      | TypeScript 7.1 via `typescript-native-bridge` alias | Strict type checking with `vue-tsc`; `tsrs` backs Oxlint type-aware checks |
-| Lint / Format | Oxlint 1.100, Oxfmt 0.85                            | Type-aware linting and formatting                                          |
-| App server    | Go 1.27.5 (stdlib `net/http`)                       | HTTP BFF, SQLite store, service clients, crypto, seed                      |
-| Shared SQLite | `modernc.org/sqlite` 1.64                           | Pure-Go SQLite driver with WAL mode                                        |
-| Styling       | Plain CSS with custom properties                    | Zero-dependency, tokenized theme                                           |
-| Proxy         | Caddy 2.11                                          | Static SPA assets, `/api/*` proxy, media/speech routes, backend-only 404s  |
-| Tunnel        | cloudflared                                         | Outbound-only Cloudflare Tunnel                                            |
-| Testing       | Vitest + Vue Test Utils, Playwright, Go `testing`   | Unit/component, E2E, and server tests                                      |
-| Development   | OpenCode + Ollama                                   | AI-assisted coding with reusable skills                                    |
+| Layer         | Technology                                        | Purpose                                                                    |
+| ------------- | ------------------------------------------------- | -------------------------------------------------------------------------- |
+| Frontend      | Vue 3, Vue Router, Pinia                          | Client-rendered SPA and feature state                                      |
+| Build         | Vite                                              | Dev server, `/api` + `/media` proxy, production bundle                     |
+| Language      | TypeScript via `typescript-native-bridge` alias   | Strict type checking with `vue-tsc`; `tsrs` backs Oxlint type-aware checks |
+| Lint / Format | Oxlint, Oxfmt                                     | Type-aware linting and formatting                                          |
+| App server    | Go (stdlib `net/http`)                            | HTTP BFF, SQLite store, service clients, crypto, seed                      |
+| Shared SQLite | `modernc.org/sqlite`                              | Pure-Go SQLite driver with WAL mode                                        |
+| Styling       | Plain CSS with custom properties                  | Zero-dependency, tokenized theme                                           |
+| Proxy         | Caddy                                             | Static SPA assets, `/api/*` proxy, media/speech routes, backend-only 404s  |
+| Tunnel        | cloudflared                                       | Outbound-only Cloudflare Tunnel                                            |
+| Testing       | Vitest + Vue Test Utils, Playwright, Go `testing` | Unit/component, E2E, and server tests                                      |
+| Development   | OpenCode + Ollama                                 | AI-assisted coding with reusable skills                                    |
+
+Exact dependency and runtime versions are owned by `package.json`/
+`package-lock.json`, `server/go.mod`, and the toolkit base/template files
+(see [Node runtime](node-runtime.md) and
+[`web-deploy-env/README.md`](../../web-deploy-env/README.md)).
 
 ## Request Flow
 
@@ -111,8 +116,9 @@ npm run dev
 
 `npm run dev` builds and starts the app-server and the present media/auth/
 message services (Go toolchain required), runs the best-effort seed child, and
-starts Vite on `APP_VITE_PORT=3000` proxying `/api` to `APP_SERVER_PORT=3001`.
-See [README.md](../../README.md#development) for modes and E2E isolation.
+starts Vite on `APP_VITE_PORT` proxying `/api` to `APP_SERVER_PORT`; local
+defaults are owned by `scripts/dev-defaults.mjs`. See
+[README.md](../../README.md#development) for modes and E2E isolation.
 
 ### 3. Production Deployment
 

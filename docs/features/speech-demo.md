@@ -130,9 +130,9 @@ ID. `modes` is recognition-only in canonical order `stt`, `interrupt`,
 `phrases` subset. `tts` appears only as a capability object, never as a mode.
 The capability response never includes the management token value, the auth
 session token, raw management bodies, profile labels, phrase arrays, or phrase
-settings; the admin page shows service settings by design through its
-server-rendered form. The separate recognition `phrase` event intentionally
-carries only the single matched configured phrase.
+settings; the admin view shows service settings through the admin API by
+design. The separate recognition `phrase` event intentionally carries only the
+single matched configured phrase.
 
 The speech management client lives in `server/internal/clients/speech.go`;
 `server/internal/speech/` owns active-profile parsing and phrase-profile input
@@ -238,10 +238,12 @@ The fixture and its scripted events are pinned to the app's strict guards by
 
 Automated E2E does not cover the real client, microphone, AEC, WSS, audio
 playback, Caddy, or the real speech models. The operator completed the original
-Phase 4 checklist on 2026-12-15, and the post-G4 demo fixes were redeployed and
-host-retested on 2026-12-16. The request-scoped phrases checklist below passed
-on the deployed host on 2026-12-16 (operator-confirmed); use it when
-re-verifying a later release.
+Phase 4 checklist on 2026-12-15 and verified the post-G4 demo fixes and
+request-scoped phrases checklist on 2026-12-16 against the **pre-migration**
+Next.js/Node consuming app. The current Vue 3 + Vite/Go app stack has not yet
+passed host verification against the real speech service; operator host
+re-verification of the checklist below is pending for the current stack and
+applies to later releases as well.
 
 1. Build and deploy in order: speech (accepts `speech_phrases`/`phrases`), run
    seed (registers the fourth purpose and leaves the interrupt active key

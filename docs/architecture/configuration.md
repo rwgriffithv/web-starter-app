@@ -1,6 +1,6 @@
 # Configuration Architecture
 
-- **Date:** 2026-12-19
+- **Date:** 2026-12-29
 - **Scope:** How `web-starter-app`, `web-deploy-env`, and
   `agent-dev-env/remote-dev` split configuration across env files, Compose,
   service code, and database settings.
@@ -168,7 +168,7 @@ process.
 
 | File                                               | Role                                                                                                                              |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `.env.example`                                     | Parent app runtime keys and pointer for app-only `MESSAGE_CONTENT_KEY` (owned by `.env`)                                          |
+| `.env.example`                                     | Parent app runtime keys (including app-server `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_KEY` (owned by `.env`)       |
 | `.env.seed.example`                                | Parent seed-only keys (first admin and optional active interrupt profile)                                                         |
 | `web-deploy-env/templates/.env.example`            | Shared deployment and Compose interpolation values, including generated app-only `MESSAGE_CONTENT_KEY`                            |
 | `web-deploy-env/templates/.env.app.example`        | Generic app runtime values                                                                                                        |
@@ -178,6 +178,7 @@ process.
 | `web-deploy-env/templates/.env.speech.example`     | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile                                                  |
 | `web-deploy-env/templates/.env.message.example`    | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds |
 | `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values                                                                                                   |
+| `docs/architecture/logging.md`                     | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                             |
 | `web-deploy-env/templates/docker-compose.yml`      | Primary service topology and explicit forwarding                                                                                  |
 | `agent-dev-env/remote-dev/docker-compose.yml`      | Remote-dev topology                                                                                                               |
 | `scripts/config-check.mjs`                         | Contract checker used locally and in CI                                                                                           |
@@ -211,34 +212,45 @@ Project-specific consequences:
   `REMOTE_DEV_PROJECT_NAME`. Other missing or invalid deployment values are not
   preflighted by lifecycle scripts or Compose; the app, seed, services, and
   cloudflared report their own configuration errors.
-- For local development, each process merges the shell, then its env files,
-  then dev-only defaults. The Go app server and the E2E wrapper load `.env` + `.env.app` +
-  `.env.seed` (the seed file feeds the separate best-effort dev seed child); the media
-  dev process loads `.env` + `.env.media`; the auth dev process loads `.env` +
-  `.env.auth`; the message dev process loads `.env` + `.env.message` (with
-  `MESSAGE_API_TOKEN` resolved from the shell, then `.env`, then the dev
-  default and shared with the app, plus a service-only `MESSAGE_CURSOR_KEY`
-  resolved from the shell, then `.env.message`, or a dev-only 32-byte default
-  that is stripped from non-message child environments and never passed to the
-  app or seed; the service rejects a missing/blank token or a missing/short
-  cursor key at startup). `MESSAGE_CONTENT_KEY` is resolved from the shell,
-  then `.env`, and is passed only to the Go app server child when present;
-  when absent it is omitted so managed/plaintext server operations fail closed.
-  It is stripped from media, auth, message, and seed environments, and the E2E
-  runner generates a fresh value. The parent dev
-  runner starts media, auth, and message when their `go.mod` files are present;
-  it does not start speech, whose deployment env loads from `.env` +
-  `.env.speech` when that service runs. Empty values are unset
-  (`env-standards.md` §4).
+- For local development, `scripts/dev.mjs` scopes each child environment:
+  system pass-through keys, then that child's owned env file and dev-only
+  defaults, then shell overrides for that child's owned keys, then explicit
+  local wiring. The shared `.env` is read only to resolve shared service tokens
+  and the app-only `MESSAGE_CONTENT_KEY`; it is never injected wholesale. The
+  app-server/Vite children receive curated app settings and loopback URLs; the
+  seed child receives that app wiring plus `.env.seed` and seed-only shell
+  overrides; media, auth, and message children receive their own env files,
+  owned shell overrides, and explicit loopback/port/data wiring. The dev runner
+  does not start speech, whose deployment env loads from `.env.speech` when
+  that service runs. Empty values are unset (`env-standards.md` §4).
+- Local Vite (`APP_VITE_PORT`), app-server (`APP_SERVER_PORT`), and service
+  ports are shell-only overrides around the local defaults owned by
+  `scripts/dev-defaults.mjs`; `.env`/`.env.app` values do not change local dev
+  ports. Production `APP_SERVER_PORT` interpolation is owned by Compose and its
+  documented default by `web-deploy-env/templates/.env.example`;
+  `APP_VITE_PORT` is never a deployment variable. The parent `.env.example`
+  documents local override behavior without making `.env.app` a port source.
+- `MESSAGE_API_TOKEN`, `MEDIA_API_TOKEN`, and `AUTH_API_TOKEN` resolve from the
+  shell, then `.env`, then the local dev default, and go only to the children
+  that need them; `SPEECH_API_TOKEN` resolves from the shell or `.env` with no
+  local speech default. `MESSAGE_CURSOR_KEY` resolves from the shell, then
+  `.env.message`, then the dev-only 32-byte default and is passed only to the
+  message child (the service rejects missing/blank token or missing/short
+  cursor key at startup). `MESSAGE_CONTENT_KEY` resolves from the shell, then
+  `.env`, and is passed only to the Go app-server child when present; when
+  absent it is omitted so managed/plaintext server operations fail closed. It
+  is stripped from Vite, media, auth, message, and seed environments, and the
+  E2E runner generates a fresh value.
 - **`PUBLIC_ORIGIN` ownership and precedence:** the shared canonical public
   origin used to build message verification links, metadata-only notification
   links, validate message verification-link origins, and check Speech browser
   `Origin` headers is Compose/runtime-owned, not derived from request headers
   or duplicated in service env templates. Compose forwards
   `PUBLIC_ORIGIN=https://${DOMAIN}` to the app, message, and speech containers.
-  Local dev defaults it to `http://localhost:${APP_VITE_PORT:-3000}` (ignoring
-  `.env`/`.env.app`/`.env.message` values and honoring only a shell override);
-  E2E sets `http://127.0.0.1:${E2E_PORT}`. It must be one canonical
+  Local dev defaults it to `http://localhost:<APP_VITE_PORT>` using the
+  dev-runner port (honoring only a shell `PUBLIC_ORIGIN` override and ignoring
+  `.env`/`.env.app`/`.env.message` values); E2E sets
+  `http://127.0.0.1:${E2E_PORT}`. It must be one canonical
   `http://`/`https://` origin (lowercase host, no trailing slash, no path,
   query, fragment, or explicit default port; see
   [Messages](../features/messages.md)). The app builds verification and
@@ -252,10 +264,12 @@ Project-specific consequences:
   Speech also requires it at startup for browser `Origin` checks. Media does
   not read `PUBLIC_ORIGIN`; it serves relative routes and constructs no public
   URLs.
-- `npm run test:e2e` adds test-only values after that merge: `E2E=1`, the
+- `npm run test:e2e` loads `.env` + `.env.app` + `.env.seed` for its own
+  credential/port preparation and adds test-only values after that merge:
+  `E2E=1`, the
   `E2E_PORT`/`E2E_SERVER_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/
   `E2E_SPEECH_PORT`/`E2E_MESSAGE_PORT`/`E2E_SMTP_PORT`/`E2E_SMTP_HTTP_PORT`
-  loopback ports,
+  loopback ports (owned by `scripts/ports.mjs`),
   `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}`, `DEV_BIN_DIR`,
   `E2E_SKIP_GO_BUILD`, generated `SPEECH_API_TOKEN`, `MESSAGE_API_TOKEN`,
   `MESSAGE_CURSOR_KEY`, and app-only `MESSAGE_CONTENT_KEY` values, and fresh
@@ -264,7 +278,9 @@ Project-specific consequences:
   The disposable dev runner also pins `AUTH_HOST`/`MEDIA_HOST`/`MESSAGE_HOST` to
   loopback and deletes SMTP credentials from the E2E message env. These are not
   deployment configuration and use `APP_SERVER_PORT` (with Vite on
-  `E2E_PORT`); the E2E stack is disposable under `.cache/e2e`.
+  `E2E_PORT`); the E2E stack is disposable under `.cache/e2e`. The E2E dev
+  runner still scopes child environments through the same ownership rules, so
+  the app server does not receive seed credentials or service-only keys.
 
 ## Compliance Checklist
 

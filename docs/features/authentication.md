@@ -148,7 +148,7 @@ LoginView submits username + password (src/features/auth/views/LoginView.vue)
   ▼
 Go app server handler (server/internal/http/core_routes.go)
     ├─ authClient.Login(identifier, password, AUTH_CLIENT_ID, clientIp)
-    │     →  POST auth:${AUTH_PORT:-8082}/auth/api/v1/sessions
+    │     →  POST auth:${AUTH_PORT}/auth/api/v1/sessions
     │     ├─ 401 invalid_client → "Sign-in is not configured for this app…"
     │     ├─ 401 other          → "Invalid username or password."
     │     ├─ 403 account_banned → "This account is banned…" (with expiry)

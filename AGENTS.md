@@ -18,6 +18,7 @@ Tunnel + Caddy.
 | Node runtime pins, Debian bases, and the TypeScript/Oxc toolchain boundary | [`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md)                                                                                              |
 | First-account initialization and seed-job procedure                        | [`docs/architecture/auth-initialization.md`](docs/architecture/auth-initialization.md)                                                                                |
 | Vue/Go application structure and API boundary                              | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/api-parity-inventory.md`](docs/architecture/api-parity-inventory.md)            |
+| App server logging contract and `LOG_LEVEL`                                | [`docs/architecture/logging.md`](docs/architecture/logging.md)                                                                                                        |
 | Project-specific rules (architecture, framework conventions)               | [`rules/`](rules/) — shared-rule loading policy in [`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md)                                                     |
 | Deployment infrastructure authority                                        | [`web-deploy-env/README.md`](web-deploy-env/README.md), [`web-deploy-env/docs/app-service-contract.md`](web-deploy-env/docs/app-service-contract.md), and its `docs/` |
 | Agent tooling and shared engineering rules                                 | [`agent-dev-env/README.md`](agent-dev-env/README.md)                                                                                                                  |
@@ -48,15 +49,19 @@ the details.
   `{ success, data?, error? }` envelope and re-check authorization. Preserved
   route shapes are listed in
   [`docs/architecture/api-parity-inventory.md`](docs/architecture/api-parity-inventory.md).
-- **Node `26.15.1` on Debian 13 is pinned; the TypeScript package is the
-  `typescript-native-bridge` alias to TS 7.1.2, with `tsrs` backing Oxlint
-  type-aware checks.** `package.json`, `package-lock.json`, `.nvmrc`, and the
-  `web-deploy-env` base must agree. Run `npm run check:node` and
-  `npm run check:toolchain`; do not add a legacy framework, linter, or TypeScript 6 fallback.
-- **Go app server uses `go 1.27.5` in `server/go.mod`.** Its final image runs
-  on the toolkit Go base with `/app/start`, `/app/healthcheck`, and `/app/seed`;
-  the Caddy image has only Caddy plus baked static assets. Use the Go standard
-  library and existing repository patterns.
+- **Node and Go versions have single owners.** `.nvmrc`, `package.json`,
+  `package-lock.json`, and the `web-deploy-env` Node base agree; the TypeScript
+  package is the parent-owned `typescript-native-bridge` alias with `tsrs`
+  backing Oxlint type-aware checks (see
+  [`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md)).
+  The Go app server version is pinned in `server/go.mod` and agrees with the
+  toolkit Go base/templates. Run `npm run check:node` and
+  `npm run check:toolchain`; do not add a legacy framework, linter, or compiler
+  fallback.
+- **The Go app server image follows the stack-neutral contract.** The `prod`
+  image runs on the toolkit Go base with `/app/start`, `/app/healthcheck`, and
+  `/app/seed`; the Caddy image has only Caddy plus baked static assets. Use the
+  Go standard library and existing repository patterns.
 - **Local toolkit images are `:latest` only.** Do not add image version tags or
   a release process. After pulling submodule updates, run the bootstraps with
   `--force` so Dockerfile changes are applied.
@@ -64,6 +69,10 @@ the details.
   speech, and message management APIs are backend-only; Caddy does not expose
   them, and speech recognition/synthesis routes remain capability-gated. The
   app-only `MESSAGE_CONTENT_KEY` is forwarded only to the app service.
+- **Service logs follow the shared logging standard.** The Go app server emits
+  structured JSON through Go `slog` and validates `LOG_LEVEL`; concrete events
+  and privacy rules are in
+  [`docs/architecture/logging.md`](docs/architecture/logging.md).
 - **No migration, version-safety, or compatibility logic in the app lifecycle.**
   Breaking schema, API, and data changes are normal and encouraged when they
   improve design; record them and update everything to the current shape

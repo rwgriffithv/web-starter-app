@@ -24,14 +24,10 @@
 | Admin background | Admin shell              | Private `admin_background` rendered with a short-lived reference capability                                               |
 | Speech demo      | `/features/speech`       | Signed-in speech feature (not media)                                                                                      |
 
-The Go API exposes the media routes listed in the parity inventory, including
-the preserved routes:
-
-- `POST /api/admin/media/upload?target=&filename=`
-- `POST /api/admin/media/upload-capability`
-- `POST /api/admin/media/finalize`
-- `POST /api/admin/media/derivative-status`
-- `GET /api/media/background-status?assetId=`
+The Go API exposes the media routes listed in the
+[API parity inventory](../architecture/api-parity-inventory.md), including its
+preserved media upload, finalize, derivative-status, and background-status
+routes.
 
 All `/api/admin/media/*` calls enforce admin role and same-origin checks in the
 Go server; service tokens and the media management client remain server-side.
@@ -141,8 +137,9 @@ contain file names only — never URLs, tokens, or paths.
 ### Upload rate limits
 
 `POST /api/admin/media/upload-capability` applies a per-admin fixed-window
-limit before minting (`MEDIA_UPLOAD_CAPABILITIES_PER_USER` default 10 per
-`MEDIA_UPLOAD_WINDOW_MS` default 60 s). Bulk library selection uses this limit;
+limit before minting using `MEDIA_UPLOAD_CAPABILITIES_PER_USER` per
+`MEDIA_UPLOAD_WINDOW_MS`; defaults and units are owned by
+[`.env.example`](../../.env.example). Bulk library selection uses this limit;
 a file whose capability request returns `429` shows “Too many uploads. Try again
 in a minute.” while other files proceed. Exceeding the limit returns `429` with
 `Retry-After`. Guests are refused. The capability is single-use (bound by

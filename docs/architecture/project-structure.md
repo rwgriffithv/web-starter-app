@@ -19,7 +19,7 @@ web-starter-app/
 │   └── message/            # Message service storage (message.db)
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── public/                 # Static files copied into the Vite build
-├── server/                 # App-owned Go module (go 1.27.5)
+├── server/                 # App-owned Go module
 │   ├── cmd/app-server/     # `serve`, `seed [--best-effort]`, `healthcheck`
 │   └── internal/
 │       ├── auth/           # App session-cookie and same-origin/CSRF helpers
@@ -41,6 +41,7 @@ web-starter-app/
 │   ├── routes.ts           # RouteMeta declarations consumed by src/app/router.ts
 │   └── types/              # Ambient declarations (e.g. speech client global)
 ├── docs/                   # Architecture and feature documentation
+├── rules/                  # Project-specific rules (client assets, Vue/TypeScript boundaries)
 ├── e2e/                    # Playwright end-to-end tests
 │   └── support/            # Shared E2E helpers (fake SMTP/speech, message/auth setup)
 ├── scripts/                # Dev runner, E2E wrapper, config/layout/toolchain/version checks
@@ -53,7 +54,7 @@ web-starter-app/
 ├── .env.message            # Message service values (gitignored; created by bootstrap)
 ├── .env.remote-dev         # Optional remote shell env (gitignored; created by init)
 ├── .npmrc                  # npm engine-strict install guard
-├── .nvmrc                  # Host/CI Node pin (26.15.1)
+├── .nvmrc                  # Host/CI Node pin
 ├── .oxlintrc.json          # Oxlint type-aware configuration and import boundaries
 ├── .oxfmtrc.json           # Oxfmt configuration
 ├── .dockerignore           # Symlink → web-deploy-env/templates/.dockerignore

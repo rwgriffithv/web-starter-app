@@ -46,10 +46,8 @@ layout and boundaries.
   `Cache-Control: no-store`, structured envelope parsing, and error
   normalization live there.
 - Action-derived routes use the standard `{ success, data?, error? }` envelope.
-  Preserved routes (`/api/auth/session`, `/api/health`,
-  `/api/media/background-status`, `/api/speech/capability`, and the admin media
-  upload/finalize/derivative routes) keep their documented response shapes; see
-  `docs/architecture/api-parity-inventory.md`.
+  Preserved routes keep their documented response shapes; see
+  `docs/architecture/api-parity-inventory.md` for the owner list.
 - State-changing requests are same-origin checked by the Go server. Browser
   code must not add custom identity/forwarding headers or rely on client-side
   identity claims.

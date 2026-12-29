@@ -19,14 +19,15 @@ Additionally, the Dockerfile's build stage defaulted to `agent-dev-env` as its b
 ## Blueprint
 
 - [`setup.sh`](../../setup.sh) — `--deploy-only` flag, submodule filtering, updated help text
-- [`web-deploy-env/templates/Dockerfile.ts`](../../web-deploy-env/templates/Dockerfile.ts) — changed `APP_DEV_BASE_IMAGE` default
-- [`web-deploy-env/templates/docker-compose.yml`](../../web-deploy-env/templates/docker-compose.yml) — added `build.args` for `APP_DEV_BASE_IMAGE` and `APP_PROD_BASE_IMAGE`
-- [`web-deploy-env/docs/deployment-strategy.md`](../../web-deploy-env/docs/deployment-strategy.md) — updated lineage hierarchy and configuration table
+- [`Dockerfile`](../../Dockerfile) — parent-selected symlink to [`web-deploy-env/templates/Dockerfile.vite-go`](../../web-deploy-env/templates/Dockerfile.vite-go) (the Node template remains [`Dockerfile.ts`](../../web-deploy-env/templates/Dockerfile.ts))
+- [`web-deploy-env/templates/Dockerfile.vite-go`](../../web-deploy-env/templates/Dockerfile.vite-go) and [`web-deploy-env/templates/Dockerfile.ts`](../../web-deploy-env/templates/Dockerfile.ts) — `APP_DEV_BASE_IMAGE`/`APP_PROD_BASE_IMAGE` defaults stay decoupled from the agent image
+- [`web-deploy-env/templates/docker-compose.yml`](../../web-deploy-env/templates/docker-compose.yml) — `build.args` for `APP_DEV_BASE_IMAGE` and `APP_PROD_BASE_IMAGE`
+- [`web-deploy-env/docs/deployment-strategy.md`](../../web-deploy-env/docs/deployment-strategy.md) and [`web-deploy-env/docs/app-service-contract.md`](../../web-deploy-env/docs/app-service-contract.md) — image lineage, build-arg defaults, and app-service contract references
 
 ## Compliance
 
 - [x] `agent-dev-env/rules/scripting-standards.md` — idempotent arg parsing (`--deploy-only` follows same pattern as `--force`)
 - [x] `rules/typescript-vue.md` — not applicable (infrastructure change)
-- [x] `web-deploy-env/docs/deployment-strategy.md` — updated to reflect new defaults
+- [x] `web-deploy-env/docs/deployment-strategy.md` and `app-service-contract.md` — updated to reflect current template defaults and ownership
 - [x] No secrets or credentials introduced
 - [x] No compatibility/migration path — `--deploy-only` is an optional flag; callers use the current interface
