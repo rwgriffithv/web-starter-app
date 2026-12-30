@@ -32,7 +32,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -d "$ROOT" ]] || { echo "Root directory not found: $ROOT" >&2; exit 1; }
-cd "$ROOT"
+pushd "$ROOT" >/dev/null
+trap 'popd >/dev/null 2>&1 || true' EXIT
 
 FAILURES=0
 
