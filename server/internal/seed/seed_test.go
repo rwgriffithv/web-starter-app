@@ -389,20 +389,20 @@ func TestPurposeDriftComparesNormalizedSchemasStructurally(t *testing.T) {
 		ClaimSchema: json.RawMessage(`{ "properties": { "asset_id": { "type": "string" } }, "required": ["asset_id"] }`),
 		Revocable:   true, MaxMintsPerMinute: 60,
 	}
-	if drift := purposeDrift("media", expected, registered); len(drift) != 0 {
+	if drift := purposeDrift(expected, registered); len(drift) != 0 {
 		t.Fatalf("normalized schema drift = %+v", drift)
 	}
 
 	changed := registered
 	changed.ClaimSchema = json.RawMessage(`{"required":["asset_id"],"properties":{"asset_id":{"type":"number"}}}`)
-	drift := purposeDrift("media", expected, changed)
+	drift := purposeDrift(expected, changed)
 	if len(drift) != 1 || drift[0].field != "claimSchema" || !strings.Contains(drift[0].actual, "number") {
 		t.Fatalf("schema drift = %+v", drift)
 	}
 	changed = registered
 	changed.MaxTTLSeconds = 7200
 	changed.Enabled = false
-	drift = purposeDrift("media", expected, changed)
+	drift = purposeDrift(expected, changed)
 	if len(drift) != 2 {
 		t.Fatalf("field drift = %+v", drift)
 	}

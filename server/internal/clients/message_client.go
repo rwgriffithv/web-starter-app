@@ -1,11 +1,5 @@
 package clients
 
-import (
-	"encoding/json"
-	"strings"
-	"time"
-)
-
 type ListInboxOptions struct {
 	State          string
 	Limit          int
@@ -83,9 +77,3 @@ type ReplaceModerationLexiconInput struct {
 	Terms            []string
 	ActorAuthSub     *string
 }
-
-var _ = strings.TrimSpace
-
-var _ = time.Second
-
-var _ = json.Marshal

@@ -417,8 +417,7 @@ func (s *Server) handleSpeechCapability(w http.ResponseWriter, r *http.Request) 
 		WriteJSON(w, http.StatusOK, map[string]any{"modes": []string{}})
 		return
 	}
-	rawActive, activeID := s.activeInterruptProfile(r)
-	_ = rawActive
+	_, activeID := s.activeInterruptProfile(r)
 	ctx := r.Context()
 	var sttResult, ttsResult clients.CapabilityResult
 	var sttErr, ttsErr error

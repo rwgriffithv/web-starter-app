@@ -1,7 +1,5 @@
 package clients
 
-import "encoding/json"
-
 const (
 	MessagePurposeBox           = "message_box"
 	MessagePurposeSend          = "message_send"
@@ -573,5 +571,3 @@ type ModerationDirectoryQuery struct {
 	Sort          string   `json:"sort,omitempty"`
 	Direction     string   `json:"direction,omitempty"`
 }
-
-var _ = json.Marshal

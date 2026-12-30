@@ -106,7 +106,7 @@ func (s *Server) runMaintenanceTick(ctx context.Context) error {
 		}
 		deleted, err := purge(ctx, now, MaintenanceBatchSize)
 		if err != nil {
-			s.noteMaintenanceFailure(ctx, err)
+			s.noteMaintenanceFailure(ctx)
 			return err
 		}
 		if deleted < MaintenanceBatchSize {
@@ -117,7 +117,7 @@ func (s *Server) runMaintenanceTick(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) noteMaintenanceFailure(ctx context.Context, err error) {
+func (s *Server) noteMaintenanceFailure(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -131,7 +131,6 @@ func (s *Server) noteMaintenanceFailure(ctx context.Context, err error) {
 	s.Logger.Warn("app maintenance task failed",
 		"task", maintenancePreparedSendTaskName,
 		"code", maintenancePreparedSendFailureLogFieldCode)
-	_ = err
 }
 
 func (s *Server) resetMaintenanceFailure() {

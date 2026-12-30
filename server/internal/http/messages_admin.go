@@ -858,5 +858,3 @@ func (s *Server) handleAdminModerationWarningRevoke(w http.ResponseWriter, r *ht
 	}
 	WriteSuccess(w, http.StatusOK, map[string]any{})
 }
-
-var _ = regexp.MustCompile

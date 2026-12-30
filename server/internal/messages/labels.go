@@ -1,8 +1,6 @@
 package messages
 
 import (
-	"encoding/json"
-	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -631,6 +629,3 @@ func CanPostInGroup(membershipRole, postPolicy string) bool {
 	}
 	return membershipRole == "owner"
 }
-
-var _ = errors.New
-var _ = json.Marshal

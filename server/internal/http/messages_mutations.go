@@ -1,11 +1,9 @@
 package http
 
 import (
-	"encoding/json"
 	"regexp"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
-	"github.com/rwgriffithv/web-starter-app/server/internal/store"
 )
 
 const (
@@ -34,7 +32,3 @@ type conversationContent struct {
 	RawEnvelope       string
 	HasEnvelope       bool
 }
-
-var _ = json.Marshal
-
-var _ = store.ErrConflict

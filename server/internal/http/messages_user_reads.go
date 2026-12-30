@@ -287,15 +287,9 @@ func (s *Server) handleMessageInboxDetail(w http.ResponseWriter, r *http.Request
 	}
 	catalog := s.loadMessageCatalog(ctx)
 	message := detail.Message
-	rootMessageID := ""
 	scope := "member"
 	if user.Role == "admin" {
 		scope = "all"
-	}
-	if message.ThreadID != nil {
-		if threadResult, threadErr := s.Message.GetThread(ctx, token, scope, *message.ThreadID); threadErr == nil {
-			rootMessageID = threadResult.Thread.RootMessageID
-		}
 	}
 	messageMap := s.decodeMessageForServerView(message)
 	var groupMapValue any
@@ -337,7 +331,6 @@ func (s *Server) handleMessageInboxDetail(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
-	_ = rootMessageID
 	subs := []string{}
 	if message.SenderAuthSub != nil {
 		subs = append(subs, *message.SenderAuthSub)
@@ -940,5 +933,3 @@ func structToMap(value any) (map[string]any, bool) {
 	}
 	return out, true
 }
-
-var _ = time.Now

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1001,5 +1000,3 @@ func (s *Server) handleAdminBroadcastAbandon(w http.ResponseWriter, r *http.Requ
 	WriteSuccess(w, http.StatusOK, broadcastSuccessState(broadcastID, broadcastStatusAbandoned, false,
 		"Broadcast abandoned. Start a new broadcast to send again.", nil, ""))
 }
-
-var _ = sort.Strings

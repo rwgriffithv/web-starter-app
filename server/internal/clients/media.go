@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -240,5 +239,3 @@ func MustJSONMap(raw json.RawMessage) map[string]any {
 }
 
 func EncodePathPart(s string) string { return url.PathEscape(s) }
-
-var _ = fmt.Sprintf

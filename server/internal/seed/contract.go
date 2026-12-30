@@ -423,7 +423,7 @@ func displayJSON(value any) string {
 	return string(raw)
 }
 
-func purposeDrift(kind string, expected capabilityPurpose, registered clients.CapabilityPurpose) []contractDrift {
+func purposeDrift(expected capabilityPurpose, registered clients.CapabilityPurpose) []contractDrift {
 	drift := []contractDrift{}
 	check := func(field string, want, got any) {
 		if !reflect.DeepEqual(want, got) {
@@ -455,7 +455,6 @@ func purposeDrift(kind string, expected capabilityPurpose, registered clients.Ca
 			actual:   actual,
 		})
 	}
-	_ = kind
 	return drift
 }
 
@@ -555,7 +554,7 @@ func registerContractOnce(ctx context.Context, opts contractRegistration) (contr
 			logLine("[%s-contract] Registered purpose %q.", opts.kind, purpose.Name)
 			continue
 		}
-		drift := purposeDrift(opts.kind, purpose, *registered)
+		drift := purposeDrift(purpose, *registered)
 		if len(drift) > 0 {
 			return contractRegistrationResult{}, errors.New(driftMessage(opts.kind, purpose.Name, drift))
 		}

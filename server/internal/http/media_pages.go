@@ -2,12 +2,7 @@ package http
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"math"
 	"net/http"
-	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -138,18 +133,6 @@ func (s *Server) getLibraryTag(ctx context.Context, tagID string) (*mediamodel.T
 		return nil, nil
 	}
 	return &tag, nil
-}
-
-func uploadMaxParallel() int {
-	raw := strings.TrimSpace(os.Getenv("MEDIA_UPLOAD_MAX_PARALLEL"))
-	if raw == "" {
-		return 3
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 1 {
-		return 3
-	}
-	return value
 }
 
 type pickerPreload struct {
@@ -301,11 +284,3 @@ func validTagNameInput(value any) (string, bool) {
 	}
 	return str, true
 }
-
-var _ = fmt.Sprintf
-
-var _ = json.RawMessage{}
-
-var _ = url.QueryEscape
-
-var _ = math.Floor
