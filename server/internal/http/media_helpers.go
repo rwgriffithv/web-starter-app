@@ -433,22 +433,32 @@ func clampMediaOffset(value int) int {
 	return value
 }
 
-func pickerKindsMatchTarget(asset mediamodel.Metadata, target string) bool {
-	expectedVisibility := "public"
-	if target == "admin" {
-		expectedVisibility = "private"
+func pickerAssetMatchesTarget(asset mediamodel.Metadata, policy pickerTargetPolicy) bool {
+	visibilityAllowed := false
+	for _, visibility := range policy.BrowseAllowed {
+		if asset.Visibility == visibility {
+			visibilityAllowed = true
+			break
+		}
 	}
-	return asset.Visibility == expectedVisibility && (asset.Kind == "image" || asset.Kind == "video")
+	return visibilityAllowed && (asset.Kind == "image" || asset.Kind == "video")
 }
 
-func mediaReferencePointsAt(response *mediamodel.ReferenceResponse, namespace, key, assetID, visibility string, allowedKinds []string) bool {
+func mediaReferencePointsAt(response *mediamodel.ReferenceResponse, namespace, key, assetID string, allowedVisibilities, allowedKinds []string) bool {
 	if response == nil {
 		return false
 	}
 	if response.Ref.Namespace != namespace || response.Ref.Key != key || response.Ref.AssetID != assetID || response.Asset.ID != assetID {
 		return false
 	}
-	if response.Asset.Visibility != visibility {
+	visibilityAllowed := false
+	for _, visibility := range allowedVisibilities {
+		if response.Asset.Visibility == visibility {
+			visibilityAllowed = true
+			break
+		}
+	}
+	if !visibilityAllowed {
 		return false
 	}
 	for _, kind := range allowedKinds {

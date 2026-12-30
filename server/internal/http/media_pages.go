@@ -106,7 +106,14 @@ func (s *Server) listLibraryPage(ctx context.Context, visibility, q, tag string,
 			s.Logger.Warn("library reference read", "code", "asset_mismatch")
 			continue
 		}
-		if item.Visibility != visibility {
+		// Empty visibility is the picker-only all-visibilities sentinel; library
+		// pages always pass public or private.
+		if visibility == "" {
+			if item.Visibility != "public" && item.Visibility != "private" {
+				s.Logger.Warn("library reference read", "code", "visibility_mismatch")
+				continue
+			}
+		} else if item.Visibility != visibility {
 			s.Logger.Warn("library reference read", "code", "visibility_mismatch")
 			continue
 		}

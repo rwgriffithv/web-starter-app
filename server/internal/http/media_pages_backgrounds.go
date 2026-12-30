@@ -17,7 +17,68 @@ func (s *Server) handleAdminBackgrounds(w http.ResponseWriter, r *http.Request) 
 	WriteSuccess(w, http.StatusOK, map[string]any{"admin": admin})
 }
 
-func (s *Server) loadPickerBrowse(ctx context.Context, visibility string) pickerPreload {
+type pickerTargetPolicy struct {
+	Key              string
+	UploadVisibility string
+	BrowseAllowed    []string
+	BrowseDefault    string
+}
+
+func pickerTargetPolicyFor(target string) (pickerTargetPolicy, bool) {
+	switch target {
+	case "home":
+		return pickerTargetPolicy{
+			Key:              homeBackgroundKey,
+			UploadVisibility: "public",
+			BrowseAllowed:    []string{"public"},
+			BrowseDefault:    "public",
+		}, true
+	case "admin":
+		return pickerTargetPolicy{
+			Key:              adminBackgroundKey,
+			UploadVisibility: "private",
+			BrowseAllowed:    []string{"public", "private"},
+			BrowseDefault:    "all",
+		}, true
+	default:
+		return pickerTargetPolicy{}, false
+	}
+}
+
+func (p pickerTargetPolicy) allowsBrowseVisibility(value string) bool {
+	if value == "all" {
+		hasPublic, hasPrivate := false, false
+		for _, allowed := range p.BrowseAllowed {
+			if allowed == "public" {
+				hasPublic = true
+			}
+			if allowed == "private" {
+				hasPrivate = true
+			}
+		}
+		return hasPublic && hasPrivate
+	}
+	for _, allowed := range p.BrowseAllowed {
+		if allowed == value {
+			return true
+		}
+	}
+	return false
+}
+
+func pickerUpstreamVisibility(selection string) string {
+	if selection == "all" {
+		return ""
+	}
+	return selection
+}
+
+func (s *Server) loadPickerBrowse(ctx context.Context, target string) pickerPreload {
+	policy, ok := pickerTargetPolicyFor(target)
+	if !ok {
+		return pickerPreload{Data: nil, Unavailable: true}
+	}
+	visibility := pickerUpstreamVisibility(policy.BrowseDefault)
 	page, err := s.listLibraryPage(ctx, visibility, "", "", []string{"image", "video"}, mediamodel.PickerPageSize, 0)
 	if err != nil {
 		s.Logger.Warn("picker browse preload failed")
@@ -213,15 +274,9 @@ func (s *Server) handleAdminMediaClearBackground(w http.ResponseWriter, r *http.
 }
 
 func pickerTargetKey(target string) string {
-	if target == "admin" {
-		return adminBackgroundKey
+	policy, ok := pickerTargetPolicyFor(target)
+	if !ok {
+		return homeBackgroundKey
 	}
-	return homeBackgroundKey
-}
-
-func pickerTargetVisibility(target string) string {
-	if target == "admin" {
-		return "private"
-	}
-	return "public"
+	return policy.Key
 }

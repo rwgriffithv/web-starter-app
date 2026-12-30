@@ -13,8 +13,8 @@ func (s *Server) handleAdminMedia(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	homeBackground, _ := s.publicBackground(ctx, homeBackgroundKey)
 	adminDelivery := s.privateBackgroundDelivery(ctx, SessionTokenFrom(r), adminBackgroundKey)
-	homePicker := s.loadPickerBrowse(ctx, "public")
-	adminPicker := s.loadPickerBrowse(ctx, "private")
+	homePicker := s.loadPickerBrowse(ctx, "home")
+	adminPicker := s.loadPickerBrowse(ctx, "admin")
 	pickerTags := s.loadPickerTags(ctx)
 	var mediaSettings any
 	if settings, err := s.getMediaSettings(ctx); err == nil {

@@ -152,8 +152,8 @@ func (s *Server) handleAdminMediaUpload(w http.ResponseWriter, r *http.Request) 
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
-	target := r.URL.Query().Get("target")
-	if target != "home" && target != "admin" {
+	policy, ok := pickerTargetPolicyFor(r.URL.Query().Get("target"))
+	if !ok {
 		writePlainError(w, http.StatusBadRequest, "invalid_target")
 		return
 	}
@@ -182,10 +182,7 @@ func (s *Server) handleAdminMediaUpload(w http.ResponseWriter, r *http.Request) 
 	if filename == "" {
 		filename = "background"
 	}
-	visibility := "public"
-	if target == "admin" {
-		visibility = "private"
-	}
+	visibility := policy.UploadVisibility
 	timeout := s.Cfg.MediaUploadTimeout
 	deadline := time.Now().Add(timeout + 30*time.Second)
 	controller := http.NewResponseController(w)
@@ -398,21 +395,6 @@ func mediaErrorResponseStatus(err error) (int, string) {
 	return http.StatusBadGateway, "finalize_failed"
 }
 
-func (s *Server) finalizeReferenceMatches(ref *mediamodel.ReferenceResponse, namespace, key, assetID, visibility string, allowedKinds []string) bool {
-	if ref == nil {
-		return false
-	}
-	allowed := false
-	for _, kind := range allowedKinds {
-		if ref.Asset.Kind == kind {
-			allowed = true
-			break
-		}
-	}
-	return ref.Ref.Namespace == namespace && ref.Ref.Key == key && ref.Ref.AssetID == assetID &&
-		ref.Asset.ID == assetID && ref.Asset.Visibility == visibility && allowed
-}
-
 func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
@@ -452,7 +434,8 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 			return
 		}
 		allowedKinds := []string{"image", "video", "audio"}
-		if s.finalizeReferenceMatches(existing, namespace, libraryKey, asset.ID, visibility, allowedKinds) &&
+		allowedVisibilities := []string{visibility}
+		if mediaReferencePointsAt(existing, namespace, libraryKey, asset.ID, allowedVisibilities, allowedKinds) &&
 			sameTagIDs(existing.Ref.Tags, tagIDs) {
 			WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": libraryKey})
 			return
@@ -465,7 +448,7 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 			if serviceTimedOut(putErr) || serviceStatus(putErr) == 0 {
 				committedRef, readErr := s.getMediaReference(ctx, namespace, libraryKey)
 				if readErr == nil && committedRef != nil &&
-					s.finalizeReferenceMatches(committedRef, namespace, libraryKey, asset.ID, visibility, allowedKinds) &&
+					mediaReferencePointsAt(committedRef, namespace, libraryKey, asset.ID, allowedVisibilities, allowedKinds) &&
 					sameTagIDs(committedRef.Ref.Tags, tagIDs) {
 					WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": libraryKey})
 					return
@@ -484,16 +467,19 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 		WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": libraryKey})
 		return
 	}
-	pickerVisibility := "public"
-	if target == "admin" {
-		pickerVisibility = "private"
+	policy, ok := pickerTargetPolicyFor(target)
+	if !ok {
+		writePlainError(w, http.StatusBadRequest, "invalid_request_body")
+		return
 	}
+	pickerVisibility := policy.UploadVisibility
 	if asset.Visibility != pickerVisibility || (asset.Kind != "image" && asset.Kind != "video") {
 		writePlainError(w, http.StatusUnprocessableEntity, "invalid_asset")
 		return
 	}
-	targetKey := pickerTargetKey(target)
+	targetKey := policy.Key
 	allowedKinds := []string{"image", "video"}
+	allowedVisibilities := []string{pickerVisibility}
 	libraryRef, libraryErr := s.getMediaReference(ctx, namespace, libraryKey)
 	targetRef, targetErr := s.getMediaReference(ctx, namespace, targetKey)
 	for _, readErr := range []error{libraryErr, targetErr} {
@@ -503,8 +489,10 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if s.finalizeReferenceMatches(libraryRef, namespace, libraryKey, asset.ID, pickerVisibility, allowedKinds) &&
-		s.finalizeReferenceMatches(targetRef, namespace, targetKey, asset.ID, pickerVisibility, allowedKinds) &&
+	if mediaReferencePointsAt(libraryRef, namespace, libraryKey, asset.ID, allowedVisibilities, allowedKinds) &&
+		mediaReferencePointsAt(targetRef, namespace, targetKey, asset.ID, allowedVisibilities, allowedKinds) &&
+		libraryRef.Asset.Kind == targetRef.Asset.Kind &&
+		libraryRef.Asset.Visibility == targetRef.Asset.Visibility &&
 		sameTagIDs(libraryRef.Ref.Tags, tagIDs) {
 		WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": targetKey})
 		return
@@ -517,7 +505,7 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 		if serviceTimedOut(putErr) || serviceStatus(putErr) == 0 {
 			committedRef, readErr := s.getMediaReference(ctx, namespace, libraryKey)
 			if readErr == nil && committedRef != nil &&
-				s.finalizeReferenceMatches(committedRef, namespace, libraryKey, asset.ID, pickerVisibility, allowedKinds) &&
+				mediaReferencePointsAt(committedRef, namespace, libraryKey, asset.ID, allowedVisibilities, allowedKinds) &&
 				sameTagIDs(committedRef.Ref.Tags, tagIDs) {
 				// The timed-out library write committed; continue with the target write.
 			} else {

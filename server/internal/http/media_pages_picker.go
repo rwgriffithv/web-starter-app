@@ -13,8 +13,14 @@ func (s *Server) handleAdminMediaPicker(w http.ResponseWriter, r *http.Request) 
 	}
 	query := r.URL.Query()
 	target := query.Get("target")
-	if target != "home" && target != "admin" {
+	policy, ok := pickerTargetPolicyFor(target)
+	if !ok {
 		WriteError(w, r, http.StatusBadRequest, "Invalid media picker target.")
+		return
+	}
+	browseVisibility, ok := parsePickerBrowseVisibility(query, policy)
+	if !ok {
+		WriteError(w, r, http.StatusBadRequest, "Invalid media visibility.")
 		return
 	}
 	q := query.Get("q")
@@ -63,11 +69,7 @@ func (s *Server) handleAdminMediaPicker(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	visibility := "public"
-	if target == "admin" {
-		visibility = "private"
-	}
-	page, err := s.listLibraryPage(r.Context(), visibility, q, tag, kinds, limit, offset)
+	page, err := s.listLibraryPage(r.Context(), pickerUpstreamVisibility(browseVisibility), q, tag, kinds, limit, offset)
 	if err != nil {
 		WriteError(w, r, http.StatusBadGateway, mediaActionFailureFor(s, "picker browse", err, "Could not load media items.", mediaAmbiguousTimeout))
 		return
@@ -86,6 +88,21 @@ func (s *Server) handleAdminMediaPicker(w http.ResponseWriter, r *http.Request) 
 	WriteSuccess(w, http.StatusOK, map[string]any{
 		"items": items, "total": page.Total, "limit": page.Limit, "offset": page.Offset,
 	})
+}
+
+func parsePickerBrowseVisibility(query map[string][]string, policy pickerTargetPolicy) (string, bool) {
+	values, present := query["visibility"]
+	if !present {
+		return policy.BrowseDefault, true
+	}
+	if len(values) != 1 {
+		return "", false
+	}
+	value := values[0]
+	if value == "" || !policy.allowsBrowseVisibility(value) {
+		return "", false
+	}
+	return value, true
 }
 
 func (s *Server) handleAdminMediaPickerTags(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +156,8 @@ func (s *Server) handleAdminMediaPickerSelect(w http.ResponseWriter, r *http.Req
 		return
 	}
 	target, _ := record["target"].(string)
-	if target != "home" && target != "admin" {
+	policy, ok := pickerTargetPolicyFor(target)
+	if !ok {
 		WriteError(w, r, http.StatusBadRequest, "Invalid media picker target.")
 		return
 	}
@@ -151,7 +169,8 @@ func (s *Server) handleAdminMediaPickerSelect(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	namespace := s.mediaNamespace()
 	libraryKey := mediamodel.LibraryReferencePrefix + assetID
-	targetKey := pickerTargetKey(target)
+	targetKey := policy.Key
+	allowedKinds := []string{"image", "video"}
 
 	asset, err := s.getMediaAsset(ctx, assetID)
 	if err != nil {
@@ -162,7 +181,7 @@ func (s *Server) handleAdminMediaPickerSelect(w http.ResponseWriter, r *http.Req
 		WriteError(w, r, http.StatusBadGateway, mediaActionFailureFor(s, "picker selection", err, "Could not select the media item.", pickerSelectTimeout))
 		return
 	}
-	if !pickerKindsMatchTarget(asset, target) {
+	if !pickerAssetMatchesTarget(asset, policy) {
 		WriteError(w, r, http.StatusBadRequest, "The media asset does not match this target.")
 		return
 	}
@@ -175,8 +194,8 @@ func (s *Server) handleAdminMediaPickerSelect(w http.ResponseWriter, r *http.Req
 		WriteError(w, r, http.StatusBadGateway, mediaActionFailureFor(s, "picker selection", err, "Could not select the media item.", pickerSelectTimeout))
 		return
 	}
-	if reference == nil || reference.Ref.Namespace != namespace || reference.Ref.Key != libraryKey ||
-		reference.Ref.AssetID != assetID || reference.Asset.ID != assetID || !pickerKindsMatchTarget(reference.Asset, target) {
+	if !mediaReferencePointsAt(reference, namespace, libraryKey, assetID, policy.BrowseAllowed, allowedKinds) ||
+		reference.Asset.Visibility != asset.Visibility || reference.Asset.Kind != asset.Kind {
 		WriteError(w, r, http.StatusBadRequest, "That library item is no longer available.")
 		return
 	}
@@ -208,7 +227,8 @@ func (s *Server) handleAdminMediaPickerReconcile(w http.ResponseWriter, r *http.
 		return
 	}
 	target, _ := record["target"].(string)
-	if target != "home" && target != "admin" {
+	policy, ok := pickerTargetPolicyFor(target)
+	if !ok {
 		WriteError(w, r, http.StatusBadRequest, "Invalid media picker target.")
 		return
 	}
@@ -225,7 +245,7 @@ func (s *Server) handleAdminMediaPickerReconcile(w http.ResponseWriter, r *http.
 	ctx := r.Context()
 	namespace := s.mediaNamespace()
 	libraryKey := mediamodel.LibraryReferencePrefix + assetID
-	targetKey := pickerTargetKey(target)
+	targetKey := policy.Key
 	targetRef, targetErr := s.getMediaReference(ctx, namespace, targetKey)
 	libraryRef, libraryErr := s.getMediaReference(ctx, namespace, libraryKey)
 	if targetErr != nil || libraryErr != nil {
@@ -233,14 +253,17 @@ func (s *Server) handleAdminMediaPickerReconcile(w http.ResponseWriter, r *http.
 		WriteError(w, r, http.StatusBadGateway, "The upload could not be confirmed. Refresh to check before retrying.")
 		return
 	}
-	visibility := pickerTargetVisibility(target)
+	visibility := policy.UploadVisibility
 	allowedKinds := []string{"image", "video"}
-	targetMatches := mediaReferencePointsAt(targetRef, namespace, targetKey, assetID, visibility, allowedKinds)
-	libraryMatches := mediaReferencePointsAt(libraryRef, namespace, libraryKey, assetID, visibility, allowedKinds)
+	allowedVisibilities := []string{visibility}
+	targetMatches := mediaReferencePointsAt(targetRef, namespace, targetKey, assetID, allowedVisibilities, allowedKinds)
+	libraryMatches := mediaReferencePointsAt(libraryRef, namespace, libraryKey, assetID, allowedVisibilities, allowedKinds)
 	failure := func() {
 		WriteError(w, r, http.StatusConflict, "The upload could not be confirmed. Refresh to check before retrying.")
 	}
-	if !targetMatches || !libraryMatches {
+	if !targetMatches || !libraryMatches ||
+		targetRef.Asset.Visibility != libraryRef.Asset.Visibility ||
+		targetRef.Asset.Kind != libraryRef.Asset.Kind {
 		failure()
 		return
 	}
