@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BackgroundUploadError,
+  browseMediaPicker,
   fetchAdminMediaLibrary,
   fetchAdminMediaPage,
   uploadBackgroundFile,
@@ -147,6 +148,62 @@ describe("uploadBackgroundFile", () => {
     expect(error.kind).toBe("timeout");
     expect(error.message).toContain("server-enforced limit of 10 minutes");
     expect(error.message).toContain("Larger transfers are unsupported.");
+  });
+});
+
+describe("browseMediaPicker query contract", () => {
+  it("sends admin visibility and omits visibility for home", async () => {
+    const adminFetch = mockEnvelope({ items: [], total: 0, limit: 12, offset: 0 });
+    await browseMediaPicker({
+      target: "admin",
+      visibility: "all",
+      q: "hero",
+      kinds: ["image", "video"],
+    });
+    const adminUrl = new URL(String(adminFetch.mock.calls[0]?.[0]), "http://app.test");
+    expect(adminUrl.pathname).toBe("/api/admin/media/picker");
+    expect(adminUrl.searchParams.get("target")).toBe("admin");
+    expect(adminUrl.searchParams.get("visibility")).toBe("all");
+    expect(adminUrl.searchParams.get("q")).toBe("hero");
+    expect(adminUrl.searchParams.getAll("kinds")).toEqual(["image", "video"]);
+    expect(adminUrl.searchParams.get("offset")).toBe("0");
+    expect(adminUrl.searchParams.get("limit")).toBe("12");
+
+    const homeFetch = mockEnvelope({ items: [], total: 0, limit: 12, offset: 0 });
+    await browseMediaPicker({ target: "home", q: "hero" });
+    const homeUrl = new URL(String(homeFetch.mock.calls[0]?.[0]), "http://app.test");
+    expect(homeUrl.searchParams.get("target")).toBe("home");
+    expect(homeUrl.searchParams.has("visibility")).toBe(false);
+  });
+
+  it("parses mixed-visibility picker items", async () => {
+    const publicId = "1".repeat(64);
+    const privateId = "2".repeat(64);
+    mockEnvelope({
+      items: [
+        {
+          key: `library:${publicId}`,
+          assetId: publicId,
+          originalName: "public.png",
+          kind: "image",
+          visibility: "public",
+          tags: [],
+        },
+        {
+          key: `library:${privateId}`,
+          assetId: privateId,
+          originalName: "private.mp4",
+          kind: "video",
+          visibility: "private",
+          tags: [],
+        },
+      ],
+      total: 2,
+      limit: 12,
+      offset: 0,
+    });
+    const result = await browseMediaPicker({ target: "admin", visibility: "all" });
+    expect(result.items.map((item) => item.visibility)).toEqual(["public", "private"]);
   });
 });
 

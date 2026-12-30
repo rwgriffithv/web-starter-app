@@ -111,10 +111,11 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
     <section class="media-admin-section media-admin-section-divider">
       <h3>Admin Background</h3>
       <p class="media-admin-copy">
-        Private media: each admin render requests a short-lived
-        <code>media_read_reference</code> capability for this reference. One grant covers every
-        image, video, audio, and poster derivative of the asset. Uploads are stored as private; the
-        same bytes can still be public if a public reference to them exists.
+        Choose public or private library media for the admin background. Each admin render requests
+        a short-lived <code>media_read_reference</code> capability for this reference, which covers
+        every image, video, audio, and poster derivative of the asset. Uploads here are stored as
+        private. A selected public asset keeps visibility public and can remain anonymously
+        reachable at its public media URL while it is live.
       </p>
       <MediaBackground
         v-if="adminBackground.view"

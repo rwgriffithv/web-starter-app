@@ -579,6 +579,7 @@ function appendQuery(path: string, params: URLSearchParams): string {
 
 function addPickerBrowseQuery(params: URLSearchParams, input: MediaPickerBrowseInput): void {
   params.set("target", input.target);
+  if (input.visibility !== undefined) params.set("visibility", input.visibility);
   if (input.q !== undefined && input.q !== "") params.set("q", input.q);
   if (input.tag !== undefined && input.tag !== "") params.set("tag", input.tag);
   if (input.kinds !== undefined) {

@@ -8,10 +8,11 @@ import {
   MEDIA_PICKER_PAGE_SIZE,
   type MediaPickerBrowseItem,
   type MediaPickerBrowseResult,
+  type MediaPickerBrowseVisibility,
   type MediaPickerTagPage,
   type MediaPickerTarget,
 } from "@/lib/media-admin-types";
-import type { MediaKind } from "@/lib/media-manifest";
+import type { MediaKind, MediaVisibility } from "@/lib/media-manifest";
 import {
   BackgroundUploadError,
   browseMediaPicker,
@@ -36,10 +37,12 @@ const TARGET_TITLE: Record<MediaPickerTarget, string> = {
   admin: "Admin Background",
 };
 
-const FRIENDLY_VISIBILITY: Record<MediaPickerTarget, string> = {
-  home: "Public",
-  admin: "Private",
-};
+const BROWSE_VISIBILITY_OPTIONS: readonly { value: MediaPickerBrowseVisibility; label: string }[] =
+  [
+    { value: "all", label: "All" },
+    { value: "public", label: "Public" },
+    { value: "private", label: "Private" },
+  ];
 
 const props = withDefaults(
   defineProps<{
@@ -85,10 +88,17 @@ const browseQueryInput = ref("");
 const browseTagId = ref("");
 const browseTagName = ref<string | null>(null);
 const browseKinds = ref<MediaKind[]>([...MEDIA_PICKER_ALLOWED_KINDS]);
-const appliedFilters = ref<{ q: string; tag: string; kinds: MediaKind[] }>({
+const browseVisibility = ref<MediaPickerBrowseVisibility>("all");
+const appliedFilters = ref<{
+  q: string;
+  tag: string;
+  kinds: MediaKind[];
+  visibility: MediaPickerBrowseVisibility;
+}>({
   q: "",
   tag: "",
   kinds: [...MEDIA_PICKER_ALLOWED_KINDS],
+  visibility: "all",
 });
 const selectionPending = ref(false);
 const selectionError = ref<string | null>(null);
@@ -239,6 +249,7 @@ interface BrowseParams {
   q: string;
   tag: string;
   kinds: MediaKind[];
+  visibility: MediaPickerBrowseVisibility;
   offset: number;
 }
 
@@ -258,11 +269,17 @@ async function loadBrowse(params: BrowseParams): Promise<void> {
       kinds: params.kinds,
       offset: params.offset,
       limit: MEDIA_PICKER_PAGE_SIZE,
+      ...(props.target === "admin" ? { visibility: params.visibility } : {}),
       ...(params.q === "" ? {} : { q: params.q }),
       ...(params.tag === "" ? {} : { tag: params.tag }),
     });
     browse.value = result;
-    appliedFilters.value = { q: params.q, tag: params.tag, kinds: [...params.kinds] };
+    appliedFilters.value = {
+      q: params.q,
+      tag: params.tag,
+      kinds: [...params.kinds],
+      visibility: params.visibility,
+    };
   } catch (caught) {
     browseError.value = mediaActionErrorText(caught, "Could not load media items.");
     browse.value = null;
@@ -292,10 +309,32 @@ function clearBrowseFilters(): void {
   browseTagId.value = "";
   browseTagName.value = null;
   browseKinds.value = [...MEDIA_PICKER_ALLOWED_KINDS];
+  browseVisibility.value = "all";
+  appliedFilters.value = {
+    q: "",
+    tag: "",
+    kinds: [...MEDIA_PICKER_ALLOWED_KINDS],
+    visibility: "all",
+  };
   void loadBrowse({
     q: "",
     tag: "",
     kinds: [...MEDIA_PICKER_ALLOWED_KINDS],
+    visibility: "all",
+    offset: 0,
+  });
+}
+
+function changeBrowseVisibility(event: Event): void {
+  if (pending.value) return;
+  const value = (event.target as HTMLSelectElement).value;
+  if (value !== "all" && value !== "public" && value !== "private") return;
+  browseVisibility.value = value;
+  void loadBrowse({
+    q: browseQueryInput.value,
+    tag: browseTagId.value,
+    kinds: [...browseKinds.value],
+    visibility: value,
     offset: 0,
   });
 }
@@ -308,6 +347,7 @@ function selectBrowseTag(tagId: string, name: string): void {
     q: browseQueryInput.value,
     tag: tagId,
     kinds: [...browseKinds.value],
+    visibility: browseVisibility.value,
     offset: 0,
   });
 }
@@ -319,6 +359,7 @@ function clearTagFilter(): void {
     q: browseQueryInput.value,
     tag: "",
     kinds: [...browseKinds.value],
+    visibility: browseVisibility.value,
     offset: 0,
   });
 }
@@ -330,11 +371,26 @@ function toggleKind(kind: MediaKind): void {
 }
 
 const title = computed(() => TARGET_TITLE[props.target]);
-const visibilityLabel = computed(() => FRIENDLY_VISIBILITY[props.target]);
-const uploadTimeoutLabel = computed(() => formatUploadTimeout(props.uploadTimeoutMs));
-const visibility = computed(() =>
-  props.target === "home" ? ("public" as const) : ("private" as const),
+const uploadVisibility = computed<MediaVisibility>(() =>
+  props.target === "home" ? "public" : "private",
 );
+const uploadVisibilityLabel = computed(() =>
+  uploadVisibility.value === "public" ? "Public" : "Private",
+);
+const uploadTimeoutLabel = computed(() => formatUploadTimeout(props.uploadTimeoutMs));
+const browseScopeLabel = computed(() => {
+  if (props.target !== "admin") return "public";
+  switch (browseVisibility.value) {
+    case "all":
+      return "public and private";
+    case "public":
+      return "public";
+    case "private":
+      return "private";
+    default:
+      return "public and private";
+  }
+});
 const tabId = useId();
 const uploadPanelId = computed(() => `${tabId}-upload`);
 const browsePanelId = computed(() => `${tabId}-browse`);
@@ -342,6 +398,7 @@ const tabUploadId = computed(() => `${tabId}-tab-upload`);
 const tabBrowseId = computed(() => `${tabId}-tab-browse`);
 const fileInputId = computed(() => `${tabId}-file`);
 const browseSearchId = computed(() => `${tabId}-browse-q`);
+const browseVisibilityId = computed(() => `${tabId}-browse-visibility`);
 
 const browseItems = computed(() => browse.value?.items ?? []);
 const browseTotal = computed(() => browse.value?.total ?? 0);
@@ -349,14 +406,19 @@ const browseOffset = computed(() => browse.value?.offset ?? 0);
 const browseLimit = computed(() => browse.value?.limit ?? MEDIA_PICKER_PAGE_SIZE);
 const hasActiveBrowseFilters = computed(
   () =>
-    appliedFilters.value.q !== "" || appliedFilters.value.tag !== "" || browseTagId.value !== "",
+    appliedFilters.value.q !== "" ||
+    appliedFilters.value.tag !== "" ||
+    browseVisibility.value !== "all" ||
+    appliedFilters.value.visibility !== "all" ||
+    browseTagId.value !== "",
 );
 </script>
 
 <template>
-  <div class="media-picker" :data-target="props.target" :data-visibility="visibility">
+  <div class="media-picker" :data-target="props.target" :data-visibility="uploadVisibility">
     <p class="media-picker-context">
-      Target: <strong>{{ title }}</strong> · Visibility: <strong>{{ visibilityLabel }}</strong>
+      Target: <strong>{{ title }}</strong> · Upload visibility:
+      <strong>{{ uploadVisibilityLabel }}</strong>
     </p>
     <div class="media-picker-tabs" role="tablist" :aria-label="`${title} media picker`">
       <button
@@ -393,10 +455,10 @@ const hasActiveBrowseFilters = computed(
       class="media-picker-panel"
     >
       <p class="media-picker-hint">
-        Upload an image or video for this {{ visibilityLabel.toLowerCase() }} target. The file first
-        becomes a same-visibility library entry, then the background reference is updated; the old
-        background stays if publishing fails. Optional tags apply only to the new library entry; the
-        background target stays untagged.
+        Upload an image or video for this {{ uploadVisibilityLabel.toLowerCase() }} target. The file
+        first becomes a same-visibility library entry, then the background reference is updated; the
+        old background stays if publishing fails. Optional tags apply only to the new library entry;
+        the background target stays untagged.
       </p>
       <p class="media-picker-hint media-picker-upload-limit">
         Uploads must finish within the server-enforced limit of {{ uploadTimeoutLabel }}. Larger
@@ -431,9 +493,8 @@ const hasActiveBrowseFilters = computed(
       class="media-picker-panel"
     >
       <p class="media-picker-hint">
-        Choose from {{ visibilityLabel.toLowerCase() }} library media allowed for {{ title }}
-        (image or video). Selecting updates only the target reference; it never changes asset
-        visibility.
+        Choose from {{ browseScopeLabel }} library media allowed for {{ title }} (image or video).
+        Selecting updates only the target reference; it never changes asset visibility.
       </p>
       <form
         class="media-picker-search"
@@ -442,10 +503,28 @@ const hasActiveBrowseFilters = computed(
             q: browseQueryInput,
             tag: browseTagId,
             kinds: [...browseKinds],
+            visibility: browseVisibility,
             offset: 0,
           })
         "
       >
+        <div v-if="props.target === 'admin'" class="form-field media-filter-field">
+          <label :for="browseVisibilityId">Visibility</label>
+          <select
+            :id="browseVisibilityId"
+            :value="browseVisibility"
+            :disabled="browsePending || selectionPending"
+            @change="changeBrowseVisibility"
+          >
+            <option
+              v-for="option in BROWSE_VISIBILITY_OPTIONS"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+        </div>
         <div class="form-field media-filter-field">
           <label :for="browseSearchId">Search by filename</label>
           <input
@@ -453,7 +532,7 @@ const hasActiveBrowseFilters = computed(
             v-model="browseQueryInput"
             type="search"
             :disabled="browsePending || selectionPending"
-            :aria-label="`Search ${visibilityLabel.toLowerCase()} media filenames`"
+            :aria-label="`Search ${browseScopeLabel} media filenames`"
           />
         </div>
         <fieldset class="media-picker-kinds" aria-label="Media kinds">
@@ -513,6 +592,7 @@ const hasActiveBrowseFilters = computed(
               q: browseQueryInput,
               tag: browseTagId,
               kinds: [...browseKinds],
+              visibility: browseVisibility,
               offset: browse ? browse.offset : 0,
             })
           "
@@ -534,7 +614,7 @@ const hasActiveBrowseFilters = computed(
         {{
           hasActiveBrowseFilters
             ? "No matches for the active filters."
-            : "No library items are available for this target visibility. Upload one from the Upload tab first."
+            : `No library items are available for ${browseScopeLabel} media. Upload one from the Upload tab first.`
         }}
       </p>
       <ul v-else class="media-picker-items">
@@ -570,6 +650,7 @@ const hasActiveBrowseFilters = computed(
               q: appliedFilters.q,
               tag: appliedFilters.tag,
               kinds: appliedFilters.kinds,
+              visibility: appliedFilters.visibility,
               offset: Math.max(0, browseOffset - browseLimit),
             })
           "
@@ -595,6 +676,7 @@ const hasActiveBrowseFilters = computed(
               q: appliedFilters.q,
               tag: appliedFilters.tag,
               kinds: appliedFilters.kinds,
+              visibility: appliedFilters.visibility,
               offset: browseOffset + browseLimit,
             })
           "

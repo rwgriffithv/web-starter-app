@@ -37,6 +37,8 @@ export interface MediaTagPageView {
 
 export type MediaPickerTarget = "home" | "admin";
 
+export type MediaPickerBrowseVisibility = "all" | MediaVisibility;
+
 export interface MediaPickerBrowseItem {
   key: string;
   assetId: string;
@@ -71,6 +73,7 @@ export interface MediaPickerBrowseInput {
   q?: string;
   tag?: string;
   kinds?: MediaKind[];
+  visibility?: MediaPickerBrowseVisibility;
   offset?: number;
   limit?: number;
 }
@@ -119,15 +122,5 @@ export const MEDIA_PICKER_PAGE_SIZE = 12;
 export const MEDIA_TAG_PAGE_SIZE = 20;
 export const MEDIA_PICKER_TAG_PAGE_SIZE = MEDIA_TAG_PAGE_SIZE;
 export const MEDIA_TAG_PAGE_MAX = 50;
-
-export const MEDIA_PICKER_TARGET_VISIBILITY: Record<MediaPickerTarget, MediaVisibility> = {
-  home: "public",
-  admin: "private",
-};
-
-export const MEDIA_PICKER_TARGET_KEY: Record<MediaPickerTarget, string> = {
-  home: "home_background",
-  admin: "admin_background",
-};
 
 export const MEDIA_PICKER_ALLOWED_KINDS: readonly MediaKind[] = ["image", "video"];

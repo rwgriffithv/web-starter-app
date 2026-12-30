@@ -1,6 +1,11 @@
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MediaTagView } from "@/lib/media-admin-types";
+import type {
+  MediaPickerBrowseItem,
+  MediaPickerBrowseResult,
+  MediaPickerTagPage,
+  MediaTagView,
+} from "@/lib/media-admin-types";
 import {
   ApiError,
   BackgroundUploadError,
@@ -30,6 +35,8 @@ const finalizeMock = vi.mocked(finalizePickerUpload);
 const reconcileMock = vi.mocked(reconcileMediaPickerUpload);
 const uploadMock = vi.mocked(uploadBackgroundFile);
 const listTagsMock = vi.mocked(listPickerTags);
+const browseMock = vi.mocked(browseMediaPicker);
+const selectMock = vi.mocked(selectMediaPicker);
 
 function tagView(id: string, name: string): MediaTagView {
   return {
@@ -52,11 +59,44 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function mountPicker(target: "home" | "admin" = "home", uploadTimeoutMs = 600_000): VueWrapper {
+function mountPicker(
+  target: "home" | "admin" = "home",
+  uploadTimeoutMs = 600_000,
+  overrides: {
+    initialBrowse?: MediaPickerBrowseResult;
+    initialTags?: MediaPickerTagPage;
+  } = {},
+): VueWrapper {
   return mount(MediaPicker, {
-    props: { target, accept: "image/png,image/jpeg", uploadTimeoutMs },
+    props: { target, accept: "image/png,image/jpeg", uploadTimeoutMs, ...overrides },
     attachTo: document.body,
   });
+}
+
+function browsePage(
+  items: MediaPickerBrowseItem[],
+  total = items.length,
+  offset = 0,
+  limit = 12,
+): MediaPickerBrowseResult {
+  return { items, total, limit, offset };
+}
+
+function browseItem(
+  digit: string,
+  visibility: "public" | "private",
+  originalName: string,
+  kind: "image" | "video" = "image",
+): MediaPickerBrowseItem {
+  const assetId = digit.repeat(64);
+  return {
+    key: `library:${assetId}`,
+    assetId,
+    originalName,
+    kind,
+    visibility,
+    tags: [],
+  };
 }
 
 function editorInput(wrapper: VueWrapper) {
@@ -98,6 +138,8 @@ beforeEach(() => {
   uploadMock.mockReset();
   listTagsMock.mockReset();
   listTagsMock.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 });
+  browseMock.mockReset();
+  selectMock.mockReset();
   document.body.innerHTML = "";
 });
 
@@ -307,6 +349,301 @@ describe("MediaPicker upload tags", () => {
     });
     expect(chipNames(wrapper)).toEqual(["Alpha"]);
     expect(editorInput(wrapper).attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+});
+
+describe("MediaPicker browse visibility", () => {
+  it("admin defaults to both visibilities with labels and filters server-side", async () => {
+    const publicItem = browseItem("1", "public", "public.png");
+    const privateItem = browseItem("2", "private", "private.mp4", "video");
+    browseMock.mockResolvedValue(browsePage([publicItem, privateItem]));
+    const wrapper = mountPicker("admin");
+
+    expect(wrapper.text()).toContain("Upload visibility: Private");
+    expect(wrapper.text()).toContain("Upload an image or video for this private target.");
+    await wrapper.findAll('button[role="tab"]')[1]!.trigger("click");
+    await vi.waitFor(() => expect(listTagsMock).toHaveBeenCalled());
+
+    const select = wrapper.get("select");
+    expect((select.element as HTMLSelectElement).value).toBe("all");
+    const selectId = select.attributes("id");
+    expect(selectId).toBeTruthy();
+    expect(wrapper.get(`label[for="${selectId}"]`).text()).toBe("Visibility");
+    expect(select.findAll("option").map((option) => option.text())).toEqual([
+      "All",
+      "Public",
+      "Private",
+    ]);
+    expect(wrapper.text()).toContain(
+      "Choose from public and private library media allowed for Admin Background",
+    );
+    expect(wrapper.get('input[type="search"]').attributes("aria-label")).toBe(
+      "Search public and private media filenames",
+    );
+
+    await wrapper.get('input[type="search"]').setValue("hero");
+    await wrapper.get("form.media-picker-search").trigger("submit");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "all",
+        q: "hero",
+      }),
+    );
+    await vi.waitFor(() => expect(wrapper.findAll(".media-picker-item")).toHaveLength(2));
+    const items = wrapper.findAll(".media-picker-item").map((item) => item.text());
+    expect(items[0]).toContain("Public");
+    expect(items[1]).toContain("Private");
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem]));
+    await select.setValue("public");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "public",
+        q: "hero",
+      }),
+    );
+    wrapper.unmount();
+  });
+
+  it("visibility-only filter activates Clear filters, empties with active copy, and resets to All", async () => {
+    const publicItem = browseItem("1", "public", "public.png");
+    const privateItem = browseItem("2", "private", "private.png");
+    const wrapper = mountPicker("admin", 600_000, {
+      initialBrowse: browsePage([publicItem, privateItem]),
+    });
+    await wrapper.findAll('button[role="tab"]')[1]!.trigger("click");
+    await vi.waitFor(() => expect(listTagsMock).toHaveBeenCalled());
+    const select = wrapper.get("select");
+    const clearFilters = () =>
+      wrapper.findAll("button").find((button) => button.text() === "Clear filters");
+    expect(clearFilters()).toBeUndefined();
+
+    const pending = deferred<MediaPickerBrowseResult>();
+    browseMock.mockReturnValueOnce(pending.promise);
+    await select.setValue("private");
+    expect(wrapper.get("select").attributes("disabled")).toBeDefined();
+    expect(wrapper.get('input[type="search"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain(
+      "Choose from private library media allowed for Admin Background",
+    );
+    expect(wrapper.get('input[type="search"]').attributes("aria-label")).toBe(
+      "Search private media filenames",
+    );
+    pending.resolve(browsePage([privateItem]));
+    await vi.waitFor(() => expect(wrapper.findAll(".media-picker-item")).toHaveLength(1));
+    expect(wrapper.get("select").attributes("disabled")).toBeUndefined();
+    expect(clearFilters()?.exists()).toBe(true);
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem, privateItem]));
+    await clearFilters()!.trigger("click");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "all",
+      }),
+    );
+    expect((wrapper.get("select").element as HTMLSelectElement).value).toBe("all");
+    await vi.waitFor(() => expect(clearFilters()).toBeUndefined());
+
+    browseMock.mockResolvedValueOnce(browsePage([]));
+    await wrapper.get("select").setValue("public");
+    await vi.waitFor(() =>
+      expect(wrapper.get(".media-picker-empty").text()).toContain(
+        "No matches for the active filters.",
+      ),
+    );
+    expect(clearFilters()?.exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("preserves visibility across search, tag select/clear, and previous/next", async () => {
+    const publicItem = browseItem("1", "public", "public.png");
+    const tagId = "b".repeat(64);
+    const tagPage: MediaPickerTagPage = {
+      items: [{ id: tagId, name: "Hero", referenceCount: 1 }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    };
+    listTagsMock.mockResolvedValue(tagPage);
+    const wrapper = mountPicker("admin", 600_000, {
+      initialBrowse: browsePage([publicItem], 30, 0),
+      initialTags: tagPage,
+    });
+    await wrapper.findAll('button[role="tab"]')[1]!.trigger("click");
+    await vi.waitFor(() => expect(wrapper.get(".media-tag-option").text()).toContain("Hero"));
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
+    await wrapper.get("select").setValue("public");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "public",
+      }),
+    );
+
+    await wrapper.get('input[type="search"]').setValue("hero");
+    browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
+    await wrapper.get("form.media-picker-search").trigger("submit");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "public",
+        q: "hero",
+      }),
+    );
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
+    await wrapper.get(".media-tag-option").trigger("click");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "public",
+        q: "hero",
+        tag: tagId,
+      }),
+    );
+    expect(wrapper.get(".media-picker-active-filter").text()).toContain("Hero");
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Clear tag filter")!
+      .trigger("click");
+    await vi.waitFor(() => {
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "public",
+        q: "hero",
+      });
+    });
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 12));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Next")!
+      .trigger("click");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 12,
+        limit: 12,
+        visibility: "public",
+        q: "hero",
+      }),
+    );
+
+    browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Previous")!
+      .trigger("click");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "public",
+        q: "hero",
+      }),
+    );
+    wrapper.unmount();
+  });
+
+  it("retry repeats the attempted visibility and home stays public without a filter", async () => {
+    const publicItem = browseItem("1", "public", "public.png");
+    const privateItem = browseItem("2", "private", "private.png");
+    const admin = mountPicker("admin", 600_000, {
+      initialBrowse: browsePage([publicItem, privateItem]),
+    });
+    await admin.findAll('button[role="tab"]')[1]!.trigger("click");
+    await vi.waitFor(() => expect(listTagsMock).toHaveBeenCalled());
+
+    browseMock.mockRejectedValueOnce(new ApiError(500, "unavailable"));
+    await admin.get("select").setValue("private");
+    await vi.waitFor(() => expect(admin.find(".media-picker-unavailable").exists()).toBe(true));
+    expect((admin.get("select").element as HTMLSelectElement).value).toBe("private");
+    expect(admin.findAll("button").some((button) => button.text() === "Clear filters")).toBe(true);
+
+    browseMock.mockResolvedValueOnce(browsePage([privateItem]));
+    await admin
+      .findAll("button")
+      .find((button) => button.text() === "Retry loading media")!
+      .trigger("click");
+    await vi.waitFor(() =>
+      expect(browseMock).toHaveBeenLastCalledWith({
+        target: "admin",
+        kinds: ["image", "video"],
+        offset: 0,
+        limit: 12,
+        visibility: "private",
+      }),
+    );
+    admin.unmount();
+    browseMock.mockClear();
+
+    const home = mountPicker("home", 600_000, {
+      initialBrowse: browsePage([publicItem]),
+    });
+    expect(home.text()).toContain("Upload visibility: Public");
+    expect(home.text()).toContain("Upload an image or video for this public target.");
+    await home.findAll('button[role="tab"]')[1]!.trigger("click");
+    await vi.waitFor(() => expect(listTagsMock).toHaveBeenCalled());
+    expect(home.find("select").exists()).toBe(false);
+    expect(home.text()).toContain(
+      "Choose from public library media allowed for Home Page Background",
+    );
+    expect(home.get('input[type="search"]').attributes("aria-label")).toBe(
+      "Search public media filenames",
+    );
+    browseMock.mockResolvedValueOnce(browsePage([publicItem]));
+    await home.get('input[type="search"]').setValue("hero");
+    await home.get("form.media-picker-search").trigger("submit");
+    await vi.waitFor(() => expect(browseMock).toHaveBeenCalledTimes(1));
+    expect(browseMock.mock.calls[0]?.[0]).not.toHaveProperty("visibility");
+    home.unmount();
+  });
+
+  it("disables the visibility filter while selection is pending", async () => {
+    const publicItem = browseItem("1", "public", "public.png");
+    const wrapper = mountPicker("admin", 600_000, {
+      initialBrowse: browsePage([publicItem]),
+    });
+    await wrapper.findAll('button[role="tab"]')[1]!.trigger("click");
+    await vi.waitFor(() => expect(wrapper.find(".media-picker-item").exists()).toBe(true));
+    const selection = deferred<{ key: string; assetId: string }>();
+    selectMock.mockReturnValueOnce(selection.promise);
+    await wrapper.get('button[aria-label="Select public.png"]').trigger("click");
+    expect(wrapper.get("select").attributes("disabled")).toBeDefined();
+    selection.resolve({ key: "admin_background", assetId: publicItem.assetId });
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Selected public.png."));
+    expect(wrapper.get("select").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 });
