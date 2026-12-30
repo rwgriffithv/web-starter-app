@@ -57,6 +57,29 @@ test.describe("admin at a phone width", () => {
     }
   });
 
+  test("admin media picker Browse visibility filter fits the viewport", async ({ page }) => {
+    test.setTimeout(120_000);
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto("/admin/media");
+      await expect(page.locator(".admin-main")).toBeVisible();
+      const adminPicker = page
+        .getByRole("heading", { name: "Admin Background", exact: true })
+        .locator("..")
+        .locator(".media-picker");
+      await adminPicker.getByRole("tab", { name: "Browse" }).click();
+      const visibility = adminPicker.getByLabel("Visibility");
+      await expect(visibility).toBeVisible();
+      await expectNoHorizontalOverflow(page, `/admin/media admin Browse at ${width}px`);
+      const box = await visibility.boundingBox();
+      expect(box).not.toBeNull();
+      if (box) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
   test("the sidebar is a drawer that closes after navigation", async ({ page }) => {
     await page.goto("/admin");
     await expectAdminHydrated(page);

@@ -175,6 +175,8 @@ test.describe("media backgrounds", () => {
     await expect(adminPicker.getByText(/Target:/)).toContainText(
       "Admin Background",
     );
+    await expect(adminPicker.getByText(/Upload visibility:/)).toContainText("Private");
+    await expect(adminSection).toContainText("Uploads here are stored as private.");
     await adminSection.locator("input[type=file]").setInputFiles(SAMPLE_VIDEO);
     const preview = adminSection.locator(".media-background-preview");
     await expect(preview).toBeVisible({ timeout: 30000 });

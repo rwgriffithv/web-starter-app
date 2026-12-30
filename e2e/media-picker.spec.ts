@@ -7,6 +7,7 @@ import {
   assertSharedCapability,
   collectHydrationWarnings,
   collectMediaUrls,
+  unsignedPath,
 } from "./support/media";
 
 // Requires the media and auth services: `npm run dev` or the E2E wrapper, plus
@@ -316,32 +317,70 @@ test.describe("media picker", () => {
       tagFilter.locator(".media-tag-option").filter({ hasText: tagName }),
     ).toContainText("1 namespace-wide reference");
 
-    // The private target picker rejects public entries and lists private ones.
+    // Admin browse covers both visibilities by default, filters server-side,
+    // and delivers a selected public asset through the private capability path.
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     const adminSection = mediaSection(page, "Admin Background");
     const adminPicker = picker(page, "admin");
+    await expect(adminSection).toContainText(
+      /A selected public asset\s+keeps visibility public/,
+    );
     await adminPicker.getByRole("tab", { name: "Browse" }).click();
-    const adminSearch = adminPicker.getByLabel("Search private media filenames");
+    await expect(adminPicker.locator(".media-picker-hint")).toContainText("public and private");
+    const visibilitySelect = adminPicker.getByLabel("Visibility");
+    await expect(visibilitySelect).toHaveValue("all");
+    const adminSearch = adminPicker.locator(".media-picker-search input[type=search]");
     await adminSearch.fill(publicName);
-    await adminPicker.getByRole("button", { name: /^Search$/ }).click();
-    await expect(adminPicker.getByText("No matches for the active filters.")).toBeVisible();
-    await expect(
-      adminPicker.getByRole("button", { name: `Select ${publicName}` }),
-    ).toHaveCount(0);
-
-    await adminSearch.fill(privateName);
-    await adminPicker.getByRole("button", { name: /^Search$/ }).click();
-    const privateSelect = adminPicker.getByRole("button", {
-      name: `Select ${privateName}`,
+    const allRequest = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/admin/media/picker" &&
+        url.searchParams.get("target") === "admin" &&
+        url.searchParams.get("q") === publicName &&
+        url.searchParams.get("visibility") === "all"
+      );
     });
-    await expect(privateSelect).toBeVisible();
-    await privateSelect.click();
-    await expect(adminPicker.getByText(`Selected ${privateName}.`)).toBeVisible();
+    await adminPicker.getByRole("button", { name: /^Search$/ }).click();
+    await allRequest;
+    const publicAdminSelect = adminPicker.getByRole("button", {
+      name: `Select ${publicName}`,
+    });
+    await expect(publicAdminSelect).toBeVisible();
+    await expect(adminPicker.locator(".media-picker-item")).toContainText("Public");
+
+    const privateFilterRequest = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/admin/media/picker" &&
+        url.searchParams.get("target") === "admin" &&
+        url.searchParams.get("q") === publicName &&
+        url.searchParams.get("visibility") === "private"
+      );
+    });
+    await visibilitySelect.selectOption("private");
+    await privateFilterRequest;
+    await expect(adminPicker.getByText("No matches for the active filters.")).toBeVisible();
+    await expect(publicAdminSelect).toHaveCount(0);
+
+    const publicFilterRequest = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/admin/media/picker" &&
+        url.searchParams.get("target") === "admin" &&
+        url.searchParams.get("q") === publicName &&
+        url.searchParams.get("visibility") === "public"
+      );
+    });
+    await visibilitySelect.selectOption("public");
+    await publicFilterRequest;
+    await expect(publicAdminSelect).toBeVisible();
+    await publicAdminSelect.click();
+    await expect(adminPicker.getByText(`Selected ${publicName}.`)).toBeVisible();
     const adminPreview = adminSection.locator(".media-background-preview");
     await expect(adminPreview).toBeVisible({ timeout: 15000 });
-    const adminUrls = await collectMediaUrls(adminPreview);
-    const adminCapability = assertSharedCapability(adminUrls, page.url());
+    const publicAdminUrls = await collectMediaUrls(adminPreview);
+    const adminCapability = assertSharedCapability(publicAdminUrls, page.url());
     const shellBackground = page.locator(".media-background");
     await expect(shellBackground).toBeVisible({ timeout: 15000 });
     const previewImg = adminPreview.locator("picture img");
@@ -350,6 +389,51 @@ test.describe("media picker", () => {
     await expect(shellBackground.locator("picture img")).toHaveAttribute("src", previewSrc ?? "");
     const shellUrls = await collectMediaUrls(shellBackground);
     expect(assertSharedCapability(shellUrls, page.url())).toBe(adminCapability);
+    const unsignedPrivate = await page.request.get(
+      unsignedPath(publicAdminUrls[0]!, page.url()),
+    );
+    expect(unsignedPrivate.status()).toBe(401);
+    const publicAssetPath = previewSrc?.match(
+      /\/media\/private\/([a-f0-9]{64})\/([^?]+)/,
+    );
+    expect(publicAssetPath).toBeTruthy();
+    const publicAssetResponse = await page.request.get(
+      `/media/public/${publicAssetPath![1]}/${publicAssetPath![2]}`,
+    );
+    expect(publicAssetResponse.status()).toBe(200);
+
+    // Selecting a private library item still works through the same picker.
+    const filterPrivateRequest = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/admin/media/picker" &&
+        url.searchParams.get("target") === "admin" &&
+        url.searchParams.get("q") === publicName &&
+        url.searchParams.get("visibility") === "private"
+      );
+    });
+    await visibilitySelect.selectOption("private");
+    await filterPrivateRequest;
+    await adminSearch.fill(privateName);
+    const privateSearchResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/admin/media/picker" &&
+        url.searchParams.get("target") === "admin" &&
+        url.searchParams.get("q") === privateName &&
+        url.searchParams.get("visibility") === "private"
+      );
+    });
+    await adminPicker.getByRole("button", { name: /^Search$/ }).click();
+    await privateSearchResponse;
+    const privateSelect = adminPicker.getByRole("button", {
+      name: `Select ${privateName}`,
+    });
+    await expect(privateSelect).toBeVisible();
+    await privateSelect.click();
+    await expect(adminPicker.getByText(`Selected ${privateName}.`)).toBeVisible();
+    await expect(adminPreview).toBeVisible({ timeout: 15000 });
+    assertSharedCapability(await collectMediaUrls(adminPreview), page.url());
 
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove admin background" }).click();
