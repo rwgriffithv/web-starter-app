@@ -15,7 +15,8 @@ layout and boundaries.
 - `src/features/<domain>/` owns a domain end to end: `api.ts`, `store.ts`,
   `types.ts`, `views/`, `components/`, and domain composables/helpers.
 - `src/features/<domain>/api.ts` is the domain's only HTTP boundary and calls
-  `src/api/client.ts`; no component may call `fetch` directly.
+  `src/api/client.ts` (the media background upload XHR exception is documented
+  in §3); no component may call `fetch` or `XMLHttpRequest` directly.
 - `src/components/layout/` and `src/components/ui/` hold shared presentational
   components. Shared pure helpers live in `src/lib/`.
 - Cross-feature imports go through shared `src/lib/` or `src/components/`; do
@@ -55,7 +56,10 @@ layout and boundaries.
   into `src/`.
 - All browser API calls go through `src/api/client.ts`:
   `Cache-Control: no-store`, structured envelope parsing, and error
-  normalization live there.
+  normalization live there. Exception: the streaming media background upload
+  in `src/features/media/api.ts` uses `XMLHttpRequest` because `fetch` has no
+  upload-progress events; it stays in the feature API module, and views and
+  components never open transport directly.
 - Action-derived routes use the standard `{ success, data?, error? }` envelope.
   Preserved routes keep their documented response shapes; see
   `docs/architecture/api-parity-inventory.md` for the owner list.

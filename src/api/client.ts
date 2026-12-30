@@ -1,6 +1,7 @@
 /**
  * The sole browser fetch boundary. Feature API modules call these helpers;
- * no view or component calls fetch/XMLHttpRequest directly.
+ * no view or component calls fetch/XMLHttpRequest directly. The media
+ * background upload's XHR path is documented in rules/typescript-vue.md §3.
  */
 export class ApiError extends Error {
   readonly status: number;
