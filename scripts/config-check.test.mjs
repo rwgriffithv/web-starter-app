@@ -38,6 +38,9 @@ function appRoot() {
       "\tDefaultHTTPWriteTimeout = 4 * time.Minute",
       "\tDefaultHTTPIdleTimeout = 120 * time.Second",
       "\tDefaultMediaUploadTimeout = 10 * time.Minute",
+      "\tDefaultMediaUploadCapabilitiesPerUser = 10",
+      "\tDefaultMediaUploadWindowMillis = 60000",
+      "\tDefaultMediaUploadMaxParallel = 3",
       "\tDefaultMessageContentMaxKeys = 4",
       ")",
     ].join("\n"),
@@ -51,6 +54,9 @@ function appRoot() {
       "# APP_HTTP_WRITE_TIMEOUT=4m",
       "# APP_HTTP_IDLE_TIMEOUT=120s",
       "# MEDIA_UPLOAD_TIMEOUT=10m",
+      "# MEDIA_UPLOAD_CAPABILITIES_PER_USER=10",
+      "# MEDIA_UPLOAD_WINDOW_MS=60000",
+      "# MEDIA_UPLOAD_MAX_PARALLEL=3",
       "# MESSAGE_CONTENT_PREVIOUS_KEYS and MESSAGE_CONTENT_MAX_KEYS are documented in the toolkit template.",
     ].join("\n"),
   );
@@ -114,6 +120,9 @@ describe("config-check app default drift", () => {
         "# APP_HTTP_WRITE_TIMEOUT=3m",
         "# APP_HTTP_IDLE_TIMEOUT=120s",
         "# MEDIA_UPLOAD_TIMEOUT=9m",
+        "# MEDIA_UPLOAD_CAPABILITIES_PER_USER=10",
+        "# MEDIA_UPLOAD_WINDOW_MS=60000",
+        "# MEDIA_UPLOAD_MAX_PARALLEL=4",
       ].join("\n"),
     );
     writeFile(root, "web-deploy-env/templates/.env.example", "# MESSAGE_CONTENT_MAX_KEYS=5\n");
@@ -123,20 +132,33 @@ describe("config-check app default drift", () => {
       expect.arrayContaining([
         expect.stringContaining("APP_HTTP_WRITE_TIMEOUT=3m"),
         expect.stringContaining("MEDIA_UPLOAD_TIMEOUT=9m"),
+        expect.stringContaining("MEDIA_UPLOAD_MAX_PARALLEL=4"),
         expect.stringContaining("MESSAGE_CONTENT_MAX_KEYS=5"),
       ]),
     );
   });
 
-  it("reports missing or malformed duration documentation", () => {
+  it("reports missing or malformed duration and integer documentation", () => {
     const root = appRoot();
-    writeFile(root, ".env.example", "# APP_HTTP_READ_TIMEOUT=not-a-duration\n");
+    writeFile(
+      root,
+      ".env.example",
+      [
+        "# APP_HTTP_READ_TIMEOUT=not-a-duration",
+        "# MEDIA_UPLOAD_CAPABILITIES_PER_USER=ten",
+        "# MEDIA_UPLOAD_WINDOW_MS=60000",
+        "# MEDIA_UPLOAD_MAX_PARALLEL=3",
+      ].join("\n"),
+    );
     const errors = [];
     checkAppDefaultDrift(root, errors);
     expect(errors).toEqual(
       expect.arrayContaining([
         expect.stringContaining("APP_HTTP_READ_TIMEOUT is not documented with a duration"),
         expect.stringContaining("APP_HTTP_READ_HEADER_TIMEOUT"),
+        expect.stringContaining(
+          "MEDIA_UPLOAD_CAPABILITIES_PER_USER is not documented with an integer",
+        ),
       ]),
     );
   });

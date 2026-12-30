@@ -13,12 +13,15 @@ import (
 )
 
 const (
-	DefaultHTTPReadHeaderTimeout = 10 * time.Second
-	DefaultHTTPReadTimeout       = 45 * time.Second
-	DefaultHTTPWriteTimeout      = 4 * time.Minute
-	DefaultHTTPIdleTimeout       = 120 * time.Second
-	DefaultMediaUploadTimeout    = 10 * time.Minute
-	DefaultMessageContentMaxKeys = 4
+	DefaultHTTPReadHeaderTimeout          = 10 * time.Second
+	DefaultHTTPReadTimeout                = 45 * time.Second
+	DefaultHTTPWriteTimeout               = 4 * time.Minute
+	DefaultHTTPIdleTimeout                = 120 * time.Second
+	DefaultMediaUploadTimeout             = 10 * time.Minute
+	DefaultMediaUploadCapabilitiesPerUser = 10
+	DefaultMediaUploadWindowMillis        = 60000
+	DefaultMediaUploadMaxParallel         = 3
+	DefaultMessageContentMaxKeys          = 4
 
 	maxConfiguredDuration = 24 * time.Hour
 )
@@ -52,10 +55,12 @@ type Config struct {
 
 	MediaUploadCapabilitiesPerUser int
 	MediaUploadWindowMillis        int
+	MediaUploadMaxParallel         int
 }
 
-// ApplyTimeoutDefaults normalizes zero-valued programmatic timeout fields.
-// Runtime configuration from Load already has validated explicit values.
+// ApplyTimeoutDefaults normalizes zero-valued programmatic timeout and media
+// upload fields. Runtime configuration from Load already has validated
+// explicit values.
 func ApplyTimeoutDefaults(cfg Config) Config {
 	if cfg.HTTPReadHeaderTimeout == 0 {
 		cfg.HTTPReadHeaderTimeout = DefaultHTTPReadHeaderTimeout
@@ -74,6 +79,15 @@ func ApplyTimeoutDefaults(cfg Config) Config {
 	}
 	if cfg.MessageContentMaxKeys == 0 {
 		cfg.MessageContentMaxKeys = DefaultMessageContentMaxKeys
+	}
+	if cfg.MediaUploadCapabilitiesPerUser == 0 {
+		cfg.MediaUploadCapabilitiesPerUser = DefaultMediaUploadCapabilitiesPerUser
+	}
+	if cfg.MediaUploadWindowMillis == 0 {
+		cfg.MediaUploadWindowMillis = DefaultMediaUploadWindowMillis
+	}
+	if cfg.MediaUploadMaxParallel == 0 {
+		cfg.MediaUploadMaxParallel = DefaultMediaUploadMaxParallel
 	}
 	return cfg
 }
@@ -126,10 +140,30 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	mediaUploadCapabilities, err := positiveIntStrictEnv("MEDIA_UPLOAD_CAPABILITIES_PER_USER", DefaultMediaUploadCapabilitiesPerUser)
+	if err != nil {
+		return Config{}, err
+	}
+	mediaUploadWindowMillis, err := positiveIntStrictEnv("MEDIA_UPLOAD_WINDOW_MS", DefaultMediaUploadWindowMillis)
+	if err != nil {
+		return Config{}, err
+	}
+	mediaUploadMaxParallel, err := positiveIntStrictEnv("MEDIA_UPLOAD_MAX_PARALLEL", DefaultMediaUploadMaxParallel)
+	if err != nil {
+		return Config{}, err
+	}
+	publicOrigin := strings.TrimSpace(os.Getenv("PUBLIC_ORIGIN"))
+	if publicOrigin != "" {
+		canonical, parseErr := ParsePublicOrigin(publicOrigin)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("PUBLIC_ORIGIN: %w", parseErr)
+		}
+		publicOrigin = canonical
+	}
 	cfg := Config{
 		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		AppServerPort:     port,
-		PublicOrigin:      strings.TrimSpace(os.Getenv("PUBLIC_ORIGIN")),
+		PublicOrigin:      publicOrigin,
 		AppName:           envOr("APP_NAME", "WebStarter"),
 		AuthServiceURL:    strings.TrimRight(envOr("AUTH_SERVICE_URL", "http://auth:8082"), "/"),
 		AuthAPIToken:      strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
@@ -143,23 +177,19 @@ func Load() (Config, error) {
 		MessageContentKey: strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_KEY")),
 		LogLevel:          logLevel,
 
-		HTTPReadHeaderTimeout:      readHeaderTimeout,
-		HTTPReadTimeout:            readTimeout,
-		HTTPWriteTimeout:           writeTimeout,
-		HTTPIdleTimeout:            idleTimeout,
-		MediaUploadTimeout:         mediaUploadTimeout,
-		MessageContentPreviousKeys: strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_PREVIOUS_KEYS")),
-		MessageContentMaxKeys:      contentMaxKeys,
+		HTTPReadHeaderTimeout:          readHeaderTimeout,
+		HTTPReadTimeout:                readTimeout,
+		HTTPWriteTimeout:               writeTimeout,
+		HTTPIdleTimeout:                idleTimeout,
+		MediaUploadTimeout:             mediaUploadTimeout,
+		MessageContentPreviousKeys:     strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_PREVIOUS_KEYS")),
+		MessageContentMaxKeys:          contentMaxKeys,
+		MediaUploadCapabilitiesPerUser: mediaUploadCapabilities,
+		MediaUploadWindowMillis:        mediaUploadWindowMillis,
+		MediaUploadMaxParallel:         mediaUploadMaxParallel,
 	}
-	cfg.MediaUploadCapabilitiesPerUser = positiveIntEnv("MEDIA_UPLOAD_CAPABILITIES_PER_USER", 10)
-	cfg.MediaUploadWindowMillis = positiveIntEnv("MEDIA_UPLOAD_WINDOW_MS", 60000)
 	if cfg.DatabaseURL == "" {
 		cfg.DatabaseURL = "file:data/app/sqlite/dev.db"
-	}
-	if cfg.PublicOrigin != "" {
-		if _, err := ParsePublicOrigin(cfg.PublicOrigin); err != nil {
-			return Config{}, fmt.Errorf("PUBLIC_ORIGIN: %w", err)
-		}
 	}
 	cfg.ListenAddr = net.JoinHostPort("0.0.0.0", strconv.Itoa(port))
 	return cfg, nil
@@ -176,18 +206,6 @@ func parseLogLevel(raw string) (string, error) {
 	default:
 		return "", errors.New("LOG_LEVEL must be one of debug, info, warn, error")
 	}
-}
-
-func positiveIntEnv(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(raw)
-	if err != nil || parsed < 1 {
-		return fallback
-	}
-	return parsed
 }
 
 func positiveIntStrictEnv(key string, fallback int) (int, error) {
@@ -243,5 +261,9 @@ func ParsePublicOrigin(raw string) (string, error) {
 	if u.Path != "" && u.Path != "/" {
 		return "", errors.New("origin must not contain a path")
 	}
-	return u.Scheme + "://" + u.Host, nil
+	host := strings.ToLower(u.Host)
+	if port := u.Port(); (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	return strings.ToLower(u.Scheme) + "://" + host, nil
 }

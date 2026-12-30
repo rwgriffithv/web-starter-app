@@ -12,7 +12,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		"AUTH_API_TOKEN", "AUTH_CLIENT_ID", "MEDIA_SERVICE_URL", "MEDIA_API_TOKEN",
 		"SPEECH_SERVICE_URL", "SPEECH_API_TOKEN", "MESSAGE_SERVICE_URL", "MESSAGE_API_TOKEN",
 		"MESSAGE_CONTENT_KEY", "MEDIA_UPLOAD_CAPABILITIES_PER_USER", "MEDIA_UPLOAD_WINDOW_MS",
-		"LOG_LEVEL",
+		"MEDIA_UPLOAD_MAX_PARALLEL", "LOG_LEVEL",
 		"APP_HTTP_READ_HEADER_TIMEOUT", "APP_HTTP_READ_TIMEOUT", "APP_HTTP_WRITE_TIMEOUT",
 		"APP_HTTP_IDLE_TIMEOUT", "MEDIA_UPLOAD_TIMEOUT",
 		"MESSAGE_CONTENT_PREVIOUS_KEYS", "MESSAGE_CONTENT_MAX_KEYS",
@@ -33,7 +33,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		cfg.MessageServiceURL != "http://message:8084" || cfg.SpeechServiceURL != "" {
 		t.Fatalf("service URLs = %q %q %q %q", cfg.AuthServiceURL, cfg.MediaServiceURL, cfg.MessageServiceURL, cfg.SpeechServiceURL)
 	}
-	if cfg.AuthClientID != "app" || cfg.MediaUploadCapabilitiesPerUser != 10 || cfg.MediaUploadWindowMillis != 60000 {
+	if cfg.AuthClientID != "app" || cfg.MediaUploadCapabilitiesPerUser != DefaultMediaUploadCapabilitiesPerUser ||
+		cfg.MediaUploadWindowMillis != DefaultMediaUploadWindowMillis ||
+		cfg.MediaUploadMaxParallel != DefaultMediaUploadMaxParallel {
 		t.Fatalf("limits = %+v", cfg)
 	}
 	if cfg.LogLevel != "info" {
@@ -49,12 +51,13 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	}
 
 	t.Setenv("APP_SERVER_PORT", "3187")
-	t.Setenv("PUBLIC_ORIGIN", "https://example.test/")
+	t.Setenv("PUBLIC_ORIGIN", "HTTPS://Example.TEST:443/")
 	t.Setenv("AUTH_SERVICE_URL", " http://auth.test:8082/ ")
 	t.Setenv("SPEECH_SERVICE_URL", "http://speech.test:8085/")
 	t.Setenv("MESSAGE_CONTENT_KEY", " 0123456789abcdef ")
 	t.Setenv("MEDIA_UPLOAD_CAPABILITIES_PER_USER", "3")
-	t.Setenv("MEDIA_UPLOAD_WINDOW_MS", "not-a-number")
+	t.Setenv("MEDIA_UPLOAD_WINDOW_MS", "120000")
+	t.Setenv("MEDIA_UPLOAD_MAX_PARALLEL", "5")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatal(err)
@@ -62,12 +65,31 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if cfg.AppServerPort != 3187 || cfg.ListenAddr != "0.0.0.0:3187" {
 		t.Fatalf("override port = %d %q", cfg.AppServerPort, cfg.ListenAddr)
 	}
-	if cfg.PublicOrigin != "https://example.test/" || cfg.AuthServiceURL != "http://auth.test:8082" ||
+	if cfg.PublicOrigin != "https://example.test" || cfg.AuthServiceURL != "http://auth.test:8082" ||
 		cfg.SpeechServiceURL != "http://speech.test:8085" || cfg.MessageContentKey != "0123456789abcdef" {
 		t.Fatalf("normalized values = %+v", cfg)
 	}
-	if cfg.MediaUploadCapabilitiesPerUser != 3 || cfg.MediaUploadWindowMillis != 60000 {
-		t.Fatalf("limit fallback = %+v", cfg)
+	if cfg.MediaUploadCapabilitiesPerUser != 3 || cfg.MediaUploadWindowMillis != 120000 || cfg.MediaUploadMaxParallel != 5 {
+		t.Fatalf("limit overrides = %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidMediaUploadLimits(t *testing.T) {
+	keys := []string{
+		"MEDIA_UPLOAD_CAPABILITIES_PER_USER", "MEDIA_UPLOAD_WINDOW_MS", "MEDIA_UPLOAD_MAX_PARALLEL",
+	}
+	for _, key := range keys {
+		t.Setenv(key, "")
+	}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			for _, raw := range []string{"0", "-1", "abc", "1.5"} {
+				t.Setenv(key, raw)
+				if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("%s=%q error = %v", key, raw, err)
+				}
+			}
+		})
 	}
 }
 
@@ -240,6 +262,9 @@ func TestParsePublicOrigin(t *testing.T) {
 		"https://example.test:8443":       "https://example.test:8443",
 		"https://griffith-dev.com":        "https://griffith-dev.com",
 		"https://sub-domain.example.test": "https://sub-domain.example.test",
+		"HTTPS://Example.TEST:443/":       "https://example.test",
+		"http://Example.TEST:80/":         "http://example.test",
+		"http://[::1]:80/":                "http://[::1]",
 	} {
 		got, err := ParsePublicOrigin(input)
 		if err != nil || got != want {

@@ -35,7 +35,7 @@ func (s *Server) handleAdminMedia(w http.ResponseWriter, r *http.Request) {
 		"adminPicker":       adminPicker,
 		"pickerTags":        pickerTags,
 		"mediaSettings":     mediaSettings,
-		"uploadMaxParallel": uploadMaxParallel(),
+		"uploadMaxParallel": s.Cfg.MediaUploadMaxParallel,
 		"uploadTimeoutMs":   s.Cfg.MediaUploadTimeout.Milliseconds(),
 	})
 }
@@ -219,7 +219,7 @@ func (s *Server) handleAdminMediaLibrary(w http.ResponseWriter, r *http.Request)
 		"tagsUnavailable":      tagsUnavailable,
 		"listError":            listError,
 		"urlScope":             scope,
-		"maxParallel":          uploadMaxParallel(),
+		"maxParallel":          s.Cfg.MediaUploadMaxParallel,
 		"uploadTimeoutMs":      s.Cfg.MediaUploadTimeout.Milliseconds(),
 		"total":                total,
 		"from":                 from,

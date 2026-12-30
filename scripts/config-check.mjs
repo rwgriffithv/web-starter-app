@@ -452,6 +452,32 @@ export function checkAppDefaultDrift(root, errors) {
       );
     }
   }
+  const intDefaults = [
+    [
+      "MEDIA_UPLOAD_CAPABILITIES_PER_USER",
+      "DefaultMediaUploadCapabilitiesPerUser",
+      parentExample,
+      ".env.example",
+    ],
+    ["MEDIA_UPLOAD_WINDOW_MS", "DefaultMediaUploadWindowMillis", parentExample, ".env.example"],
+    ["MEDIA_UPLOAD_MAX_PARALLEL", "DefaultMediaUploadMaxParallel", parentExample, ".env.example"],
+  ];
+  for (const [key, constant, example, exampleName] of intDefaults) {
+    const expected = parseGoIntConstant(source, constant);
+    const documented = example === null ? null : parseExample(example).documented.get(key);
+    const documentedValue = documented?.at(-1)?.trim().split(/\s+/)[0] ?? "";
+    const actual = /^\d+$/.test(documentedValue) ? Number(documentedValue) : null;
+    if (expected === null) {
+      addIssue(errors, `app defaults: could not parse ${constant} from config.go`);
+    } else if (actual === null) {
+      addIssue(errors, `app defaults: ${key} is not documented with an integer in ${exampleName}`);
+    } else if (actual !== expected) {
+      addIssue(
+        errors,
+        `app defaults: ${key}=${documentedValue} in ${exampleName} does not match ${constant} (${expected})`,
+      );
+    }
+  }
   if (toolkitExample === null) {
     addIssue(errors, "app defaults: missing web-deploy-env/templates/.env.example");
   } else {
