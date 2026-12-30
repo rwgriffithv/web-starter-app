@@ -402,8 +402,8 @@ func (s *Server) handleMessageSetMemberRole(w http.ResponseWriter, r *http.Reque
 		writeMessageError(w, "That username is not available.", nil)
 		return
 	}
-	// The frontend passes a resolved auth subject in the path. Accept plain
-	// usernames as a fallback for parity with the legacy action.
+	// The browser form submits an entered username; accept either that
+	// username or an already-resolved auth subject in the path.
 	if !strings.HasPrefix(inputSub, "auth|") && !strings.HasPrefix(inputSub, "sub_") {
 		if resolved, rejected := s.resolveRecipientUsernames(ctx, []string{inputSub}, user.Sub, false); len(rejected) == 0 && len(resolved) == 1 {
 			// Only remap when lookup succeeds; otherwise use the path verbatim.

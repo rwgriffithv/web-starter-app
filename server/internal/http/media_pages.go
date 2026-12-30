@@ -207,10 +207,6 @@ func parseLibraryURLState(r *http.Request) libraryURLState {
 		if parsed, err := strconv.Atoi(rawOffset); err == nil && parsed >= 0 {
 			offset = clampMediaOffset(parsed)
 		}
-	} else if rawPage := q.Get("page"); rawPage != "" {
-		if parsed, err := strconv.Atoi(rawPage); err == nil && parsed >= 1 {
-			offset = clampMediaOffset((parsed - 1) * mediamodel.LibraryPageSize)
-		}
 	}
 	kinds, _ := parseKindsParam(q["kinds"])
 	return libraryURLState{Visibility: visibility, Q: qValue, Tag: tag, Offset: offset, Limit: mediamodel.LibraryPageSize, Kinds: kinds}

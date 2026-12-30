@@ -1191,14 +1191,11 @@ export async function fetchMessageGroups(
 
 export async function fetchConversationDetail(
   groupId: string,
-  params: { cursor?: string; members?: boolean } = {},
+  params: { cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<ConversationDetailData> {
   const data = await apiGet<unknown>(
-    withQuery(`/api/messages/groups/${encodeURIComponent(groupId)}`, [
-      ["cursor", params.cursor],
-      ["members", params.members === false ? "0" : "1"],
-    ]),
+    withQuery(`/api/messages/groups/${encodeURIComponent(groupId)}`, [["cursor", params.cursor]]),
     signal,
   );
   return normalizeConversationDetailData(data);
@@ -1258,13 +1255,12 @@ export async function fetchOutboxDetail(
 
 export async function fetchThreadDetail(
   id: string,
-  params: { cursor?: string; box?: string; rootDelivery?: string } = {},
+  params: { cursor?: string; rootDelivery?: string } = {},
   signal?: AbortSignal,
 ): Promise<ThreadDetailData> {
   const data = await apiGet<unknown>(
     withQuery(`/api/messages/threads/${encodeURIComponent(id)}`, [
       ["cursor", params.cursor],
-      ["box", params.box],
       ["rootDelivery", params.rootDelivery],
     ]),
     signal,

@@ -1,30 +1,31 @@
 # BFF API parity inventory
 
-This table is the current-shape route contract between the Vue SPA and the Go
-`server/`. Every legacy page/layout read and all 68 ported action functions map
-to a route owned by `server/internal/http`.
+This document is the current-shape route contract between the Vue SPA and the
+Go `server/`. Every browser page/layout read and action maps to a route owned
+by `server/internal/http`.
 
 ## Conventions
 
 - All `/api/*` responses carry `Cache-Control: no-store`.
-- Preserved routes (marked _preserved_) keep their existing response shapes:
-  `GET /api/auth/session`, `GET /api/health`, `GET /api/media/background-status`,
-  `POST /api/speech/capability`, and `POST /api/admin/media/{upload,
-  upload-capability,finalize,derivative-status}`. Protected/admin routes return
-  `503 auth_unavailable` when the auth service or role store cannot be resolved;
-  authenticated non-admins receive `403 forbidden`. Media upload and library
-  pages include required `uploadTimeoutMs`.
+- Non-envelope routes (marked _preserved_) keep their documented response
+  shapes: `GET /api/auth/session`, `GET /api/health`,
+  `GET /api/media/background-status`, `POST /api/speech/capability`, and
+  `POST /api/admin/media/{upload,upload-capability,finalize,derivative-status}`.
+  Protected/admin routes return `503 auth_unavailable` when the auth service or
+  role store cannot be resolved; authenticated non-admins receive
+  `403 forbidden`. Media upload and library pages include required
+  `uploadTimeoutMs`.
 - All action-derived routes use the standard envelope:
   `{ "success": true, "data": ... }` or `{ "success": false, "error": "..." }`.
 - Read-like actions are `GET` endpoints; every browser mutation runs the
   same-origin `Origin` check (missing `Origin` allowed) and resolves identity
   only from the session cookie. Admin endpoints require the app role `admin`.
-- Request bodies mirror the field names used by the legacy forms/actions unless
-  noted; response `data` mirrors the legacy action return/page props.
+- Request bodies use the route's current field names; response `data` carries
+  the page or action payload unless a non-envelope route documents otherwise.
 
 ## Auth, site, verification
 
-| Legacy operation                   | Route                               | Notes                                                                              |
+| Operation                          | Route                               | Notes                                                                              |
 | ---------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------- |
 | `login` action                     | `POST /api/auth/login`              | Sets `__Host-app_session`; returns `{redirect}`                                    |
 | `logout` action                    | `POST /api/auth/logout`             | Revokes session, clears cookie                                                     |
@@ -39,7 +40,7 @@ to a route owned by `server/internal/http`.
 
 ## Admin: users, sessions, auth, settings
 
-| Legacy operation               | Route                                                |
+| Operation                      | Route                                                |
 | ------------------------------ | ---------------------------------------------------- |
 | admin dashboard page read      | `GET /api/admin/dashboard`                           |
 | admin auth page read           | `GET /api/admin/auth/settings`                       |
@@ -66,7 +67,7 @@ to a route owned by `server/internal/http`.
 
 ## Admin: speech
 
-| Legacy operation                          | Route                                                                              |
+| Operation                                 | Route                                                                              |
 | ----------------------------------------- | ---------------------------------------------------------------------------------- |
 | admin speech page read                    | `GET /api/admin/speech`                                                            |
 | `saveSpeechSettings`                      | `PATCH /api/admin/speech/settings`                                                 |
@@ -76,28 +77,28 @@ to a route owned by `server/internal/http`.
 
 ## Admin: media
 
-| Legacy operation                   | Route                                                           |
-| ---------------------------------- | --------------------------------------------------------------- |
-| admin media page read              | `GET /api/admin/media`                                          |
-| `saveMediaSettings`                | `PATCH /api/admin/media/settings`                               |
-| `clearBackground`                  | `POST /api/admin/media/backgrounds/clear`                       |
-| admin library page read            | `GET /api/admin/media/library?page=&q=&tag=&visibility=&kinds=` |
-| asset detail page read             | `GET /api/admin/media/asset/{id}`                               |
-| `deleteLibraryItemAction`          | `DELETE /api/admin/media/library/items/{assetId}`               |
-| `setLibraryItemTagsAction`         | `PUT /api/admin/media/library/items/{assetId}/tags`             |
-| `listLibraryTagsAction`            | `GET /api/admin/media/library/tags?q=&limit=&offset=`           |
-| `createLibraryTagAction`           | `POST /api/admin/media/library/tags`                            |
-| `renameLibraryTagAction`           | `PATCH /api/admin/media/library/tags/{tagId}`                   |
-| `deleteLibraryTagAction`           | `DELETE /api/admin/media/library/tags/{tagId}`                  |
-| `browseMediaPickerAction`          | `GET /api/admin/media/picker?target=&q=&tag=&cursor=`           |
-| `listMediaPickerTagsAction`        | `GET /api/admin/media/picker/tags?q=&limit=&offset=`            |
-| `selectMediaPickerAction`          | `POST /api/admin/media/picker/select`                           |
-| `reconcileMediaPickerUploadAction` | `POST /api/admin/media/picker/reconcile`                        |
-| background upload route            | `POST /api/admin/media/upload?target=&filename=` _preserved_    |
-| upload capability route            | `POST /api/admin/media/upload-capability` _preserved_           |
-| finalize route                     | `POST /api/admin/media/finalize` _preserved_                    |
-| derivative status route            | `POST /api/admin/media/derivative-status` _preserved_           |
-| public background status           | `GET /api/media/background-status?assetId=` _preserved_         |
+| Operation                          | Route                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| admin media page read              | `GET /api/admin/media`                                                                                         |
+| `saveMediaSettings`                | `PATCH /api/admin/media/settings`                                                                              |
+| `clearBackground`                  | `POST /api/admin/media/backgrounds/clear`                                                                      |
+| admin library page read            | `GET /api/admin/media/library?visibility=&q=&tag=&offset=&kinds=` (repeatable `kinds`; fixed page size 24)     |
+| asset detail page read             | `GET /api/admin/media/asset/{id}`                                                                              |
+| `deleteLibraryItemAction`          | `DELETE /api/admin/media/library/items/{assetId}`                                                              |
+| `setLibraryItemTagsAction`         | `PUT /api/admin/media/library/items/{assetId}/tags`                                                            |
+| `listLibraryTagsAction`            | `GET /api/admin/media/library/tags?q=&limit=&offset=`                                                          |
+| `createLibraryTagAction`           | `POST /api/admin/media/library/tags`                                                                           |
+| `renameLibraryTagAction`           | `PATCH /api/admin/media/library/tags/{tagId}`                                                                  |
+| `deleteLibraryTagAction`           | `DELETE /api/admin/media/library/tags/{tagId}`                                                                 |
+| `browseMediaPickerAction`          | `GET /api/admin/media/picker?target=&q=&tag=&offset=&limit=&kinds=` (repeatable `kinds`; default page size 12) |
+| `listMediaPickerTagsAction`        | `GET /api/admin/media/picker/tags?q=&limit=&offset=`                                                           |
+| `selectMediaPickerAction`          | `POST /api/admin/media/picker/select`                                                                          |
+| `reconcileMediaPickerUploadAction` | `POST /api/admin/media/picker/reconcile`                                                                       |
+| background upload route            | `POST /api/admin/media/upload?target=&filename=` _preserved_                                                   |
+| upload capability route            | `POST /api/admin/media/upload-capability` _preserved_                                                          |
+| finalize route                     | `POST /api/admin/media/finalize` _preserved_                                                                   |
+| derivative status route            | `POST /api/admin/media/derivative-status` _preserved_                                                          |
+| public background status           | `GET /api/media/background-status?assetId=` _preserved_                                                        |
 
 `POST /api/admin/media/library/tags` is an idempotent get-or-create by
 normalized name: a new definition or the existing canonical tag is returned.
@@ -113,63 +114,63 @@ semantics to the [media server docs](../../web-deploy-env/docs/media-server.md).
 
 ## Admin: messages
 
-| Legacy operation                 | Route                                                      |
-| -------------------------------- | ---------------------------------------------------------- |
-| admin messages page read         | `GET /api/admin/messages`                                  |
-| `saveMessageLabelCatalogAction`  | `PUT /api/admin/messages/label-catalog`                    |
-| `saveMessageSettingsAction`      | `PATCH /api/admin/messages/settings`                       |
-| `runMessageGcAction`             | `POST /api/admin/messages/gc` (async trigger, 202 `{run}`) |
-| GC status read                   | `GET /api/admin/messages/gc` (`{run}` or `{run:null}`)     |
-| admin email jobs read            | `GET /api/admin/messages/email-jobs?state=&limit=&cursor=` |
-| retry admin email job            | `POST /api/admin/messages/email-jobs/{id}/retry`           |
-| admin groups page read           | `GET /api/admin/messages/groups`                           |
-| admin moderation page read       | `GET /api/admin/messages/moderation?dview=&...`            |
-| `saveModerationBlockWordsAction` | `PUT /api/admin/messages/moderation/block-words`           |
-| `revokeModerationWarningAction`  | `POST /api/admin/messages/moderation/warnings/revoke`      |
-| admin broadcast page read        | `GET /api/admin/messages/broadcast`                        |
-| `startBroadcastAction`           | `POST /api/admin/messages/broadcast/start`                 |
-| `advanceBroadcastAction`         | `POST /api/admin/messages/broadcast/advance`               |
-| `abandonBroadcastAction`         | `POST /api/admin/messages/broadcast/abandon`               |
+| Operation                        | Route                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| admin messages page read         | `GET /api/admin/messages`                                                                                     |
+| `saveMessageLabelCatalogAction`  | `PUT /api/admin/messages/label-catalog`                                                                       |
+| `saveMessageSettingsAction`      | `PATCH /api/admin/messages/settings`                                                                          |
+| `runMessageGcAction`             | `POST /api/admin/messages/gc` (async trigger, 202 `{run}`)                                                    |
+| GC status read                   | `GET /api/admin/messages/gc` (`{run}` or `{run:null}`)                                                        |
+| admin email jobs read            | `GET /api/admin/messages/email-jobs?state=&limit=&cursor=`                                                    |
+| retry admin email job            | `POST /api/admin/messages/email-jobs/{id}/retry`                                                              |
+| admin groups page read           | `GET /api/admin/messages/groups?cursor=&fanoutCursor=`                                                        |
+| admin moderation page read       | `GET /api/admin/messages/moderation?q=&banStatus=&warningStatus=&minWarnings=&sort=&dir=&page=&cursor=&user=` |
+| `saveModerationBlockWordsAction` | `PUT /api/admin/messages/moderation/block-words`                                                              |
+| `revokeModerationWarningAction`  | `POST /api/admin/messages/moderation/warnings/revoke`                                                         |
+| admin broadcast page read        | `GET /api/admin/messages/broadcast?broadcast=`                                                                |
+| `startBroadcastAction`           | `POST /api/admin/messages/broadcast/start`                                                                    |
+| `advanceBroadcastAction`         | `POST /api/admin/messages/broadcast/advance`                                                                  |
+| `abandonBroadcastAction`         | `POST /api/admin/messages/broadcast/abandon`                                                                  |
 
 ## Messages (user)
 
-| Legacy operation                         | Route                                                 |
-| ---------------------------------------- | ----------------------------------------------------- |
-| messages layout read                     | `GET /api/messages/layout`                            |
-| groups list page read                    | `GET /api/messages/groups?cursor=`                    |
-| conversation detail page read            | `GET /api/messages/groups/{id}?cursor=&members=`      |
-| new conversation page read               | `GET /api/messages/new?type=group\|direct`            |
-| inbox page read                          | `GET /api/messages/inbox?cursor=`                     |
-| inbox detail page read                   | `GET /api/messages/inbox/{id}`                        |
-| outbox page read                         | `GET /api/messages/outbox?cursor=`                    |
-| outbox detail page read                  | `GET /api/messages/outbox/{id}`                       |
-| thread detail page read                  | `GET /api/messages/threads/{id}?cursor=&box=`         |
-| settings page read                       | `GET /api/messages/settings`                          |
-| confirm address page read                | `GET /api/messages/settings/confirm?token=`           |
-| `createConversationAction`               | `POST /api/messages/groups`                           |
-| `sendConversationMessageAction`          | `POST /api/messages/groups/{id}/messages`             |
-| `updateConversationSettingsAction`       | `PATCH /api/messages/groups/{id}`                     |
-| `deleteConversationAction`               | `DELETE /api/messages/groups/{id}`                    |
-| `addConversationMembersAction`           | `POST /api/messages/groups/{id}/members`              |
-| `removeConversationMembersAction`        | `DELETE /api/messages/groups/{id}/members`            |
-| `setConversationMemberRoleAction`        | `PATCH /api/messages/groups/{id}/members/{sub}`       |
-| `loadGroupWrapSetupContextAction` (read) | `GET /api/messages/groups/{id}/wrap-setup`            |
-| `submitInitialGroupWrapsAction`          | `POST /api/messages/groups/{id}/wraps`                |
-| `submitWrapRepairsAction`                | `POST /api/messages/groups/{id}/wrap-repairs`         |
-| `dismissModerationWarningAction`         | `POST /api/messages/moderation/warnings/{id}/dismiss` |
-| `setInboxStateAction`                    | `PATCH /api/messages/inbox/{id}`                      |
-| `deleteInboxAction`                      | `DELETE /api/messages/inbox/{id}`                     |
-| `sendDirectMessageAction`                | `POST /api/messages/direct`                           |
-| `retryFanoutAction`                      | `POST /api/messages/outbox/{id}/retry`                |
-| `saveDisplayNameAction`                  | `PATCH /api/messages/settings/profile`                |
-| `saveAddressAction`                      | `PUT /api/messages/settings/address`                  |
-| `removeAddressAction`                    | `DELETE /api/messages/settings/address`               |
-| `confirmAddressAction`                   | `POST /api/messages/settings/address/confirm`         |
-| `savePreferencesAction`                  | `PUT /api/messages/settings/preferences`              |
-| `addMuteAction`                          | `POST /api/messages/settings/mutes`                   |
-| `removeMuteAction`                       | `DELETE /api/messages/settings/mutes/{sub}`           |
-| `registerCryptoIdentityAction`           | `POST /api/messages/crypto/identity`                  |
-| `updateCryptoBackupAction`               | `PUT /api/messages/crypto/backup`                     |
-| `resetCryptoIdentityAction`              | `POST /api/messages/crypto/identity/reset`            |
-| `createThreadAction`                     | `POST /api/messages/threads`                          |
-| `sendThreadReplyAction`                  | `POST /api/messages/threads/{id}/replies`             |
+| Operation                                | Route                                                  |
+| ---------------------------------------- | ------------------------------------------------------ |
+| messages layout read                     | `GET /api/messages/layout`                             |
+| groups list page read                    | `GET /api/messages/groups?cursor=`                     |
+| conversation detail page read            | `GET /api/messages/groups/{id}?cursor=`                |
+| new conversation page read               | `GET /api/messages/new?type=group\|direct`             |
+| inbox page read                          | `GET /api/messages/inbox?state=&cursor=`               |
+| inbox detail page read                   | `GET /api/messages/inbox/{id}`                         |
+| outbox page read                         | `GET /api/messages/outbox?cursor=`                     |
+| outbox detail page read                  | `GET /api/messages/outbox/{id}?deliveriesCursor=`      |
+| thread detail page read                  | `GET /api/messages/threads/{id}?cursor=&rootDelivery=` |
+| settings page read                       | `GET /api/messages/settings`                           |
+| confirm address page read                | `GET /api/messages/settings/confirm?token=`            |
+| `createConversationAction`               | `POST /api/messages/groups`                            |
+| `sendConversationMessageAction`          | `POST /api/messages/groups/{id}/messages`              |
+| `updateConversationSettingsAction`       | `PATCH /api/messages/groups/{id}`                      |
+| `deleteConversationAction`               | `DELETE /api/messages/groups/{id}`                     |
+| `addConversationMembersAction`           | `POST /api/messages/groups/{id}/members`               |
+| `removeConversationMembersAction`        | `DELETE /api/messages/groups/{id}/members`             |
+| `setConversationMemberRoleAction`        | `PATCH /api/messages/groups/{id}/members/{sub}`        |
+| `loadGroupWrapSetupContextAction` (read) | `GET /api/messages/groups/{id}/wrap-setup`             |
+| `submitInitialGroupWrapsAction`          | `POST /api/messages/groups/{id}/wraps`                 |
+| `submitWrapRepairsAction`                | `POST /api/messages/groups/{id}/wrap-repairs`          |
+| `dismissModerationWarningAction`         | `POST /api/messages/moderation/warnings/{id}/dismiss`  |
+| `setInboxStateAction`                    | `PATCH /api/messages/inbox/{id}`                       |
+| `deleteInboxAction`                      | `DELETE /api/messages/inbox/{id}`                      |
+| `sendDirectMessageAction`                | `POST /api/messages/direct`                            |
+| `retryFanoutAction`                      | `POST /api/messages/outbox/{id}/retry`                 |
+| `saveDisplayNameAction`                  | `PATCH /api/messages/settings/profile`                 |
+| `saveAddressAction`                      | `PUT /api/messages/settings/address`                   |
+| `removeAddressAction`                    | `DELETE /api/messages/settings/address`                |
+| `confirmAddressAction`                   | `POST /api/messages/settings/address/confirm`          |
+| `savePreferencesAction`                  | `PUT /api/messages/settings/preferences`               |
+| `addMuteAction`                          | `POST /api/messages/settings/mutes`                    |
+| `removeMuteAction`                       | `DELETE /api/messages/settings/mutes/{sub}`            |
+| `registerCryptoIdentityAction`           | `POST /api/messages/crypto/identity`                   |
+| `updateCryptoBackupAction`               | `PUT /api/messages/crypto/backup`                      |
+| `resetCryptoIdentityAction`              | `POST /api/messages/crypto/identity/reset`             |
+| `createThreadAction`                     | `POST /api/messages/threads`                           |
+| `sendThreadReplyAction`                  | `POST /api/messages/threads/{id}/replies`              |

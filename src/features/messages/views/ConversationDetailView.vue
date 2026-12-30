@@ -290,10 +290,7 @@ async function load(showLoading = true): Promise<void> {
     const cursor = topCursor(parsed.stack);
     const result = await fetchConversationDetail(
       id.value,
-      {
-        members: true,
-        ...(cursor === undefined ? {} : { cursor }),
-      },
+      cursor === undefined ? {} : { cursor },
       current.signal,
     );
     if (current.signal.aborted) return;

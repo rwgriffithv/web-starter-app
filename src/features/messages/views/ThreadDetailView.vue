@@ -244,12 +244,10 @@ async function load(showLoading = true): Promise<void> {
     const cursor = topCursor(parsed.stack);
     const rootDelivery =
       typeof route.query.rootDelivery === "string" ? route.query.rootDelivery : undefined;
-    const box = typeof route.query.box === "string" ? route.query.box : undefined;
     const result = await fetchThreadDetail(
       id.value,
       {
         ...(cursor === undefined ? {} : { cursor }),
-        ...(box === undefined ? {} : { box }),
         ...(rootDelivery === undefined ? {} : { rootDelivery }),
       },
       current.signal,

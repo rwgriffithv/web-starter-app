@@ -42,14 +42,7 @@ func (s *Server) handleAdminMediaPicker(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, r, http.StatusBadRequest, "Invalid pagination.")
 		return
 	}
-	var offset int
-	if query.Has("offset") {
-		offset, ok = parseOffsetQuery(query.Get("offset"), true)
-	} else if query.Has("cursor") {
-		offset, ok = parseOffsetQuery(query.Get("cursor"), true)
-	} else {
-		offset, ok = 0, true
-	}
+	offset, ok := parseOffsetQuery(query.Get("offset"), query.Has("offset"))
 	if !ok {
 		WriteError(w, r, http.StatusBadRequest, "Invalid pagination.")
 		return

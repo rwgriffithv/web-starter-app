@@ -635,11 +635,7 @@ export async function fetchAdminMediaLibrary(
   if (query.q !== undefined && query.q !== "") params.set("q", query.q);
   if (query.tag !== undefined && query.tag !== "") params.set("tag", query.tag);
   const offset = query.offset ?? 0;
-  if (offset > 0) {
-    params.set("offset", String(offset));
-    params.set("page", String(Math.floor(offset / limit)));
-  }
-  params.set("limit", String(limit));
+  if (offset > 0) params.set("offset", String(offset));
   const raw = await apiGet<unknown>(appendQuery("/api/admin/media/library", params), signal);
   const library = normalizeAdminMediaLibrary(raw, query, limit);
   if (library === null) throw new ApiError(200, "invalid_response");
