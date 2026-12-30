@@ -83,6 +83,7 @@ export interface MediaPickerSelectInput {
 export interface MediaPickerReconcileInput {
   assetId: string;
   target: MediaPickerTarget;
+  tagIds: string[];
 }
 
 export interface MediaPickerSelectResult {
@@ -101,19 +102,6 @@ export interface MediaTagListInput {
   q?: string;
   offset?: number;
   limit?: number;
-}
-
-export interface MediaTagCreateInput {
-  name: string;
-}
-
-export interface MediaTagRenameInput {
-  tagId: string;
-  name: string;
-}
-
-export interface MediaTagDeleteInput {
-  tagId: string;
 }
 
 /** Media-server tag ids are 64 lowercase hexadecimal characters. */

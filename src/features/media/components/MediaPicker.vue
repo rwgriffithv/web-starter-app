@@ -26,7 +26,9 @@ import {
   friendlyPickerUploadFailure,
   pickerSimpleFileError,
 } from "../uploadErrors";
+import { useTagDraft } from "../composables/useTagDraft";
 import PickerTagFilterControls from "./PickerTagFilterControls.vue";
+import UploadTagEditor from "./UploadTagEditor.vue";
 
 const TARGET_TITLE: Record<MediaPickerTarget, string> = {
   home: "Home Page Background",
@@ -64,9 +66,11 @@ const uploadState = ref<UploadState>("idle");
 const uploadProgress = ref(0);
 const uploadError = ref<string | null>(null);
 const uploadNotice = ref<string | null>(null);
+const tagDraft = useTagDraft();
 const uploadPending = computed(
   () => uploadState.value === "uploading" || uploadState.value === "finalizing",
 );
+const uploadTagLocked = computed(() => uploadPending.value || tagDraft.pending);
 
 const browse = ref<MediaPickerBrowseResult | null>(
   props.initialBrowse === null ? null : { ...props.initialBrowse },
@@ -108,9 +112,9 @@ const selectionFeedback = computed<ActionState | null>(() => {
   return null;
 });
 
-async function reconcileUpload(assetId: string): Promise<boolean> {
+async function reconcileUpload(assetId: string, tagIds: string[]): Promise<boolean> {
   try {
-    await reconcileMediaPickerUpload({ assetId, target: props.target });
+    await reconcileMediaPickerUpload({ assetId, target: props.target, tagIds });
     return true;
   } catch {
     return false;
@@ -129,13 +133,14 @@ function markError(message: string): void {
   uploadError.value = message;
 }
 
-async function finalizeUpload(assetId: string): Promise<void> {
+async function finalizeUpload(assetId: string, tagIds: string[]): Promise<void> {
   uploadState.value = "finalizing";
   uploadError.value = null;
   uploadNotice.value = null;
   let shouldRefresh = false;
   try {
-    await finalizePickerUpload(assetId, props.target);
+    await finalizePickerUpload(assetId, props.target, tagIds);
+    tagDraft.reset([]);
     markDone();
     shouldRefresh = true;
   } catch (caught) {
@@ -143,8 +148,9 @@ async function finalizeUpload(assetId: string): Promise<void> {
       caught instanceof ApiError && (caught.status === 504 || caught.code === "finalize_timeout");
     const isNetwork = caught instanceof ApiError && caught.status === 0;
     if (isTimeout) {
-      const confirmed = await reconcileUpload(assetId);
+      const confirmed = await reconcileUpload(assetId, tagIds);
       if (confirmed) {
+        tagDraft.reset([]);
         markDone();
       } else {
         markError(
@@ -153,8 +159,9 @@ async function finalizeUpload(assetId: string): Promise<void> {
       }
       shouldRefresh = true;
     } else if (isNetwork) {
-      const confirmed = await reconcileUpload(assetId);
+      const confirmed = await reconcileUpload(assetId, tagIds);
       if (confirmed) {
+        tagDraft.reset([]);
         markDone();
       } else {
         markError("The upload could not be confirmed. Refresh to check before retrying.");
@@ -169,13 +176,21 @@ async function finalizeUpload(assetId: string): Promise<void> {
 }
 
 async function startUpload(file: File): Promise<void> {
-  if (pending.value) return;
+  if (pending.value || tagDraft.pending) return;
   const rejection = pickerSimpleFileError(file);
   if (rejection !== null) {
     uploadState.value = "error";
     uploadError.value = rejection;
+    uploadNotice.value = null;
     return;
   }
+  uploadState.value = "idle";
+  uploadProgress.value = 0;
+  uploadError.value = null;
+  uploadNotice.value = null;
+  const resolved = await tagDraft.commitInput();
+  if (!resolved || pending.value) return;
+  const tagIds = tagDraft.tags.map((tag) => tag.id);
   uploadState.value = "uploading";
   uploadProgress.value = 0;
   uploadError.value = null;
@@ -209,7 +224,7 @@ async function startUpload(file: File): Promise<void> {
     }
     return;
   }
-  await finalizeUpload(assetId);
+  await finalizeUpload(assetId, tagIds);
 }
 
 function handleFileChange(event: Event): void {
@@ -349,7 +364,7 @@ const hasActiveBrowseFilters = computed(
         :aria-selected="tab === 'upload'"
         :aria-controls="uploadPanelId"
         class="media-picker-tab"
-        :disabled="uploadPending"
+        :disabled="uploadPending || tagDraft.pending"
         @click="tab = 'upload'"
       >
         Upload
@@ -361,7 +376,7 @@ const hasActiveBrowseFilters = computed(
         :aria-selected="tab === 'browse'"
         :aria-controls="browsePanelId"
         class="media-picker-tab"
-        :disabled="uploadPending"
+        :disabled="uploadPending || tagDraft.pending"
         @click="tab = 'browse'"
       >
         Browse
@@ -378,8 +393,10 @@ const hasActiveBrowseFilters = computed(
       <p class="media-picker-hint">
         Upload an image or video for this {{ visibilityLabel.toLowerCase() }} target. The file first
         becomes a same-visibility library entry, then the background reference is updated; the old
-        background stays if publishing fails.
+        background stays if publishing fails. Optional tags apply only to the new library entry; the
+        background target stays untagged.
       </p>
+      <UploadTagEditor :draft="tagDraft" context="picker" :disabled="uploadTagLocked" />
       <div class="media-picker-upload">
         <div class="form-field media-filter-field">
           <label :for="fileInputId">Select image or video</label>
@@ -387,7 +404,7 @@ const hasActiveBrowseFilters = computed(
             :id="fileInputId"
             type="file"
             :accept="props.accept"
-            :disabled="uploadPending || selectionPending"
+            :disabled="uploadPending || selectionPending || tagDraft.pending"
             @change="handleFileChange"
           />
         </div>

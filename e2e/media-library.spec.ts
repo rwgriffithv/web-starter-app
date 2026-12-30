@@ -62,7 +62,7 @@ async function createTag(page: Page, name: string): Promise<void> {
   const panel = page.locator(".media-tag-panel");
   await panel.getByLabel("New tag name").fill(name);
   await panel.getByRole("button", { name: "Create tag" }).click();
-  await expect(panel.getByText("Tag created.")).toBeVisible();
+  await expect(panel.getByText("Tag ready.")).toBeVisible();
   await expect(panel.getByLabel(`Rename tag ${name}`)).toBeVisible();
 }
 
@@ -404,16 +404,47 @@ test.describe("media library", () => {
       key: `library:${assetId}`,
     });
 
+    const panel = page.locator(".media-tag-panel");
     await createTag(page, tagName);
     await expect(
-      page.locator(".media-tag-panel .media-tag-row", { hasText: tagName }),
+      panel.locator(".media-tag-row", { hasText: tagName }),
     ).toContainText("0 namespace-wide references");
+    const duplicateCreate = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/admin/media/library/tags") &&
+        response.request().method() === "POST",
+    );
+    await panel.getByLabel("New tag name").fill(tagName);
+    await panel.getByRole("button", { name: "Create tag" }).click();
+    expect((await duplicateCreate).status()).toBe(200);
+    await expect(panel.getByText("Tag ready.")).toBeVisible();
+    await expect(panel.getByLabel(`Rename tag ${tagName}`)).toBeVisible();
     await renameTag(page, tagName, renamedTag);
-    await expect(page.locator(".media-tag-panel")).toContainText(renamedTag);
+    await expect(panel).toContainText(renamedTag);
 
     const editTagsButton = publicCard.getByRole("button", {
       name: `Edit tags for ${publicName}`,
     });
+    const cancelTag = `e2e-cancel-tag-${stamp}`;
+    await editTagsButton.click();
+    const cancelDraft = publicCard.getByRole("group", {
+      name: `Choose tags for ${publicName}`,
+    });
+    const cancelInput = cancelDraft.getByLabel("Add tag");
+    await cancelInput.fill(cancelTag);
+    await cancelInput.press("Enter");
+    await expect(
+      cancelDraft.getByRole("button", { name: `Remove tag ${cancelTag}` }),
+    ).toBeVisible();
+    await cancelDraft.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(editTagsButton).toHaveAttribute("aria-expanded", "false");
+    await expect(publicCard.locator(".media-tag-assignment")).toContainText("No tags");
+    await panel.getByLabel("Search tags").fill(cancelTag);
+    await panel.getByRole("button", { name: /^Search$/ }).click();
+    await expect(panel.getByLabel(`Rename tag ${cancelTag}`)).toBeVisible();
+    await deleteTagBySearch(page, cancelTag);
+    await expect(panel.getByLabel(`Rename tag ${renamedTag}`)).toBeVisible();
+
     await editTagsButton.click();
     const assignment = publicCard.getByRole("group", {
       name: `Choose tags for ${publicName}`,
@@ -545,6 +576,97 @@ test.describe("media library", () => {
     await page.getByRole("link", { name: "Private", exact: true }).click();
     await expect(originalPrivate.link).toBeVisible();
     await deleteCard(page, originalPrivate.card);
+    expect(hydrationWarnings).toEqual([]);
+  });
+
+  test("library upload tags apply to accepted files, clear on success, and stay after rejected selections", async ({ page }) => {
+    test.setTimeout(120_000);
+    const hydrationWarnings = collectHydrationWarnings(page);
+    await login(page);
+    const stamp = Date.now();
+    const uploadTag = `upload,${stamp};tag`;
+    const reusedTag = `upload-reuse-${stamp}`;
+    const notCreatedTag = `upload-not-created-${stamp}`;
+    const fileName = `library-upload-tagged-${stamp}.png`;
+    const rejectedName = `library-upload-rejected-${stamp}.txt`;
+
+    await page.goto("/admin/media/library");
+    await page.waitForLoadState("networkidle");
+    await createTag(page, reusedTag);
+
+    const editor = page.locator(".media-library-upload .upload-tag-editor");
+    await expect(editor).toBeVisible();
+    const editorInput = editor.getByLabel("Add tag");
+    await editorInput.fill(reusedTag);
+    await editorInput.press("Enter");
+    await expect(
+      editor.getByRole("button", { name: `Remove tag ${reusedTag}` }),
+    ).toBeVisible();
+
+    await editorInput.fill(uploadTag);
+    await editorInput.press("Enter");
+    await expect(
+      editor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
+    ).toBeVisible();
+    await expect(
+      editor.locator(".media-tag-chip-name").filter({ hasText: uploadTag }),
+    ).toHaveText(uploadTag);
+
+    // Rejected-only selection creates no tag and keeps chips and pending input.
+    await editorInput.fill(notCreatedTag);
+    await page.locator(".media-library-upload input[type=file]").setInputFiles({
+      name: rejectedName,
+      mimeType: "text/plain",
+      buffer: Buffer.from("not media"),
+    });
+    await expect(
+      page.locator(".library-uploader-row").filter({ hasText: rejectedName }),
+    ).toContainText("Only images, videos, and audio files can be added to the library.");
+    await expect(
+      editor.getByRole("button", { name: `Remove tag ${reusedTag}` }),
+    ).toBeVisible();
+    await expect(
+      editor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
+    ).toBeVisible();
+    await expect(editorInput).toHaveValue(notCreatedTag);
+    const tagListResponse = await page.request.get(
+      `/api/admin/media/library/tags?q=${encodeURIComponent(notCreatedTag)}`,
+    );
+    expect(tagListResponse.ok()).toBeTruthy();
+    expect((await tagListResponse.json()).data.total).toBe(0);
+
+    await editorInput.fill("");
+    await page.locator(".media-library-upload input[type=file]").setInputFiles({
+      name: fileName,
+      mimeType: "image/png",
+      buffer: await fs.readFile(LIBRARY_IMAGE),
+    });
+    const link = page.getByRole("link", { name: fileName, exact: true });
+    await expect(link).toBeVisible({ timeout: 30000 });
+    await expect(editor.getByText("No tags")).toBeVisible();
+    await expect(editor.locator(".media-tag-chip")).toHaveCount(0);
+    const card = page.locator(".media-library-card").filter({ has: link });
+    const cardTags = card.getByLabel(`Tags for ${fileName}`, { exact: true });
+    await expect(cardTags).toContainText(reusedTag);
+    await expect(cardTags).toContainText(uploadTag);
+
+    const tagFilter = page.locator(".media-tag-filter");
+    for (const tagName of [reusedTag, uploadTag]) {
+      await tagFilter.getByLabel("Search filter tags").fill(tagName);
+      await tagFilter.getByRole("button", { name: "Search tags" }).click();
+      await expect(
+        tagFilter.locator(".media-tag-option").filter({ hasText: tagName }),
+      ).toContainText("1 namespace-wide reference");
+    }
+
+    // Created definitions remain after the card is removed.
+    await deleteCard(page, card);
+    await deleteTagBySearch(page, uploadTag);
+    await deleteTagBySearch(page, reusedTag);
+    const panel = page.locator(".media-tag-panel");
+    if (await panel.getByRole("button", { name: "Clear search" }).isVisible()) {
+      await panel.getByRole("button", { name: "Clear search" }).click();
+    }
     expect(hydrationWarnings).toEqual([]);
   });
 });

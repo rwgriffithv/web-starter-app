@@ -59,6 +59,9 @@ const KNOWN_UPLOAD_ERROR_CODES = new Set([
   "invalid_request_body",
   "invalid_asset",
   "asset_already_referenced",
+  "invalid_tags",
+  "invalid_tag_id",
+  "too_many_tags",
   "unsupported_media_type",
   "unsupported_media_kind",
   "invalid_image",
@@ -171,6 +174,10 @@ export function friendlyLibraryUploadError(
       return "The file is larger than the current upload limit.";
     case "asset_already_referenced":
       return "That asset is already published by another reference.";
+    case "invalid_tags":
+    case "invalid_tag_id":
+    case "too_many_tags":
+      return "The selected tags are invalid or no longer available.";
     case "finalize_timeout":
       return "The upload timed out while publishing. Refresh to check before retrying.";
     case "invalid_asset":

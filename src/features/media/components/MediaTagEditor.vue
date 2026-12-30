@@ -133,7 +133,7 @@ async function handleCreate(): Promise<void> {
     newName.value = "";
     const page = await fetchPage(appliedQuery.value, 0);
     if (page) applyPage(page, appliedQuery.value);
-    notice.value = "Tag created.";
+    notice.value = "Tag ready.";
     emit("changed");
   } catch (caught) {
     error.value = mediaActionErrorText(caught, "Failed to create the tag.");
@@ -204,7 +204,8 @@ function clearSearch(): void {
     <h3 id="media-tags-heading">Tags</h3>
     <p class="media-tag-help">
       Tags belong to references, never to assets. Counts include live references across both Public
-      and Private library tabs in this namespace.
+      and Private library tabs in this namespace. Creating a tag with an existing normalized name
+      reuses that tag.
     </p>
 
     <form class="media-tag-create" @submit.prevent="handleCreate">

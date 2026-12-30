@@ -64,7 +64,7 @@ async function createTag(page: Page, name: string): Promise<void> {
   const panel = page.locator(".media-tag-panel");
   await panel.getByLabel("New tag name").fill(name);
   await panel.getByRole("button", { name: "Create tag" }).click();
-  await expect(panel.getByText("Tag created.")).toBeVisible();
+  await expect(panel.getByText("Tag ready.")).toBeVisible();
   await expect(panel.getByLabel(`Rename tag ${name}`)).toBeVisible();
 }
 
@@ -105,12 +105,14 @@ test.afterAll(() => {
 });
 
 test.describe("media picker", () => {
-  test("picker upload creates an untagged library entry and leaves target tags empty", async ({ page }) => {
+  test("picker upload tags only the new library entry, clears on success, and keeps drafts on failure", async ({ page }) => {
     test.setTimeout(120_000);
     const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
     const stamp = Date.now();
     const fileName = `picker-upload-${stamp}.png`;
+    const uploadTag = `picker-upload,${stamp};tag`;
+    const deferredTag = `picker-deferred-${stamp}`;
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
@@ -123,11 +125,46 @@ test.describe("media picker", () => {
       "aria-selected",
       "true",
     );
-    await expect(homePicker.getByText("Tags for the new library entry")).toHaveCount(0);
+    const homeEditor = homePicker.locator(".upload-tag-editor");
+    await expect(homeEditor.getByText("Tags for the new library entry")).toBeVisible();
+    await expect(homeEditor.getByText("background target stays untagged")).toBeVisible();
+    await expect(adminPicker.locator(".upload-tag-editor")).toBeVisible();
+
+    const tagInput = homeEditor.getByLabel("Add tag");
+    await tagInput.fill(uploadTag);
+    await tagInput.press("Enter");
     await expect(
-      homePicker.getByLabel("Search tags for new Home Page Background upload"),
-    ).toHaveCount(0);
-    await expect(adminPicker.getByText("Tags for the new library entry")).toHaveCount(0);
+      homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
+    ).toBeVisible();
+    await expect(homeEditor.locator(".media-tag-chip")).toHaveCount(1);
+
+    // Case-variant input reuses the canonical definition and collapses duplicates.
+    await tagInput.fill(uploadTag.toUpperCase());
+    await tagInput.press("Enter");
+    await expect(tagInput).toHaveValue("");
+    await expect(homeEditor.locator(".media-tag-chip")).toHaveCount(1);
+
+    // The draft survives Upload/Browse tab switches.
+    await homePicker.getByRole("tab", { name: "Browse" }).click();
+    await expect(homePicker.locator(".upload-tag-editor")).toHaveCount(0);
+    await homePicker.getByRole("tab", { name: "Upload" }).click();
+    await expect(
+      homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
+    ).toBeVisible();
+
+    // File validation runs before flushing pending tag input, and a failed
+    // selection keeps both the chip and the pending input.
+    await tagInput.fill(deferredTag);
+    await homePicker.locator("input[type=file]").setInputFiles({
+      name: `picker-rejected-${stamp}.gif`,
+      mimeType: "image/gif",
+      buffer: Buffer.from("GIF89a"),
+    });
+    await expect(homePicker.getByText("GIF is not supported.")).toBeVisible();
+    await expect(
+      homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
+    ).toBeVisible();
+    await expect(tagInput).toHaveValue(deferredTag);
 
     await homePicker.locator("input[type=file]").setInputFiles({
       name: fileName,
@@ -137,6 +174,8 @@ test.describe("media picker", () => {
     await expect(homePicker.getByText("Upload complete.")).toBeVisible({
       timeout: 30000,
     });
+    await expect(homeEditor.getByText("No tags")).toBeVisible();
+    await expect(homeEditor.locator(".media-tag-chip")).toHaveCount(0);
 
     const preview = homeSection.locator(".media-background-preview");
     await expect(preview).toBeVisible({ timeout: 15000 });
@@ -148,7 +187,17 @@ test.describe("media picker", () => {
     await page.goto("/admin/media/library?visibility=public");
     await page.waitForLoadState("networkidle");
     const card = await searchLibraryFilename(page, fileName);
-    await expect(card.locator(".media-tag-assignment")).toContainText("No tags");
+    const cardTags = card.getByLabel(`Tags for ${fileName}`, { exact: true });
+    await expect(cardTags).toContainText(uploadTag);
+    await expect(cardTags).toContainText(deferredTag);
+    const tagFilter = page.locator(".media-tag-filter");
+    for (const tagName of [uploadTag, deferredTag]) {
+      await tagFilter.getByLabel("Search filter tags").fill(tagName);
+      await tagFilter.getByRole("button", { name: "Search tags" }).click();
+      await expect(
+        tagFilter.locator(".media-tag-option").filter({ hasText: tagName }),
+      ).toContainText("1 namespace-wide reference");
+    }
 
     await deleteCard(page, card);
 
@@ -165,6 +214,11 @@ test.describe("media picker", () => {
     await expect(
       mediaSection(page, "Home Page Background").locator(".media-background-preview"),
     ).toHaveCount(0, { timeout: 15000 });
+
+    await page.goto("/admin/media/library?visibility=public");
+    await page.waitForLoadState("networkidle");
+    await deleteTag(page, uploadTag);
+    await deleteTag(page, deferredTag);
     expect(hydrationWarnings).toEqual([]);
   });
 
@@ -251,7 +305,7 @@ test.describe("media picker", () => {
       /\/media\/public\/[a-f0-9]{64}\/[A-Za-z0-9._-]+\.jpg$/,
     );
 
-    // Selection rewrites only the target reference with tags: [], so the
+    // Selection rewrites only the target reference with tagIds: [], so the
     // namespace-wide tag count remains the single library reference.
     await page.goto("/admin/media/library?visibility=public");
     await page.waitForLoadState("networkidle");

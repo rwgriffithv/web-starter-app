@@ -1,13 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, useId } from "vue";
+import { computed, onBeforeUnmount, ref, useId } from "vue";
 import { Upload, type DetailedError } from "tus-js-client";
 import { ApiError } from "../api";
 import type { MediaVisibility } from "@/lib/media-manifest";
-import {
-  finalizeLibraryUpload,
-  requestUploadCapability,
-  type BackgroundUploadErrorKind,
-} from "../api";
+import { finalizeLibraryUpload, requestUploadCapability } from "../api";
 import {
   LIBRARY_ACCEPT,
   errorCodeFromBody,
@@ -15,6 +11,8 @@ import {
   validateAndClassifyLibraryFile,
   type MediaKindHint,
 } from "../uploadErrors";
+import { useTagDraft } from "../composables/useTagDraft";
+import UploadTagEditor from "./UploadTagEditor.vue";
 
 const TTL_SECONDS = 900;
 const DEFAULT_MAX_PARALLEL = 3;
@@ -46,12 +44,33 @@ interface UploadJob {
   id: number;
   file: File;
   kind: MediaKindHint;
+  tagIds: string[];
+  batchId: number;
+}
+
+type SelectionEntry =
+  | { status: "rejected"; id: number; file: File; name: string; error: string }
+  | { status: "accepted"; id: number; file: File; name: string; kind: MediaKindHint };
+
+interface UploadBatch {
+  id: number;
+  unfinished: number;
+  failed: boolean;
 }
 
 const rows = ref<UploadRow[]>([]);
+const tagDraft = useTagDraft();
+const selectionPending = ref(false);
+const batchActive = ref(false);
+const editorLocked = computed(() => selectionPending.value || batchActive.value);
+const fileInputLocked = computed(
+  () => selectionPending.value || batchActive.value || tagDraft.pending,
+);
 const queue: UploadJob[] = [];
 let activeCount = 0;
 let nextId = 1;
+let nextBatchId = 1;
+let currentBatch: UploadBatch | null = null;
 let alive = true;
 const activeUploaders = new Set<Upload>();
 const controllers = new Set<AbortController>();
@@ -138,8 +157,8 @@ function capabilityErrorText(error: unknown): string {
   return friendlyLibraryUploadError(undefined, props.visibility);
 }
 
-async function runJob(job: UploadJob): Promise<void> {
-  const { id, file, kind } = job;
+async function runJob(job: UploadJob): Promise<boolean> {
+  const { id, file, kind, tagIds } = job;
   setRowState(id, { status: "preparing" });
 
   const controller = new AbortController();
@@ -155,11 +174,11 @@ async function runJob(job: UploadJob): Promise<void> {
       },
       controller.signal,
     );
-    if (!alive) return;
+    if (!alive) return false;
   } catch (error) {
-    if (!alive) return;
+    if (!alive) return false;
     setRowState(id, { status: "error", error: capabilityErrorText(error) });
-    return;
+    return false;
   } finally {
     controllers.delete(controller);
   }
@@ -169,13 +188,13 @@ async function runJob(job: UploadJob): Promise<void> {
       status: "error",
       error: "The file is larger than the current upload limit.",
     });
-    return;
+    return false;
   }
 
   setRowState(id, { status: "uploading", progress: 0 });
   let uploader: Upload | null = null;
   try {
-    await new Promise<void>((resolve) => {
+    return await new Promise<boolean>((resolve) => {
       uploader = new Upload(file, {
         endpoint: capability.uploadUrl,
         headers: { Authorization: `Upload ${capability.token}` },
@@ -195,7 +214,7 @@ async function runJob(job: UploadJob): Promise<void> {
         },
         async onSuccess({ lastResponse }) {
           if (!alive) {
-            resolve();
+            resolve(false);
             return;
           }
           const assetId = lastResponse.getHeader("x-media-asset-id");
@@ -204,24 +223,29 @@ async function runJob(job: UploadJob): Promise<void> {
               status: "error",
               error: "The media service did not return the created asset.",
             });
-            resolve();
+            resolve(false);
             return;
           }
           setRowState(id, { status: "finalizing" });
           const finalizeController = new AbortController();
           controllers.add(finalizeController);
           try {
-            await finalizeLibraryUpload(assetId, props.visibility, finalizeController.signal);
+            await finalizeLibraryUpload(
+              assetId,
+              props.visibility,
+              tagIds,
+              finalizeController.signal,
+            );
             if (!alive) {
-              resolve();
+              resolve(false);
               return;
             }
             removeRow(id);
             emit("changed");
-            resolve();
+            resolve(true);
           } catch (error) {
             if (!alive) {
-              resolve();
+              resolve(false);
               return;
             }
             if (error instanceof ApiError) {
@@ -236,14 +260,14 @@ async function runJob(job: UploadJob): Promise<void> {
                 error: "The upload finished but publishing it failed. Try the upload again.",
               });
             }
-            resolve();
+            resolve(false);
           } finally {
             controllers.delete(finalizeController);
           }
         },
         onError(uploadError) {
           if (!alive) {
-            resolve();
+            resolve(false);
             return;
           }
           const code = uploadErrorCode(uploadError);
@@ -251,7 +275,7 @@ async function runJob(job: UploadJob): Promise<void> {
             status: "error",
             error: friendlyLibraryUploadError(code, props.visibility),
           });
-          resolve();
+          resolve(false);
         },
       });
       activeUploaders.add(uploader);
@@ -262,17 +286,33 @@ async function runJob(job: UploadJob): Promise<void> {
   }
 }
 
+function completeJob(job: UploadJob, succeeded: boolean): void {
+  if (!alive) return;
+  if (currentBatch === null || currentBatch.id !== job.batchId) return;
+  currentBatch.unfinished -= 1;
+  if (!succeeded) currentBatch.failed = true;
+  if (currentBatch.unfinished > 0) return;
+  const failed = currentBatch.failed;
+  currentBatch = null;
+  batchActive.value = false;
+  if (!failed) tagDraft.reset([]);
+}
+
 function pump(): void {
   while (alive && activeCount < parallelLimit && queue.length > 0) {
     const job = queue.shift();
     if (!job) break;
     activeCount += 1;
     void runJob(job)
+      .then((succeeded) => {
+        completeJob(job, succeeded);
+      })
       .catch(() => {
         setRowState(job.id, {
           status: "error",
           error: "The upload could not be completed. Try again.",
         });
+        completeJob(job, false);
       })
       .finally(() => {
         activeCount -= 1;
@@ -281,34 +321,102 @@ function pump(): void {
   }
 }
 
-function enqueue(files: File[]): void {
-  const nextRows: UploadRow[] = [];
+function selectionRow(entry: SelectionEntry): UploadRow {
+  if (entry.status === "rejected") {
+    return { id: entry.id, name: entry.name, status: "error", error: entry.error };
+  }
+  return { id: entry.id, name: entry.name, status: "queued" };
+}
+
+async function handleFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  if (files.length === 0 || fileInputLocked.value) return;
+
+  const entries: SelectionEntry[] = [];
   for (const file of files) {
     const id = nextId;
     nextId += 1;
     const classified = validateAndClassifyLibraryFile(file);
     if ("error" in classified) {
-      nextRows.push({ id, name: file.name, status: "error", error: classified.error });
-      continue;
+      entries.push({
+        status: "rejected",
+        id,
+        file,
+        name: file.name,
+        error: classified.error,
+      });
+    } else {
+      entries.push({
+        status: "accepted",
+        id,
+        file,
+        name: file.name,
+        kind: classified.kind,
+      });
     }
-    nextRows.push({ id, name: file.name, status: "queued" });
-    queue.push({ id, file, kind: classified.kind });
   }
-  if (nextRows.length === 0) return;
-  rows.value = [...rows.value, ...nextRows];
+
+  const accepted = entries.filter(
+    (entry): entry is Extract<SelectionEntry, { status: "accepted" }> =>
+      entry.status === "accepted",
+  );
+  if (accepted.length === 0) {
+    const rejectedRows = entries.map(selectionRow);
+    if (rejectedRows.length > 0) rows.value = [...rows.value, ...rejectedRows];
+    return;
+  }
+
+  selectionPending.value = true;
+  let resolved = false;
+  try {
+    resolved = await tagDraft.commitInput();
+  } finally {
+    selectionPending.value = false;
+  }
+  if (!alive) return;
+  if (!resolved) {
+    const rejectedRows = entries.filter((entry) => entry.status === "rejected").map(selectionRow);
+    if (rejectedRows.length > 0) rows.value = [...rows.value, ...rejectedRows];
+    return;
+  }
+
+  const tagIds = tagDraft.tags.map((tag) => tag.id);
+  const batchId = nextBatchId;
+  nextBatchId += 1;
+  const jobs: UploadJob[] = [];
+  for (const entry of entries) {
+    if (entry.status === "accepted") {
+      jobs.push({
+        id: entry.id,
+        file: entry.file,
+        kind: entry.kind,
+        tagIds: [...tagIds],
+        batchId,
+      });
+    }
+  }
+  const newRows = entries.map(selectionRow);
+  rows.value = [...rows.value, ...newRows];
+  currentBatch = {
+    id: batchId,
+    unfinished: jobs.length,
+    failed: entries.some((entry) => entry.status === "rejected"),
+  };
+  batchActive.value = true;
+  for (const job of jobs) queue.push(job);
   pump();
 }
 
-function handleFiles(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = "";
-  if (files.length > 0) enqueue(files);
+function onFilesChanged(event: Event): void {
+  void handleFiles(event);
 }
 </script>
 
 <template>
   <div class="library-uploader">
+    <UploadTagEditor :draft="tagDraft" context="library" :disabled="editorLocked" />
     <div class="form-field">
       <label :for="uploadInputId">Select media files</label>
       <input
@@ -316,7 +424,8 @@ function handleFiles(event: Event): void {
         type="file"
         :accept="LIBRARY_ACCEPT"
         multiple
-        @change="handleFiles"
+        :disabled="fileInputLocked"
+        @change="onFilesChanged"
       />
     </div>
     <ul v-if="rows.length > 0" class="library-uploader-rows">

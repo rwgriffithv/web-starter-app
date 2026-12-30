@@ -680,11 +680,10 @@ export async function deleteLibraryTag(tagId: string): Promise<void> {
 export async function setLibraryItemTags(
   mediaId: string,
   tagIds: string[],
-  tagNames: string[] = [],
 ): Promise<MediaReferenceTagView[]> {
   const raw = await apiPut<unknown>(
     `/api/admin/media/library/items/${encodeURIComponent(mediaId)}/tags`,
-    { tagIds, tagNames },
+    { tagIds },
   );
   if (isRecord(raw)) return toReferenceTags(raw.tags);
   return [];
@@ -743,6 +742,7 @@ export async function reconcileMediaPickerUpload(
   const raw = await apiPost<unknown>("/api/admin/media/picker/reconcile", {
     assetId: input.assetId,
     target: input.target,
+    tagIds: input.tagIds,
   });
   if (
     isRecord(raw) &&
@@ -830,11 +830,12 @@ function assertFinalizeSuccess(payload: unknown): void {
 export async function finalizeLibraryUpload(
   assetId: string,
   visibility: MediaVisibility,
+  tagIds: string[],
   signal?: AbortSignal,
 ): Promise<void> {
   const payload = await apiRequest<unknown>("/api/admin/media/finalize", {
     method: "POST",
-    body: { assetId, target: "library", visibility },
+    body: { assetId, target: "library", visibility, tagIds },
     signal,
   });
   assertFinalizeSuccess(payload);
@@ -843,11 +844,12 @@ export async function finalizeLibraryUpload(
 export async function finalizePickerUpload(
   assetId: string,
   target: "home" | "admin",
+  tagIds: string[],
   signal?: AbortSignal,
 ): Promise<void> {
   const payload = await apiRequest<unknown>("/api/admin/media/finalize", {
     method: "POST",
-    body: { assetId, target },
+    body: { assetId, target, tagIds },
     signal,
   });
   assertFinalizeSuccess(payload);
