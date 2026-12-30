@@ -584,7 +584,6 @@ function addPickerBrowseQuery(params: URLSearchParams, input: MediaPickerBrowseI
   if (input.kinds !== undefined) {
     for (const kind of input.kinds) {
       params.append("kinds", kind);
-      params.append("kind", kind);
     }
   }
   params.set("offset", String(input.offset ?? 0));

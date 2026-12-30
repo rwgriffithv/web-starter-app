@@ -36,19 +36,6 @@ func (s *Server) handleAdminMediaPicker(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		kinds = parsed
-	} else if rawKinds := query.Get("kinds"); rawKinds != "" {
-		parsed, ok := parseKindsParam([]string{rawKinds})
-		if !ok || len(parsed) == 0 {
-			WriteError(w, r, http.StatusBadRequest, "Select at least one valid media kind.")
-			return
-		}
-		for _, kind := range parsed {
-			if kind != "image" && kind != "video" {
-				WriteError(w, r, http.StatusBadRequest, "Select at least one valid media kind.")
-				return
-			}
-		}
-		kinds = parsed
 	}
 	limit, ok := parseLimitQuery(query.Get("limit"), query.Has("limit"), mediamodel.PickerPageSize, 50)
 	if !ok {
