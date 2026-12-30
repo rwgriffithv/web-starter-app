@@ -129,23 +129,19 @@ func (m *MediaClient) GetReference(ctx context.Context, namespace, key string) (
 	path := "/media/api/v1/refs/" + url.PathEscape(namespace) + "/" + url.PathEscape(key)
 	return m.Do(ctx, http.MethodGet, path, nil, MediaReadTimeout)
 }
-func (m *MediaClient) PutReference(ctx context.Context, namespace, key, assetID string, payload any, tags []string) (json.RawMessage, error) {
+func (m *MediaClient) PutReference(ctx context.Context, namespace, key, assetID string, payload any, tagIDs []string) (json.RawMessage, error) {
 	path := "/media/api/v1/refs/" + url.PathEscape(namespace) + "/" + url.PathEscape(key)
-	body := map[string]any{"assetId": assetID, "payload": payload}
-	if tags != nil {
-		body["tags"] = tags
+	if tagIDs == nil {
+		tagIDs = []string{}
 	}
-	return m.Do(ctx, http.MethodPut, path, body, MediaMutationTimeout)
+	return m.Do(ctx, http.MethodPut, path, map[string]any{"assetId": assetID, "payload": payload, "tagIds": tagIDs}, MediaMutationTimeout)
 }
-func (m *MediaClient) ReplaceReferenceTags(ctx context.Context, namespace, key string, tagIDs, tagNames []string) (json.RawMessage, error) {
+func (m *MediaClient) ReplaceReferenceTags(ctx context.Context, namespace, key string, tagIDs []string) (json.RawMessage, error) {
 	path := "/media/api/v1/refs/" + url.PathEscape(namespace) + "/" + url.PathEscape(key) + "/tags"
 	if tagIDs == nil {
 		tagIDs = []string{}
 	}
-	if tagNames == nil {
-		tagNames = []string{}
-	}
-	return m.Do(ctx, http.MethodPut, path, map[string]any{"tagIds": tagIDs, "tagNames": tagNames}, MediaMutationTimeout)
+	return m.Do(ctx, http.MethodPut, path, map[string]any{"tagIds": tagIDs}, MediaMutationTimeout)
 }
 func (m *MediaClient) DeleteReference(ctx context.Context, namespace, key string) error {
 	path := "/media/api/v1/refs/" + url.PathEscape(namespace) + "/" + url.PathEscape(key)
@@ -203,7 +199,7 @@ func (m *MediaClient) ListTags(ctx context.Context, namespace, q string, limit, 
 func (m *MediaClient) GetTag(ctx context.Context, id string) (json.RawMessage, error) {
 	return m.Do(ctx, http.MethodGet, "/media/api/v1/tags/"+url.PathEscape(id), nil, MediaReadTimeout)
 }
-func (m *MediaClient) CreateTag(ctx context.Context, namespace, name string) (json.RawMessage, error) {
+func (m *MediaClient) EnsureTag(ctx context.Context, namespace, name string) (json.RawMessage, error) {
 	return m.Do(ctx, http.MethodPost, "/media/api/v1/tags", map[string]any{"namespace": namespace, "name": name}, MediaMutationTimeout)
 }
 func (m *MediaClient) RenameTag(ctx context.Context, id, name string) (json.RawMessage, error) {

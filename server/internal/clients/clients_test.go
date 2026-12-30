@@ -288,59 +288,122 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 	}
 }
 
-func TestMediaClientReplaceReferenceTagsBodies(t *testing.T) {
+func TestMediaClientTagAndReferenceBodies(t *testing.T) {
 	var mu sync.Mutex
-	bodies := []string{}
+	type captured struct {
+		method string
+		path   string
+		body   string
+	}
+	recorded := []captured{}
+	tagCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		bodies = append(bodies, string(body))
+		recorded = append(recorded, captured{r.Method, r.URL.Path, string(body)})
+		status := http.StatusOK
+		payload := `{"ref":{"namespace":"ns","key":"library:x","assetId":"a","tags":[]},"asset":{"id":"a"}}`
+		if r.Method == http.MethodPost && r.URL.Path == "/media/api/v1/tags" {
+			tagCalls++
+			if tagCalls == 1 {
+				status = http.StatusCreated
+			}
+			payload = `{"id":"tag-1","namespace":"ns","name":"Hero","referenceCount":0}`
+		}
 		mu.Unlock()
-		jsonResponse(w, http.StatusOK, `{"ref":{"namespace":"ns","key":"library:x","assetId":"a","tags":[]},"asset":{"id":"a"}}`)
+		jsonResponse(w, status, payload)
 	}))
 	defer server.Close()
 
 	client := NewMediaClient(server.URL, "media-token")
 	ctx := context.Background()
-	cases := []struct {
-		name     string
-		tagIDs   []string
-		tagNames []string
-		wantIDs  []string
-		wantName []string
-	}{
-		{"ids only", []string{"id-1"}, nil, []string{"id-1"}, []string{}},
-		{"names only", nil, []string{"Hero", "Topic: Media"}, []string{}, []string{"Hero", "Topic: Media"}},
-		{"mixed", []string{"id-1"}, []string{"Hero"}, []string{"id-1"}, []string{"Hero"}},
-		{"clear all", []string{}, []string{}, []string{}, []string{}},
+	lastBody := func() string {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		return recorded[len(recorded)-1].body
 	}
-	for _, tc := range cases {
+	decodeBody := func(t *testing.T, body string) map[string]any {
+		t.Helper()
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+			t.Fatalf("decode body %q: %v", body, err)
+		}
+		return decoded
+	}
+	assertIDsOnly := func(t *testing.T, body string, wantIDs []string) {
+		t.Helper()
+		decoded := decodeBody(t, body)
+		ids, ok := decoded["tagIds"].([]any)
+		if !ok {
+			t.Fatalf("tagIds not array: %s", body)
+		}
+		if got := stringList(ids); !equalStrings(got, wantIDs) {
+			t.Fatalf("tagIds = %v, want %v", got, wantIDs)
+		}
+		if _, exists := decoded["tagNames"]; exists {
+			t.Fatalf("unexpected tagNames: %s", body)
+		}
+		if _, exists := decoded["tags"]; exists {
+			t.Fatalf("unexpected tags field: %s", body)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		tagIDs  []string
+		wantIDs []string
+	}{
+		{"replace nil", nil, []string{}},
+		{"replace ids", []string{"id-1", "id-2"}, []string{"id-1", "id-2"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := client.ReplaceReferenceTags(ctx, "ns", "library:x", tc.tagIDs, tc.tagNames); err != nil {
+			if _, err := client.ReplaceReferenceTags(ctx, "ns", "library:x", tc.tagIDs); err != nil {
 				t.Fatalf("replace = %v", err)
 			}
-			mu.Lock()
-			body := bodies[len(bodies)-1]
-			mu.Unlock()
-			var decoded map[string]any
-			if err := json.Unmarshal([]byte(body), &decoded); err != nil {
-				t.Fatalf("decode body %q: %v", body, err)
-			}
-			ids, ok := decoded["tagIds"].([]any)
-			if !ok {
-				t.Fatalf("tagIds not array: %s", body)
-			}
-			names, ok := decoded["tagNames"].([]any)
-			if !ok {
-				t.Fatalf("tagNames not array: %s", body)
-			}
-			if got := stringList(ids); !equalStrings(got, tc.wantIDs) {
-				t.Fatalf("tagIds = %v, want %v", got, tc.wantIDs)
-			}
-			if got := stringList(names); !equalStrings(got, tc.wantName) {
-				t.Fatalf("tagNames = %v, want %v", got, tc.wantName)
-			}
+			assertIDsOnly(t, lastBody(), tc.wantIDs)
 		})
+	}
+	for _, tc := range []struct {
+		name    string
+		tagIDs  []string
+		wantIDs []string
+	}{
+		{"put nil", nil, []string{}},
+		{"put ids", []string{"id-1"}, []string{"id-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := client.PutReference(ctx, "ns", "library:x", "asset-1", map[string]any{}, tc.tagIDs); err != nil {
+				t.Fatalf("put = %v", err)
+			}
+			body := lastBody()
+			decoded := decodeBody(t, body)
+			if decoded["assetId"] != "asset-1" {
+				t.Fatalf("assetId = %v body=%s", decoded["assetId"], body)
+			}
+			assertIDsOnly(t, body, tc.wantIDs)
+		})
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := client.EnsureTag(ctx, "ns", "Hero"); err != nil {
+			t.Fatalf("ensure tag call %d = %v", i+1, err)
+		}
+		body := lastBody()
+		decoded := decodeBody(t, body)
+		if decoded["namespace"] != "ns" || decoded["name"] != "Hero" || len(decoded) != 2 {
+			t.Fatalf("ensure tag body = %s", body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	tagPosts := 0
+	for _, req := range recorded {
+		if req.method == http.MethodPost && req.path == "/media/api/v1/tags" {
+			tagPosts++
+		}
+	}
+	if tagPosts != 2 {
+		t.Fatalf("ensure tag posts = %d, want 2", tagPosts)
 	}
 }
 
