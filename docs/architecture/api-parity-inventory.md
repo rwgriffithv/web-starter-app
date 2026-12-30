@@ -10,7 +10,10 @@ to a route owned by `server/internal/http`.
 - Preserved routes (marked _preserved_) keep their existing response shapes:
   `GET /api/auth/session`, `GET /api/health`, `GET /api/media/background-status`,
   `POST /api/speech/capability`, and `POST /api/admin/media/{upload,
-  upload-capability,finalize,derivative-status}`.
+  upload-capability,finalize,derivative-status}`. Protected/admin routes return
+  `503 auth_unavailable` when the auth service or role store cannot be resolved;
+  authenticated non-admins receive `403 forbidden`. Media upload and library
+  pages include required `uploadTimeoutMs`.
 - All action-derived routes use the standard envelope:
   `{ "success": true, "data": ... }` or `{ "success": false, "error": "..." }`.
 - Read-like actions are `GET` endpoints; every browser mutation runs the
@@ -21,17 +24,18 @@ to a route owned by `server/internal/http`.
 
 ## Auth, site, verification
 
-| Legacy operation                   | Route                               | Notes                                                |
-| ---------------------------------- | ----------------------------------- | ---------------------------------------------------- |
-| `login` action                     | `POST /api/auth/login`              | Sets `__Host-app_session`; returns `{redirect}`      |
-| `logout` action                    | `POST /api/auth/logout`             | Revokes session, clears cookie                       |
-| `confirmVerification` action       | `POST /api/auth/verify`             | Body `{token}`                                       |
-| session probe route                | `GET /api/auth/session` _preserved_ | `{authenticated, username?, isAdmin?}`               |
-| viewer identity read               | `GET /api/auth/me`                  | `{user: AppUser \| null}`                            |
-| root layout + admin settings reads | `GET /api/site/config`              | siteName, description, speech config flags           |
-| home page read                     | `GET /api/site/backgrounds`         | `{home: {mediaId, manifest} \| null}`                |
-| speech demo page read              | `GET /api/site/speech`              | active profile + enabled phrase profiles (signed in) |
-| admin layout read                  | `GET /api/admin/backgrounds`        | `{admin: {mediaId, manifest, capability?} \| null}`  |
+| Legacy operation                   | Route                               | Notes                                                                              |
+| ---------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `login` action                     | `POST /api/auth/login`              | Sets `__Host-app_session`; returns `{redirect}`                                    |
+| `logout` action                    | `POST /api/auth/logout`             | Revokes session, clears cookie                                                     |
+| `confirmVerification` action       | `POST /api/auth/verify`             | Body `{token}`                                                                     |
+| session probe route                | `GET /api/auth/session` _preserved_ | `{authenticated, username?, isAdmin?}`; auth outage returns `503 auth_unavailable` |
+| unavailable page route             | `/auth-unavailable?redirect=`       | SPA retry view during auth outage                                                  |
+| viewer identity read               | `GET /api/auth/me`                  | `{user: AppUser \| null}`                                                          |
+| root layout + admin settings reads | `GET /api/site/config`              | siteName, description, speech config flags                                         |
+| home page read                     | `GET /api/site/backgrounds`         | `{home: {mediaId, manifest} \| null}`                                              |
+| speech demo page read              | `GET /api/site/speech`              | active profile + enabled phrase profiles (signed in)                               |
+| admin layout read                  | `GET /api/admin/backgrounds`        | `{admin: {mediaId, manifest, capability?} \| null}`                                |
 
 ## Admin: users, sessions, auth, settings
 
@@ -109,20 +113,23 @@ semantics to the [media server docs](../../web-deploy-env/docs/media-server.md).
 
 ## Admin: messages
 
-| Legacy operation                 | Route                                                 |
-| -------------------------------- | ----------------------------------------------------- |
-| admin messages page read         | `GET /api/admin/messages`                             |
-| `saveMessageLabelCatalogAction`  | `PUT /api/admin/messages/label-catalog`               |
-| `saveMessageSettingsAction`      | `PATCH /api/admin/messages/settings`                  |
-| `runMessageGcAction`             | `POST /api/admin/messages/gc`                         |
-| admin groups page read           | `GET /api/admin/messages/groups`                      |
-| admin moderation page read       | `GET /api/admin/messages/moderation?dview=&...`       |
-| `saveModerationBlockWordsAction` | `PUT /api/admin/messages/moderation/block-words`      |
-| `revokeModerationWarningAction`  | `POST /api/admin/messages/moderation/warnings/revoke` |
-| admin broadcast page read        | `GET /api/admin/messages/broadcast`                   |
-| `startBroadcastAction`           | `POST /api/admin/messages/broadcast/start`            |
-| `advanceBroadcastAction`         | `POST /api/admin/messages/broadcast/advance`          |
-| `abandonBroadcastAction`         | `POST /api/admin/messages/broadcast/abandon`          |
+| Legacy operation                 | Route                                                      |
+| -------------------------------- | ---------------------------------------------------------- |
+| admin messages page read         | `GET /api/admin/messages`                                  |
+| `saveMessageLabelCatalogAction`  | `PUT /api/admin/messages/label-catalog`                    |
+| `saveMessageSettingsAction`      | `PATCH /api/admin/messages/settings`                       |
+| `runMessageGcAction`             | `POST /api/admin/messages/gc` (async trigger, 202 `{run}`) |
+| GC status read                   | `GET /api/admin/messages/gc` (`{run}` or `{run:null}`)     |
+| admin email jobs read            | `GET /api/admin/messages/email-jobs?state=&limit=&cursor=` |
+| retry admin email job            | `POST /api/admin/messages/email-jobs/{id}/retry`           |
+| admin groups page read           | `GET /api/admin/messages/groups`                           |
+| admin moderation page read       | `GET /api/admin/messages/moderation?dview=&...`            |
+| `saveModerationBlockWordsAction` | `PUT /api/admin/messages/moderation/block-words`           |
+| `revokeModerationWarningAction`  | `POST /api/admin/messages/moderation/warnings/revoke`      |
+| admin broadcast page read        | `GET /api/admin/messages/broadcast`                        |
+| `startBroadcastAction`           | `POST /api/admin/messages/broadcast/start`                 |
+| `advanceBroadcastAction`         | `POST /api/admin/messages/broadcast/advance`               |
+| `abandonBroadcastAction`         | `POST /api/admin/messages/broadcast/abandon`               |
 
 ## Messages (user)
 

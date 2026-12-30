@@ -19,8 +19,8 @@ The chosen model is layered:
 
 | Layer                | Owns                                                                                                                                                                                                                                                                   | Does not own                                      |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `.env`               | Compose interpolation, deployment identity, host paths, shared service tokens, and the app-only `MESSAGE_CONTENT_KEY`                                                                                                                                                  | Service-only tuning or another service's secrets  |
-| `.env.app`           | App runtime values                                                                                                                                                                                                                                                     | Seed-only credentials or shared deployment values |
+| `.env`               | Compose interpolation, deployment identity, host paths, shared service tokens, and the app-only managed content keys/key ring (`MESSAGE_CONTENT_*`)                                                                                                                    | Service-only tuning or another service's secrets  |
+| `.env.app`           | App runtime values, including app-server timeout controls                                                                                                                                                                                                              | Seed-only credentials or shared deployment values |
 | `.env.seed`          | First-admin and optional first-boot active interrupt-profile seed; loaded only by the one-shot seed job                                                                                                                                                                | App runtime values or shared deployment values    |
 | `.env.media`         | Media runtime and first-boot settings seeds                                                                                                                                                                                                                            | App, auth, speech, or message values              |
 | `.env.auth`          | Auth runtime, signing, and first-boot settings seeds                                                                                                                                                                                                                   | App, media, speech, or message values             |
@@ -31,10 +31,13 @@ The chosen model is layered:
 | Service code         | Defaults, validation and error reporting for its configuration, first-boot seeding                                                                                                                                                                                     | Deployment identity or host paths                 |
 | SQLite settings      | Live, structured policy after first boot                                                                                                                                                                                                                               | Initial deployment secrets                        |
 
-The authoritative variable names, defaults, and comments are the
-`.env*.example` files, following
+The `.env*.example` files own documented variable names and comments,
+following
 [`documentation-standards.md`](../../agent-dev-env/rules/documentation-standards.md)
-§1. This document explains the parent ownership model and points to the
+§1; runtime defaults and validation are owned by the consuming service code
+(for app-server timeouts and the key-ring maximum, `server/internal/config` owns
+the defaults and `scripts/config-check.mjs` verifies the examples agree). This
+document explains the parent ownership model and points to the
 submodule-owned configuration references: [`auth-server.md`](../../web-deploy-env/docs/auth-server.md#configuration),
 [`media-server.md`](../../web-deploy-env/docs/media-server.md#configuration),
 [`speech-server.md`](../../web-deploy-env/docs/speech-server.md#configuration-and-data),
@@ -127,13 +130,25 @@ contract/data reset; see
 [`web-deploy-env/docs/message-server.md#purpose-registration`](../../web-deploy-env/docs/message-server.md#purpose-registration)
 and [`auth-initialization.md`](auth-initialization.md).
 
-`MESSAGE_CONTENT_KEY` is a 64-lowercase-hex (32-byte) app-only secret used to
-encrypt/decrypt `managed` envelopes and validate plaintext envelopes. It lives
-only in `.env`, is generated once by `web-deploy-env/scripts/bootstrap.sh` (and
-skipped by `setup.sh` so it is never copied into `.env.app`/`.env.seed`), and
-Compose forwards it only to the app container. The message service never sees
-it. Missing or malformed values fail closed on first use for managed/plaintext
-server views; there is no rotation path in v1.
+`MESSAGE_CONTENT_KEY` and the optional rotation key ring are app-only `.env`
+values: bootstrapped once, never copied into `.env.app`/`.env.seed`/service env
+files, and forwarded by Compose only to the app container. The owning config
+examples document names/comments, `server/internal/config` and
+`server/internal/messages` own validation and behavior, and
+[`messages.md`](../features/messages.md#content-key-and-configuration) owns the
+manual rotation/retirement runbook and user-facing semantics.
+
+### App-server timeouts and media upload ceiling
+
+`APP_HTTP_*` and `MEDIA_UPLOAD_TIMEOUT` are `.env.app` values
+(shell-overridable) whose names and comments are documented in
+[`.env.example`](../../.env.example), defaults and validation are owned by
+`server/internal/config` (with example drift checked by `config:check`), the
+timeout/upload inventory by [`overview.md`](overview.md), deadline application
+by `server/internal/http`, and page/UI behavior by
+[`media-admin.md`](../features/media-admin.md).
+`uploadTimeoutMs` on both admin media pages derives from
+`MEDIA_UPLOAD_TIMEOUT`; no browser hard-coded timeout is a second owner.
 
 Phrase-detection (`speech_phrases`) profiles are request-scoped: there is no
 app-wide phrases profile, default, env variable, or `site_config` key. A
@@ -152,41 +167,39 @@ owns the service-side behavior.
 
 ### The config checker validates the contract
 
-`npm run config:check` applies the contract in
-[`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §7 to this
-project without changing runtime behavior. It validates the real env files and
-examples, rejects unknown keys in toolkit-owned files, warns for the
-parent-owned `.env.app` and `.env.seed`, rejects the same key in both parent
-files, checks Compose interpolation and source readers, and compares the shell
-and Node parsers on a shared fixture. CI runs it with `--allow-incomplete`
-because a fresh checkout has no operator env files; a fully configured host
-runs it without that flag. It is a development/CI contract check, not a
-deployment preflight: runtime values are still validated by their consuming
-process.
+`npm run config:check` applies the deployment contract in
+[`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §7 without
+changing runtime behavior. The checker script and its tests own the check
+inventory; it verifies templates/real files, key placement, Compose forwarding,
+app-only key isolation, configured/source default drift, and parser agreement.
+CI runs it with `--allow-incomplete` because a fresh checkout has no operator
+env files; a fully configured host runs it without that flag. It remains a
+development/CI contract check, not a deployment preflight: runtime values are
+still validated by their consuming process.
 
 ## Blueprint
 
-| File                                               | Role                                                                                                                              |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `.env.example`                                     | Parent app runtime keys (including app-server `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_KEY` (owned by `.env`)       |
-| `.env.seed.example`                                | Parent seed-only keys (first admin and optional active interrupt profile)                                                         |
-| `web-deploy-env/templates/.env.example`            | Shared deployment and Compose interpolation values, including generated app-only `MESSAGE_CONTENT_KEY`                            |
-| `web-deploy-env/templates/.env.app.example`        | Generic app runtime values                                                                                                        |
-| `web-deploy-env/templates/.env.seed.example`       | Generic seed-only runtime values                                                                                                  |
-| `web-deploy-env/templates/.env.media.example`      | Media runtime and first-boot seeds                                                                                                |
-| `web-deploy-env/templates/.env.auth.example`       | Auth runtime, signing, first-boot seeds                                                                                           |
-| `web-deploy-env/templates/.env.speech.example`     | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile                                                  |
-| `web-deploy-env/templates/.env.message.example`    | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds |
-| `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values                                                                                                   |
-| `docs/architecture/logging.md`                     | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                             |
-| `web-deploy-env/templates/docker-compose.yml`      | Primary service topology and explicit forwarding                                                                                  |
-| `agent-dev-env/remote-dev/docker-compose.yml`      | Remote-dev topology                                                                                                               |
-| `scripts/config-check.mjs`                         | Contract checker used locally and in CI                                                                                           |
-| `scripts/env.mjs`                                  | Shared Node env parser used by the dev runner, Playwright, and the checker                                                        |
-| `web-deploy-env/scripts/lib/env.sh`                | Shell env parser and writer helpers                                                                                               |
-| `web-deploy-env/scripts/deploy.sh`                 | Deploy lifecycle, including the seed stage                                                                                        |
-| `.github/workflows/ci.yml`                         | Config contract and primary Compose validation                                                                                    |
-| `.github/workflows/remote-dev.yml`                 | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                   |
+| File                                               | Role                                                                                                                                |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `.env.example`                                     | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`) |
+| `.env.seed.example`                                | Parent seed-only keys (first admin and optional active interrupt profile)                                                           |
+| `web-deploy-env/templates/.env.example`            | Shared deployment and Compose interpolation values, including generated app-only `MESSAGE_CONTENT_KEY` and key-ring comments        |
+| `web-deploy-env/templates/.env.app.example`        | Generic app runtime values                                                                                                          |
+| `web-deploy-env/templates/.env.seed.example`       | Generic seed-only runtime values                                                                                                    |
+| `web-deploy-env/templates/.env.media.example`      | Media runtime and first-boot seeds                                                                                                  |
+| `web-deploy-env/templates/.env.auth.example`       | Auth runtime, signing, first-boot seeds                                                                                             |
+| `web-deploy-env/templates/.env.speech.example`     | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile                                                    |
+| `web-deploy-env/templates/.env.message.example`    | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds   |
+| `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values                                                                                                     |
+| `docs/architecture/logging.md`                     | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                               |
+| `web-deploy-env/templates/docker-compose.yml`      | Primary service topology and explicit forwarding                                                                                    |
+| `agent-dev-env/remote-dev/docker-compose.yml`      | Remote-dev topology                                                                                                                 |
+| `scripts/config-check.mjs`                         | Contract checker used locally and in CI                                                                                             |
+| `scripts/env.mjs`                                  | Shared Node env parser used by the dev runner, Playwright, and the checker                                                          |
+| `web-deploy-env/scripts/lib/env.sh`                | Shell env parser and writer helpers                                                                                                 |
+| `web-deploy-env/scripts/deploy.sh`                 | Deploy lifecycle, including the seed stage                                                                                          |
+| `.github/workflows/ci.yml`                         | Config contract and primary Compose validation                                                                                      |
+| `.github/workflows/remote-dev.yml`                 | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                     |
 
 `setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
 parent `.env.seed.example` active keys to `.env.seed` after the toolkit
@@ -214,15 +227,18 @@ Project-specific consequences:
   cloudflared report their own configuration errors.
 - For local development, `scripts/dev.mjs` scopes each child environment:
   system pass-through keys, then that child's owned env file and dev-only
-  defaults, then shell overrides for that child's owned keys, then explicit
-  local wiring. The shared `.env` is read only to resolve shared service tokens
-  and the app-only `MESSAGE_CONTENT_KEY`; it is never injected wholesale. The
+  defaults, then shell overrides for that child's owned keys (including
+  `.env.app` timeout keys), then explicit local wiring. The shared `.env` is
+  read only to resolve shared service tokens and app-only managed content keys
+  (`MESSAGE_CONTENT_KEY`, `MESSAGE_CONTENT_PREVIOUS_KEYS`,
+  `MESSAGE_CONTENT_MAX_KEYS`); it is never injected wholesale. The
   app-server/Vite children receive curated app settings and loopback URLs; the
   seed child receives that app wiring plus `.env.seed` and seed-only shell
   overrides; media, auth, and message children receive their own env files,
-  owned shell overrides, and explicit loopback/port/data wiring. The dev runner
-  does not start speech, whose deployment env loads from `.env.speech` when
-  that service runs. Empty values are unset (`env-standards.md` §4).
+  owned shell overrides, and explicit loopback/port/data wiring, with app-only
+  content keys and seed credentials stripped. The dev runner does not start
+  speech, whose deployment env loads from `.env.speech` when that service runs.
+  Empty values are unset (`env-standards.md` §4).
 - Local Vite (`APP_VITE_PORT`), app-server (`APP_SERVER_PORT`), and service
   ports are shell-only overrides around the local defaults owned by
   `scripts/dev-defaults.mjs`; `.env`/`.env.app` values do not change local dev
@@ -236,11 +252,12 @@ Project-specific consequences:
   local speech default. `MESSAGE_CURSOR_KEY` resolves from the shell, then
   `.env.message`, then the dev-only 32-byte default and is passed only to the
   message child (the service rejects missing/blank token or missing/short
-  cursor key at startup). `MESSAGE_CONTENT_KEY` resolves from the shell, then
-  `.env`, and is passed only to the Go app-server child when present; when
-  absent it is omitted so managed/plaintext server operations fail closed. It
-  is stripped from Vite, media, auth, message, and seed environments, and the
-  E2E runner generates a fresh value.
+  cursor key at startup). `MESSAGE_CONTENT_KEY`,
+  `MESSAGE_CONTENT_PREVIOUS_KEYS`, and `MESSAGE_CONTENT_MAX_KEYS` resolve from
+  the shell, then `.env`, and are passed only to the Go app-server child when
+  present; when absent they are omitted so managed/plaintext server operations
+  fail closed. They are stripped from Vite, media, auth, message, and seed
+  environments, and the E2E runner generates fresh content-key values.
 - **`PUBLIC_ORIGIN` ownership and precedence:** the shared canonical public
   origin used to build message verification links, metadata-only notification
   links, validate message verification-link origins, and check Speech browser
@@ -307,8 +324,9 @@ Project-specific consequences:
 - [x] The message service initializes its current schema with
       `IF NOT EXISTS`; required `MESSAGE_API_TOKEN` and `MESSAGE_CURSOR_KEY`
       startup failure, explicit envelope/protection contract, app-only
-      `MESSAGE_CONTENT_KEY` (64 lowercase hex in `.env`, Compose app-only, bootstrap
-      generated, redacted checks), owner-only broadcast composer/runner workflow,
+      `MESSAGE_CONTENT_KEY` and optional rotation key ring (`.env` only,
+      Compose app-only, bootstrap generated, redacted isolation checks),
+      owner-only broadcast composer/runner workflow,
       and app `site_config` message label/cap/broadcast keys are documented with
       the service settings split and auth/data reset requirements.
 - [x] First-boot seeds are labeled and point to the settings API.

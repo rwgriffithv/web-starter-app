@@ -99,10 +99,21 @@ Exact dependency and runtime versions are owned by `package.json`/
 3. Caddy routes `/api/*` through `(app_proxy)` to `app:${APP_SERVER_PORT}`.
    `/api/health` and internal health paths remain blocked at the edge.
 4. The Go app server resolves the `__Host-app_session` cookie against the auth
-   service, checks the app role in `user_roles`, enforces same-origin on
+   service into an explicit authenticated/unauthenticated/unavailable outcome
+   (unavailable returns `503 auth_unavailable` on protected reads; `/api/health`,
+   login, and verify skip resolution), checks the app role in `user_roles`
+   (non-admin admin access returns `403 forbidden`), enforces same-origin on
    state-changing requests, and calls backend services over the backend
    network with service tokens. All `/api/*` responses carry
    `Cache-Control: no-store`.
+5. The server uses one config-owned timeout set (`APP_HTTP_READ_HEADER_TIMEOUT`,
+   `APP_HTTP_READ_TIMEOUT`, `APP_HTTP_WRITE_TIMEOUT`, `APP_HTTP_IDLE_TIMEOUT`)
+   through `http.NewHTTPServer`, and shares `MEDIA_UPLOAD_TIMEOUT` with the
+   browser as required `uploadTimeoutMs` on both admin media pages. A bounded
+   parent maintenance loop removes expired prepared sends; message GC runs
+   asynchronously in message-server with durable current/last run state and the
+   admin UI polls status. See [configuration.md](configuration.md) and
+   [messages.md](../features/messages.md).
 
 ## Development Workflow
 

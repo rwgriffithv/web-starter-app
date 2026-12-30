@@ -200,6 +200,21 @@ contain file names only — never URLs, tokens, or paths.
   poster baseline and AVIF/WebP/JPEG poster overlay; originals are never primary
   UI playback.
 
+### Upload ceiling
+
+The app-server config owns `MEDIA_UPLOAD_TIMEOUT` (default 10m). Both
+`/api/admin/media` and `/api/admin/media/library` page payloads include
+required positive integer `uploadTimeoutMs`, and the browser background-upload
+XHR uses that server value with no hard-coded timeout. The upload handler uses
+the same configured timeout for the media-service call and extends connection
+read/write deadlines to that timeout plus 30s headroom; the headroom is only
+deadline slack, not extra transfer allowance. Uploads requiring more than the
+configured limit are unsupported and report a clear timeout error. Invalid
+timeout configuration fails app startup; names and comments are documented in
+[`.env.example`](../../.env.example), defaults and validation are owned by
+`server/internal/config`, and the architecture inventory lives in
+[`overview.md`](../architecture/overview.md).
+
 ### Upload rate limits
 
 `POST /api/admin/media/upload-capability` applies a per-admin fixed-window

@@ -43,12 +43,35 @@ rules, and host verification are owned by
   the caller is recipient, keeps wraps they created for others, blocks repairing
   wraps into groups predating the current identity, and does not revoke old
   keys — old content becomes unreadable to the reset caller.
-- **Managed** uses the app-only `MESSAGE_CONTENT_KEY`: exactly 64 lowercase hex
-  characters (32 bytes), generated once into `.env` by toolkit bootstrap,
-  forwarded only to the app container, and never sent to
-  message/auth/media/speech/seed services. Missing or malformed values fail
-  closed for managed/plaintext server decoding with no plaintext fallback; there
-  is no rotation path in v1.
+- **E2EE conversation deletion:** `DELETE /api/messages/groups/{id}` calls
+  message-server `DeleteGroup` first, then deletes every
+  `message_crypto_group_wraps` row for that group in one local parent
+  transaction. Retrying is idempotent; no cross-database transaction is used.
+  Wrap setup and repair endpoints reject deleted groups before roster/store
+  work. Deleting wraps is intentional crypto-shredding: deleted E2EE history is
+  permanently unreadable through the app, while ciphertext may remain in
+  message-server until GC hard-purges soft-deleted empty groups. UI deletion
+  confirmation and deleted notices state this explicitly (non-E2EE readable
+  history is unchanged); outbox detail always includes boolean `groupDeleted`.
+  Already-copied keys/plaintext are outside revocation; pre-change deleted wraps
+  are not migrated (manual cleanup/destructive reset only). There is no
+  `gc_purged_groups` table, message route, app client method, background drain,
+  or cross-service purge signal.
+- **Managed** uses app-only `MESSAGE_CONTENT_KEY` plus the optional bounded
+  previous-key ring configured only in `.env` and forwarded only to the app
+  container. Variable/default comments and layering are owned by
+  [`web-deploy-env/templates/.env.example`](../../web-deploy-env/templates/.env.example)
+  and [`configuration.md`](../architecture/configuration.md); key format, ring
+  validation, encrypt/decrypt semantics, and startup failures are owned by
+  `server/internal/config` and `server/internal/messages`; config-check
+  placement/isolation/default-drift checks are described in
+  [`configuration.md`](../architecture/configuration.md#the-config-checker-validates-the-contract).
+  **Manual rotation/retirement runbook:** generate a new active key, move the
+  prior active key into `MESSAGE_CONTENT_PREVIOUS_KEYS`, restart the app,
+  verify old/new reads and new writes, then remove an old key only after every
+  managed envelope using it is expired/deleted or data is intentionally reset.
+  There is no scheduled/automatic rotation, envelope key ID, backfill,
+  re-encryption, or key logging; removing a needed key fails closed.
 - **Plaintext** is explicit per send; the envelope remains canonical and
   server-readable.
 - **Server codec/store** lives in `server/internal/messages/` and
@@ -127,21 +150,21 @@ unset `MESSAGE_SERVICE_URL` skips registration cleanly. See
 
 ## Routes and Views
 
-| Route                                      | Guard                                      | Content                                                                                                                                                                                |
-| ------------------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/messages`                                | Signed-in state rendered; no auto-redirect | Messages landing/navigation                                                                                                                                                            |
-| `/messages/new`                            | Signed-in state rendered                   | Direct message/Group creation (`?type=group` supported)                                                                                                                                |
-| `/messages/inbox`, `/messages/inbox/:id`   | Signed-in state rendered                   | Inbox list/detail with state updates and soft delete                                                                                                                                   |
-| `/messages/outbox`, `/messages/outbox/:id` | Signed-in state rendered                   | Outbox list/detail with sender-only failed-fanout retry                                                                                                                                |
-| `/messages/threads/:id`                    | Signed-in state rendered                   | Flat thread replies                                                                                                                                                                    |
-| `/messages/:id`                            | Signed-in state rendered                   | Durable group/conversation detail, members, wraps, sends                                                                                                                               |
-| `/messages/settings`                       | Signed-in state rendered                   | Display name, notification address/preferences/mutes, E2EE identity/recovery/backup/reset                                                                                              |
-| `/messages/settings/confirm`               | Public confirm link                        | Notification address confirmation                                                                                                                                                      |
-| `/messages/conversations`                  | Redirect                                   | Redirects to `/messages`                                                                                                                                                               |
-| `/admin/messages`                          | Admin guard                                | Stats (17 cards), service-driven settings, structured label catalog + non-admin member cap, retention GC, moderation link; every mutation re-checks admin role                         |
-| `/admin/messages/groups`                   | Admin guard                                | Read-only group/conversation administration and failed fan-out metadata                                                                                                                |
-| `/admin/messages/moderation`               | Admin guard                                | Block-word list editor with revision CAS; searchable/filterable/sortable moderation directory; user lookup/detail/history; warnings/revoke; bans/unbans; cursor-paginated audit events |
-| `/admin/messages/broadcast`                | Admin guard                                | Broadcast composer auto-runner/records                                                                                                                                                 |
+| Route                                      | Guard                                      | Content                                                                                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/messages`                                | Signed-in state rendered; no auto-redirect | Messages landing/navigation                                                                                                                                                                                                                            |
+| `/messages/new`                            | Signed-in state rendered                   | Direct message/Group creation (`?type=group` supported)                                                                                                                                                                                                |
+| `/messages/inbox`, `/messages/inbox/:id`   | Signed-in state rendered                   | Inbox list/detail with state updates and soft delete                                                                                                                                                                                                   |
+| `/messages/outbox`, `/messages/outbox/:id` | Signed-in state rendered                   | Outbox list/detail with sender-only failed-fanout retry                                                                                                                                                                                                |
+| `/messages/threads/:id`                    | Signed-in state rendered                   | Flat thread replies                                                                                                                                                                                                                                    |
+| `/messages/:id`                            | Signed-in state rendered                   | Durable group/conversation detail, members, wraps, sends                                                                                                                                                                                               |
+| `/messages/settings`                       | Signed-in state rendered                   | Display name, notification address/preferences/mutes, E2EE identity/recovery/backup/reset                                                                                                                                                              |
+| `/messages/settings/confirm`               | Public confirm link                        | Notification address confirmation                                                                                                                                                                                                                      |
+| `/messages/conversations`                  | Redirect                                   | Redirects to `/messages`                                                                                                                                                                                                                               |
+| `/admin/messages`                          | Admin guard                                | Stats cards (including exact 15-key counters and GC summary), service-driven settings, structured label catalog + non-admin member cap, async GC trigger/status polling, failed-email list/retry, moderation link; every mutation re-checks admin role |
+| `/admin/messages/groups`                   | Admin guard                                | Read-only group/conversation administration and failed fan-out metadata                                                                                                                                                                                |
+| `/admin/messages/moderation`               | Admin guard                                | Block-word list editor with revision CAS; searchable/filterable/sortable moderation directory; user lookup/detail/history; warnings/revoke; bans/unbans; cursor-paginated audit events                                                                 |
+| `/admin/messages/broadcast`                | Admin guard                                | Broadcast composer auto-runner/records                                                                                                                                                                                                                 |
 
 Signed-out visits show a sign-in prompt and fetch no message data; signed-out
 mutation endpoints reject with an authorization error. Admin views are protected
@@ -154,27 +177,53 @@ it when the layout unmounts.
 
 ## Server Modules and Boundaries
 
-| Path                                                                                             | Role                                                                                                                  |
-| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `server/internal/http/messages_routes.go`, `admin_routes.go`                                     | Message and admin message HTTP handlers, authorization, same-origin checks, response envelopes                        |
-| `server/internal/messages/`                                                                      | Message crypto protocol/codec, canonical JSON/AAD/envelope, shared conformance fixture, moderation extraction helpers |
-| `server/internal/clients/message.go`                                                             | Server-only message service client, capability minting, normalized errors, bounded timeouts                           |
-| `server/internal/store/`                                                                         | App SQLite crypto identity/backup/group-wrap/prepared-send tables, CAS/cleanup, roles/site config                     |
-| `server/internal/media/`, `server/internal/store/`                                               | Bounded auth/media/manifest helpers used by message views                                                             |
-| `src/features/messages/`                                                                         | Feature API, types, stores, views, components, browser crypto/protocol helpers, drafts/moderation/sender helpers      |
-| `src/lib/message-crypto-*.ts`, `message-drafts.ts`, `message-moderation.ts`, `message-sender.ts` | Client-safe pure/helper modules (protocol, browser crypto, drafts, moderation extraction, sender normalization)       |
-| `scripts/config-check.mjs`                                                                       | Validates `MESSAGE_CONTENT_KEY` shape/presence and Compose app-only isolation                                         |
+| Path                                                                                             | Role                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/internal/http/messages_routes.go`, `admin_routes.go`                                     | Message and admin message HTTP handlers, authorization, same-origin checks, response envelopes                                                |
+| `server/internal/messages/`                                                                      | Message crypto protocol/codec, canonical JSON/AAD/envelope, shared conformance fixture, moderation extraction helpers                         |
+| `server/internal/clients/message.go`                                                             | Server-only message service client, capability minting, normalized errors, bounded timeouts                                                   |
+| `server/internal/store/`                                                                         | App SQLite crypto identity/backup/group-wrap/prepared-send tables, CAS/cleanup, roles/site config                                             |
+| `server/internal/media/`, `server/internal/store/`                                               | Bounded auth/media/manifest helpers used by message views                                                                                     |
+| `src/features/messages/`                                                                         | Feature API, types, stores, views, components, browser crypto/protocol helpers, drafts/moderation/sender helpers                              |
+| `src/lib/message-crypto-*.ts`, `message-drafts.ts`, `message-moderation.ts`, `message-sender.ts` | Client-safe pure/helper modules (protocol, browser crypto, drafts, moderation extraction, sender normalization)                               |
+| `scripts/config-check.mjs`                                                                       | Configuration contract checker; key-ring placement/isolation/default-drift rules live in [configuration.md](../architecture/configuration.md) |
+
+## Message GC and Admin Email Visibility
+
+The message service owns durable async GC behavior, run-state lifecycle,
+coordinator/scheduling, settings/retention, email claim/backoff, and reset
+constraints in
+[`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention).
+Exact GC run/status, admin email list/retry, and closed 15-key stats wire shapes
+are owned by
+[`web-deploy-env/docs/api-response-contracts.md`](../../web-deploy-env/docs/api-response-contracts.md).
+
+The parent BFF mirrors those contracts: `POST /api/admin/messages/gc` returns
+`202 {run}` and `GET /api/admin/messages/gc` returns `{run}` or `{run:null}`
+with no legacy fallback. The admin UI polls while running, issues one status
+probe after transient trigger failure, guards stale responses/unmounts, emits
+completion once per observed `runId`, and shows failed/interrupted copy.
+Failed email jobs are read through
+`GET /api/admin/messages/email-jobs?state=failed&limit=&cursor=` (`{jobs,nextCursor}`)
+and retried through `POST /api/admin/messages/email-jobs/{id}/retry`
+(`{success:true}`); parent maps `invalid_email_state` to `409`, and rows never
+expose addresses, delivery IDs, tokens, or verification URLs. The parent
+maintenance loop cleans expired prepared sends only; it does not purge sends
+after GC.
 
 ## Content Key and Configuration
 
-`MESSAGE_CONTENT_KEY` is generated once into `.env` as 64 lowercase hex by
-`web-deploy-env/scripts/bootstrap.sh`, forwarded by Compose only to the app
-container, and never documented or assigned in `.env.app`/`.env.seed`/service
-env files. `setup.sh` skips it. `npm run config:check` validates presence/format
-and redacted Compose key isolation; dev/E2E/seed environments strip it from
-non-app children. `MESSAGE_API_TOKEN` is required by message-server and
-`MESSAGE_CURSOR_KEY` is generated in `.env.message`; neither reaches the
-browser.
+`MESSAGE_CONTENT_KEY` and the optional rotation key ring are app-only `.env`
+values generated/forwarded/isolated as described in
+[`configuration.md`](../architecture/configuration.md#design-decisions).
+`setup.sh` never copies them into `.env.app`/`.env.seed`, and local
+dev/E2E/seed environments strip app-only content keys from non-app children.
+`npm run config:check` validates the configured `.env` managed content-key and
+key-ring shape, documented default drift, and app-only Compose/example
+isolation; it is a contract check, not a deployment preflight. The manual
+rotation/retirement runbook is above; `MESSAGE_API_TOKEN` remains required by
+message-server and `MESSAGE_CURSOR_KEY` is generated in `.env.message`; neither
+reaches the browser.
 
 ## Breaking Changes and Reset
 

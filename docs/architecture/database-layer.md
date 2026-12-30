@@ -17,7 +17,12 @@ opened once per process and shared by HTTP handlers and the seed command.
 - The current shape contains seven app tables: `user_roles`,
   `verified_identities`, `site_config`, `message_crypto_identities`,
   `message_crypto_backups`, `message_crypto_group_wraps`, and
-  `message_prepared_sends`.
+  `message_prepared_sends`. Deleting an E2EE conversation removes all
+  `message_crypto_group_wraps` rows for that group synchronously after the
+  message service accepts the soft delete; expired prepared sends are removed
+  by the bounded parent maintenance loop. The message service owns its
+  `gc_run_state` single-row current/last run table; there is no
+  `gc_purged_groups` table or app-wrap purge signal.
 - There is no migration, versioning, or compatibility layer. Breaking schema
   changes update the DDL and all consumers together; existing deployments
   reset the app data (or restore a current-shape backup) when the shape changes.

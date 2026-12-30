@@ -28,15 +28,22 @@
 
 ## Concrete Events
 
-| Event `msg`                     | Level | Fields                                               | When                                                           |
-| ------------------------------- | ----- | ---------------------------------------------------- | -------------------------------------------------------------- |
-| `app server listening`          | info  | `addr`                                               | Server socket startup.                                         |
-| `shutting down`                 | info  | `signal`                                             | Graceful shutdown requested.                                   |
-| `failed to start`               | error | `err`                                                | Store initialization fails after config validation.            |
-| `server failed`                 | error | `err`                                                | HTTP server exits unexpectedly.                                |
-| `shutdown failed`               | error | `err`                                                | Graceful shutdown returns an error.                            |
-| `rejected cross-origin request` | warn  | `method`, `path`, `origin`, `host`, `forwarded_host` | Same-origin middleware rejects an unsafe cross-origin request. |
-| `session lookup failed`         | warn  | `status` for a service error, otherwise `err`        | Session resolution cannot reach or parse the auth response.    |
+| Event `msg`                              | Level | Fields                                               | When                                                                                                                         |
+| ---------------------------------------- | ----- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `app server listening`                   | info  | `addr`                                               | Server socket startup.                                                                                                       |
+| `shutting down`                          | info  | `signal`                                             | Graceful shutdown requested.                                                                                                 |
+| `failed to start`                        | error | `err`                                                | Store initialization fails after config validation.                                                                          |
+| `server failed`                          | error | `err`                                                | HTTP server exits unexpectedly.                                                                                              |
+| `shutdown failed`                        | error | `err`                                                | Graceful shutdown returns an error.                                                                                          |
+| `rejected cross-origin request`          | warn  | `method`, `path`, `origin`, `host`, `forwarded_host` | Same-origin middleware rejects an unsafe cross-origin request.                                                               |
+| `session lookup failed`                  | warn  | `status` for a service error, otherwise `err`        | Session resolution cannot reach or parse the auth response (not logged for auth `401` or client cancellation).               |
+| `media upload deadline extension failed` | warn  | `direction` (`read`/`write`), `err`                  | `http.ResponseController` fails to extend a media upload deadline (other than `http.ErrNotSupported`).                       |
+| `app maintenance task failed`            | warn  | `task` (`prepared_sends`), `code`                    | Bounded prepared-send maintenance tick fails once per failure streak; reset on success, suppressed on shutdown cancellation. |
+
+Retired events: the parent no longer purges prepared sends after message GC;
+GC cleanup is owned by message-server's coordinator and safe GC events are in
+[`service-logging.md`](../../web-deploy-env/docs/service-logging.md). No user,
+group, or message content appears in these fields.
 
 The middleware `origin`, `host`, and `forwarded_host` values are control-character
 sanitized and length-clamped; `path` omits the query string. Cookies, bodies,

@@ -139,16 +139,24 @@ the browser. See [speech-demo.md](speech-demo.md).
 `AdminMessagesView.vue` exposes message-service administration; all backend
 calls use the service token server-side only:
 
-- **Statistics:** uptime, request/rate-limit counters, message/delivery state
-  counts, address/preference/tombstone counts, and email-job state counts from
-  the service stats API, bounded by the 3 s read timeout.
+- **Statistics:** uptime, request/rate-limit/error and email/fan-out/GC
+  counters, message/delivery state counts, address/preference/tombstone
+  counts, and email-job state counts from the service stats API, bounded by the
+  3 s read timeout. The exact 15-key counter set is validated strictly.
 - **Settings:** fields generated from the service settings definitions;
   values are validated server-side against each range and sent as a flat numeric
   PATCH map.
-- **Maintenance:** retention GC asks for confirmation, validates the `{ result }`
-  envelope, and renders delivery/message/email-job/tombstone/verification-hash
-  counts. The client budget is 12 s (below the service’s 15 s write timeout);
-  timeout/mid-call failure reports that cleanup may be partially applied.
+- **Maintenance:** retention GC asks for confirmation, triggers
+  `POST /api/admin/messages/gc` (202 `{run}`), and polls
+  `GET /api/admin/messages/gc` while a run is active. It renders all nine
+  counters, trigger/state/timestamps/error code, and distinct completed/
+  failed/interrupted copy. A POST timeout or unavailability probes status once
+  before reporting failure; polling errors preserve the last known run.
+- **Failed email jobs:** a compact paginated list (`GET
+  /api/admin/messages/email-jobs`) offers per-row Retry (`POST
+  /api/admin/messages/email-jobs/{id}/retry`) and refreshes stats/list after
+  retry. Rows never include addresses, tokens, or verification URLs; invalid
+  state maps to conflict/409.
 
 Statistics and settings load independently, so one failure shows an inline
 error without blanking the other section. An admin service-token 401/403 maps to

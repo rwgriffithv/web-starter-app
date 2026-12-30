@@ -41,6 +41,36 @@ session’s idle expiry. There is no app-side signing secret and no refresh
 rotation. Logout calls `DELETE /auth/api/v1/sessions/current` and clears the
 cookie even when the service call fails.
 
+Session resolution is three-state: authenticated, unauthenticated, or
+unavailable. A missing cookie, or an authoritative auth `401`, is
+unauthenticated; non-401 auth errors, transport/timeout errors, malformed
+responses, local role-store failures, or missing resolution context are
+unavailable. Protected/admin routes return envelope
+`503 {success:false,error:"auth_unavailable"}` and `/api/site/speech` does the
+same; `/api/speech/capability` keeps its plain error body
+`503 {"error":"auth_unavailable"}` without minting. `/api/health`,
+`POST /api/auth/login`, and `POST /api/auth/verify` skip resolution; logout stays
+best-effort and clears the cookie during an outage. `GET /api/auth/me` stays
+`{success:true,data:{user}}`/`{user:null}` normally and returns the envelope
+503 during an outage; `GET /api/auth/session` returns raw
+`{authenticated,...}` normally and the envelope 503 during an outage.
+Authenticated non-admins hitting admin routes receive
+`403 {success:false,error:"forbidden"}`.
+
+In the browser, the auth store tracks `user`, `loaded`, `loading`,
+`unavailable`, `inflight`, and monotonic `epoch`. Only an explicit `401` or an
+authoritative `200 {user:null}` clears a known user; all indeterminate failures
+preserve it, mark unavailable, and show a non-blocking banner with retry. A
+mid-session `503 auth_unavailable` anywhere in the shared API client invokes
+one registered `markUnavailable()` hook without an import cycle. Stale refresh
+completions from an older epoch are ignored; ambiguous login failure clears the
+prior user until an authoritative refresh. `/auth-unavailable` has a Retry
+action and preserves only a validated internal `redirect` query (shared
+sanitizer rejects `//`, backslashes, controls, `/login`, `/auth-unavailable`).
+Admin routes redirect unavailable signed-out users to
+`/auth-unavailable?redirect=...`, while a preserved known admin may still
+render with the degraded notice.
+
 Session TTLs, password policy, and rate limits are owned by the auth server; its
 documentation is the source of truth. The app reads auth config for the
 password minimum displayed in the create-user form.

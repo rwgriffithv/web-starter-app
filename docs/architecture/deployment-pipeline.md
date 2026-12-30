@@ -115,6 +115,7 @@ After a local dev or seed run, inspect the app database:
 sqlite3 data/app/sqlite/dev.db ".tables"
 # user_roles verified_identities site_config message_crypto_identities
 # message_crypto_backups message_crypto_group_wraps message_prepared_sends
+# (message-server owns its gc_run_state single-row table; no gc_purged_groups)
 ```
 
 ## Release Checklist

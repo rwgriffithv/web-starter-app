@@ -99,8 +99,11 @@ worklet.
 
 Required mint failures fail closed with
 `{ error: "speech_capability_failed" }`; status precedence is 401, then 429,
-then transport/5xx as 503, otherwise 502. Every response, including errors, sets
-`Cache-Control: no-store`.
+then transport/5xx as 503, otherwise 502. Auth-outage gates return plain
+`503 {"error":"auth_unavailable"}` (unauthenticated remains plain
+`401 {"error":"unauthorized"}`) before any capability minting; `GET
+/api/site/speech` uses the standard envelope with the same status/codes. Every
+response, including errors, sets `Cache-Control: no-store`.
 
 The response contains only the short-lived capabilities:
 

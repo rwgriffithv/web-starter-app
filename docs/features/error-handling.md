@@ -55,6 +55,9 @@ Browser feature APIs throw `ApiError` from `src/api/client.ts`:
   `ApiError(200, code)`;
 - network failures map to `ApiError(0, "network_error")`; aborted requests keep
   the `AbortError`;
+- `403 forbidden` maps to permission denied, distinct from `401`/expired
+  credentials; `503 auth_unavailable` marks the auth store unavailable (keeping
+  any known user) and triggers the degraded session notice;
 - preserved endpoints keep their documented payload/status shapes and views
   normalize them locally.
 
@@ -64,11 +67,13 @@ authorization and validation are authoritative; client checks are UX only.
 
 ## Error Handling Strategy
 
-| Scenario                                 | Mechanism                                                       | User Experience                              |
-| ---------------------------------------- | --------------------------------------------------------------- | -------------------------------------------- |
-| Unknown client route / missing entity    | `NotFoundView`                                                  | Clean 404 panel with “Go Home” link          |
-| Unexpected render/runtime error          | `App.vue` error capture + `ErrorView`                           | Friendly message with “Try Again”            |
-| Validation/auth/service failure from API | `ApiError` + envelope handling                                  | Inline error near the control                |
-| Invalid/cross-origin mutation            | Go same-origin check returns 403                                | Error message displayed by the view          |
-| Missing/deleted session                  | API returns 401; router guard redirects `/admin/**` to `/login` | Login prompt                                 |
-| Infrastructure failure                   | Container healthcheck / `deployment-check.sh`                   | Operator-visible failure, no silent fallback |
+| Scenario                                 | Mechanism                                                                                        | User Experience                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| Unknown client route / missing entity    | `NotFoundView`                                                                                   | Clean 404 panel with “Go Home” link               |
+| Unexpected render/runtime error          | `App.vue` error capture + `ErrorView`                                                            | Friendly message with “Try Again”                 |
+| Validation/auth/service failure from API | `ApiError` + envelope handling                                                                   | Inline error near the control                     |
+| Invalid/cross-origin mutation            | Go same-origin check returns 403                                                                 | Error message displayed by the view               |
+| Missing/deleted session                  | API returns 401; router guard redirects `/admin/**` to `/login`                                  | Login prompt                                      |
+| Auth service/role store outage           | Protected APIs return `503 auth_unavailable`; SPA shows `/auth-unavailable` or a degraded banner | Retry; no false sign-out while known user remains |
+| Authenticated non-admin admin request    | `403 {success:false,error:"forbidden"}`                                                          | Permission-denied message                         |
+| Infrastructure failure                   | Container healthcheck / `deployment-check.sh`                                                    | Operator-visible failure, no silent fallback      |

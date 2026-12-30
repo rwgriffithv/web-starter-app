@@ -174,8 +174,9 @@ signing keys, and contract registry), and wipe `HOST_MESSAGE_DATA_DIR`. There
 is no migration, backup/restore, or compatibility path for these binaries.
 Before re-seeding, delete every `auth_sub`-keyed app row — `user_roles`,
 `verified_identities`, `message_crypto_identities`, `message_crypto_backups`,
-`message_crypto_group_wraps`, and `message_prepared_sends` — or reset the app
-database; preserve only non-auth-sub-keyed settings such as `site_config`. The
+`message_crypto_group_wraps`, and `message_prepared_sends` (the message
+service reset recreates its `gc_run_state` schema with no `gc_purged_groups`
+table) — or reset the app database; preserve only non-auth-sub-keyed settings such as `site_config`. The
 server store method `Store.WipeAuthKeyedData()` performs exactly that six-table
 delete in one transaction (leaving `site_config` intact) for scripted resets;
 E2E invokes the equivalent against the isolated SQLite file. E2EE identities,
