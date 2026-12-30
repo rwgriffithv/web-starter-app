@@ -16,7 +16,7 @@ browser integration, formatting, capability routing, and admin proxies.
 
 The demo loads the deployment-served client script from
 `/speech/client/v1/speech-client.js` with an idempotent Vue loader
-(`src/features/speech/`): it reuses an already-loaded script across
+(`client/src/features/speech/`): it reuses an already-loaded script across
 remounts/navigation, loads only after sign-in and only when
 `SPEECH_SERVICE_URL` is configured, and exposes a retryable load-failure state
 (“The speech client could not be loaded”) without issuing a request when signed
@@ -32,7 +32,7 @@ worklet.
   command (`enter`, `new line`, `newline`, or `line break`) appends a newline;
   commands are recognized only at the end of a segment, so ordinary phrases
   such as “enter the room” are preserved. Formatting is app-owned in
-  `src/lib/speech-format.ts`; the speech service returns raw ASR text. The field
+  `client/src/lib/speech-format.ts`; the speech service returns raw ASR text. The field
   is editable and capped at 5000 Unicode code points; an overflowing segment is
   left out and reported rather than truncating the existing text.
 - **Text to speech** accepts up to 1000 characters, speaks through the shared
@@ -142,9 +142,9 @@ The speech management client lives in `server/internal/clients/speech.go`;
 normalization; and the app-owned active selection lives in
 `server/internal/store/` (`site_config`).
 The browser feature calls only `/api/speech/*` and `/api/admin/speech/*`
-through `src/api/client.ts`; it never references `SPEECH_API_TOKEN` or service
+through `client/src/api/client.ts`; it never references `SPEECH_API_TOKEN` or service
 management responses. Oxlint boundary rules and the client-safe module split
-prevent management code/secrets from entering `src/`. The G4 host check also
+prevent management code/secrets from entering `client/src/`. The G4 host check also
 grepped the built static assets for the configured token value.
 
 ## Admin behavior
@@ -152,7 +152,7 @@ grepped the built static assets for the configured token value.
 `/admin/speech` runs inside the admin shell; every admin API route re-checks
 the admin role server-side. Reads are bounded and independent: if settings or
 profiles fail, that section shows an unavailable message instead of failing the
-page. The Vue view is `src/features/speech/views/AdminSpeechView.vue`.
+page. The Vue view is `client/src/features/speech/views/AdminSpeechView.vue`.
 
 - Settings render from the service's definitions, grouped as interrupt
   detection, recognition and sessions, text to speech, and Other. Each field

@@ -2,7 +2,10 @@ import { fileURLToPath, URL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
+const projectRoot = fileURLToPath(new URL("..", import.meta.url));
+
 export default defineConfig({
+  root: projectRoot,
   plugins: [vue()],
   resolve: {
     alias: {
@@ -12,8 +15,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: [
-      "src/**/*.test.ts",
-      "src/**/*.test.vue",
+      "client/src/**/*.test.ts",
+      "client/src/**/*.test.vue",
       "e2e/support/**/*.test.ts",
       "scripts/**/*.test.mjs",
     ],

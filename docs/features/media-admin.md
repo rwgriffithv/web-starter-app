@@ -34,8 +34,8 @@ Go server; service tokens and the media management client remain server-side.
 
 ## Picker and Target Mapping
 
-`src/features/media/components/MediaPicker.vue` (with media components under
-`src/features/media/`) provides Upload/Browse selection for the two background
+`client/src/features/media/components/MediaPicker.vue` (with media components under
+`client/src/features/media/`) provides Upload/Browse selection for the two background
 targets:
 
 - `home` is public (`home_background` reference): uploads and browse/selection
@@ -47,7 +47,7 @@ targets:
 Go handlers own target enforcement, including reference keys, upload
 visibility, browse allowed visibilities, and selection/reconcile validation.
 `MediaPicker.vue` owns display labels and filter options derived from its
-target prop; `src/lib/media-admin-types.ts` owns only client-safe shared types
+target prop; `client/src/lib/media-admin-types.ts` owns only client-safe shared types
 and bounds, not target policy.
 
 - **Upload tab:** validates GIF/SVG/kind in the browser and offers the shared
@@ -109,7 +109,7 @@ can inspect before retrying.
 ### Admin background shell refresh
 
 `AdminShell` and `/admin/media` share `useAdminBackgroundStore` in
-`src/features/media/store.ts`. Successful admin-target uploads, library
+`client/src/features/media/store.ts`. Successful admin-target uploads, library
 selections, and removals on `/admin/media` reload the store from
 `GET /api/admin/backgrounds`, which mints a fresh short-lived private
 capability; the persistent shell background and the page preview update or clear
@@ -121,7 +121,7 @@ capabilities. Stale responses cannot overwrite newer loads.
 ## Library Management
 
 `/admin/media/library` separates Public and Private views with URL state
-(`src/features/media/params.ts`):
+(`client/src/features/media/params.ts`):
 
 - **Visibility tabs:** each tab lists only references matching that visibility;
   uploads use the tab’s visibility through `media_upload`.
@@ -186,7 +186,7 @@ from reference payloads. The filename crosses upload as base64url
 
 The Go app server fetches manifests from the media management API and validates
 every field with strict runtime checks. Client-safe helpers in
-`src/lib/media-manifest.ts` and `src/lib/media-delivery.ts` map the manifest
+`client/src/lib/media-manifest.ts` and `client/src/lib/media-delivery.ts` map the manifest
 into delivery views; Vue components (`MediaPicture`, `MediaVideo`, `MediaAudio`)
 render URLs built from capability-scoped data or public URL builders. Manifests
 contain file names only — never URLs, tokens, or paths.

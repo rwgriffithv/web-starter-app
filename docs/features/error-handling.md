@@ -8,15 +8,15 @@
 The Vue SPA owns two visible error surfaces, while the Go app server owns HTTP
 error semantics:
 
-| Surface                                  | Owner                                         | Purpose                                              |
-| ---------------------------------------- | --------------------------------------------- | ---------------------------------------------------- |
-| `src/components/ui/NotFoundView.vue`     | Vue Router catch-all and dynamic entity views | Unknown routes and missing dynamic entities          |
-| `src/components/ui/ErrorView.vue`        | `src/app/App.vue` error capture               | Unexpected render/runtime errors with retry          |
-| `{ success:false, error }` / HTTP status | Go HTTP handlers                              | Validation, auth, service, and missing-entity errors |
+| Surface                                     | Owner                                         | Purpose                                              |
+| ------------------------------------------- | --------------------------------------------- | ---------------------------------------------------- |
+| `client/src/components/ui/NotFoundView.vue` | Vue Router catch-all and dynamic entity views | Unknown routes and missing dynamic entities          |
+| `client/src/components/ui/ErrorView.vue`    | `client/src/app/App.vue` error capture        | Unexpected render/runtime errors with retry          |
+| `{ success:false, error }` / HTTP status    | Go HTTP handlers                              | Validation, auth, service, and missing-entity errors |
 
 ## 404 — Not Found
 
-The catch-all route in `src/app/router.ts` maps unknown paths to
+The catch-all route in `client/src/app/router.ts` maps unknown paths to
 `NotFoundView`, which renders the “404 / Page not found.” panel with a “Go Home”
 link inside the site shell. Dynamic views (for example a missing conversation,
 message, media asset, or user) also render the not-found state when their API
@@ -35,7 +35,7 @@ an HTTP 404 from Caddy and never fall back to the index document.
 
 ## Error Boundary
 
-`src/app/App.vue` uses `onErrorCaptured` to catch unexpected errors from routed
+`client/src/app/App.vue` uses `onErrorCaptured` to catch unexpected errors from routed
 views and renders `ErrorView` with the error and a retry action. `ErrorView`:
 
 - always shows the fixed user-facing message and “Try Again” button;
@@ -45,7 +45,7 @@ views and renders `ErrorView` with the error and a retry action. `ErrorView`:
 
 ## API Error Contract
 
-Browser feature APIs throw `ApiError` from `src/api/client.ts`:
+Browser feature APIs throw `ApiError` from `client/src/api/client.ts`:
 
 - non-2xx responses carry the HTTP status and the server error code (or
   `request_failed_<status>`), with `Cache-Control: no-store` set by the Go

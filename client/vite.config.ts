@@ -1,7 +1,11 @@
+import path from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
-import { LOCAL_DEV_PORTS } from "./scripts/dev-defaults.mjs";
+import { LOCAL_DEV_PORTS } from "../scripts/dev-defaults.mjs";
+
+const clientRoot = fileURLToPath(new URL(".", import.meta.url));
+const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 
 export default defineConfig(() => {
   const appPort = process.env.APP_VITE_PORT?.trim() || String(LOCAL_DEV_PORTS.vite);
@@ -9,7 +13,9 @@ export default defineConfig(() => {
   const mediaServiceUrl = process.env.MEDIA_SERVICE_URL?.trim();
   const cacheDir =
     process.env.VITE_CACHE_DIR?.trim() ||
-    (process.env.E2E === "1" ? ".cache/e2e/vite" : "node_modules/.vite");
+    (process.env.E2E === "1"
+      ? path.join(projectRoot, ".cache/e2e/vite")
+      : path.join(projectRoot, "node_modules/.vite"));
 
   const proxy: Record<string, string | { target: string; changeOrigin: boolean; ws?: boolean }> = {
     "/api": {
@@ -25,6 +31,7 @@ export default defineConfig(() => {
   }
 
   return {
+    root: clientRoot,
     plugins: [vue()],
     resolve: {
       alias: {
@@ -43,7 +50,8 @@ export default defineConfig(() => {
       proxy,
     },
     build: {
-      outDir: "dist",
+      outDir: path.join(projectRoot, "dist"),
+      emptyOutDir: true,
     },
   };
 });

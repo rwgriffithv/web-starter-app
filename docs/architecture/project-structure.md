@@ -1,6 +1,6 @@
 # Project Structure
 
-- **Date:** 2026-12-29
+- **Date:** 2026-12-30
 - **Scope:** Directory-level overview with key file annotations
 
 ## Directory Tree
@@ -18,7 +18,24 @@ web-starter-app/
 │   ├── speech/             # Speech service config storage: settings, phrase profiles, speech.db
 │   └── message/            # Message service storage (message.db)
 ├── backups/                # Backup archives from backup.sh (gitignored)
-├── public/                 # Static files copied into the Vite build
+├── dist/                   # Production Vite build output (gitignored; baked into Caddy image)
+├── client/                 # Vue 3 + Vite SPA
+│   ├── index.html          # Vite HTML entry
+│   ├── public/             # Static files copied into the Vite build
+│   ├── src/                # SPA source
+│   │   ├── api/client.ts   # Sole browser fetch/envelope boundary
+│   │   ├── app/            # App shell (App.vue, main.ts), router, styles
+│   │   ├── components/     # Shared layout and UI primitives
+│   │   ├── features/       # Domain modules (auth, site, admin, media, speech, messages)
+│   │   │   └── <domain>/   # api.ts, store.ts, types.ts, views/, components/
+│   │   ├── lib/            # Client-safe pure helpers and guards
+│   │   ├── routes.ts       # RouteMeta declarations consumed by client/src/app/router.ts
+│   │   └── types/          # Ambient declarations (e.g. speech client global)
+│   ├── vite.config.ts      # Vite config (Vue plugin, client root, root dist output, /api + dev /media proxy)
+│   ├── vitest.config.ts    # Vitest configuration (jsdom)
+│   ├── tsconfig.json       # Browser app TypeScript config
+│   ├── tsconfig.test.json  # Test TypeScript config
+│   └── tsconfig.node.json  # Tool config TypeScript config (Vite/Vitest/Playwright)
 ├── server/                 # App-owned Go module
 │   ├── cmd/app-server/     # `serve`, `seed [--best-effort]`, `healthcheck`
 │   └── internal/
@@ -31,15 +48,6 @@ web-starter-app/
 │       ├── seed/           # One-shot client/admin/contract initialization
 │       ├── speech/         # Active-profile parsing and phrase-profile input helpers
 │       └── store/          # SQLite connection, embedded schema.sql, store queries
-├── src/                    # Vue 3 + Vite SPA
-│   ├── api/client.ts       # Sole browser fetch/envelope boundary
-│   ├── app/                # App shell (App.vue, main.ts), router, styles
-│   ├── components/         # Shared layout and UI primitives
-│   ├── features/           # Domain modules (auth, site, admin, media, speech, messages)
-│   │   └── <domain>/       # api.ts, store.ts, types.ts, views/, components/
-│   ├── lib/                # Client-safe pure helpers and guards
-│   ├── routes.ts           # RouteMeta declarations consumed by src/app/router.ts
-│   └── types/              # Ambient declarations (e.g. speech client global)
 ├── docs/                   # Architecture and feature documentation
 ├── rules/                  # Project-specific rules (client assets, Vue/TypeScript boundaries)
 ├── e2e/                    # Playwright end-to-end tests
@@ -68,14 +76,8 @@ web-starter-app/
 ├── restore.sh              # Symlink → web-deploy-env/scripts/restore.sh
 ├── remote-dev.sh           # Symlink → agent-dev-env/scripts/remote-dev.sh (optional remote shell)
 ├── setup.sh                # Submodule initialization orchestrator
-├── index.html              # Vite HTML entry
-├── vite.config.ts          # Vite config (Vue plugin, `/api` + dev `/media` proxy)
-├── vitest.config.ts        # Vitest configuration (jsdom)
-├── playwright.config.ts    # Playwright configuration
-├── tsconfig.json           # Browser app TypeScript config
-├── tsconfig.test.json      # Test TypeScript config
-├── tsconfig.node.json      # Tool config TypeScript config
-├── package.json            # Dependencies, scripts, and toolchain pins
+├── playwright.config.ts    # Playwright configuration (cross-stack E2E)
+├── package.json            # Dependencies, cross-cutting scripts, and toolchain pins
 ├── AGENTS.md               # Project agent instructions
 ├── LICENSE
 └── README.md
@@ -86,9 +88,17 @@ web-starter-app/
 - Application layout conventions are defined in
   [`rules/typescript-vue.md`](../../rules/typescript-vue.md) and enforced by
   `scripts/check-layout.sh` plus Oxlint.
+- The parent `client/` directory owns the SPA source, HTML entry, public assets,
+  and Vite/Vitest/TypeScript configuration. The root `package.json` and
+  `package-lock.json` remain the single Node dependency/toolchain manifest for
+  the workspace and also expose cross-cutting dev, test, check, and Go helper
+  scripts.
+- Vite emits into the repository-root `dist/` so the toolkit
+  `Dockerfile.vite-go` contract (`npm ci`, `npm run build`, copy `/app/dist` to
+  `/srv/app`) remains unchanged.
 - The toolkit owns the shared Compose topology, toolkit `Caddyfile`, base
   images, and deployment scripts. The parent owns `Caddyfile.app`, the
-  `Dockerfile` selection symlink, `package.json`, `server/`, `src/`, and its own
-  docs/rules.
+  `Dockerfile` selection symlink, `client/`, `package.json`, `server/`, and its
+  own docs/rules.
 - `web-deploy-env/docs/app-service-contract.md` is the authoritative interface
   between the parent build and the toolkit deployment.

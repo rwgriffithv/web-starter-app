@@ -1,12 +1,12 @@
 # Architecture Overview
 
-- **Date:** 2026-12-29
+- **Date:** 2026-12-30
 - **Scope:** Full-stack architecture of the web-starter-app project
 
 ## Design Philosophy
 
-The application is split into a client-rendered **Vue 3 + Vite SPA** (`src/`)
-and an app-owned **Go HTTP/SQLite server** (`server/`). The SPA is served as
+The application is split into a client-rendered **Vue 3 + Vite SPA** (`client/`,
+source in `client/src/`) and an app-owned **Go HTTP/SQLite server** (`server/`). The SPA is served as
 static assets by Caddy; browser data reads and mutations cross `/api/*` to the
 Go app server. There is no Node.js production runtime.
 
@@ -63,7 +63,7 @@ Feature Pinia setup stores own API-backed cross-route state: `useAuthStore`,
 `useSiteStore`, `useAdminBackgroundStore`, and `useMessagesLayoutStore`. Route
 page data, forms, uploads and progress, media derivative polling, speech
 controllers, and sidebar UI remain component-local. Per-tab message drafts stay
-in the explicit `sessionStorage` helper `src/lib/message-drafts.ts`. Pinia is
+in the explicit `sessionStorage` helper `client/src/lib/message-drafts.ts`. Pinia is
 not a persistence layer or secret store; layout owners reset their stores and
 cancel in-flight requests on unmount.
 
@@ -95,7 +95,7 @@ Exact dependency and runtime versions are owned by `package.json`/
    missing assets).
 2. Vue Router resolves the route; guards use `/api/auth/me` (and the preserved
    `/api/auth/session` probe) as UX. Views call their feature `api.ts` module,
-   which uses `src/api/client.ts`.
+   which uses `client/src/api/client.ts`.
 3. Caddy routes `/api/*` through `(app_proxy)` to `app:${APP_SERVER_PORT}`.
    `/api/health` and internal health paths remain blocked at the edge.
 4. The Go app server resolves the `__Host-app_session` cookie against the auth

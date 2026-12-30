@@ -9,7 +9,7 @@ served.
 
 ## Application UI
 
-- The SPA is TypeScript under `src/`, built by Vite into `dist/`. The production
+- The SPA is TypeScript under `client/src/`, built by Vite into the mapped root `dist/`. The production
   Caddy image bakes it at `/srv/app`; there is no separate client bundle owned
   by a Go service.
 - Parent route policy in `Caddyfile.app` serves hashed `/assets/*` immutably

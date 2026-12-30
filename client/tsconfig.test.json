@@ -8,7 +8,7 @@
     "src/**/*.vue",
     "src/**/*.test.ts",
     "src/**/*.test.vue",
-    "e2e/**/*.ts"
+    "../e2e/**/*.ts"
   ],
-  "exclude": ["node_modules", "dist", "web-deploy-env", "agent-dev-env"]
+  "exclude": ["../node_modules", "../dist", "../web-deploy-env", "../agent-dev-env"]
 }

@@ -83,7 +83,7 @@ func mutationTimeoutMessage(context string) string {
 	return msgMutationTimeout
 }
 
-// messageErrorText mirrors src/features/messages/errors.ts for server-side
+// messageErrorText mirrors client/src/features/messages/errors.ts for server-side
 // action states.
 func messageErrorText(err error, context string) string {
 	if err == nil {

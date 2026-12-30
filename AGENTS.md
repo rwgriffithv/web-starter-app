@@ -29,12 +29,13 @@ These are the constraints an agent must not violate; the linked docs explain
 the details.
 
 - **Vue 3 + Vite SPA over a Go app server.** The browser application is a
-  client-rendered Vue 3 SPA (`src/`). Server data and mutations cross `/api/*`
-  to the Go `server/` app; there is no Node production runtime.
+  client-rendered Vue 3 SPA (`client/`, source in `client/src/`) with SPA
+  tooling configs under `client/`. Server data and mutations cross `/api/*` to
+  the Go `server/` app; there is no Node production runtime.
 - **TypeScript strict mode, no `any`.** Validate external payloads and API
   responses at the boundary; keep Vue views thin and shared/domain logic pure.
 - **SQLite is server-only** (`server/internal/store/`, SQLite driver, WAL mode).
-  Never import database code into `src/` or ship server secrets to the browser.
+  Never import database code into `client/src/` or ship server secrets to the browser.
 - **The auth service owns identities and credentials; this app owns roles.**
   Store assignments in `user_roles(auth_sub, role)` and authorize with the
   server-side admin check in `server/internal/http`. Client router guards are
@@ -43,8 +44,8 @@ the details.
   [`web-deploy-env/docs/client-ip.md`](web-deploy-env/docs/client-ip.md);
   `CF-Connecting-IP` is the only trusted edge header, and `X-Forwarded-For` is
   never trusted.
-- **Browser API modules** live in `src/features/<domain>/api.ts` and use
-  `src/api/client.ts` as the sole fetch/envelope boundary. Go HTTP handlers
+- **Browser API modules** live in `client/src/features/<domain>/api.ts` and use
+  `client/src/api/client.ts` as the sole fetch/envelope boundary. Go HTTP handlers
   live in `server/internal/http/`; action routes return the standard
   `{ success, data?, error? }` envelope and re-check authorization. Preserved
   route shapes are listed in

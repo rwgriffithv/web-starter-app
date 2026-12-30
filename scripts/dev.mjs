@@ -507,7 +507,16 @@ const startVite = () => {
   if (!fs.existsSync(viteBin)) fatal(`Vite CLI not found at ${viteBin}; run npm ci`);
   return start(
     process.execPath,
-    [viteBin, "--host", "127.0.0.1", "--port", vitePort, "--strictPort"],
+    [
+      viteBin,
+      "--config",
+      path.join("client", "vite.config.ts"),
+      "--host",
+      "127.0.0.1",
+      "--port",
+      vitePort,
+      "--strictPort",
+    ],
     viteEnv,
     process.cwd(),
   );

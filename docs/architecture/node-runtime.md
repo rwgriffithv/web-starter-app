@@ -1,6 +1,6 @@
 # Node Runtime & Toolchain Architecture
 
-- **Date:** 2026-12-29
+- **Date:** 2026-12-30
 - **Scope:** The Node/TypeScript/Vue toolchain shared by the parent app, Docker
   build stage, CI, and devcontainer, plus the Go runtime bases.
 - **Related records:** [Deployment strategy](../../web-deploy-env/docs/deployment-strategy.md),
@@ -46,11 +46,17 @@ rebuilds them.
   `overrides.typescript: "$typescript"`. This gives `vue-tsc` the compiler API
   while running the TS 7 native checker, so `.vue` template and script blocks
   are type-checked. `tsrs` backs Oxlint's `--type-aware` checks.
-- `tsconfig.json` (browser app), `tsconfig.test.json` (Vitest/Vue Test
-  Utils/E2E helpers), and `tsconfig.node.json` (Vite/Vitest/Playwright config)
-  enable strict mode, `noUncheckedIndexedAccess`, and
-  `exactOptionalPropertyTypes`, with relative `@/*` paths (TS 7 has no
-  `baseUrl`).
+- `client/tsconfig.json` (browser app), `client/tsconfig.test.json`
+  (Vitest/Vue Test Utils/E2E helpers), and `client/tsconfig.node.json`
+  (Vite/Vitest/Playwright config) enable strict mode, `noUncheckedIndexedAccess`,
+  and `exactOptionalPropertyTypes`, with relative `@/*` paths (TS 7 has no
+  `baseUrl`). The root `package.json` scripts invoke these configs from the
+  repository root.
+- `client/vite.config.ts` owns the Vite root (`client/`), the `@` alias, the
+  `/api` and dev `/media` proxy, and the mapped repository-root `dist/` build
+  output consumed by the Dockerfile's `web-build` stage. `client/vitest.config.ts`
+  owns the Vitest root/includes so SPA, E2E-support, and script tests all run
+  from the root command.
 - Oxlint owns linting and import/global boundaries (`.oxlintrc.json`); Oxfmt
   owns formatting (`.oxfmtrc.json`). No alternate linter, formatter, or
   TypeScript 6 package fallback is used.
@@ -68,10 +74,11 @@ image is rebuilt from current Dockerfiles.
 
 `agent-dev-env` stays framework-agnostic and tool-neutral: it supplies Node,
 Go, and general container/editor/agent tooling, never project language or
-framework packages. Project dependencies are owned by the parent
+framework packages. Project dependencies are owned by the parent root
 `package.json`/`package-lock.json` and installed with `npm ci` inside the
-devcontainer. The devcontainer runtime check still fails closed when the
-container Node version differs from the toolkit pin.
+devcontainer; SPA-specific Vite/Vitest/TypeScript configuration lives in
+`client/`. The devcontainer runtime check still fails closed when the container
+Node version differs from the toolkit pin.
 
 ## Compliance
 

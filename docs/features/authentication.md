@@ -79,7 +79,7 @@ password minimum displayed in the create-user form.
 
 - `user_roles(auth_sub, role)` in the app SQLite database is the only role
   store. Roles are `admin` and `guest` (default when no row exists).
-- The router guard in `src/app/router.ts` checks `/api/auth/me` (using the
+- The router guard in `client/src/app/router.ts` checks `/api/auth/me` (using the
   session) before entering `/admin/**`; `/login` redirects admins to `/admin`.
   The Go HTTP layer independently enforces `admin` on every admin endpoint.
 - **First-party client and first admin (one-shot seed job):** production runs
@@ -173,8 +173,8 @@ in [messages.md](messages.md) and
 ## Login Flow
 
 ```text
-LoginView submits username + password (src/features/auth/views/LoginView.vue)
-  │  POST /api/auth/login via src/api/client.ts
+LoginView submits username + password (client/src/features/auth/views/LoginView.vue)
+  │  POST /api/auth/login via client/src/api/client.ts
   ▼
 Go app server handler (server/internal/http/core_routes.go)
     ├─ authClient.Login(identifier, password, AUTH_CLIENT_ID, clientIp)
@@ -219,9 +219,9 @@ is loopback/private, validates it as an IP literal, and never reads
 | `server/internal/store/roles.go`                         | `user_roles` and `verified_identities` queries                                             |
 | `server/internal/http/core_routes.go`, `admin_routes.go` | Login/logout/session/verify, users/sessions/auth-settings endpoints                        |
 | `server/internal/seed/`                                  | Client registration, admin reconciliation, contract registration, active interrupt profile |
-| `src/features/auth/`                                     | Login/verify/admin users/sessions/auth views, API module, and auth Pinia store             |
-| `src/app/router.ts`                                      | Centralized route guard and `/login` admin redirect                                        |
-| `src/api/client.ts`                                      | Sole browser fetch/envelope boundary                                                       |
+| `client/src/features/auth/`                              | Login/verify/admin users/sessions/auth views, API module, and auth Pinia store             |
+| `client/src/app/router.ts`                               | Centralized route guard and `/login` admin redirect                                        |
+| `client/src/api/client.ts`                               | Sole browser fetch/envelope boundary                                                       |
 | `web-deploy-env/auth-server/`                            | Accounts, passwords, sessions, keys, tokens (submodule)                                    |
 
 ## Admin Credentials

@@ -57,12 +57,12 @@ for path in \
     server/go.mod \
     server/go.sum \
     server/cmd/app-server/main.go \
-    src/app/main.ts \
-    src/app/App.vue \
-    src/app/router.ts \
-    src/api/client.ts \
+    client/src/app/main.ts \
+    client/src/app/App.vue \
+    client/src/app/router.ts \
+    client/src/api/client.ts \
+    client/vite.config.ts \
     package.json \
-    vite.config.ts \
     Dockerfile \
     Caddyfile.app \
     .dockerignore; do
@@ -81,10 +81,21 @@ for path in \
     next.config.mjs next.config.ts next.config.js next.config.cjs \
     next-env.d.ts eslint.config.mjs eslint.config.js eslint.config.cjs \
     .eslintrc .eslintrc.js .eslintrc.cjs .eslintrc.json .eslintrc.yml .eslintrc.yaml \
-    tsconfig.seed.json src/lib/schema.ts \
-    src/app/globals.css; do
+    tsconfig.seed.json client/src/lib/schema.ts \
+    client/src/app/globals.css; do
     if [[ -e "$path" ]]; then
         echo "Layout violation: forbidden legacy file present: $path" >&2
+        FAILURES=$((FAILURES + 1))
+    fi
+done
+
+if [[ -d src ]]; then
+    echo "Layout violation: legacy root src/ directory present (SPA lives in client/src/)" >&2
+    FAILURES=$((FAILURES + 1))
+fi
+for path in index.html vite.config.ts vitest.config.ts tsconfig.json tsconfig.test.json tsconfig.node.json; do
+    if [[ -e "$path" ]]; then
+        echo "Layout violation: legacy root SPA file present: $path (SPA lives in client/)" >&2
         FAILURES=$((FAILURES + 1))
     fi
 done
@@ -92,7 +103,7 @@ done
 while IFS= read -r -d '' path; do
     echo "Layout violation: forbidden legacy file present: $path" >&2
     FAILURES=$((FAILURES + 1))
-done < <(find src/app -type f \( \
+done < <(find client/src/app -type f \( \
     -name 'page.tsx' -o -name 'route.ts' -o -name 'actions.ts' -o \
     -name 'layout.tsx' -o -name 'loading.tsx' -o -name 'error.tsx' -o \
     -name 'not-found.tsx' -o -name 'globals.css' \

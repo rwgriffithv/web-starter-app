@@ -826,9 +826,9 @@ function checkGoSource(root, contract, errors) {
 
 function collectJsSourceKeys(root) {
   const files = [
-    ...walkFiles(path.join(root, "src"), isProductionJs),
+    ...walkFiles(path.join(root, "client/src"), isProductionJs),
     path.join(root, "scripts/dev.mjs"),
-    path.join(root, "vite.config.ts"),
+    path.join(root, "client/vite.config.ts"),
     path.join(root, "playwright.config.ts"),
     path.join(root, "e2e/credentials.ts"),
   ].filter((file) => fs.existsSync(file));

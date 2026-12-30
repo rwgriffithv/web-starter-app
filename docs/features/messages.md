@@ -22,8 +22,8 @@ rules, and host verification are owned by
 
 ## Message Modes and Crypto
 
-- **Canonical protocol** (`src/lib/message-crypto-protocol.ts`, shared with the
-  Go codec/miniature fixture and `src/lib/message-crypto-browser.ts`): Preset A
+- **Canonical protocol** (`client/src/lib/message-crypto-protocol.ts`, shared with the
+  Go codec/miniature fixture and `client/src/lib/message-crypto-browser.ts`): Preset A
   fixed bounds — payload JSON ≤65,536 bytes, subject 1–200 UTF-8 bytes, body
   1–16,384 bytes, optional `data` canonical JSON object ≤16,384 bytes, optional
   `actionUrl` absolute `http(s)` ≤2,048 bytes, optional `sourceRef` 1–128
@@ -33,7 +33,7 @@ rules, and host verification are owned by
   duplicate keys reject, `data` keys sort recursively, lone surrogates reject,
   and JSON escaping is deterministic. Strict canonical base64url rejects
   padding, whitespace, and non-zero trailing bits.
-- **E2EE** (`src/lib/message-crypto-browser.ts`): suite
+- **E2EE** (`client/src/lib/message-crypto-browser.ts`): suite
   `bcs1-x25519-ed25519-aes256gcm-hkdf-sha256` uses WebCrypto X25519/Ed25519 +
   HKDF-SHA-256 + AES-256-GCM. Browser-only keys live in IndexedDB by `auth_sub`.
   Browsers without these primitives fail closed (no plaintext downgrade). Key
@@ -91,7 +91,7 @@ rules, and host verification are owned by
   tombstone. There are no warn rules, automatic warnings, or automatic bans;
   E2EE content is never scanned.
 - **Transient moderation text:** for app-readable capability envelope sends,
-  `src/lib/message-moderation.ts` (and the Go equivalent) extracts user-authored
+  `client/src/lib/message-moderation.ts` (and the Go equivalent) extracts user-authored
   searchable text from the validated payload — `subject`, `body`, and
   recursively sorted string values in `data`, joined by line breaks — passed as
   bounded transient `moderationText` for `plaintext`/`managed` sends. For
@@ -99,7 +99,7 @@ rules, and host verification are owned by
   cryptographic binding to ciphertext. E2EE sends never include it; the service
   excludes it from hashes, storage, responses, logs, and errors, and idempotent
   replays skip moderation.
-- **Error mapping:** `src/features/messages/errors.ts` maps
+- **Error mapping:** `client/src/features/messages/errors.ts` maps
   `content_blocked`, `messaging_banned`, `invalid_lexicon`, `lexicon_conflict`,
   `invalid_reason`, `invalid_duration`, `warning_not_active`, and
   `user_not_banned` to clear user/admin messages before generic fallbacks.
@@ -170,22 +170,22 @@ mutation endpoints reject with an authorization error. Admin views are protected
 by the centralized router guard and server-side admin checks.
 
 `/messages/**` layout state (`configured`, `moderationStatus`, and loading
-state) is owned by the Pinia setup store in `src/features/messages/store.ts`.
+state) is owned by the Pinia setup store in `client/src/features/messages/store.ts`.
 `MessagesLayoutShell.vue` loads it on mount and auth-identity changes and resets
 it when the layout unmounts.
 
 ## Server Modules and Boundaries
 
-| Path                                                                                             | Role                                                                                                                                          |
-| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/internal/http/messages_routes.go`, `admin_routes.go`                                     | Message and admin message HTTP handlers, authorization, same-origin checks, response envelopes                                                |
-| `server/internal/messages/`                                                                      | Message crypto protocol/codec, canonical JSON/AAD/envelope, shared conformance fixture, moderation extraction helpers                         |
-| `server/internal/clients/message.go`                                                             | Server-only message service client, capability minting, normalized errors, bounded timeouts                                                   |
-| `server/internal/store/`                                                                         | App SQLite crypto identity/backup/group-wrap/prepared-send tables, CAS/cleanup, roles/site config                                             |
-| `server/internal/media/`, `server/internal/store/`                                               | Bounded auth/media/manifest helpers used by message views                                                                                     |
-| `src/features/messages/`                                                                         | Feature API, types, stores, views, components, browser crypto/protocol helpers, drafts/moderation/sender helpers                              |
-| `src/lib/message-crypto-*.ts`, `message-drafts.ts`, `message-moderation.ts`, `message-sender.ts` | Client-safe pure/helper modules (protocol, browser crypto, drafts, moderation extraction, sender normalization)                               |
-| `scripts/config-check.mjs`                                                                       | Configuration contract checker; key-ring placement/isolation/default-drift rules live in [configuration.md](../architecture/configuration.md) |
+| Path                                                                                                    | Role                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/internal/http/messages_routes.go`, `admin_routes.go`                                            | Message and admin message HTTP handlers, authorization, same-origin checks, response envelopes                                                |
+| `server/internal/messages/`                                                                             | Message crypto protocol/codec, canonical JSON/AAD/envelope, shared conformance fixture, moderation extraction helpers                         |
+| `server/internal/clients/message.go`                                                                    | Server-only message service client, capability minting, normalized errors, bounded timeouts                                                   |
+| `server/internal/store/`                                                                                | App SQLite crypto identity/backup/group-wrap/prepared-send tables, CAS/cleanup, roles/site config                                             |
+| `server/internal/media/`, `server/internal/store/`                                                      | Bounded auth/media/manifest helpers used by message views                                                                                     |
+| `client/src/features/messages/`                                                                         | Feature API, types, stores, views, components, browser crypto/protocol helpers, drafts/moderation/sender helpers                              |
+| `client/src/lib/message-crypto-*.ts`, `message-drafts.ts`, `message-moderation.ts`, `message-sender.ts` | Client-safe pure/helper modules (protocol, browser crypto, drafts, moderation extraction, sender normalization)                               |
+| `scripts/config-check.mjs`                                                                              | Configuration contract checker; key-ring placement/isolation/default-drift rules live in [configuration.md](../architecture/configuration.md) |
 
 ## Message GC and Admin Email Visibility
 

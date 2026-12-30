@@ -254,9 +254,11 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 
 ### Application
 
-A Vue 3 + Vite SPA (`src/`) and an app-owned Go server (`server/`). The SPA
-uses a centralized router guard, feature modules under `src/features/`, setup
-Pinia stores, and `src/api/client.ts` as the sole browser fetch/envelope
+A Vue 3 + Vite SPA (`client/`, source in `client/src/`) and an app-owned Go server
+(`server/`). The SPA owns its Vite/Vitest/TypeScript configuration under `client/`
+while the root `package.json` retains cross-cutting tooling and Go/test commands.
+The SPA uses a centralized router guard, feature modules under `client/src/features/`,
+setup Pinia stores, and `client/src/api/client.ts` as the sole browser fetch/envelope
 boundary. The Go server is the edge-facing BFF: it mediates the
 `__Host-app_session` cookie against the shared auth service, enforces
 same-origin and role checks, owns the app SQLite database, calls backend
@@ -326,7 +328,7 @@ before enabling it on a host with production secrets. The design record is in
 
 This starter is designed to be forked. To make it your own:
 
-1. **Replace the app** — Edit `src/` (Vue UI) and `server/` (Go BFF/store).
+1. **Replace the app** — Edit `client/src/` (Vue UI) and `server/` (Go BFF/store). SPA Vite/Vitest/TypeScript configs live in `client/`.
 2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md).
 3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after present backend services are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
@@ -436,7 +438,7 @@ and [web-deploy-env/docs/backup-restore.md](web-deploy-env/docs/backup-restore.m
 
 This project separates concerns across three layers:
 
-- **`web-starter-app`** — Owns the application code, business logic, and database schema.
+- **`web-starter-app`** — Owns the application code (`client/` SPA and `server/` Go module), business logic, and database schema.
 - **`agent-dev-env`** — Owns the development environment and reusable agent capabilities.
 - **`web-deploy-env`** — Owns the deployment infrastructure and operational runbooks.
 
@@ -444,7 +446,7 @@ Improvements to the toolkits propagate to downstream projects via
 `git submodule update --remote`. Toolkit fixes are committed in the owning
 submodule repository first, then the parent records the new SHA; the parent
 does not patch submodule files in place. The parent customizes through `rules/`,
-`AGENTS.md`, and its own `package.json`, `server/`, and `src/`.
+`AGENTS.md`, and its own `client/`, `server/`, and `package.json`.
 
 ---
 

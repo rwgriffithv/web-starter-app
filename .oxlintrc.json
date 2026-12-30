@@ -28,7 +28,7 @@
         "paths": [
           {
             "name": "@/api/client",
-            "message": "Import the API client only from src/api/** or a feature api.ts."
+            "message": "Import the API client only from client/src/api/** or a feature api.ts."
           }
         ],
         "patterns": [
@@ -43,7 +43,7 @@
   },
   "overrides": [
     {
-      "files": ["src/api/**", "src/features/*/api.ts"],
+      "files": ["client/src/api/**", "client/src/features/*/api.ts"],
       "rules": {
         "no-restricted-imports": "off",
         "no-restricted-globals": "off"
@@ -63,9 +63,9 @@
     },
     {
       "files": [
-        "src/lib/speech-format.ts",
-        "src/lib/message-crypto-protocol.ts",
-        "src/features/messages/format.ts"
+        "client/src/lib/speech-format.ts",
+        "client/src/lib/message-crypto-protocol.ts",
+        "client/src/features/messages/format.ts"
       ],
       "rules": {
         "no-control-regex": "off"

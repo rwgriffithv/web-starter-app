@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { buildPlaintextEnvelope } from "../src/lib/message-crypto-protocol";
+import { buildPlaintextEnvelope } from "../client/src/lib/message-crypto-protocol";
 import {
   DELETED_E2EE_CONFIRM_MESSAGE,
   DELETED_E2EE_HISTORY_MESSAGE,
-} from "../src/features/messages/errors";
+} from "../client/src/features/messages/errors";
 
 import { adminCredentials } from "./credentials";
 import {

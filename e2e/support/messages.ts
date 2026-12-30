@@ -3,7 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
 import { adminCredentials } from "../credentials";
-import { buildPlaintextEnvelope } from "../../src/lib/message-crypto-protocol";
+import { buildPlaintextEnvelope } from "../../client/src/lib/message-crypto-protocol";
 import {
   extractLinks,
   extractMailRecipients,

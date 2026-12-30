@@ -12,8 +12,8 @@ navigation guards are UX only. Unauthorized requests never receive admin data.
 
 ## Layout
 
-- **Route guard and shell:** `src/app/router.ts` marks `/admin/**` routes with
-  `requiresAdmin` and applies the `admin` layout. `src/components/layout/
+- **Route guard and shell:** `client/src/app/router.ts` marks `/admin/**` routes with
+  `requiresAdmin` and applies the `admin` layout. `client/src/components/layout/
   AdminShell.vue` provides the collapsible sidebar and admin background.
 - **Admin background refresh:** The shell and `/admin/media` share
   `useAdminBackgroundStore` so successful admin-background mutations refresh
@@ -33,7 +33,7 @@ navigation guards are UX only. Unauthorized requests never receive admin data.
 
 ### `/admin` — Dashboard Overview
 
-`src/features/admin/views/AdminDashboardView.vue` reads
+`client/src/features/admin/views/AdminDashboardView.vue` reads
 `GET /api/admin/dashboard` and renders:
 
 - **Stats cards:** total users, usable admins (local admin roles resolved
@@ -175,25 +175,25 @@ database/build stack details.
 ## Component Architecture
 
 ```
-src/app/router.ts                  ← route table + centralized guards
-src/components/layout/AdminShell.vue ← collapsible sidebar + mobile drawer
-src/features/admin/views/          ← dashboard + settings views
-src/features/auth/views/           ← users, deleted users, user sessions, auth, sessions
-src/features/media/views/          ← media, library, asset detail
-src/features/speech/views/         ← speech admin
-src/features/messages/views/       ← admin messages, groups, moderation, broadcast
+client/src/app/router.ts                  ← route table + centralized guards
+client/src/components/layout/AdminShell.vue ← collapsible sidebar + mobile drawer
+client/src/features/admin/views/          ← dashboard + settings views
+client/src/features/auth/views/           ← users, deleted users, user sessions, auth, sessions
+client/src/features/media/views/          ← media, library, asset detail
+client/src/features/speech/views/         ← speech admin
+client/src/features/messages/views/       ← admin messages, groups, moderation, broadcast
 ```
 
 Views fetch through their feature `api.ts` modules (which call
-`src/api/client.ts`) and coordinate cross-route state in setup Pinia stores.
+`client/src/api/client.ts`) and coordinate cross-route state in setup Pinia stores.
 There is no server-side rendering of admin views; all authorization and data
 validation is enforced by the Go app server endpoints in
 [`docs/architecture/api-parity-inventory.md`](../architecture/api-parity-inventory.md).
 
 ## Styling
 
-Admin styling uses CSS custom properties in `src/app/styles/tokens.css` and
-layout/component rules in `src/app/styles/base.css` and scoped SFC styles:
+Admin styling uses CSS custom properties in `client/src/app/styles/tokens.css` and
+layout/component rules in `client/src/app/styles/base.css` and scoped SFC styles:
 dark sidebar tokens, a 900px breakpoint switching the sidebar to a drawer and
 admin tables to labeled stacked cards, and a 600px breakpoint tightening page
 and header padding. `.table-wrap` keeps dense tables inside the content column.

@@ -11,18 +11,22 @@ decisions.
 
 ## 1. Application Layout
 
-- `src/app/` owns the shell (`App.vue`, `main.ts`), the router, and global
-  stylesheets (`src/app/styles/`).
-- `src/app/router.ts` owns the route table and route metadata (title, guards);
-  `src/routes.ts` declares the shared `RouteMeta` types.
-- `src/features/<domain>/` owns a domain end to end: `api.ts`, `store.ts`,
+- `client/` owns the SPA: `index.html`, `public/`, `src/`, and the Vite,
+  Vitest, and TypeScript configuration files. The root `package.json`/lockfile
+  remains the cross-cutting toolchain manifest and command entry point; Vite
+  builds into the repository-root mapped `dist/`.
+- `client/src/app/` owns the shell (`App.vue`, `main.ts`), the router, and global
+  stylesheets (`client/src/app/styles/`).
+- `client/src/app/router.ts` owns the route table and route metadata (title, guards);
+  `client/src/routes.ts` declares the shared `RouteMeta` types.
+- `client/src/features/<domain>/` owns a domain end to end: `api.ts`, `store.ts`,
   `types.ts`, `views/`, `components/`, and domain composables/helpers.
-- `src/features/<domain>/api.ts` is the domain's only HTTP boundary and calls
-  `src/api/client.ts`; no component may call `fetch` or `XMLHttpRequest`
+- `client/src/features/<domain>/api.ts` is the domain's only HTTP boundary and calls
+  `client/src/api/client.ts`; no component may call `fetch` or `XMLHttpRequest`
   directly. The background-upload XHR exception is in §3.
-- `src/components/layout/` and `src/components/ui/` hold shared presentational
-  components. Shared pure helpers live in `src/lib/`.
-- Cross-feature imports go through shared `src/lib/` or `src/components/`; do
+- `client/src/components/layout/` and `client/src/components/ui/` hold shared presentational
+  components. Shared pure helpers live in `client/src/lib/`.
+- Cross-feature imports go through shared `client/src/lib/` or `client/src/components/`; do
   not reach into another feature's views or private state.
 - `scripts/check-layout.sh` and Oxlint enforce these paths and boundaries.
 
@@ -34,32 +38,32 @@ by [`vue-standards.md`](../agent-dev-env/rules/vue-standards.md) and
 application of those rules is:
 
 - Cross-route API-backed state lives in feature setup stores:
-  `src/features/auth/store.ts` (`useAuthStore`),
-  `src/features/site/store.ts` (`useSiteStore`),
-  `src/features/media/store.ts` (`useAdminBackgroundStore`), and
-  `src/features/messages/store.ts` (`useMessagesLayoutStore`). Do not add ad hoc
+  `client/src/features/auth/store.ts` (`useAuthStore`),
+  `client/src/features/site/store.ts` (`useSiteStore`),
+  `client/src/features/media/store.ts` (`useAdminBackgroundStore`), and
+  `client/src/features/messages/store.ts` (`useMessagesLayoutStore`). Do not add ad hoc
   reactive singletons or fallback composables for shared domain state.
 - Route page data, form drafts/validation/actions, uploads and progress, media
   derivative polling, speech controllers/streaming, message drafts
-  (`src/lib/message-drafts.ts`), and sidebar/drawer UI state stay
+  (`client/src/lib/message-drafts.ts`), and sidebar/drawer UI state stay
   component-local or in explicit storage helpers. Do not persist browser-only
   E2EE keys/backups in Pinia.
-- Router guards are centralized in `src/app/router.ts`. Only `/admin/**`
+- Router guards are centralized in `client/src/app/router.ts`. Only `/admin/**`
   redirects unauthenticated/non-admin users to `/login`; `/login` redirects
   admins only; `/messages/**` and `/features/speech` render signed-out states.
   Client guards are UX only; the Go API enforces authorization.
-- Global CSS lives in `src/app/styles/`; component styles stay in the SFC.
+- Global CSS lives in `client/src/app/styles/`; component styles stay in the SFC.
 
 ## 3. API Boundary
 
 - The Go server in `server/` owns session cookie mediation, CSRF checks, role
   checks, SQLite app state, service-token calls, capability minting, and
   message crypto/seed. Never move server secrets or privileged service calls
-  into `src/`.
-- All browser API calls go through `src/api/client.ts`, which owns
+  into `client/src/`.
+- All browser API calls go through `client/src/api/client.ts`, which owns
   `Cache-Control: no-store`, structured envelope parsing, and error
   normalization. Exception: the streaming media background upload in
-  `src/features/media/api.ts` uses `XMLHttpRequest` because `fetch` has no
+  `client/src/features/media/api.ts` uses `XMLHttpRequest` because `fetch` has no
   upload-progress events; it stays in the feature API module, and views and
   components never open transport directly.
 - Action-derived routes use the standard `{ success, data?, error? }` envelope.

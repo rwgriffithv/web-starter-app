@@ -1,6 +1,6 @@
 # Deployment Pipeline
 
-- **Date:** 2026-12-29
+- **Date:** 2026-12-30
 - **Scope:** How this Vue/Go application plugs into the shared deployment
   lifecycle. Host setup, images, Compose, deploy mechanics, and backups are
   owned by [`web-deploy-env`](../../web-deploy-env/README.md).
@@ -19,10 +19,10 @@ The toolkit is the source of truth for everything outside the application:
 | Deployment identity and multiple deployments per host                                         | [`web-deploy-env/docs/deployment-identity.md`](../../web-deploy-env/docs/deployment-identity.md), [`host-multi-deployment.md`](../../web-deploy-env/docs/host-multi-deployment.md) |
 | Configuration ownership and precedence                                                        | [configuration.md](configuration.md)                                                                                                                                               |
 
-The parent owns the application code, root `Dockerfile` selection symlink,
-`Caddyfile.app` route policy, toolchain config, `server/` Go module, and seed
-entrypoint. It does not maintain a second copy of the toolkit's setup or deploy
-instructions.
+The parent owns the application code (`client/` SPA and `server/` Go module),
+root `Dockerfile` selection symlink, `Caddyfile.app` route policy, root
+toolchain manifest/config, and seed entrypoint. It does not maintain a second
+copy of the toolkit's setup or deploy instructions.
 
 ## What the Parent Contributes
 
@@ -30,8 +30,8 @@ instructions.
 
 - Root `Dockerfile` is a tracked symlink to
   `web-deploy-env/templates/Dockerfile.vite-go`. It defines:
-  - `web-build`: Node/ts-base stage running `npm ci` and `npm run build` to
-    produce `dist/`;
+  - `web-build`: Node/ts-base stage running root `npm ci` and `npm run build`
+    to produce the mapped repository-root `dist/` from `client/` source;
   - `caddy`: Caddy base with `dist/` baked at `/srv/app`;
   - `server-build`: Go builder stage producing the static `app-server` binary;
   - `prod`: Go runtime base with `/app/server`, `/app/start`,
