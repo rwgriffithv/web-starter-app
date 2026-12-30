@@ -27,7 +27,6 @@ import {
   pickerSimpleFileError,
 } from "../uploadErrors";
 import PickerTagFilterControls from "./PickerTagFilterControls.vue";
-import PickerUploadTagControls from "./PickerUploadTagControls.vue";
 
 const TARGET_TITLE: Record<MediaPickerTarget, string> = {
   home: "Home Page Background",
@@ -65,7 +64,6 @@ const uploadState = ref<UploadState>("idle");
 const uploadProgress = ref(0);
 const uploadError = ref<string | null>(null);
 const uploadNotice = ref<string | null>(null);
-const uploadTagIds = ref<string[]>([]);
 const uploadPending = computed(
   () => uploadState.value === "uploading" || uploadState.value === "finalizing",
 );
@@ -110,15 +108,9 @@ const selectionFeedback = computed<ActionState | null>(() => {
   return null;
 });
 
-function toggleUploadTag(tagId: string): void {
-  uploadTagIds.value = uploadTagIds.value.includes(tagId)
-    ? uploadTagIds.value.filter((id) => id !== tagId)
-    : [...uploadTagIds.value, tagId];
-}
-
-async function reconcileUpload(assetId: string, tagIds: string[]): Promise<boolean> {
+async function reconcileUpload(assetId: string): Promise<boolean> {
   try {
-    await reconcileMediaPickerUpload({ assetId, target: props.target, tagIds });
+    await reconcileMediaPickerUpload({ assetId, target: props.target });
     return true;
   } catch {
     return false;
@@ -128,7 +120,6 @@ async function reconcileUpload(assetId: string, tagIds: string[]): Promise<boole
 function markDone(): void {
   uploadState.value = "done";
   uploadProgress.value = 0;
-  uploadTagIds.value = [];
   uploadNotice.value = "Upload complete.";
 }
 
@@ -142,10 +133,9 @@ async function finalizeUpload(assetId: string): Promise<void> {
   uploadState.value = "finalizing";
   uploadError.value = null;
   uploadNotice.value = null;
-  const tagIds = [...uploadTagIds.value];
   let shouldRefresh = false;
   try {
-    await finalizePickerUpload(assetId, props.target, tagIds);
+    await finalizePickerUpload(assetId, props.target);
     markDone();
     shouldRefresh = true;
   } catch (caught) {
@@ -153,7 +143,7 @@ async function finalizeUpload(assetId: string): Promise<void> {
       caught instanceof ApiError && (caught.status === 504 || caught.code === "finalize_timeout");
     const isNetwork = caught instanceof ApiError && caught.status === 0;
     if (isTimeout) {
-      const confirmed = await reconcileUpload(assetId, tagIds);
+      const confirmed = await reconcileUpload(assetId);
       if (confirmed) {
         markDone();
       } else {
@@ -163,7 +153,7 @@ async function finalizeUpload(assetId: string): Promise<void> {
       }
       shouldRefresh = true;
     } else if (isNetwork) {
-      const confirmed = await reconcileUpload(assetId, tagIds);
+      const confirmed = await reconcileUpload(assetId);
       if (confirmed) {
         markDone();
       } else {
@@ -408,15 +398,6 @@ const hasActiveBrowseFilters = computed(
           :success-text="uploadNotice ?? ''"
         />
       </div>
-      <PickerUploadTagControls
-        :initial-tags="props.initialTags"
-        :initial-tags-unavailable="props.initialTagsUnavailable"
-        :selected-tag-ids="uploadTagIds"
-        :label="title"
-        legend="Tags for the new library entry"
-        :disabled="pending"
-        @toggle="toggleUploadTag"
-      />
     </div>
 
     <div

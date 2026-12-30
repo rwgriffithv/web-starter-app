@@ -83,7 +83,6 @@ export interface MediaPickerSelectInput {
 export interface MediaPickerReconcileInput {
   assetId: string;
   target: MediaPickerTarget;
-  tagIds?: string[];
 }
 
 export interface MediaPickerSelectResult {

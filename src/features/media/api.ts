@@ -743,7 +743,6 @@ export async function reconcileMediaPickerUpload(
   const raw = await apiPost<unknown>("/api/admin/media/picker/reconcile", {
     assetId: input.assetId,
     target: input.target,
-    ...(input.tagIds === undefined ? {} : { tagIds: input.tagIds }),
   });
   if (
     isRecord(raw) &&
@@ -844,12 +843,11 @@ export async function finalizeLibraryUpload(
 export async function finalizePickerUpload(
   assetId: string,
   target: "home" | "admin",
-  tagIds: string[],
   signal?: AbortSignal,
 ): Promise<void> {
   const payload = await apiRequest<unknown>("/api/admin/media/finalize", {
     method: "POST",
-    body: { assetId, target, tagIds },
+    body: { assetId, target },
     signal,
   });
   assertFinalizeSuccess(payload);

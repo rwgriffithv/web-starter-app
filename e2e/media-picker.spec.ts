@@ -105,39 +105,29 @@ test.afterAll(() => {
 });
 
 test.describe("media picker", () => {
-  test("picker upload tags the new library entry, clears upload tag selection, and leaves target tags empty", async ({ page }) => {
+  test("picker upload creates an untagged library entry and leaves target tags empty", async ({ page }) => {
     test.setTimeout(120_000);
     const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
     const stamp = Date.now();
-    const tagName = `picker-upload-tag-${stamp}`;
     const fileName = `picker-upload-${stamp}.png`;
-
-    await page.goto("/admin/media/library?visibility=public");
-    await page.waitForLoadState("networkidle");
-    await createTag(page, tagName);
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     const homeSection = mediaSection(page, "Home Page Background");
     const homePicker = picker(page, "home");
+    const adminPicker = picker(page, "admin");
     await expect(homePicker).toHaveAttribute("data-target", "home");
     await expect(homePicker).toHaveAttribute("data-visibility", "public");
     await expect(homePicker.getByRole("tab", { name: "Upload" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-
-    await homePicker
-      .getByLabel("Search tags for new Home Page Background upload")
-      .fill(tagName);
-    await homePicker.getByRole("button", { name: "Search tags" }).click();
-    const uploadTag = homePicker.getByLabel(
-      `Tag ${tagName} for new Home Page Background upload`,
-    );
-    await expect(uploadTag).toBeVisible();
-    await uploadTag.check();
-    await expect(uploadTag).toBeChecked();
+    await expect(homePicker.getByText("Tags for the new library entry")).toHaveCount(0);
+    await expect(
+      homePicker.getByLabel("Search tags for new Home Page Background upload"),
+    ).toHaveCount(0);
+    await expect(adminPicker.getByText("Tags for the new library entry")).toHaveCount(0);
 
     await homePicker.locator("input[type=file]").setInputFiles({
       name: fileName,
@@ -147,7 +137,6 @@ test.describe("media picker", () => {
     await expect(homePicker.getByText("Upload complete.")).toBeVisible({
       timeout: 30000,
     });
-    await expect(uploadTag).not.toBeChecked();
 
     const preview = homeSection.locator(".media-background-preview");
     await expect(preview).toBeVisible({ timeout: 15000 });
@@ -159,39 +148,18 @@ test.describe("media picker", () => {
     await page.goto("/admin/media/library?visibility=public");
     await page.waitForLoadState("networkidle");
     const card = await searchLibraryFilename(page, fileName);
-    await expect(card.getByLabel(`Tags for ${fileName}`, { exact: true })).toContainText(tagName);
-
-    const tagFilter = page.locator(".media-tag-filter");
-    await tagFilter.getByLabel("Search filter tags").fill(tagName);
-    await tagFilter.getByRole("button", { name: "Search tags" }).click();
-    const tagOption = tagFilter
-      .locator(".media-tag-option")
-      .filter({ hasText: tagName });
-    await expect(tagOption).toContainText("1 namespace-wide reference");
+    await expect(card.locator(".media-tag-assignment")).toContainText("No tags");
 
     await deleteCard(page, card);
 
     // The library reference was removed, but the background target still
-    // references the asset; its tags never carried over, so the count is 0.
+    // references the asset.
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
     await expect(
       mediaSection(page, "Home Page Background").locator(".media-background-preview"),
     ).toBeVisible();
-    await page.goto("/admin/media/library?visibility=public");
-    await page.waitForLoadState("networkidle");
-    await page.locator(".media-tag-filter").getByLabel("Search filter tags").fill(tagName);
-    await page.locator(".media-tag-filter").getByRole("button", { name: "Search tags" }).click();
-    await expect(
-      page
-        .locator(".media-tag-filter .media-tag-option")
-        .filter({ hasText: tagName }),
-    ).toContainText("0 namespace-wide references");
 
-    await deleteTag(page, tagName);
-
-    await page.goto("/admin/media");
-    await page.waitForLoadState("networkidle");
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Remove home background" }).click();
     await expect(
@@ -347,6 +315,20 @@ test.describe("media picker", () => {
     await page.goto("/admin/media/library?visibility=public");
     await page.waitForLoadState("networkidle");
     await deleteTag(page, tagName);
+
+    // A deleted tag no longer appears in the background picker browse filter.
+    await page.goto("/admin/media");
+    await page.waitForLoadState("networkidle");
+    const pickerHome = picker(page, "home");
+    await pickerHome.getByRole("tab", { name: "Browse" }).click();
+    await pickerHome.getByLabel("Search tags to filter browse").fill(tagName);
+    await pickerHome.getByRole("button", { name: "Search tags" }).click();
+    await expect(
+      pickerHome.locator(".media-tag-option").filter({ hasText: tagName }),
+    ).toHaveCount(0);
+
+    await page.goto("/admin/media/library?visibility=public");
+    await page.waitForLoadState("networkidle");
     const publicCard = await searchLibraryFilename(page, publicName);
     await deleteCard(page, publicCard);
 

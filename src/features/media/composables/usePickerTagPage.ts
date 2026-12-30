@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { ref, toValue, watch, type MaybeRefOrGetter } from "vue";
 import {
   MEDIA_PICKER_TAG_PAGE_SIZE,
   type MediaPickerTagOption,
@@ -15,19 +15,34 @@ export interface PickerTagPageState {
 }
 
 export function usePickerTagPage(
-  initial: MediaPickerTagPage | null | undefined,
-  initiallyUnavailable: boolean,
+  initial: MaybeRefOrGetter<MediaPickerTagPage | null | undefined>,
+  initiallyUnavailable: MaybeRefOrGetter<boolean>,
 ) {
   const page = ref<PickerTagPageState>({
-    items: [...(initial?.items ?? [])],
-    total: initial?.total ?? 0,
-    limit: initial?.limit ?? MEDIA_PICKER_TAG_PAGE_SIZE,
-    offset: initial?.offset ?? 0,
+    items: [...(toValue(initial)?.items ?? [])],
+    total: toValue(initial)?.total ?? 0,
+    limit: toValue(initial)?.limit ?? MEDIA_PICKER_TAG_PAGE_SIZE,
+    offset: toValue(initial)?.offset ?? 0,
   });
   const query = ref("");
   const pending = ref(false);
   const error = ref<string | null>(null);
-  const unavailable = ref(initiallyUnavailable);
+  const unavailable = ref(Boolean(toValue(initiallyUnavailable)));
+
+  watch(
+    () => [toValue(initial), toValue(initiallyUnavailable)] as const,
+    ([next, nextUnavailable]) => {
+      if (next !== null && next !== undefined) {
+        page.value = {
+          items: [...next.items],
+          total: next.total,
+          limit: next.limit,
+          offset: next.offset,
+        };
+      }
+      unavailable.value = Boolean(nextUnavailable);
+    },
+  );
 
   async function load(nextQuery: string, nextOffset: number): Promise<void> {
     if (pending.value) return;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed, onMounted, useId } from "vue";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
 import type { MediaPickerTagPage } from "@/lib/media-admin-types";
@@ -22,12 +22,16 @@ const emit = defineEmits<{ select: [tagId: string, name: string] }>();
 
 const id = useId();
 const { page, query, pending, error, unavailable, load } = usePickerTagPage(
-  props.initialTags,
-  props.initialTagsUnavailable,
+  () => props.initialTags,
+  () => props.initialTagsUnavailable,
 );
 const feedbackState = computed<ActionState | null>(() =>
   error.value === null ? null : { success: false, error: error.value },
 );
+
+onMounted(() => {
+  void load("", 0);
+});
 </script>
 
 <template>

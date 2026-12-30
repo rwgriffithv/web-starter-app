@@ -47,17 +47,19 @@ targets:
 - **Upload tab:** validates GIF/SVG/kind in the browser, streams the file to
   `POST /api/admin/media/upload?target=home|admin` with progress, receives
   `{assetId}`, then posts JSON to `POST /api/admin/media/finalize` with
-  `{assetId, target, tagIds}`. Picker uploads also create a
-  `library:<assetId>` reference with optional tags. Target writes send
-  `tags: []`, so repointing a background never inherits previous target tags.
+  `{assetId, target}`. Picker uploads create an untagged
+  `library:<assetId>` reference; tag it later from its library card. Target
+  writes send `tags: []`, so repointing a background never inherits previous
+  target tags.
 - **Browse tab:** searches the app library through the picker API scoped
   server-side to the target visibility and allowed kinds (`image`/`video`), with
   filename query, kind toggles, single-tag filter, and bounded pagination. Tag
-  options use the paginated searchable tag list. Selection re-checks admin,
-  target visibility, allowed kinds, asset existence/liveness, and a live
-  matching `library:<assetId>` reference before rewriting only the target
-  reference with `tags: []`. It never clones assets or changes visibility, and
-  rejection leaves the old target untouched.
+  options use the paginated searchable tag list and refresh when the Browse tab
+  opens so deleted tags disappear. Selection re-checks admin, target
+  visibility, allowed kinds, asset existence/liveness, and a live matching
+  `library:<assetId>` reference before rewriting only the target reference with
+  `tags: []`. It never clones assets or changes visibility, and rejection
+  leaves the old target untouched.
 
 ### Upload and finalize ownership
 
@@ -67,15 +69,17 @@ publishing:
 
 1. Verifies admin role and same-origin.
 2. Validates immutable visibility and allowed kinds against the target.
-3. Writes the library reference with tags, then the target reference with
-   `tags: []` (or the library publication for library uploads).
+3. Writes the library reference, then the target reference with `tags: []` (or
+   the library publication for library uploads). Picker uploads leave the
+   library reference untagged.
 4. Handles idempotence, rollback/cleanup, and structured errors.
 
 On a finalize timeout or network failure, the picker calls the bounded read-only
 reconcile endpoint (`POST /api/admin/media/picker/reconcile`) and reports success
 only when the target points at the uploaded asset and the matching library
-reference exists with expected tags. Otherwise it shows an ambiguous failure
-and refreshes so the user can inspect before retrying.
+reference exists with the expected (empty for picker uploads) tags. Otherwise it
+shows an ambiguous failure and refreshes so the user can inspect before
+retrying.
 
 ### Admin background shell refresh
 
