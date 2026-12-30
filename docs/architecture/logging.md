@@ -21,8 +21,10 @@
   runner passes the app-owned key to the app server only.
 - Configuration errors that occur before the logger exists are written to
   stderr with the `app-server:` prefix and a non-zero exit. The `seed` and
-  `healthcheck` CLI modes keep their explicit stderr diagnostics and do not
-  write service logs.
+  `healthcheck` CLI modes keep plain-text diagnostics instead of structured
+  service logs: seed progress lines go to stdout, while seed warnings, seed
+  failures, and healthcheck failures go to stderr. These CLI modes do not honor
+  `LOG_LEVEL` or emit JSON log entries.
 - Routine requests, health/readiness probes, and expected client or domain
   failures emit no generic access or completion log entry.
 
