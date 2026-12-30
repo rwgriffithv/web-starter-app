@@ -95,10 +95,16 @@ to a route owned by `server/internal/http`.
 | derivative status route            | `POST /api/admin/media/derivative-status` _preserved_           |
 | public background status           | `GET /api/media/background-status?assetId=` _preserved_         |
 
-`PUT /api/admin/media/library/items/{assetId}/tags` accepts a JSON object with
-`tagIds` and/or `tagNames`, requiring at least one key; present fields must be
-arrays of strings and empty arrays clear tags. The BFF forwards both fields as
-non-null arrays and leaves tag-name grammar, normalization, limits, and error
+`POST /api/admin/media/library/tags` is an idempotent get-or-create by
+normalized name: a new definition or the existing canonical tag is returned.
+`PUT /api/admin/media/library/items/{assetId}/tags` requires a JSON object with
+`tagIds` only (an array of strings; `[]` clears tags). `POST
+/api/admin/media/finalize` accepts optional `tagIds` for the new library
+reference, and `POST /api/admin/media/picker/reconcile` accepts the same
+`tagIds` snapshot; the BFF parses these with key-presence awareness (absent
+means `[]`, present `null`/non-array/non-string is invalid) and forwards
+non-null arrays. Picker finalize and selection keep app-owned target writes at
+`tagIds: []`. The BFF leaves tag-name grammar, normalization, limits, and error
 semantics to the [media server docs](../../web-deploy-env/docs/media-server.md).
 
 ## Admin: messages

@@ -91,8 +91,9 @@ without exposing tokens.
 `AdminMediaView.vue` provides media configuration and background management:
 
 - **Home Page Background:** public image/video uploaded or selected via the
-  reusable Upload/Browse picker; picker uploads also create an untagged public
-  `library:<assetId>` entry for later tagging from its library card.
+  reusable Upload/Browse picker; picker uploads accept optional freeform tags
+  that apply to the new public `library:<assetId>` entry while the background
+  target reference stays untagged.
 - **Admin Background:** private image/video uploaded or selected via the same
   picker and rendered with a short-lived `media_read_reference` capability.
 - **Media Library:** link to `/admin/media/library` for Public/Private tabs,

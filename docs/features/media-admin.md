@@ -44,13 +44,20 @@ targets:
 
 `src/lib/media-admin-types.ts` owns the single target→visibility/key mapping.
 
-- **Upload tab:** validates GIF/SVG/kind in the browser, streams the file to
-  `POST /api/admin/media/upload?target=home|admin` with progress, receives
-  `{assetId}`, then posts JSON to `POST /api/admin/media/finalize` with
-  `{assetId, target}`. Picker uploads create an untagged
-  `library:<assetId>` reference; tag it later from its library card. Target
-  writes send `tags: []`, so repointing a background never inherits previous
-  target tags.
+- **Upload tab:** validates GIF/SVG/kind in the browser and offers the shared
+  freeform tag editor above the file input. Committing a tag (Enter or
+  `Add tag`) creates or reuses its definition through the idempotent tag-create
+  endpoint; chips carry server IDs. Any remaining input is resolved before the
+  upload starts, and the resolved tag IDs are snapshotted for that upload. The
+  file streams to `POST /api/admin/media/upload?target=home|admin` with
+  progress, receives `{assetId}`, then posts JSON to
+  `POST /api/admin/media/finalize` with `{assetId, target, tagIds}`. Those tags
+  apply only to the new `library:<assetId>` reference; the target reference is
+  written with `tagIds: []`, so the background stays untagged and repointing
+  never inherits previous target tags. The draft clears after successful
+  finalize or confirmed reconcile and stays after any error. The draft survives
+  Upload/Browse tab switches, while the editor, tabs, and file input lock during
+  tag creation, upload, finalize, or reconcile.
 - **Browse tab:** searches the app library through the picker API scoped
   server-side to the target visibility and allowed kinds (`image`/`video`), with
   filename query, kind toggles, single-tag filter, and bounded pagination. Tag
@@ -58,7 +65,7 @@ targets:
   opens so deleted tags disappear. Selection re-checks admin, target
   visibility, allowed kinds, asset existence/liveness, and a live matching
   `library:<assetId>` reference before rewriting only the target reference with
-  `tags: []`. It never clones assets or changes visibility, and rejection
+  `tagIds: []`. It never clones assets or changes visibility, and rejection
   leaves the old target untouched.
 
 ### Upload and finalize ownership
@@ -69,17 +76,19 @@ publishing:
 
 1. Verifies admin role and same-origin.
 2. Validates immutable visibility and allowed kinds against the target.
-3. Writes the library reference, then the target reference with `tags: []` (or
-   the library publication for library uploads). Picker uploads leave the
-   library reference untagged.
-4. Handles idempotence, rollback/cleanup, and structured errors.
+3. Writes the library reference with the requested `tagIds` (default `[]` when
+   absent), then for picker uploads writes the target reference with
+   `tagIds: []`.
+4. Handles idempotence, rollback/cleanup, and structured errors. Idempotent
+   finalize requires the library reference to match the uploaded asset,
+   visibility, and exact tag ID set.
 
 On a finalize timeout or network failure, the picker calls the bounded read-only
-reconcile endpoint (`POST /api/admin/media/picker/reconcile`) and reports success
-only when the target points at the uploaded asset and the matching library
-reference exists with the expected (empty for picker uploads) tags. Otherwise it
-shows an ambiguous failure and refreshes so the user can inspect before
-retrying.
+reconcile endpoint (`POST /api/admin/media/picker/reconcile`) with the same
+`tagIds` snapshot and reports success only when the target points at the
+uploaded asset and the matching library reference exists with the expected
+visibility/kind and exact tag IDs. Otherwise it shows an ambiguous failure and
+refreshes so the user can inspect before retrying.
 
 ### Admin background shell refresh
 
@@ -103,24 +112,41 @@ capabilities. Stale responses cannot overwrite newer loads.
 - **Search/filter/pagination:** filename query, allowed kinds, single tag filter,
   and bounded pagination/cursor state.
 - **Tags:** tag create, rename, delete, search, pagination, and per-card
-  assignment/removal. Counts are labeled “namespace-wide” because they count
-  live references carrying the tag across both tabs in the app namespace.
-  Deletion confirms memberships are removed while references stay. Assignments
-  replace only reference tags, leaving asset lifecycle timestamps untouched.
+  assignment/removal. Creating a tag whose normalized name already exists
+  reuses that definition idempotently and reports “Tag ready.” Counts are
+  labeled “namespace-wide” because they count live references carrying the tag
+  across both tabs in the app namespace. Deletion confirms memberships are
+  removed while references stay; it is the only path that deletes tag
+  definitions. Assignments replace only reference tags, leaving asset lifecycle
+  timestamps untouched.
 - **Card tag editor:** each card displays its assigned tags once. Clicking
   `Edit tags` adds a remove `×` control to those displayed chips in place
   instead of duplicating them in a second draft list; newly entered tags join
   the same list. The admin types one tag name at a time and commits it with
   Enter or `Add tag`; commas, semicolons, and other punctuation are literal
-  characters inside a tag name. Save also commits any remaining input as one
-  tag. Surrounding whitespace is trimmed for chip display only and blank input
-  is ignored; the browser never folds case or applies Unicode normalization.
-  Names matching an existing tag are reused by the media server, and missing
-  tag definitions are created on save. Removing a chip and saving detaches that
-  tag; clearing all chips and saving clears the reference’s tags. The open draft
-  survives external card refreshes, Cancel discards it, and a failed save keeps
-  the draft and shows the mapped error. The inline help text documents
-  one-at-a-time entry, reuse/create on save, removal, and the 32-tag limit.
+  characters inside a tag name. Committing a tag creates or reuses its
+  definition immediately, so chips carry real tag IDs and names; definitions
+  created by a draft stay in the Tags panel even if the draft is canceled or
+  saving fails. Save also commits any remaining input first, then sends only
+  `tagIds`. Surrounding whitespace is trimmed, blank input is ignored, exact
+  display-name duplicates are suppressed, and the browser never splits on
+  punctuation, folds case, or applies Unicode normalization. Removing a chip
+  and saving detaches that tag without deleting its definition; clearing all
+  chips and saving clears the reference’s tags. The open draft survives
+  external card refreshes, Cancel discards it, and a failed save keeps the
+  draft and shows the mapped error. A save rejected for a deleted tag ID keeps
+  the draft and asks the user to remove the unavailable tag or cancel and
+  reopen to refresh. The inline help text documents one-at-a-time entry,
+  immediate definition creation/reuse, definition persistence, removal, and
+  the 32-tag limit.
+- **Library uploader:** the upload form renders the same freeform tag editor
+  above the file input. Tags are created/reused on chip Add and apply to every
+  accepted file in one selection. File validation runs before resolving any
+  pending tag input, so a rejected-only selection creates no tag. The resolved
+  tag IDs are snapshotted per selection, and the file input and tag editor lock
+  while that selection is being prepared or its batch is queued or active. The
+  draft clears only when every selected file was accepted and every accepted
+  file publishes; any rejected file or upload/finalize failure keeps the draft.
 - **Delete:** after browser confirmation, deletes only the
   `library:<assetId>` reference. Deleting an already-absent reference succeeds
   idempotently; ambiguous timeouts are reconciled with a bounded reference read.
@@ -129,9 +155,10 @@ capabilities. Stale responses cannot overwrite newer loads.
 
 Tag-name grammar, normalization, Unicode folding, literal substring search,
 filter semantics, limits, and error codes are owned by the
-[media server docs](../../web-deploy-env/docs/media-server.md). The app forwards
-raw typed names, including literal commas and semicolons, and does not duplicate
-those rules.
+[media server docs](../../web-deploy-env/docs/media-server.md). The browser sends
+typed names only to the tag definition create/reuse endpoint (including literal
+commas and semicolons) and does not duplicate those rules; reference assignment
+and upload finalize/reconcile carry tag IDs only.
 
 ## Delivery and Capabilities
 
