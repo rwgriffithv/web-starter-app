@@ -664,9 +664,8 @@ test.describe("media library", () => {
     await deleteTagBySearch(page, uploadTag);
     await deleteTagBySearch(page, reusedTag);
     const panel = page.locator(".media-tag-panel");
-    if (await panel.getByRole("button", { name: "Clear search" }).isVisible()) {
-      await panel.getByRole("button", { name: "Clear search" }).click();
-    }
+    await expect(panel.getByLabel("Search tags")).toHaveValue("");
+    await expect(panel.getByRole("button", { name: "Clear search" })).toHaveCount(0);
     expect(hydrationWarnings).toEqual([]);
   });
 });

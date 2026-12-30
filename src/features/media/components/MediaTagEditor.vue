@@ -51,6 +51,7 @@ watch(
     limit.value = nextLimit;
     offset.value = 0;
     appliedQuery.value = "";
+    queryInput.value = "";
     listUnavailable.value = nextUnavailable;
   },
 );

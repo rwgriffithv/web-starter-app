@@ -32,6 +32,7 @@ export function useTagSelectorPage(options: TagSelectorPageOptions) {
     tags.value = [...snapshot.tags];
     total.value = snapshot.total;
     offset.value = 0;
+    queryInput.value = "";
     listUnavailable.value = snapshot.unavailable;
   });
 

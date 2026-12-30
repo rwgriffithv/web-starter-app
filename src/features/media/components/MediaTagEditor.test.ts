@@ -56,4 +56,26 @@ describe("MediaTagEditor", () => {
     expect(wrapper.emitted("changed")).toHaveLength(1);
     wrapper.unmount();
   });
+
+  it("clears the active search input and state when parent props refresh the list", async () => {
+    const tag = tagView("a".repeat(64), "Hero");
+    fetchTagsMock.mockResolvedValue({ items: [tag], total: 1, limit: 20, offset: 0 });
+    const wrapper = mount(MediaTagEditor, {
+      props: { initialTags: [], initialTotal: 0 },
+    });
+    await wrapper.get('input[id="media-tag-search-input"]').setValue("hero");
+    await wrapper.get("form.media-tag-search").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Clear search");
+    await wrapper.setProps({ initialTags: [tag], initialTotal: 1 });
+    await flushPromises();
+
+    expect(
+      (wrapper.get('input[id="media-tag-search-input"]').element as HTMLInputElement).value,
+    ).toBe("");
+    expect(wrapper.text()).not.toContain("Clear search");
+    expect(wrapper.find('input[aria-label="Rename tag Hero"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
 });
