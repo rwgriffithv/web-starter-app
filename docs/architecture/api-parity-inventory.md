@@ -77,28 +77,28 @@ by `server/internal/http`.
 
 ## Admin: media
 
-| Operation                          | Route                                                                                                          |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| admin media page read              | `GET /api/admin/media`                                                                                         |
-| `saveMediaSettings`                | `PATCH /api/admin/media/settings`                                                                              |
-| `clearBackground`                  | `POST /api/admin/media/backgrounds/clear`                                                                      |
-| admin library page read            | `GET /api/admin/media/library?visibility=&q=&tag=&offset=&kinds=` (repeatable `kinds`; fixed page size 24)     |
-| asset detail page read             | `GET /api/admin/media/asset/{id}`                                                                              |
-| `deleteLibraryItemAction`          | `DELETE /api/admin/media/library/items/{assetId}`                                                              |
-| `setLibraryItemTagsAction`         | `PUT /api/admin/media/library/items/{assetId}/tags`                                                            |
-| `listLibraryTagsAction`            | `GET /api/admin/media/library/tags?q=&limit=&offset=`                                                          |
-| `createLibraryTagAction`           | `POST /api/admin/media/library/tags`                                                                           |
-| `renameLibraryTagAction`           | `PATCH /api/admin/media/library/tags/{tagId}`                                                                  |
-| `deleteLibraryTagAction`           | `DELETE /api/admin/media/library/tags/{tagId}`                                                                 |
-| `browseMediaPickerAction`          | `GET /api/admin/media/picker?target=&q=&tag=&offset=&limit=&kinds=` (repeatable `kinds`; default page size 12) |
-| `listMediaPickerTagsAction`        | `GET /api/admin/media/picker/tags?q=&limit=&offset=`                                                           |
-| `selectMediaPickerAction`          | `POST /api/admin/media/picker/select`                                                                          |
-| `reconcileMediaPickerUploadAction` | `POST /api/admin/media/picker/reconcile`                                                                       |
-| background upload route            | `POST /api/admin/media/upload?target=&filename=` _preserved_                                                   |
-| upload capability route            | `POST /api/admin/media/upload-capability` _preserved_                                                          |
-| finalize route                     | `POST /api/admin/media/finalize` _preserved_                                                                   |
-| derivative status route            | `POST /api/admin/media/derivative-status` _preserved_                                                          |
-| public background status           | `GET /api/media/background-status?assetId=` _preserved_                                                        |
+| Operation                          | Route                                                                                                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| admin media page read              | `GET /api/admin/media`                                                                                                                                                                |
+| `saveMediaSettings`                | `PATCH /api/admin/media/settings`                                                                                                                                                     |
+| `clearBackground`                  | `POST /api/admin/media/backgrounds/clear`                                                                                                                                             |
+| admin library page read            | `GET /api/admin/media/library?visibility=&q=&tag=&offset=&kinds=` (repeatable `kinds`; fixed page size 24)                                                                            |
+| asset detail page read             | `GET /api/admin/media/asset/{id}`                                                                                                                                                     |
+| `deleteLibraryItemAction`          | `DELETE /api/admin/media/library/items/{assetId}`                                                                                                                                     |
+| `setLibraryItemTagsAction`         | `PUT /api/admin/media/library/items/{assetId}/tags`                                                                                                                                   |
+| `listLibraryTagsAction`            | `GET /api/admin/media/library/tags?q=&limit=&offset=`                                                                                                                                 |
+| `createLibraryTagAction`           | `POST /api/admin/media/library/tags`                                                                                                                                                  |
+| `renameLibraryTagAction`           | `PATCH /api/admin/media/library/tags/{tagId}`                                                                                                                                         |
+| `deleteLibraryTagAction`           | `DELETE /api/admin/media/library/tags/{tagId}`                                                                                                                                        |
+| `browseMediaPickerAction`          | `GET /api/admin/media/picker?target=&visibility=&q=&tag=&offset=&limit=&kinds=` (admin `visibility=all\|public\|private`; home public-only; repeatable `kinds`; default page size 12) |
+| `listMediaPickerTagsAction`        | `GET /api/admin/media/picker/tags?q=&limit=&offset=`                                                                                                                                  |
+| `selectMediaPickerAction`          | `POST /api/admin/media/picker/select`                                                                                                                                                 |
+| `reconcileMediaPickerUploadAction` | `POST /api/admin/media/picker/reconcile`                                                                                                                                              |
+| background upload route            | `POST /api/admin/media/upload?target=&filename=` _preserved_                                                                                                                          |
+| upload capability route            | `POST /api/admin/media/upload-capability` _preserved_                                                                                                                                 |
+| finalize route                     | `POST /api/admin/media/finalize` _preserved_                                                                                                                                          |
+| derivative status route            | `POST /api/admin/media/derivative-status` _preserved_                                                                                                                                 |
+| public background status           | `GET /api/media/background-status?assetId=` _preserved_                                                                                                                               |
 
 `POST /api/admin/media/library/tags` is an idempotent get-or-create by
 normalized name: a new definition or the existing canonical tag is returned.
@@ -111,6 +111,18 @@ means `[]`, present `null`/non-array/non-string is invalid) and forwards
 non-null arrays. Picker finalize and selection keep app-owned target writes at
 `tagIds: []`. The BFF leaves tag-name grammar, normalization, limits, and error
 semantics to the [media server docs](../../web-deploy-env/docs/media-server.md).
+
+`GET /api/admin/media/picker` defaults `target=admin` to all visibilities and
+accepts exactly one lowercase `visibility=all|public|private`; `target=home`
+remains public-only (absent or `visibility=public`; any other present,
+repeated, empty, or invalid value is `400`). Admin `all`/absent omits the
+upstream visibility filter. `POST /api/admin/media/picker/select` accepts a
+public or private image/video asset for `target=admin` when the asset and live
+`library:<assetId>` reference share asset ID, visibility, and kind; `target=home`
+accepts public only. Selection rewrites only the target reference and never
+changes asset visibility. `POST /api/admin/media/picker/reconcile` stays bound
+to upload visibility only (`home` public, `admin` private), requiring target and
+library references with matching asset, kind, visibility, and exact tag IDs.
 
 ## Admin: messages
 

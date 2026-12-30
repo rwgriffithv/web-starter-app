@@ -1,6 +1,6 @@
 # Media Admin & Library
 
-- **Date:** 2026-12-29
+- **Date:** 2026-12-30
 - **Scope:** App-specific media wiring, admin UI, and media upload/delivery flows
 
 ## References
@@ -17,7 +17,7 @@
 
 | Surface          | Route                    | Behavior                                                                                                                  |
 | ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Media overview   | `/admin/media`           | Home public and admin private background pickers/previews, library link, and media limits form                            |
+| Media overview   | `/admin/media`           | Home public and admin mixed-visibility browse background pickers/previews, library link, and media limits form            |
 | Media library    | `/admin/media/library`   | Public/Private tabs, URL-state search/tag filters, pagination, tag management, uploader, cards, delete                    |
 | Asset detail     | `/admin/media/asset/:id` | One referenced asset from its manifest with visibility-appropriate delivery, tags, derivative status, and pending polling |
 | Home background  | `/`                      | Public home background rendered from the `home_background` reference                                                      |
@@ -38,11 +38,17 @@ Go server; service tokens and the media management client remain server-side.
 `src/features/media/`) provides Upload/Browse selection for the two background
 targets:
 
-- `home` is public (`home_background` reference) and allows public image/video.
-- `admin` is private (`admin_background` reference) and allows private
-  image/video.
+- `home` is public (`home_background` reference): uploads and browse/selection
+  allow public image/video only.
+- `admin` uses `admin_background` but has separate upload and browse policies:
+  uploads are private-only, while Browse/selection covers both public and
+  private image/video.
 
-`src/lib/media-admin-types.ts` owns the single target→visibility/key mapping.
+Go handlers own target enforcement, including reference keys, upload
+visibility, browse allowed visibilities, and selection/reconcile validation.
+`MediaPicker.vue` owns display labels and filter options derived from its
+target prop; `src/lib/media-admin-types.ts` owns only client-safe shared types
+and bounds, not target policy.
 
 - **Upload tab:** validates GIF/SVG/kind in the browser and offers the shared
   freeform tag editor above the file input. Committing a tag (Enter or
@@ -58,15 +64,22 @@ targets:
   finalize or confirmed reconcile and stays after any error. The draft survives
   Upload/Browse tab switches, while the editor, tabs, and file input lock during
   tag creation, upload, finalize, or reconcile.
-- **Browse tab:** searches the app library through the picker API scoped
-  server-side to the target visibility and allowed kinds (`image`/`video`), with
-  filename query, kind toggles, single-tag filter, and bounded pagination. Tag
-  options use the paginated searchable tag list and refresh when the Browse tab
-  opens so deleted tags disappear. Selection re-checks admin, target
-  visibility, allowed kinds, asset existence/liveness, and a live matching
-  `library:<assetId>` reference before rewriting only the target reference with
-  `tagIds: []`. It never clones assets or changes visibility, and rejection
-  leaves the old target untouched.
+- **Browse tab:** searches the app library through the picker API with filename
+  query, kind toggles (`image`/`video`), single-tag filter, and bounded
+  pagination. Home browse is fixed to public media with no visibility filter.
+  Admin browse covers public and private media by default (`All`) and adds a
+  labeled server-side `Visibility` filter (`All`/`Public`/`Private`); a
+  visibility-only filter activates Clear filters and active-filter empty copy,
+  and Clear filters resets visibility to `All`. Tag options use the paginated
+  searchable tag list and refresh when the Browse tab opens so deleted tags
+  disappear. Selection re-checks admin, the target's allowed visibility set,
+  allowed kinds, asset existence/liveness, and a live matching
+  `library:<assetId>` reference whose visibility and kind match the asset
+  before rewriting only the target reference with `tagIds: []`. It never clones
+  assets or changes visibility, and rejection leaves the old target untouched.
+  A public asset selected for the admin background stays `visibility=public`
+  and can remain anonymously reachable at its public media URL while it is
+  live; admin preview and shell delivery still use the private capability path.
 
 ### Upload and finalize ownership
 
@@ -75,7 +88,9 @@ references are written at that step. `POST /api/admin/media/finalize` owns
 publishing:
 
 1. Verifies admin role and same-origin.
-2. Validates immutable visibility and allowed kinds against the target.
+2. Validates immutable visibility and allowed kinds against the target's upload
+   visibility (`home` public, `admin` private); an admin public staged asset is
+   rejected and cannot be finalized for the admin target.
 3. Writes the library reference with the requested `tagIds` (default `[]` when
    absent), then for picker uploads writes the target reference with
    `tagIds: []`.
@@ -85,10 +100,11 @@ publishing:
 
 On a finalize timeout or network failure, the picker calls the bounded read-only
 reconcile endpoint (`POST /api/admin/media/picker/reconcile`) with the same
-`tagIds` snapshot and reports success only when the target points at the
-uploaded asset and the matching library reference exists with the expected
-visibility/kind and exact tag IDs. Otherwise it shows an ambiguous failure and
-refreshes so the user can inspect before retrying.
+`tagIds` snapshot. Reconcile stays bound to upload visibility only (`home`
+public, `admin` private) and reports success only when the target and matching
+library reference point at the uploaded asset with matching kind/visibility and
+exact tag IDs. Otherwise it shows an ambiguous failure and refreshes so the user
+can inspect before retrying.
 
 ### Admin background shell refresh
 
