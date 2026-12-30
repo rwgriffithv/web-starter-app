@@ -25,7 +25,7 @@ NC="\033[0m"
 
 info()    { echo -e "${BLUE}==>${NC} $*"; }
 success() { echo -e "${GREEN}✓${NC} $*"; }
-warn()    { echo -e "${YELLOW}⚠${NC} $*"; }
+warn()    { echo -e "${YELLOW}⚠${NC} $*" >&2; }
 fail()    { echo -e "${RED}✗${NC} $*" >&2; exit 1; }
 section() { echo -e "\n${CYAN}━━━ $* ━━━${NC}"; }
 
