@@ -137,9 +137,15 @@ func (m *MediaClient) PutReference(ctx context.Context, namespace, key, assetID 
 	}
 	return m.Do(ctx, http.MethodPut, path, body, MediaMutationTimeout)
 }
-func (m *MediaClient) ReplaceReferenceTags(ctx context.Context, namespace, key string, tagIDs []string) (json.RawMessage, error) {
+func (m *MediaClient) ReplaceReferenceTags(ctx context.Context, namespace, key string, tagIDs, tagNames []string) (json.RawMessage, error) {
 	path := "/media/api/v1/refs/" + url.PathEscape(namespace) + "/" + url.PathEscape(key) + "/tags"
-	return m.Do(ctx, http.MethodPut, path, map[string]any{"tagIds": tagIDs}, MediaMutationTimeout)
+	if tagIDs == nil {
+		tagIDs = []string{}
+	}
+	if tagNames == nil {
+		tagNames = []string{}
+	}
+	return m.Do(ctx, http.MethodPut, path, map[string]any{"tagIds": tagIDs, "tagNames": tagNames}, MediaMutationTimeout)
 }
 func (m *MediaClient) DeleteReference(ctx context.Context, namespace, key string) error {
 	path := "/media/api/v1/refs/" + url.PathEscape(namespace) + "/" + url.PathEscape(key)

@@ -288,6 +288,82 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 	}
 }
 
+func TestMediaClientReplaceReferenceTagsBodies(t *testing.T) {
+	var mu sync.Mutex
+	bodies := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(body))
+		mu.Unlock()
+		jsonResponse(w, http.StatusOK, `{"ref":{"namespace":"ns","key":"library:x","assetId":"a","tags":[]},"asset":{"id":"a"}}`)
+	}))
+	defer server.Close()
+
+	client := NewMediaClient(server.URL, "media-token")
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		tagIDs   []string
+		tagNames []string
+		wantIDs  []string
+		wantName []string
+	}{
+		{"ids only", []string{"id-1"}, nil, []string{"id-1"}, []string{}},
+		{"names only", nil, []string{"Hero", "Topic: Media"}, []string{}, []string{"Hero", "Topic: Media"}},
+		{"mixed", []string{"id-1"}, []string{"Hero"}, []string{"id-1"}, []string{"Hero"}},
+		{"clear all", []string{}, []string{}, []string{}, []string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := client.ReplaceReferenceTags(ctx, "ns", "library:x", tc.tagIDs, tc.tagNames); err != nil {
+				t.Fatalf("replace = %v", err)
+			}
+			mu.Lock()
+			body := bodies[len(bodies)-1]
+			mu.Unlock()
+			var decoded map[string]any
+			if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+				t.Fatalf("decode body %q: %v", body, err)
+			}
+			ids, ok := decoded["tagIds"].([]any)
+			if !ok {
+				t.Fatalf("tagIds not array: %s", body)
+			}
+			names, ok := decoded["tagNames"].([]any)
+			if !ok {
+				t.Fatalf("tagNames not array: %s", body)
+			}
+			if got := stringList(ids); !equalStrings(got, tc.wantIDs) {
+				t.Fatalf("tagIds = %v, want %v", got, tc.wantIDs)
+			}
+			if got := stringList(names); !equalStrings(got, tc.wantName) {
+				t.Fatalf("tagNames = %v, want %v", got, tc.wantName)
+			}
+		})
+	}
+}
+
+func stringList(items []any) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.(string))
+	}
+	return out
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestSpeechClientGuardsValidationAndErrorMapping(t *testing.T) {
 	var mu sync.Mutex
 	recorded := []recordedRequest{}

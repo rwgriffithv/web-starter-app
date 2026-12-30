@@ -563,7 +563,7 @@ func mediaActionFailureFor(s *Server, operation string, err error, fallback stri
 		code := mediaErrCode(err)
 		switch code {
 		case "invalid_tag_name":
-			return "Tag names must be 1–64 characters with no control or line separator characters."
+			return "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters."
 		case "tag_name_conflict":
 			return "A tag with that name already exists."
 		case "tag_not_found":
@@ -714,6 +714,29 @@ func (s *Server) handleAdminMediaClearBackground(w http.ResponseWriter, r *http.
 	WriteSuccess(w, http.StatusOK, map[string]any{})
 }
 
+func tagTimeoutReconciliationAllowed(tagNames []string) bool {
+	return len(tagNames) == 0
+}
+
+func parseTagNameListInput(value any) ([]string, string) {
+	if value == nil {
+		return nil, "invalid_tags"
+	}
+	arr, ok := value.([]any)
+	if !ok {
+		return nil, "invalid_tags"
+	}
+	names := make([]string, 0, len(arr))
+	for _, item := range arr {
+		str, ok := item.(string)
+		if !ok {
+			return nil, "invalid_tags"
+		}
+		names = append(names, str)
+	}
+	return names, ""
+}
+
 func parseTagIDListInput(value any, required bool) ([]string, string) {
 	if value == nil {
 		if !required {
@@ -849,27 +872,41 @@ func (s *Server) handleAdminMediaLibrarySetTags(w http.ResponseWriter, r *http.R
 		return
 	}
 	tagValue, hasTagIDs := record["tagIds"]
-	if !hasTagIDs {
+	tagNamesValue, hasTagNames := record["tagNames"]
+	if !hasTagIDs && !hasTagNames {
 		WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
 		return
 	}
-	tagIDs, code := parseTagIDListInput(tagValue, true)
-	if code != "" {
-		switch code {
-		case "too_many_tags":
-			WriteError(w, r, http.StatusBadRequest, "A reference can have at most 32 tags.")
-		case "invalid_tag_id":
-			WriteError(w, r, http.StatusBadRequest, "One of the selected tags is invalid or no longer available.")
-		default:
-			WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
+	tagIDs := []string{}
+	if hasTagIDs {
+		var code string
+		tagIDs, code = parseTagIDListInput(tagValue, true)
+		if code != "" {
+			switch code {
+			case "too_many_tags":
+				WriteError(w, r, http.StatusBadRequest, "A reference can have at most 32 tags.")
+			case "invalid_tag_id":
+				WriteError(w, r, http.StatusBadRequest, "One of the selected tags is invalid or no longer available.")
+			default:
+				WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
+			}
+			return
 		}
-		return
+	}
+	tagNames := []string{}
+	if hasTagNames {
+		var code string
+		tagNames, code = parseTagNameListInput(tagNamesValue)
+		if code != "" {
+			WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
+			return
+		}
 	}
 	ctx := r.Context()
 	namespace := s.mediaNamespace()
 	key := mediamodel.LibraryReferencePrefix + assetID
-	rawRef, err := s.Media.ReplaceReferenceTags(ctx, namespace, key, tagIDs)
-	if err != nil && serviceTimedOut(err) {
+	rawRef, err := s.Media.ReplaceReferenceTags(ctx, namespace, key, tagIDs, tagNames)
+	if err != nil && serviceTimedOut(err) && tagTimeoutReconciliationAllowed(tagNames) {
 		current, readErr := s.getMediaReference(ctx, namespace, key)
 		if readErr == nil && current != nil && sameTagIDs(current.Ref.Tags, tagIDs) {
 			WriteSuccess(w, http.StatusOK, map[string]any{"tags": toReferenceTagViews(current.Ref.Tags)})
@@ -922,7 +959,7 @@ func (s *Server) handleAdminMediaLibraryTags(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-const invalidTagNameMessage = "Tag names must be 1–64 characters with no control or line separator characters."
+const invalidTagNameMessage = "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters."
 const maxTagInputCodePoints = 1024
 
 func validTagNameInput(value any) (string, bool) {
