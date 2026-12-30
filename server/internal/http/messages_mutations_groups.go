@@ -266,6 +266,10 @@ func (s *Server) handleMessageDeleteConversation(w http.ResponseWriter, r *http.
 		writeMessageFailure(w, err, "default", nil)
 		return
 	}
+	if _, err := s.Store.DeleteCryptoGroupWraps(ctx, groupId); err != nil {
+		writeMessageFailure(w, err, "default", nil)
+		return
+	}
 	writeActionSuccess(w, map[string]any{"redirectTo": "/messages", "message": "Conversation deleted."})
 }
 

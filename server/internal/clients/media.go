@@ -18,8 +18,6 @@ import (
 const (
 	MediaReadTimeout     = 3 * time.Second
 	MediaMutationTimeout = 10 * time.Second
-	MediaUploadTimeout   = 10 * time.Minute
-	MediaUploadMin       = 256 * 1024
 )
 
 type MediaClient struct {
@@ -74,7 +72,7 @@ func (m *MediaClient) UploadMedia(ctx context.Context, body io.Reader, filename,
 		return nil, &ServiceError{Source: "media", Status: 0, Message: "MEDIA_API_TOKEN is not configured"}
 	}
 	if timeout <= 0 {
-		timeout = MediaUploadTimeout
+		return nil, errors.New("media upload timeout must be positive")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.ServiceURL+"/media/api/v1/media", body)
 	if err != nil {

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
 )
 
 func (m *MessageClient) ListFanoutJobs(ctx context.Context, opts ListFanoutJobsOptions) (FanoutJobsList, error) {
@@ -53,21 +55,83 @@ func (m *MessageClient) UpdateMessageSettings(ctx context.Context, patch map[str
 	return out, decodeGuarded(data, guardSettingsUpdate, &out)
 }
 
-func (m *MessageClient) RunMessageGC(ctx context.Context) (GcResult, error) {
+func (m *MessageClient) RunMessageGC(ctx context.Context) (GcRun, error) {
 	var wrapper struct {
-		Result GcResult `json:"result"`
+		Run GcRun `json:"run"`
 	}
-	data, err := m.adminRequest(ctx, http.MethodPost, "/message/api/v1/admin/maintenance/gc", nil, MessageGCTimeout, guardGcResponse)
+	data, err := m.adminRequest(ctx, http.MethodPost, "/message/api/v1/admin/maintenance/gc", nil, MessageGCTimeout, guardGcRunEnvelope)
 	if err != nil {
 		if me, ok := IsMessageError(err); ok && me.Source == "message" && (me.TimedOut || (me.Status == 0 && me.Code == "unavailable")) {
-			return GcResult{}, &MessageError{Source: "message", Status: 0, Code: "gc_partial", TimedOut: me.TimedOut}
+			return GcRun{}, &MessageError{Source: "message", Status: 0, Code: "gc_partial", TimedOut: me.TimedOut}
 		}
-		return GcResult{}, err
+		return GcRun{}, err
 	}
-	if err := decodeGuarded(data, guardGcResponse, &wrapper); err != nil {
-		return GcResult{}, err
+	if err := decodeGuarded(data, guardGcRunEnvelope, &wrapper); err != nil {
+		return GcRun{}, err
 	}
-	return wrapper.Result, nil
+	return wrapper.Run, nil
+}
+
+func (m *MessageClient) GetMessageGCRun(ctx context.Context) (GcRunStatus, error) {
+	var out GcRunStatus
+	data, err := m.adminRequest(ctx, http.MethodGet, "/message/api/v1/admin/maintenance/gc", nil, MessageGCTimeout, guardGcStatus)
+	if err != nil {
+		return out, err
+	}
+	return out, decodeGuarded(data, guardGcStatus, &out)
+}
+
+func isAdminEmailFilterState(value string) bool {
+	switch value {
+	case "failed", "skipped", "pending", "sending", "sent", "all":
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *MessageClient) ListAdminEmailJobs(ctx context.Context, opts ListAdminEmailJobsOptions) (AdminEmailJobsList, error) {
+	var out AdminEmailJobsList
+	state := opts.State
+	if state == "" {
+		state = "failed"
+	}
+	if !isAdminEmailFilterState(state) {
+		return out, &MessageError{Source: "message", Code: "invalid_request"}
+	}
+	limit := opts.Limit
+	if limit == 0 {
+		limit = 20
+	}
+	if limit < 1 || limit > 100 {
+		return out, &MessageError{Source: "message", Code: "invalid_request"}
+	}
+	params := url.Values{}
+	params.Set("state", state)
+	params.Set("limit", strconv.Itoa(limit))
+	if opts.Cursor != nil {
+		params.Set("cursor", *opts.Cursor)
+	}
+	data, err := m.adminRequest(ctx, http.MethodGet, encodeQuery("/message/api/v1/admin/email", params),
+		nil, MessageReadTimeout, guardAdminEmailJobsList)
+	if err != nil {
+		return out, err
+	}
+	return out, decodeGuarded(data, guardAdminEmailJobsList, &out)
+}
+
+func (m *MessageClient) RetryAdminEmailJob(ctx context.Context, id string) (SuccessResult, error) {
+	var out SuccessResult
+	if !messages.IsVisibleRef(id) {
+		return out, &MessageError{Source: "message", Code: "invalid_request"}
+	}
+	data, err := m.adminRequest(ctx, http.MethodPost,
+		"/message/api/v1/admin/email/"+url.PathEscape(id)+"/retry",
+		nil, MessageMutationTimeout, guardStrictSuccess)
+	if err != nil {
+		return out, err
+	}
+	return out, decodeGuarded(data, guardStrictSuccess, &out)
 }
 
 func (m *MessageClient) GetModerationLexicon(ctx context.Context) (ModerationLexicon, error) {

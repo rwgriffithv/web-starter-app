@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/auth"
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
@@ -21,10 +23,24 @@ const maxJSONBody = 1 << 20
 type contextKey string
 
 const (
-	ctxKeyUser  contextKey = "appUser"
-	ctxKeyIP    contextKey = "clientIp"
-	ctxKeyToken contextKey = "sessionToken"
+	ctxKeyAuthResolution contextKey = "authResolution"
+	ctxKeyIP             contextKey = "clientIp"
+	ctxKeyToken          contextKey = "sessionToken"
 )
+
+type authResolutionState int
+
+const (
+	// The zero/unset state fails closed as unavailable.
+	authResolutionUnavailable authResolutionState = iota
+	authResolutionUnauthenticated
+	authResolutionAuthenticated
+)
+
+type authResolution struct {
+	state authResolutionState
+	user  *AppUser
+}
 
 type AppUser struct {
 	Sub         string  `json:"sub"`
@@ -46,6 +62,15 @@ type Server struct {
 	mux           *http.ServeMux
 	Logger        *slog.Logger
 	uploadLimiter *uploadLimiter
+
+	maintenanceMu            sync.Mutex
+	maintenance              *maintenanceHandle
+	maintenanceTickMu        sync.Mutex
+	maintenancePoll          time.Duration
+	maintenanceMaxBatches    int
+	maintenanceNow           func() time.Time
+	maintenancePurge         func(context.Context, int64, int) (int64, error)
+	maintenanceFailureLogged bool
 }
 
 func New(cfg config.Config, st *store.Store, authClient *clients.AuthClient, mediaClient *clients.MediaClient, speechClient *clients.SpeechClient, messageClient *clients.MessageClient) *Server {
@@ -64,11 +89,25 @@ func New(cfg config.Config, st *store.Store, authClient *clients.AuthClient, med
 		messageClient.Auth = authClient
 	}
 	s := &Server{
-		Cfg: cfg, Store: st, Auth: authClient, Media: mediaClient, Speech: speechClient, Message: messageClient,
+		Cfg: config.ApplyTimeoutDefaults(cfg), Store: st, Auth: authClient, Media: mediaClient, Speech: speechClient, Message: messageClient,
 		mux: http.NewServeMux(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), uploadLimiter: newUploadLimiter(),
 	}
 	s.registerRoutes()
 	return s
+}
+
+// NewHTTPServer constructs the app HTTP server with the single configured
+// timeout owner. Zero-valued programmatic configs use documented defaults.
+func NewHTTPServer(cfg config.Config, handler http.Handler) *http.Server {
+	cfg = config.ApplyTimeoutDefaults(cfg)
+	return &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,
+		ReadTimeout:       cfg.HTTPReadTimeout,
+		WriteTimeout:      cfg.HTTPWriteTimeout,
+		IdleTimeout:       cfg.HTTPIdleTimeout,
+	}
 }
 
 func (s *Server) SetLogger(logger *slog.Logger) {
@@ -100,17 +139,50 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		clientIP := s.ResolveClientIP(r)
 		r = r.WithContext(context.WithValue(r.Context(), ctxKeyIP, clientIP))
-		if token := auth.SessionToken(r); token != "" {
+		token := auth.SessionToken(r)
+		if token != "" {
 			r = r.WithContext(context.WithValue(r.Context(), ctxKeyToken, token))
-			user, err := s.resolveUser(r.Context(), token)
-			if err == nil && user != nil {
-				r = r.WithContext(context.WithValue(r.Context(), ctxKeyUser, user))
-			} else if err != nil {
-				s.logAuthResolutionFailure(err)
+		}
+		if !skipsSessionResolution(r) {
+			resolution := authResolution{state: authResolutionUnavailable}
+			if token == "" {
+				resolution.state = authResolutionUnauthenticated
+			} else {
+				user, err := s.resolveUser(r.Context(), token)
+				switch {
+				case err != nil:
+					if r.Context().Err() == nil {
+						s.logAuthResolutionFailure(err)
+					}
+				case user != nil:
+					resolution = authResolution{state: authResolutionAuthenticated, user: user}
+				default:
+					resolution.state = authResolutionUnauthenticated
+				}
 			}
+			r = r.WithContext(context.WithValue(r.Context(), ctxKeyAuthResolution, resolution))
 		}
 	}
 	s.mux.ServeHTTP(w, r)
+}
+
+func skipsSessionResolution(r *http.Request) bool {
+	switch r.URL.Path {
+	case "/api/health":
+		return r.Method == http.MethodGet
+	case "/api/auth/login", "/api/auth/verify":
+		return r.Method == http.MethodPost
+	default:
+		return false
+	}
+}
+
+func authResolutionFrom(r *http.Request) authResolution {
+	resolution, ok := r.Context().Value(ctxKeyAuthResolution).(authResolution)
+	if !ok {
+		return authResolution{state: authResolutionUnavailable}
+	}
+	return resolution
 }
 
 func (s *Server) resolveUser(ctx context.Context, token string) (*AppUser, error) {
@@ -135,7 +207,7 @@ func (s *Server) resolveUser(ctx context.Context, token string) (*AppUser, error
 
 func (s *Server) logAuthResolutionFailure(err error) {
 	var se *clients.ServiceError
-	if errors.As(err, &se) {
+	if errors.As(err, &se) && se.Status > 0 {
 		s.Logger.Warn("session lookup failed", "status", se.Status)
 		return
 	}
@@ -143,8 +215,11 @@ func (s *Server) logAuthResolutionFailure(err error) {
 }
 
 func UserFrom(r *http.Request) *AppUser {
-	user, _ := r.Context().Value(ctxKeyUser).(*AppUser)
-	return user
+	resolution := authResolutionFrom(r)
+	if resolution.state != authResolutionAuthenticated {
+		return nil
+	}
+	return resolution.user
 }
 
 func ClientIPFrom(r *http.Request) string {
@@ -241,12 +316,20 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64)
 }
 
 func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (*AppUser, bool) {
-	user := UserFrom(r)
-	if user == nil {
+	resolution := authResolutionFrom(r)
+	if resolution.state == authResolutionUnavailable {
+		WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+		return nil, false
+	}
+	if resolution.state != authResolutionAuthenticated || resolution.user == nil {
+		if resolution.state == authResolutionAuthenticated {
+			WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+			return nil, false
+		}
 		WriteError(w, r, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	}
-	return user, true
+	return resolution.user, true
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (*AppUser, bool) {
@@ -255,7 +338,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (*AppUser,
 		return nil, false
 	}
 	if user.Role != "admin" {
-		WriteError(w, r, http.StatusUnauthorized, "unauthorized")
+		WriteError(w, r, http.StatusForbidden, "forbidden")
 		return nil, false
 	}
 	return user, true

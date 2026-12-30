@@ -72,6 +72,12 @@ type ListFanoutJobsOptions struct {
 	Cursor *string
 }
 
+type ListAdminEmailJobsOptions struct {
+	State  string
+	Limit  int
+	Cursor *string
+}
+
 type ReplaceModerationLexiconInput struct {
 	ExpectedRevision int
 	Terms            []string

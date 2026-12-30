@@ -417,11 +417,12 @@ func TestSessionAdminGuardsCookieLogoutAndClearing(t *testing.T) {
 		name   string
 		token  string
 		status int
+		code   string
 	}{
-		{"signed out", "", http.StatusUnauthorized},
-		{"guest", "guest-token", http.StatusUnauthorized},
-		{"admin", "admin-token", http.StatusOK},
-		{"invalid token", "bad-token", http.StatusUnauthorized},
+		{"signed out", "", http.StatusUnauthorized, "unauthorized"},
+		{"guest", "guest-token", http.StatusForbidden, "forbidden"},
+		{"admin", "admin-token", http.StatusOK, ""},
+		{"invalid token", "bad-token", http.StatusUnauthorized, "unauthorized"},
 	} {
 		rec = do(http.MethodGet, "/api/admin/settings", tc.token, "")
 		if rec.Code != tc.status {
@@ -433,7 +434,7 @@ func TestSessionAdminGuardsCookieLogoutAndClearing(t *testing.T) {
 			if body["success"] != true || data["siteName"] != "ContractApp" || data["databasePath"] != st.Path() {
 				t.Fatalf("admin settings body = %+v", body)
 			}
-		} else if body["success"] != false || body["error"] != "unauthorized" {
+		} else if body["success"] != false || body["error"] != tc.code {
 			t.Fatalf("%s admin error body = %+v", tc.name, body)
 		}
 	}
@@ -570,6 +571,133 @@ func TestRouteContractFixturesMatchHandlers(t *testing.T) {
 			want := canonicalJSON(t, wantRaw)
 			got := canonicalJSON(t, rec.Body.Bytes())
 			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("response mismatch\n got: %s\nwant: %s", rec.Body.String(), wantRaw)
+			}
+		})
+	}
+}
+
+func assertRouteFixtureData(t *testing.T, fixture routeContractFixture, rec *httptest.ResponseRecorder, response string, wantStatus int) {
+	t.Helper()
+	if rec.Code != wantStatus || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	wantRaw := fixture.Responses[response]
+	if len(wantRaw) == 0 {
+		t.Fatalf("fixture response %q is missing", response)
+	}
+	var got struct {
+		Success bool            `json:"success"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+	}
+	if !got.Success || len(got.Data) == 0 {
+		t.Fatalf("response %q lacked success data: %s", response, rec.Body.String())
+	}
+	if !reflect.DeepEqual(canonicalJSON(t, got.Data), canonicalJSON(t, wantRaw)) {
+		t.Fatalf("response %q mismatch\n got: %s\nwant: %s", response, got.Data, wantRaw)
+	}
+}
+
+func TestRouteContractHardeningFixturesMatchHandlers(t *testing.T) {
+	fixture := loadRouteContractFixture(t)
+
+	t.Run("media upload timeout pages", func(t *testing.T) {
+		app, _ := newMediaTimeoutApp(t, config.Config{MediaUploadTimeout: 90 * time.Second}, func(_ mediaTestCall, w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, http.StatusServiceUnavailable, `{"error":"unavailable"}`)
+		})
+		for _, tc := range []struct {
+			path     string
+			response string
+		}{
+			{"/api/admin/media", "adminMediaPage"},
+			{"/api/admin/media/library", "adminMediaLibraryPage"},
+		} {
+			rec := adminMediaRequest(t, app, http.MethodGet, tc.path, "")
+			assertRouteFixtureData(t, fixture, rec, tc.response, http.StatusOK)
+		}
+	})
+
+	t.Run("admin GC and email plus outbox groupDeleted", func(t *testing.T) {
+		run := messagesTestGcRun("run-1", "manual", "completed", 100, 120, int64(120), nil)
+		deletedAt := int64(150)
+		deletedGroupID := "group-deleted"
+		messageHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/message/api/v1/admin/maintenance/gc":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{"run": run})
+			case r.Method == http.MethodPost && r.URL.Path == "/message/api/v1/admin/maintenance/gc":
+				writeMessagesTestJSON(w, http.StatusAccepted, map[string]any{"run": run})
+			case r.Method == http.MethodGet && r.URL.Path == "/message/api/v1/admin/email":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{
+					"jobs": []any{map[string]any{
+						"id": "job-1", "purpose": "notification", "state": "failed",
+						"attempts": 2, "nextAttemptAt": nil, "createdAt": 100,
+						"updatedAt": 120, "skipReason": nil, "lastError": "smtp_failed",
+						"sentAt": nil,
+					}},
+					"nextCursor": "next-1",
+				})
+			case r.Method == http.MethodPost && r.URL.Path == "/message/api/v1/admin/email/job-1/retry":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{"success": true})
+			case r.Method == http.MethodGet && r.URL.Path == "/message/api/v1/outbox/deleted-group":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{
+					"message":    messagesTestMessage("msg-deleted", "e2ee", &deletedGroupID),
+					"deliveries": []any{}, "recipientLimit": 10, "deliveriesHasMore": false,
+				})
+			case r.Method == http.MethodGet && r.URL.Path == "/message/api/v1/groups/group-deleted":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{"group": messagesTestGroup("group-deleted", &deletedAt, "e2ee")})
+			default:
+				writeMessagesTestJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+			}
+		})
+		server, st := newMessagesTestServer(t, messageHandler)
+		if err := st.SetUserRole(context.Background(), "sub-admin", store.RoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodGet, "/api/admin/messages/gc", "admin-token", nil), "adminMessageGcStatus", http.StatusOK)
+		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodPost, "/api/admin/messages/gc", "admin-token", nil), "adminMessageGcStatus", http.StatusAccepted)
+		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodGet, "/api/admin/messages/email-jobs?state=failed&limit=5&cursor=cursor-abc", "admin-token", nil), "adminMessageEmailJobs", http.StatusOK)
+		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodPost, "/api/admin/messages/email-jobs/job-1/retry", "admin-token", nil), "adminMessageEmailRetry", http.StatusOK)
+		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodGet, "/api/messages/outbox/deleted-group", "user-token", nil), "messagesOutboxDeletedGroup", http.StatusOK)
+	})
+}
+
+func TestRouteContractUnavailableFixturesMatchHandlers(t *testing.T) {
+	fixture := loadRouteContractFixture(t)
+	authUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"forced"}`))
+	}))
+	t.Cleanup(authUpstream.Close)
+	server := newHTTPTestServer(t, authUpstream.URL, nil)
+	checks := []struct {
+		method, path, response string
+		envelope               bool
+	}{
+		{http.MethodGet, "/api/auth/session", "authUnavailable", false},
+		{http.MethodGet, "/api/auth/me", "authUnavailable", false},
+		{http.MethodGet, "/api/messages/layout", "authUnavailable", false},
+		{http.MethodPost, "/api/speech/capability", "speechCapabilityAuthUnavailable", false},
+	}
+	for _, check := range checks {
+		t.Run(check.method+" "+check.path, func(t *testing.T) {
+			req := httptest.NewRequest(check.method, "http://app.test"+check.path, nil)
+			req.Host = "app.test"
+			req.AddCookie(&http.Cookie{Name: appauth.SessionCookie, Value: "outage-cookie"})
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
+			}
+			wantRaw := fixture.Responses[check.response]
+			if len(wantRaw) == 0 {
+				t.Fatalf("fixture response %q is missing", check.response)
+			}
+			if !reflect.DeepEqual(canonicalJSON(t, rec.Body.Bytes()), canonicalJSON(t, wantRaw)) {
 				t.Fatalf("response mismatch\n got: %s\nwant: %s", rec.Body.String(), wantRaw)
 			}
 		})

@@ -113,9 +113,7 @@ func (s *Server) activeInterruptProfile(r *http.Request) (raw string, id string)
 }
 
 func (s *Server) handleSiteSpeech(w http.ResponseWriter, r *http.Request) {
-	user := UserFrom(r)
-	if user == nil {
-		WriteError(w, r, http.StatusUnauthorized, "unauthorized")
+	if _, ok := s.requireUser(w, r); !ok {
 		return
 	}
 	raw, id := s.activeInterruptProfile(r)

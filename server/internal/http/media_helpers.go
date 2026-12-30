@@ -23,11 +23,7 @@ var (
 	mediaFilePattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
-const (
-	mediaReadTimeout             = clients.MediaReadTimeout
-	mediaUploadMinBytesPerSecond = 256 * 1024
-	maxMediaUploadMB             = 100
-)
+const mediaReadTimeout = clients.MediaReadTimeout
 
 func writePlainError(w http.ResponseWriter, status int, code string) {
 	WriteJSON(w, status, map[string]any{"error": code})
@@ -464,18 +460,6 @@ func clampMediaOffset(value int) int {
 		return maxOffset
 	}
 	return value
-}
-
-func mediaUploadTimeout(maxUploadMB float64) time.Duration {
-	if maxUploadMB < 1 || math.IsNaN(maxUploadMB) {
-		maxUploadMB = 1
-	}
-	bytes := maxUploadMB * 1024 * 1024
-	derivedMs := math.Ceil((bytes / mediaUploadMinBytesPerSecond) * 1000)
-	if derivedMs < float64(clients.MediaUploadTimeout/time.Millisecond) {
-		return clients.MediaUploadTimeout
-	}
-	return time.Duration(derivedMs) * time.Millisecond
 }
 
 func pickerKindsMatchTarget(asset mediamodel.Metadata, target string) bool {

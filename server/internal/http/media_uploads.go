@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -181,17 +182,20 @@ func (s *Server) handleAdminMediaUpload(w http.ResponseWriter, r *http.Request) 
 	if filename == "" {
 		filename = "background"
 	}
-	maxUploadMB := 100.0
-	if settings, err := s.getMediaSettings(r.Context()); err == nil {
-		if value, ok := settings.Settings["max_upload_mb"]; ok && value > 0 {
-			maxUploadMB = value
-		}
-	}
 	visibility := "public"
 	if target == "admin" {
 		visibility = "private"
 	}
-	raw, err := s.Media.UploadMedia(r.Context(), r.Body, filename, contentType, visibility, []string{"image", "video"}, mediaUploadTimeout(maxUploadMB))
+	timeout := s.Cfg.MediaUploadTimeout
+	deadline := time.Now().Add(timeout + 30*time.Second)
+	controller := http.NewResponseController(w)
+	if err := controller.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.Logger.Warn("media upload deadline extension failed", "direction", "read", "err", err)
+	}
+	if err := controller.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.Logger.Warn("media upload deadline extension failed", "direction", "write", "err", err)
+	}
+	raw, err := s.Media.UploadMedia(r.Context(), r.Body, filename, contentType, visibility, []string{"image", "video"}, timeout)
 	if err != nil {
 		status, message := uploadErrorMessage(err)
 		writePlainError(w, status, message)

@@ -25,6 +25,7 @@ var (
 
 func writeAdminMessageFailure(w http.ResponseWriter, r *http.Request, err error, context string) {
 	status := http.StatusBadGateway
+	text := messageErrorText(err, context)
 	if me, ok := clients.IsMessageError(err); ok {
 		switch {
 		case me.Source == "config" || me.Code == "not_configured" || me.Code == "message_not_configured":
@@ -33,8 +34,16 @@ func writeAdminMessageFailure(w http.ResponseWriter, r *http.Request, err error,
 			status = http.StatusTooManyRequests
 		case me.TimedOut || me.Code == "timeout":
 			status = http.StatusGatewayTimeout
-		case me.Code == "lexicon_conflict" || me.Code == "warning_not_active" || me.Code == "user_not_banned":
+		case me.Code == "lexicon_conflict" || me.Code == "warning_not_active" || me.Code == "user_not_banned" ||
+			me.Code == "invalid_email_state":
 			status = http.StatusConflict
+			if me.Code == "invalid_email_state" {
+				text = msgInvalidState
+			}
+		case me.Code == "invalid_cursor":
+			status = http.StatusBadRequest
+		case me.Code == "not_found" || me.Status == http.StatusNotFound:
+			status = http.StatusNotFound
 		case me.Code == "invalid_lexicon" || me.Code == "invalid_reason" || me.Code == "invalid_duration" ||
 			me.Code == "invalid_setting" || me.Code == "invalid_request":
 			status = http.StatusBadRequest
@@ -46,7 +55,7 @@ func writeAdminMessageFailure(w http.ResponseWriter, r *http.Request, err error,
 			status = http.StatusTooManyRequests
 		}
 	}
-	WriteError(w, r, status, messageErrorText(err, context))
+	WriteError(w, r, status, text)
 }
 
 func (s *Server) handleAdminMessagesGet(w http.ResponseWriter, r *http.Request) {
@@ -329,16 +338,12 @@ func (s *Server) handleAdminMessageGcPost(w http.ResponseWriter, r *http.Request
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
-	ctx := r.Context()
-	result, err := s.Message.RunMessageGC(ctx)
+	run, err := s.Message.RunMessageGC(r.Context())
 	if err != nil {
 		writeAdminMessageFailure(w, r, err, "gc")
 		return
 	}
-	if _, purgeErr := s.Store.PurgeExpiredPreparedSends(ctx, time.Now().Unix()); purgeErr != nil {
-		s.Logger.Warn("prepared send purge after message gc failed")
-	}
-	WriteSuccess(w, http.StatusOK, map[string]any{"result": result})
+	WriteSuccess(w, http.StatusAccepted, map[string]any{"run": run})
 }
 
 func validOpaqueCursor(value string) bool {

@@ -30,6 +30,10 @@ func (s *Server) handleMessageSubmitWraps(w http.ResponseWriter, r *http.Request
 		return
 	}
 	group := groupResult.Group
+	if group.DeletedAt != nil {
+		writeMessageError(w, msgConversationDeleted, nil)
+		return
+	}
 	if group.ContentProtection != "e2ee" {
 		writeMessageError(w, msgProtectionUnsupported, nil)
 		return
@@ -87,6 +91,10 @@ func (s *Server) handleMessageSubmitWrapRepairs(w http.ResponseWriter, r *http.R
 		return
 	}
 	group := groupResult.Group
+	if group.DeletedAt != nil {
+		writeMessageError(w, msgConversationDeleted, nil)
+		return
+	}
 	if group.ContentProtection != "e2ee" {
 		writeMessageError(w, msgProtectionUnsupported, nil)
 		return

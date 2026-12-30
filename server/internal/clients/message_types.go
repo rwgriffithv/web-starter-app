@@ -315,8 +315,21 @@ type MessageStorageStats struct {
 }
 
 type MessageCounters struct {
-	Requests    int64 `json:"requests"`
-	RateLimited int64 `json:"rateLimited"`
+	Requests         int64 `json:"requests"`
+	RateLimited      int64 `json:"rateLimited"`
+	HTTPServerErrors int64 `json:"httpServerErrors"`
+	EmailSent        int64 `json:"emailSent"`
+	EmailRetried     int64 `json:"emailRetried"`
+	EmailFailed      int64 `json:"emailFailed"`
+	EmailSkipped     int64 `json:"emailSkipped"`
+	EmailReclaimed   int64 `json:"emailReclaimed"`
+	FanoutBatches    int64 `json:"fanoutBatches"`
+	FanoutCompleted  int64 `json:"fanoutCompleted"`
+	FanoutFailed     int64 `json:"fanoutFailed"`
+	GcStarted        int64 `json:"gcStarted"`
+	GcCompleted      int64 `json:"gcCompleted"`
+	GcFailed         int64 `json:"gcFailed"`
+	GcInterrupted    int64 `json:"gcInterrupted"`
 }
 
 type MessageEmailJobStats struct {
@@ -344,6 +357,39 @@ type GcResult struct {
 	VerificationHashesCleared int64 `json:"verificationHashesCleared"`
 	ModerationWarningsPurged  int64 `json:"moderationWarningsPurged"`
 	ModerationEventsPurged    int64 `json:"moderationEventsPurged"`
+}
+
+type GcRun struct {
+	RunID      string   `json:"runId"`
+	Trigger    string   `json:"trigger"`
+	State      string   `json:"state"`
+	StartedAt  int64    `json:"startedAt"`
+	UpdatedAt  int64    `json:"updatedAt"`
+	FinishedAt *int64   `json:"finishedAt"`
+	ErrorCode  *string  `json:"errorCode"`
+	Result     GcResult `json:"result"`
+}
+
+type GcRunStatus struct {
+	Run *GcRun `json:"run"`
+}
+
+type AdminEmailJob struct {
+	ID            string  `json:"id"`
+	Purpose       string  `json:"purpose"`
+	State         string  `json:"state"`
+	Attempts      int     `json:"attempts"`
+	NextAttemptAt *int64  `json:"nextAttemptAt"`
+	CreatedAt     int64   `json:"createdAt"`
+	UpdatedAt     int64   `json:"updatedAt"`
+	SkipReason    *string `json:"skipReason"`
+	LastError     *string `json:"lastError"`
+	SentAt        *int64  `json:"sentAt"`
+}
+
+type AdminEmailJobsList struct {
+	Jobs       []AdminEmailJob `json:"jobs"`
+	NextCursor *string         `json:"nextCursor"`
 }
 
 type AudienceMetadata struct {

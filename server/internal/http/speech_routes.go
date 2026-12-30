@@ -401,8 +401,17 @@ func speechOptionalPayload(result *speechOptionalCapability) map[string]any {
 }
 
 func (s *Server) handleSpeechCapability(w http.ResponseWriter, r *http.Request) {
+	resolution := authResolutionFrom(r)
+	if resolution.state == authResolutionUnavailable {
+		writePlainError(w, http.StatusServiceUnavailable, "auth_unavailable")
+		return
+	}
+	if resolution.state != authResolutionAuthenticated || resolution.user == nil {
+		writePlainError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	sessionToken := SessionTokenFrom(r)
-	if sessionToken == "" || UserFrom(r) == nil {
+	if sessionToken == "" {
 		writePlainError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}

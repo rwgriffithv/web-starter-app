@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
@@ -171,6 +172,32 @@ func (s *Store) PurgeExpiredPreparedSends(ctx context.Context, now int64) (int64
 	result, err := s.db.ExecContext(ctx, "DELETE FROM message_prepared_sends WHERE expires_at <= ?", now-PreparedSendExpiredRetentionSeconds)
 	if err != nil {
 		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// PurgeExpiredPreparedSendsBatch deletes at most one bounded batch of prepared
+// sends whose grace window has elapsed using the exact retention predicate.
+func (s *Store) PurgeExpiredPreparedSendsBatch(ctx context.Context, now int64, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, cryptoErr("invalid_input", "invalid prepared-send purge limit")
+	}
+	if limit > preparedSendPurgeMaxBatchSize {
+		limit = preparedSendPurgeMaxBatchSize
+	}
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
+	result, err := s.db.ExecContext(ctx,
+		`DELETE FROM message_prepared_sends
+		 WHERE rowid IN (
+			SELECT rowid FROM message_prepared_sends
+			WHERE expires_at <= ?
+			ORDER BY rowid
+			LIMIT ?
+		 )`, now-PreparedSendExpiredRetentionSeconds, limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge expired prepared sends batch: %w", err)
 	}
 	return result.RowsAffected()
 }

@@ -74,7 +74,12 @@ func serve() int {
 		logger.Error("failed to start", "err", err)
 		return 1
 	}
-	defer st.Close()
+	closeStore := true
+	defer func() {
+		if closeStore {
+			_ = st.Close()
+		}
+	}()
 
 	authClient := clients.NewAuthClient(cfg.AuthServiceURL, cfg.AuthAPIToken, cfg.AuthClientID)
 	app := apphttp.New(
@@ -85,12 +90,12 @@ func serve() int {
 		clients.NewMessageClient(cfg.MessageServiceURL, cfg.MessageAPIToken, authClient),
 	)
 	app.SetLogger(logger)
-	server := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           app,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+	if err := app.StartMaintenance(context.Background()); err != nil {
+		logger.Error("failed to start", "err", err)
+		closeStore = false
+		return 1
 	}
+	server := apphttp.NewHTTPServer(cfg, app)
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("app server listening", "addr", cfg.ListenAddr)
@@ -101,14 +106,34 @@ func serve() int {
 	select {
 	case sig := <-stop:
 		logger.Info("shutting down", "signal", sig.String())
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(ctx); err != nil {
-			logger.Error("shutdown failed", "err", err)
+		httpCtx, cancelHTTP := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelHTTP()
+		shutdownErrCh := make(chan error, 1)
+		go func() { shutdownErrCh <- server.Shutdown(httpCtx) }()
+		maintenanceCtx, cancelMaintenance := context.WithTimeout(context.Background(), apphttp.MaintenanceShutdownTimeout)
+		defer cancelMaintenance()
+		maintenanceErr := app.ShutdownMaintenance(maintenanceCtx)
+		shutdownErr := <-shutdownErrCh
+		if shutdownErr != nil {
+			logger.Error("shutdown failed", "err", shutdownErr)
+			closeStore = false
+			return 1
+		}
+		if maintenanceErr != nil {
+			logger.Error("shutdown failed", "err", maintenanceErr)
+			closeStore = false
 			return 1
 		}
 		return 0
 	case err := <-errCh:
+		maintenanceCtx, cancelMaintenance := context.WithTimeout(context.Background(), apphttp.MaintenanceShutdownTimeout)
+		maintenanceErr := app.ShutdownMaintenance(maintenanceCtx)
+		cancelMaintenance()
+		if maintenanceErr != nil {
+			logger.Error("shutdown failed", "err", maintenanceErr)
+			closeStore = false
+			return 1
+		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return 0
 		}

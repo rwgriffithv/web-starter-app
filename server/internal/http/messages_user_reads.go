@@ -418,15 +418,19 @@ func (s *Server) handleMessageOutboxDetail(w http.ResponseWriter, r *http.Reques
 	if detailMap != nil {
 		detailMap["message"] = s.decodeMessageForServerView(detail.Message)
 	}
+	groupDeleted := false
 	payload := map[string]any{
-		"configured": true,
-		"detail":     detailMap,
-		"labels":     s.resolveUserLabels(ctx, subs, user),
-		"catalog":    messages.LabelCatalogToMap(catalog.Catalog),
-		"ownWrap":    nil,
+		"configured":   true,
+		"detail":       detailMap,
+		"labels":       s.resolveUserLabels(ctx, subs, user),
+		"catalog":      messages.LabelCatalogToMap(catalog.Catalog),
+		"ownWrap":      nil,
+		"groupDeleted": groupDeleted,
 	}
 	if detail.Message.GroupID != nil {
 		if groupResult, groupErr := s.Message.GetGroup(ctx, token, "member", *detail.Message.GroupID); groupErr == nil {
+			groupDeleted = groupResult.Group.DeletedAt != nil
+			payload["groupDeleted"] = groupDeleted
 			if groupResult.Group.ContentProtection == "e2ee" {
 				if wrap, wrapErr := s.Store.GetOwnCryptoGroupWrap(ctx, user.Sub, groupResult.Group.ID, true); wrapErr == nil {
 					payload["ownWrap"] = wrapToClient(wrap)
@@ -878,6 +882,10 @@ func (s *Server) handleMessageWrapSetup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	group := groupResult.Group
+	if group.DeletedAt != nil {
+		WriteSuccess(w, http.StatusOK, map[string]any{"ok": false, "error": msgConversationDeleted})
+		return
+	}
 	if group.ContentProtection != "e2ee" {
 		WriteSuccess(w, http.StatusOK, map[string]any{"ok": false, "error": msgProtectionUnsupported})
 		return

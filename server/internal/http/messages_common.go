@@ -569,7 +569,7 @@ func (s *Server) composeServerEnvelope(protection string, payload map[string]any
 		return messages.EncryptPlaintextEnvelope(validated)
 	}
 	route := messages.RouteContext{SourceApp: s.messageSourceApp(), GroupID: groupID, RootMessageID: rootMessageID}
-	return messages.EncryptManagedEnvelopeWithContentKey(s.Cfg.MessageContentKey, validated, route)
+	return messages.EncryptManagedEnvelopeWithKeyRing(s.Cfg.MessageContentKey, s.Cfg.MessageContentPreviousKeys, s.Cfg.MessageContentMaxKeys, validated, route)
 }
 
 type preparedEnvelope struct {
@@ -710,7 +710,7 @@ func (s *Server) decodeMessageForServerView(m clients.Message) map[string]any {
 	if m.GroupID != nil {
 		route.GroupID = *m.GroupID
 	}
-	readable, err := messages.ReadServerReadableEnvelope(s.Cfg.MessageContentKey, *m.ContentEnvelope, route)
+	readable, err := messages.ReadServerReadableEnvelopeWithKeyRing(s.Cfg.MessageContentKey, s.Cfg.MessageContentPreviousKeys, s.Cfg.MessageContentMaxKeys, *m.ContentEnvelope, route)
 	if err != nil || readable.Payload == nil {
 		return out
 	}

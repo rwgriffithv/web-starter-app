@@ -22,6 +22,31 @@ func isInteger(v any) bool {
 	f, ok := v.(float64)
 	return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f == math.Trunc(f)
 }
+func isNonNegativeInteger(v any) bool {
+	f, ok := v.(float64)
+	return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f == math.Trunc(f) && f >= 0
+}
+func isNullableString(m map[string]any, key string) bool {
+	v, present := m[key]
+	if !present {
+		return false
+	}
+	if v == nil {
+		return true
+	}
+	_, ok := v.(string)
+	return ok
+}
+func isNullableNonNegativeInteger(m map[string]any, key string) bool {
+	v, present := m[key]
+	if !present {
+		return false
+	}
+	if v == nil {
+		return true
+	}
+	return isNonNegativeInteger(v)
+}
 func optionalString(m map[string]any, key string) bool {
 	v, ok := m[key]
 	if !ok {
@@ -377,6 +402,20 @@ func guardSettingsUpdate(v any) bool {
 	}
 	return true
 }
+
+var messageCounterKeys = []string{
+	"requests", "rateLimited", "httpServerErrors",
+	"emailSent", "emailRetried", "emailFailed", "emailSkipped", "emailReclaimed",
+	"fanoutBatches", "fanoutCompleted", "fanoutFailed",
+	"gcStarted", "gcCompleted", "gcFailed", "gcInterrupted",
+}
+
+var gcResultKeys = []string{
+	"deliveriesPurged", "messagesPurged", "emailJobsPurged", "audiencesPurged",
+	"tombstonesCreated", "tombstonesPurged", "verificationHashesCleared",
+	"moderationWarningsPurged", "moderationEventsPurged",
+}
+
 func guardStats(v any) bool {
 	m, ok := isRecord(v)
 	if !ok || !isNumber(m["uptimeSeconds"]) {
@@ -385,29 +424,150 @@ func guardStats(v any) bool {
 	counters, ok1 := isRecord(m["counters"])
 	storage, ok2 := isRecord(m["storage"])
 	jobs, ok3 := isRecord(m["emailJobs"])
-	return ok1 && ok2 && ok3 && isNumber(counters["requests"]) && isNumber(counters["rateLimited"]) &&
-		isNumber(storage["messages"]) && isNumber(storage["deliveries"]) &&
+	if !ok1 || !ok2 || !ok3 || !onlyKeys(counters, messageCounterKeys...) {
+		return false
+	}
+	for _, key := range messageCounterKeys {
+		if !isNonNegativeInteger(counters[key]) {
+			return false
+		}
+	}
+	return isNumber(storage["messages"]) && isNumber(storage["deliveries"]) &&
 		isNumber(jobs["pending"])
 }
-func guardGcResponse(v any) bool {
-	m, ok := isRecord(v)
-	if !ok {
+
+func guardGcResult(v any) bool {
+	r, ok := isRecord(v)
+	if !ok || !onlyKeys(r, gcResultKeys...) {
 		return false
 	}
-	r, ok := isRecord(m["result"])
-	if !ok {
-		return false
-	}
-	for _, k := range []string{
-		"deliveriesPurged", "messagesPurged", "emailJobsPurged", "audiencesPurged",
-		"tombstonesCreated", "tombstonesPurged", "verificationHashesCleared",
-		"moderationWarningsPurged", "moderationEventsPurged",
-	} {
-		if !isInteger(r[k]) {
+	for _, key := range gcResultKeys {
+		if !isNonNegativeInteger(r[key]) {
 			return false
 		}
 	}
 	return true
+}
+
+func guardGcRun(v any) bool {
+	m, ok := isRecord(v)
+	if !ok || !onlyKeys(m, "runId", "trigger", "state", "startedAt", "updatedAt", "finishedAt", "errorCode", "result") {
+		return false
+	}
+	if !isString(m["runId"]) || str(m["runId"]) == "" {
+		return false
+	}
+	trigger, _ := m["trigger"].(string)
+	if trigger != "manual" && trigger != "periodic" {
+		return false
+	}
+	state, _ := m["state"].(string)
+	if state != "running" && state != "completed" && state != "failed" && state != "interrupted" {
+		return false
+	}
+	if !isNonNegativeInteger(m["startedAt"]) || !isNonNegativeInteger(m["updatedAt"]) {
+		return false
+	}
+	startedAt := int64(m["startedAt"].(float64))
+	updatedAt := int64(m["updatedAt"].(float64))
+	if updatedAt < startedAt {
+		return false
+	}
+	if !hasKey(m, "finishedAt") || !hasKey(m, "errorCode") || !hasKey(m, "result") {
+		return false
+	}
+	var finishedAt *int64
+	if m["finishedAt"] != nil {
+		if !isNonNegativeInteger(m["finishedAt"]) {
+			return false
+		}
+		value := int64(m["finishedAt"].(float64))
+		if value < startedAt {
+			return false
+		}
+		finishedAt = &value
+	}
+	var errorCode *string
+	if m["errorCode"] != nil {
+		code, ok := m["errorCode"].(string)
+		if !ok || (code != "gc_error" && code != "interrupted") {
+			return false
+		}
+		errorCode = &code
+	}
+	switch state {
+	case "running":
+		if finishedAt != nil || errorCode != nil {
+			return false
+		}
+	case "completed":
+		if finishedAt == nil || errorCode != nil {
+			return false
+		}
+	case "failed":
+		if finishedAt == nil || errorCode == nil || *errorCode != "gc_error" {
+			return false
+		}
+	case "interrupted":
+		if finishedAt == nil || errorCode == nil || *errorCode != "interrupted" {
+			return false
+		}
+	}
+	return guardGcResult(m["result"])
+}
+
+func guardGcRunEnvelope(v any) bool {
+	m, ok := isRecord(v)
+	return ok && onlyKeys(m, "run") && guardGcRun(m["run"])
+}
+
+func guardGcStatus(v any) bool {
+	m, ok := isRecord(v)
+	if !ok || !onlyKeys(m, "run") {
+		return false
+	}
+	run, present := m["run"]
+	if !present {
+		return false
+	}
+	return run == nil || guardGcRun(run)
+}
+
+func isAdminEmailJobState(v any) bool {
+	switch v {
+	case "pending", "sending", "sent", "failed", "skipped":
+		return true
+	default:
+		return false
+	}
+}
+
+func guardAdminEmailJob(v any) bool {
+	m, ok := isRecord(v)
+	if !ok || !onlyKeys(m, "id", "purpose", "state", "attempts", "nextAttemptAt",
+		"createdAt", "updatedAt", "skipReason", "lastError", "sentAt") {
+		return false
+	}
+	return isString(m["id"]) && str(m["id"]) != "" &&
+		isString(m["purpose"]) && str(m["purpose"]) != "" &&
+		isAdminEmailJobState(m["state"]) &&
+		isNonNegativeInteger(m["attempts"]) &&
+		isNullableNonNegativeInteger(m, "nextAttemptAt") &&
+		isNonNegativeInteger(m["createdAt"]) && isNonNegativeInteger(m["updatedAt"]) &&
+		isNullableString(m, "skipReason") && isNullableString(m, "lastError") &&
+		isNullableNonNegativeInteger(m, "sentAt")
+}
+
+func guardAdminEmailJobsList(v any) bool {
+	m, ok := isRecord(v)
+	return ok && onlyKeys(m, "jobs", "nextCursor") &&
+		arrayOf(m["jobs"], guardAdminEmailJob) &&
+		isNullableString(m, "nextCursor")
+}
+
+func guardStrictSuccess(v any) bool {
+	m, ok := isRecord(v)
+	return ok && onlyKeys(m, "success") && m["success"] == true
 }
 func guardAudienceMetadata(v any) bool {
 	m, ok := isRecord(v)

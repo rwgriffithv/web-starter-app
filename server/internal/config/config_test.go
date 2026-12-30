@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaultsAndOverrides(t *testing.T) {
@@ -12,6 +13,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		"SPEECH_SERVICE_URL", "SPEECH_API_TOKEN", "MESSAGE_SERVICE_URL", "MESSAGE_API_TOKEN",
 		"MESSAGE_CONTENT_KEY", "MEDIA_UPLOAD_CAPABILITIES_PER_USER", "MEDIA_UPLOAD_WINDOW_MS",
 		"LOG_LEVEL",
+		"APP_HTTP_READ_HEADER_TIMEOUT", "APP_HTTP_READ_TIMEOUT", "APP_HTTP_WRITE_TIMEOUT",
+		"APP_HTTP_IDLE_TIMEOUT", "MEDIA_UPLOAD_TIMEOUT",
+		"MESSAGE_CONTENT_PREVIOUS_KEYS", "MESSAGE_CONTENT_MAX_KEYS",
 	} {
 		t.Setenv(key, "")
 	}
@@ -34,6 +38,14 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	}
 	if cfg.LogLevel != "info" {
 		t.Fatalf("default log level = %q", cfg.LogLevel)
+	}
+	if cfg.HTTPReadHeaderTimeout != 10*time.Second || cfg.HTTPReadTimeout != 45*time.Second ||
+		cfg.HTTPWriteTimeout != 4*time.Minute || cfg.HTTPIdleTimeout != 120*time.Second ||
+		cfg.MediaUploadTimeout != 10*time.Minute {
+		t.Fatalf("default timeouts = %+v", cfg)
+	}
+	if cfg.MessageContentMaxKeys != DefaultMessageContentMaxKeys || cfg.MessageContentPreviousKeys != "" {
+		t.Fatalf("default content key ring = max %d previous %q", cfg.MessageContentMaxKeys, cfg.MessageContentPreviousKeys)
 	}
 
 	t.Setenv("APP_SERVER_PORT", "3187")
@@ -108,6 +120,116 @@ func TestLoadLogLevel(t *testing.T) {
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") {
 			t.Errorf("LOG_LEVEL=%q error = %v, want LOG_LEVEL validation error", input, err)
 		}
+	}
+}
+
+func TestLoadTimeoutAndKeyRingConfiguration(t *testing.T) {
+	clear := func() {
+		for _, key := range []string{
+			"APP_HTTP_READ_HEADER_TIMEOUT", "APP_HTTP_READ_TIMEOUT", "APP_HTTP_WRITE_TIMEOUT",
+			"APP_HTTP_IDLE_TIMEOUT", "MEDIA_UPLOAD_TIMEOUT",
+			"MESSAGE_CONTENT_PREVIOUS_KEYS", "MESSAGE_CONTENT_MAX_KEYS",
+		} {
+			t.Setenv(key, "")
+		}
+	}
+	t.Run("valid overrides and exact bounds", func(t *testing.T) {
+		clear()
+		validKey := strings.Repeat("a", 64)
+		t.Setenv("APP_HTTP_READ_HEADER_TIMEOUT", "1ms")
+		t.Setenv("APP_HTTP_READ_TIMEOUT", "15s")
+		t.Setenv("APP_HTTP_WRITE_TIMEOUT", "24h")
+		t.Setenv("APP_HTTP_IDLE_TIMEOUT", "999ms")
+		t.Setenv("MEDIA_UPLOAD_TIMEOUT", "2m30s")
+		t.Setenv("MESSAGE_CONTENT_PREVIOUS_KEYS", "  "+validKey+"  ")
+		t.Setenv("MESSAGE_CONTENT_MAX_KEYS", " 5 ")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.HTTPReadHeaderTimeout != time.Millisecond || cfg.HTTPReadTimeout != 15*time.Second ||
+			cfg.HTTPWriteTimeout != 24*time.Hour || cfg.HTTPIdleTimeout != 999*time.Millisecond ||
+			cfg.MediaUploadTimeout != 150*time.Second {
+			t.Fatalf("overridden timeouts = %+v", cfg)
+		}
+		if cfg.MessageContentMaxKeys != 5 || cfg.MessageContentPreviousKeys != validKey {
+			t.Fatalf("content key ring = max %d previous %q", cfg.MessageContentMaxKeys, cfg.MessageContentPreviousKeys)
+		}
+	})
+	invalidDurations := []string{"abc", "0", "0s", "-1s", "999us", "25h", "1500us"}
+	for _, raw := range invalidDurations {
+		t.Run("invalid duration "+raw, func(t *testing.T) {
+			clear()
+			t.Setenv("APP_HTTP_READ_HEADER_TIMEOUT", raw)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "APP_HTTP_READ_HEADER_TIMEOUT") {
+				t.Fatalf("APP_HTTP_READ_HEADER_TIMEOUT=%q error = %v", raw, err)
+			}
+		})
+	}
+	for _, key := range []string{
+		"APP_HTTP_READ_TIMEOUT", "APP_HTTP_WRITE_TIMEOUT", "APP_HTTP_IDLE_TIMEOUT", "MEDIA_UPLOAD_TIMEOUT",
+	} {
+		t.Run("invalid "+key, func(t *testing.T) {
+			clear()
+			t.Setenv(key, "not-a-duration")
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("%s error = %v", key, err)
+			}
+		})
+	}
+	t.Run("cross-field read timeout lower bound", func(t *testing.T) {
+		clear()
+		t.Setenv("APP_HTTP_READ_TIMEOUT", "14999ms")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "APP_HTTP_READ_TIMEOUT") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+	t.Run("cross-field read header exceeds read", func(t *testing.T) {
+		clear()
+		t.Setenv("APP_HTTP_READ_TIMEOUT", "15s")
+		t.Setenv("APP_HTTP_READ_HEADER_TIMEOUT", "15001ms")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "APP_HTTP_READ_HEADER_TIMEOUT") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+	for _, raw := range []string{"abc", "0", "-1", "1.5"} {
+		t.Run("invalid max keys "+raw, func(t *testing.T) {
+			clear()
+			t.Setenv("MESSAGE_CONTENT_MAX_KEYS", raw)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "MESSAGE_CONTENT_MAX_KEYS") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestApplyTimeoutDefaultsNormalizesZeroValues(t *testing.T) {
+	cfg := ApplyTimeoutDefaults(Config{})
+	if cfg.HTTPReadHeaderTimeout != DefaultHTTPReadHeaderTimeout ||
+		cfg.HTTPReadTimeout != DefaultHTTPReadTimeout ||
+		cfg.HTTPWriteTimeout != DefaultHTTPWriteTimeout ||
+		cfg.HTTPIdleTimeout != DefaultHTTPIdleTimeout ||
+		cfg.MediaUploadTimeout != DefaultMediaUploadTimeout ||
+		cfg.MessageContentMaxKeys != DefaultMessageContentMaxKeys {
+		t.Fatalf("normalized config = %+v", cfg)
+	}
+	custom := ApplyTimeoutDefaults(Config{
+		HTTPReadHeaderTimeout: 2 * time.Second,
+		HTTPReadTimeout:       20 * time.Second,
+		HTTPWriteTimeout:      3 * time.Minute,
+		HTTPIdleTimeout:       30 * time.Second,
+		MediaUploadTimeout:    90 * time.Second,
+		MessageContentMaxKeys: 2,
+	})
+	if custom.HTTPReadHeaderTimeout != 2*time.Second || custom.HTTPReadTimeout != 20*time.Second ||
+		custom.HTTPWriteTimeout != 3*time.Minute || custom.HTTPIdleTimeout != 30*time.Second ||
+		custom.MediaUploadTimeout != 90*time.Second || custom.MessageContentMaxKeys != 2 {
+		t.Fatalf("custom config changed: %+v", custom)
 	}
 }
 

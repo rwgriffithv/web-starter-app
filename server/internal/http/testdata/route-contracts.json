@@ -2,39 +2,212 @@
   "version": 1,
   "source": "server/internal/http",
   "envelopes": {
-    "success": { "success": true, "data": {} },
-    "error": { "success": false, "error": "invalid_request" }
+    "success": {
+      "success": true,
+      "data": {}
+    },
+    "error": {
+      "success": false,
+      "error": "invalid_request"
+    }
   },
   "responses": {
-    "health": { "status": "ok", "database": "connected" },
-    "authSessionSignedOut": { "authenticated": false },
-    "authMeSignedOut": { "user": null },
+    "health": {
+      "status": "ok",
+      "database": "connected"
+    },
+    "authSessionSignedOut": {
+      "authenticated": false
+    },
+    "authMeSignedOut": {
+      "user": null
+    },
     "logoutSuccess": {},
     "siteConfig": {
       "siteName": "ContractApp",
       "description": "A production-ready starter with media, speech, messages, and agentic development.",
-      "speech": { "configured": false, "managementConfigured": false }
+      "speech": {
+        "configured": false,
+        "managementConfigured": false
+      }
     },
-    "siteSpeechUnauthorized": { "success": false, "error": "unauthorized" },
-    "speechCapabilityUnauthorized": { "error": "unauthorized" },
+    "siteSpeechUnauthorized": {
+      "success": false,
+      "error": "unauthorized"
+    },
+    "speechCapabilityUnauthorized": {
+      "error": "unauthorized"
+    },
     "adminSpeechUnconfigured": {
       "managementConfigured": false,
-      "active": { "raw": null, "id": null },
+      "active": {
+        "raw": null,
+        "id": null
+      },
       "activeAvailable": true,
       "settings": null,
       "profiles": null
     },
-    "messagesLayoutUnconfigured": { "configured": false, "moderationStatus": null },
+    "messagesLayoutUnconfigured": {
+      "configured": false,
+      "moderationStatus": null
+    },
     "messagesInboxUnconfigured": {
       "configured": false,
       "items": [],
       "labels": {}
     },
-    "messagesOutboxUnconfigured": { "configured": false, "items": [] },
+    "messagesOutboxUnconfigured": {
+      "configured": false,
+      "items": []
+    },
     "messagesGroupsUnconfigured": {
       "configured": false,
       "groups": [],
       "labels": {}
+    },
+    "authUnavailable": {
+      "success": false,
+      "error": "auth_unavailable"
+    },
+    "forbidden": {
+      "success": false,
+      "error": "forbidden"
+    },
+    "speechCapabilityAuthUnavailable": {
+      "error": "auth_unavailable"
+    },
+    "adminMediaPage": {
+      "adminBackground": null,
+      "adminDelivery": null,
+      "adminPicker": {
+        "data": null,
+        "unavailable": true
+      },
+      "homeBackground": null,
+      "homePicker": {
+        "data": null,
+        "unavailable": true
+      },
+      "homeView": null,
+      "mediaSettings": null,
+      "pickerTags": {
+        "data": null,
+        "unavailable": true
+      },
+      "uploadMaxParallel": 3,
+      "uploadTimeoutMs": 90000
+    },
+    "adminMediaLibraryPage": {
+      "activeTag": null,
+      "cards": [],
+      "from": 0,
+      "hasNext": false,
+      "hasPrevious": false,
+      "items": [],
+      "libraryPage": null,
+      "limit": 24,
+      "listError": "The media library is unavailable right now. Try again shortly.",
+      "manifests": {},
+      "maxParallel": 3,
+      "offset": 0,
+      "page": 1,
+      "pastEnd": false,
+      "q": "",
+      "tag": "",
+      "tagFilterUnavailable": false,
+      "tagPage": null,
+      "tagsUnavailable": true,
+      "to": 0,
+      "total": 0,
+      "uploadTimeoutMs": 90000,
+      "urlScope": null,
+      "visibility": "private"
+    },
+    "adminMessageGcStatus": {
+      "run": {
+        "errorCode": null,
+        "finishedAt": 120,
+        "result": {
+          "audiencesPurged": 4,
+          "deliveriesPurged": 1,
+          "emailJobsPurged": 3,
+          "messagesPurged": 2,
+          "moderationEventsPurged": 9,
+          "moderationWarningsPurged": 8,
+          "tombstonesCreated": 5,
+          "tombstonesPurged": 6,
+          "verificationHashesCleared": 7
+        },
+        "runId": "run-1",
+        "startedAt": 100,
+        "state": "completed",
+        "trigger": "manual",
+        "updatedAt": 120
+      }
+    },
+    "adminMessageEmailJobs": {
+      "jobs": [
+        {
+          "attempts": 2,
+          "createdAt": 100,
+          "id": "job-1",
+          "lastError": "smtp_failed",
+          "nextAttemptAt": null,
+          "purpose": "notification",
+          "sentAt": null,
+          "skipReason": null,
+          "state": "failed",
+          "updatedAt": 120
+        }
+      ],
+      "nextCursor": "next-1"
+    },
+    "adminMessageEmailRetry": {},
+    "messagesOutboxDeletedGroup": {
+      "catalog": {
+        "groups": [
+          {
+            "createPolicy": "users",
+            "displayName": "General",
+            "label": "general",
+            "memberVisibility": "members",
+            "postPolicy": "members"
+          },
+          {
+            "createPolicy": "admin",
+            "displayName": "Announcements",
+            "label": "announcements",
+            "memberVisibility": "members",
+            "postPolicy": "owners"
+          }
+        ],
+        "threads": [
+          {
+            "displayName": "General",
+            "label": "general"
+          }
+        ]
+      },
+      "configured": true,
+      "detail": {
+        "deliveries": [],
+        "deliveriesHasMore": false,
+        "message": {
+          "contentProtection": "e2ee",
+          "createdAt": 100,
+          "groupId": "group-deleted",
+          "id": "msg-deleted",
+          "idempotencyKey": "idem-msg-deleted",
+          "senderKind": "user",
+          "senderPrincipal": "user:sub-user",
+          "sourceApp": "ContractApp"
+        },
+        "recipientLimit": 10
+      },
+      "groupDeleted": true,
+      "labels": {},
+      "ownWrap": null
     }
   },
   "routes": [
@@ -112,6 +285,13 @@
       "response": "messagesGroupsUnconfigured",
       "envelope": true,
       "authenticated": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/speech",
+      "response": "forbidden",
+      "authenticated": true,
+      "status": 403
     }
   ]
 }

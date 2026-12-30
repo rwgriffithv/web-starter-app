@@ -8,7 +8,19 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
+)
+
+const (
+	DefaultHTTPReadHeaderTimeout = 10 * time.Second
+	DefaultHTTPReadTimeout       = 45 * time.Second
+	DefaultHTTPWriteTimeout      = 4 * time.Minute
+	DefaultHTTPIdleTimeout       = 120 * time.Second
+	DefaultMediaUploadTimeout    = 10 * time.Minute
+	DefaultMessageContentMaxKeys = 4
+
+	maxConfiguredDuration = 24 * time.Hour
 )
 
 type Config struct {
@@ -29,8 +41,41 @@ type Config struct {
 	MessageContentKey string
 	LogLevel          string
 
+	HTTPReadHeaderTimeout time.Duration
+	HTTPReadTimeout       time.Duration
+	HTTPWriteTimeout      time.Duration
+	HTTPIdleTimeout       time.Duration
+	MediaUploadTimeout    time.Duration
+
+	MessageContentPreviousKeys string
+	MessageContentMaxKeys      int
+
 	MediaUploadCapabilitiesPerUser int
 	MediaUploadWindowMillis        int
+}
+
+// ApplyTimeoutDefaults normalizes zero-valued programmatic timeout fields.
+// Runtime configuration from Load already has validated explicit values.
+func ApplyTimeoutDefaults(cfg Config) Config {
+	if cfg.HTTPReadHeaderTimeout == 0 {
+		cfg.HTTPReadHeaderTimeout = DefaultHTTPReadHeaderTimeout
+	}
+	if cfg.HTTPReadTimeout == 0 {
+		cfg.HTTPReadTimeout = DefaultHTTPReadTimeout
+	}
+	if cfg.HTTPWriteTimeout == 0 {
+		cfg.HTTPWriteTimeout = DefaultHTTPWriteTimeout
+	}
+	if cfg.HTTPIdleTimeout == 0 {
+		cfg.HTTPIdleTimeout = DefaultHTTPIdleTimeout
+	}
+	if cfg.MediaUploadTimeout == 0 {
+		cfg.MediaUploadTimeout = DefaultMediaUploadTimeout
+	}
+	if cfg.MessageContentMaxKeys == 0 {
+		cfg.MessageContentMaxKeys = DefaultMessageContentMaxKeys
+	}
+	return cfg
 }
 
 func envOr(key, fallback string) string {
@@ -51,6 +96,36 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	readHeaderTimeout, err := durationEnv("APP_HTTP_READ_HEADER_TIMEOUT", DefaultHTTPReadHeaderTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	readTimeout, err := durationEnv("APP_HTTP_READ_TIMEOUT", DefaultHTTPReadTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	writeTimeout, err := durationEnv("APP_HTTP_WRITE_TIMEOUT", DefaultHTTPWriteTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	idleTimeout, err := durationEnv("APP_HTTP_IDLE_TIMEOUT", DefaultHTTPIdleTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	mediaUploadTimeout, err := durationEnv("MEDIA_UPLOAD_TIMEOUT", DefaultMediaUploadTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	if readTimeout < 15*time.Second {
+		return Config{}, errors.New("APP_HTTP_READ_TIMEOUT must be at least 15s")
+	}
+	if readHeaderTimeout > readTimeout {
+		return Config{}, errors.New("APP_HTTP_READ_HEADER_TIMEOUT must not exceed APP_HTTP_READ_TIMEOUT")
+	}
+	contentMaxKeys, err := positiveIntStrictEnv("MESSAGE_CONTENT_MAX_KEYS", DefaultMessageContentMaxKeys)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		AppServerPort:     port,
@@ -67,6 +142,14 @@ func Load() (Config, error) {
 		MessageAPIToken:   strings.TrimSpace(os.Getenv("MESSAGE_API_TOKEN")),
 		MessageContentKey: strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_KEY")),
 		LogLevel:          logLevel,
+
+		HTTPReadHeaderTimeout:      readHeaderTimeout,
+		HTTPReadTimeout:            readTimeout,
+		HTTPWriteTimeout:           writeTimeout,
+		HTTPIdleTimeout:            idleTimeout,
+		MediaUploadTimeout:         mediaUploadTimeout,
+		MessageContentPreviousKeys: strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_PREVIOUS_KEYS")),
+		MessageContentMaxKeys:      contentMaxKeys,
 	}
 	cfg.MediaUploadCapabilitiesPerUser = positiveIntEnv("MEDIA_UPLOAD_CAPABILITIES_PER_USER", 10)
 	cfg.MediaUploadWindowMillis = positiveIntEnv("MEDIA_UPLOAD_WINDOW_MS", 60000)
@@ -105,6 +188,32 @@ func positiveIntEnv(key string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+func positiveIntStrictEnv(key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return parsed, nil
+}
+
+// durationEnv parses an optional Go duration with whole-millisecond precision
+// between 1ms and 24h. Empty values use the supplied default.
+func durationEnv(key string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed < time.Millisecond || parsed > maxConfiguredDuration || parsed%time.Millisecond != 0 {
+		return 0, fmt.Errorf("%s must be a whole-millisecond Go duration between 1ms and 24h", key)
+	}
+	return parsed, nil
 }
 
 // ParsePublicOrigin validates one absolute http(s) origin with no credentials,

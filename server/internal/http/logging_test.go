@@ -100,7 +100,7 @@ func TestAuthResolutionFailureLogsErrOrStatusWithoutSecrets(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: appauth.SessionCookie, Value: marker})
 	rec := httptest.NewRecorder()
 	server.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	entry := decodeSingleLog(t, logs)
@@ -127,7 +127,7 @@ func TestAuthResolutionFailureLogsErrOrStatusWithoutSecrets(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: appauth.SessionCookie, Value: marker})
 	rec = httptest.NewRecorder()
 	upstreamServer.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	entry = decodeSingleLog(t, upstreamLogs)

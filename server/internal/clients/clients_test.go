@@ -261,6 +261,9 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "asset-1") {
 		t.Fatalf("UploadMedia = %q, %v", raw, err)
 	}
+	if _, err := client.UploadMedia(ctx, strings.NewReader("payload"), "photo.png", "image/png", "private", []string{"image", "video"}, 0); err == nil {
+		t.Fatal("UploadMedia accepted non-positive timeout")
+	}
 	if _, err := client.ListReferences(ctx, "test-ns", "library/", "tag-1", "q", "public", []string{"image"}, 10, 5); err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +547,7 @@ func TestMessageClientMintingGuardsAndErrorMapping(t *testing.T) {
 		case "/message/api/v1/outbox":
 			jsonResponse(w, http.StatusTooManyRequests, `{"error":"fanout_backlog_full"}`)
 		case "/message/api/v1/admin/stats":
-			jsonResponse(w, http.StatusOK, `{"uptimeSeconds":1,"counters":{"requests":0,"rateLimited":0},"storage":{"messages":0,"deliveries":0},"emailJobs":{"pending":0}}`)
+			jsonResponse(w, http.StatusOK, `{"uptimeSeconds":1,"counters":{"requests":0,"rateLimited":0,"httpServerErrors":0,"emailSent":0,"emailRetried":0,"emailFailed":0,"emailSkipped":0,"emailReclaimed":0,"fanoutBatches":0,"fanoutCompleted":0,"fanoutFailed":0,"gcStarted":0,"gcCompleted":0,"gcFailed":0,"gcInterrupted":0},"storage":{"messages":0,"deliveries":0},"emailJobs":{"pending":0}}`)
 		case "/message/api/v1/admin/settings":
 			jsonResponse(w, http.StatusBadRequest, `{"error":"bad thing"}`)
 		case "/message/api/v1/admin/maintenance/gc":

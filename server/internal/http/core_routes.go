@@ -29,18 +29,47 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
-	user := UserFrom(r)
-	if user == nil {
+	resolution := authResolutionFrom(r)
+	switch resolution.state {
+	case authResolutionUnavailable:
+		WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+		return
+	case authResolutionUnauthenticated:
 		WriteJSON(w, http.StatusOK, map[string]any{"authenticated": false})
 		return
+	case authResolutionAuthenticated:
+		if resolution.user == nil {
+			WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{
+			"authenticated": true, "username": resolution.user.Username, "isAdmin": resolution.user.Role == "admin",
+		})
+		return
+	default:
+		WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{
-		"authenticated": true, "username": user.Username, "isAdmin": user.Role == "admin",
-	})
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
-	WriteSuccess(w, http.StatusOK, map[string]any{"user": UserFrom(r)})
+	resolution := authResolutionFrom(r)
+	switch resolution.state {
+	case authResolutionUnavailable:
+		WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+		return
+	case authResolutionUnauthenticated:
+		WriteSuccess(w, http.StatusOK, map[string]any{"user": nil})
+		return
+	case authResolutionAuthenticated:
+		if resolution.user == nil {
+			WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+			return
+		}
+		WriteSuccess(w, http.StatusOK, map[string]any{"user": resolution.user})
+		return
+	default:
+		WriteError(w, r, http.StatusServiceUnavailable, "auth_unavailable")
+	}
 }
 
 type loginBody struct {

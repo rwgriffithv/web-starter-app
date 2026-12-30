@@ -60,3 +60,5 @@ type ReservePreparedSendResult struct {
 	Status   string
 	Prepared PreparedSend
 }
+
+const preparedSendPurgeMaxBatchSize = 100

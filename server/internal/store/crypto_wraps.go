@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
@@ -312,6 +313,31 @@ func (s *Store) CryptoGroupWrapRecipientSubjects(ctx context.Context, groupID st
 		out = append(out, sub)
 	}
 	return out, rows.Err()
+}
+
+// DeleteCryptoGroupWraps removes every recipient wrap for a group in one
+// transaction and returns the deleted row count. Missing rows are a no-op.
+func (s *Store) DeleteCryptoGroupWraps(ctx context.Context, groupID string) (int64, error) {
+	if err := assertVisibleRef(groupID, "group id"); err != nil {
+		return 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "DELETE FROM message_crypto_group_wraps WHERE group_id = ?", groupID)
+	if err != nil {
+		return 0, fmt.Errorf("delete crypto group wraps: %w", err)
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count deleted crypto group wraps: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return deleted, nil
 }
 
 func (s *Store) CryptoGroupWrapCoverage(ctx context.Context, groupID string, activeRoster []string) (WrapCoverage, error) {
