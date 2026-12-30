@@ -261,13 +261,6 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	window := time.Duration(s.Cfg.MediaUploadWindowMillis) * time.Millisecond
-	limit := s.uploadLimiter.check(user.Sub, s.Cfg.MediaUploadCapabilitiesPerUser, window, time.Now())
-	if !limit.allowed {
-		w.Header().Set("Retry-After", strconv.FormatInt(limit.retryAfterSeconds, 10))
-		writePlainError(w, http.StatusTooManyRequests, "rate_limited")
-		return
-	}
 	raw, ok := readJSONAny(r, 16<<10)
 	if !ok {
 		writePlainError(w, http.StatusBadRequest, "invalid_request_body")
@@ -291,6 +284,18 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 		writePlainError(w, http.StatusServiceUnavailable, "upload_capability_failed")
 		return
 	}
+	sessionToken := SessionTokenFrom(r)
+	if sessionToken == "" {
+		writePlainError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	window := time.Duration(s.Cfg.MediaUploadWindowMillis) * time.Millisecond
+	limit := s.uploadLimiter.check(user.Sub, s.Cfg.MediaUploadCapabilitiesPerUser, window, time.Now())
+	if !limit.allowed {
+		w.Header().Set("Retry-After", strconv.FormatInt(limit.retryAfterSeconds, 10))
+		writePlainError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	maxBytes := int64(maxMB * 1024 * 1024)
 	if maxBytesReq != nil && *maxBytesReq < maxBytes {
 		maxBytes = *maxBytesReq
@@ -312,11 +317,6 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 	claims := map[string]any{"max_bytes": maxBytes, "visibility": visibility}
 	if kind != nil {
 		claims["kind"] = *kind
-	}
-	sessionToken := SessionTokenFrom(r)
-	if sessionToken == "" {
-		writePlainError(w, http.StatusUnauthorized, "unauthorized")
-		return
 	}
 	capability, err := s.Auth.MintCapability(r.Context(), sessionToken, mediamodel.PurposeUpload, claims, ttlSeconds, 8*time.Second)
 	if err != nil {

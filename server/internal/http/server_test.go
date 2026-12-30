@@ -66,6 +66,15 @@ func newAuthTestServer(t *testing.T, state *authTestState) *httptest.Server {
 				return
 			}
 			writeJSON(w, http.StatusOK, state.loginResult)
+		case "/auth/api/v1/capabilities":
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"token": "capability-token", "jti": "jti-1", "expiresAt": 999,
+				"purpose": "media_upload", "audience": "media", "sub": "sub-admin",
+			})
 		case "/auth/api/v1/sessions/current":
 			token := bearer(r)
 			if r.Method == http.MethodDelete {

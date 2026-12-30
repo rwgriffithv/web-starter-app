@@ -356,6 +356,75 @@ func TestLibraryTagCreateIdempotentMapping(t *testing.T) {
 	})
 }
 
+func TestLibraryTagDeleteTimeoutReadbackRequiresAbsentTag(t *testing.T) {
+	namespace := "web-starter-app"
+	tagID := strings.Repeat("d", 64)
+	tagJSON := mustJSONString(t, map[string]any{
+		"id": tagID, "namespace": namespace, "name": "Hero",
+		"referenceCount": 0, "createdAt": "t1", "updatedAt": "t2",
+	})
+	server, upstream := newMediaTestServer(t, func(call mediaTestCall, w http.ResponseWriter, r *http.Request) {
+		switch {
+		case call.Method == http.MethodGet && call.Path == "/media/api/v1/tags/"+tagID:
+			writeJSONBody(w, http.StatusOK, tagJSON)
+		case call.Method == http.MethodDelete && call.Path == "/media/api/v1/tags/"+tagID:
+			<-r.Context().Done()
+		default:
+			t.Fatalf("unexpected upstream call %+v", call)
+		}
+	})
+	rec := adminMediaRequest(t, server, http.MethodDelete, "/api/admin/media/library/tags/"+tagID, "")
+	if rec.Code != http.StatusBadGateway || decodeBody(t, rec)["error"] != mediaAmbiguousTimeout {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	calls := upstream.take()
+	if len(calls) != 3 || calls[0].Method != http.MethodGet ||
+		calls[1].Method != http.MethodDelete || calls[2].Method != http.MethodGet {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestUploadCapabilityLimiterCountsOnlyAdmittedRequests(t *testing.T) {
+	app, upstream := newMediaTimeoutApp(t, config.Config{
+		MediaUploadCapabilitiesPerUser: 1,
+		MediaUploadWindowMillis:        60000,
+	}, func(call mediaTestCall, w http.ResponseWriter, _ *http.Request) {
+		if call.Method != http.MethodGet || call.Path != "/media/api/v1/settings" {
+			t.Fatalf("unexpected upstream call %+v", call)
+		}
+		writeJSONBody(w, http.StatusOK,
+			`{"settings":{"max_upload_mb":10,"upload_grant_max_ttl":900},"definitions":[],"variants":[]}`)
+	})
+
+	invalid := adminMediaRequest(t, app, http.MethodPost, "/api/admin/media/upload-capability", `{}`)
+	if invalid.Code != http.StatusBadRequest || invalid.Header().Get("Retry-After") != "" {
+		t.Fatalf("invalid status=%d headers=%v body=%s", invalid.Code, invalid.Header(), invalid.Body.String())
+	}
+	if calls := upstream.take(); len(calls) != 0 {
+		t.Fatalf("invalid request reached media service: %+v", calls)
+	}
+
+	valid := adminMediaRequest(t, app, http.MethodPost, "/api/admin/media/upload-capability", `{"visibility":"public"}`)
+	if valid.Code != http.StatusOK || valid.Header().Get("Retry-After") != "" {
+		t.Fatalf("valid status=%d headers=%v body=%s", valid.Code, valid.Header(), valid.Body.String())
+	}
+	if calls := upstream.take(); len(calls) != 1 {
+		t.Fatalf("valid calls = %+v", calls)
+	}
+
+	limited := adminMediaRequest(t, app, http.MethodPost, "/api/admin/media/upload-capability", `{"visibility":"public"}`)
+	if limited.Code != http.StatusTooManyRequests ||
+		decodeBody(t, limited)["error"] != "rate_limited" ||
+		limited.Header().Get("Retry-After") == "" {
+		t.Fatalf("limited status=%d headers=%v body=%s", limited.Code, limited.Header(), limited.Body.String())
+	}
+	for _, header := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "RateLimit"} {
+		if limited.Header().Get(header) != "" {
+			t.Fatalf("legacy rate-limit header %s = %q", header, limited.Header().Get(header))
+		}
+	}
+}
+
 func TestFinalizeTagValidationAndForwarding(t *testing.T) {
 	namespace := "web-starter-app"
 	assetID := strings.Repeat("a", 64)

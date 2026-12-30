@@ -242,8 +242,8 @@ func (s *Server) handleAdminMediaLibraryDeleteTag(w http.ResponseWriter, r *http
 	}
 	if err := s.Media.DeleteTag(ctx, tagID); err != nil {
 		if serviceTimedOut(err) {
-			_, readErr := s.getLibraryTag(ctx, tagID)
-			if readErr == nil || serviceStatus(readErr) == http.StatusNotFound {
+			current, readErr := s.getLibraryTag(ctx, tagID)
+			if readErr == nil && current == nil {
 				WriteSuccess(w, http.StatusOK, map[string]any{})
 				return
 			}
