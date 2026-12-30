@@ -95,6 +95,13 @@ to a route owned by `server/internal/http`.
 | derivative status route            | `POST /api/admin/media/derivative-status` _preserved_           |
 | public background status           | `GET /api/media/background-status?assetId=` _preserved_         |
 
+`PUT /api/admin/media/library/items/{assetId}/tags` accepts a JSON object with
+`tagIds` and/or `tagNames`, requiring at least one key; present fields must be
+arrays of strings and empty arrays clear tags. The BFF forwards both fields as
+non-null arrays and leaves tag-name grammar, reserved comma/semicolon
+separators, normalization, limits, and error semantics to the
+[media server docs](../../web-deploy-env/docs/media-server.md).
+
 ## Admin: messages
 
 | Legacy operation                 | Route                                                 |
