@@ -714,34 +714,8 @@ func (s *Server) handleAdminMediaClearBackground(w http.ResponseWriter, r *http.
 	WriteSuccess(w, http.StatusOK, map[string]any{})
 }
 
-func tagTimeoutReconciliationAllowed(tagNames []string) bool {
-	return len(tagNames) == 0
-}
-
-func parseTagNameListInput(value any) ([]string, string) {
+func parseTagIDListInput(value any) ([]string, string) {
 	if value == nil {
-		return nil, "invalid_tags"
-	}
-	arr, ok := value.([]any)
-	if !ok {
-		return nil, "invalid_tags"
-	}
-	names := make([]string, 0, len(arr))
-	for _, item := range arr {
-		str, ok := item.(string)
-		if !ok {
-			return nil, "invalid_tags"
-		}
-		names = append(names, str)
-	}
-	return names, ""
-}
-
-func parseTagIDListInput(value any, required bool) ([]string, string) {
-	if value == nil {
-		if !required {
-			return []string{}, ""
-		}
 		return nil, "invalid_tags"
 	}
 	arr, ok := value.([]any)
@@ -767,6 +741,16 @@ func parseTagIDListInput(value any, required bool) ([]string, string) {
 		return nil, "too_many_tags"
 	}
 	return distinct, ""
+}
+
+// parseOptionalTagIDsInput distinguishes an absent key (empty list) from a
+// present null/wrong-typed value (invalid_tags).
+func parseOptionalTagIDsInput(record map[string]any) ([]string, string) {
+	value, present := record["tagIds"]
+	if !present {
+		return []string{}, ""
+	}
+	return parseTagIDListInput(value)
 }
 
 func parseSearchQueryInput(value any) (string, bool) {
@@ -872,41 +856,27 @@ func (s *Server) handleAdminMediaLibrarySetTags(w http.ResponseWriter, r *http.R
 		return
 	}
 	tagValue, hasTagIDs := record["tagIds"]
-	tagNamesValue, hasTagNames := record["tagNames"]
-	if !hasTagIDs && !hasTagNames {
+	if !hasTagIDs {
 		WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
 		return
 	}
-	tagIDs := []string{}
-	if hasTagIDs {
-		var code string
-		tagIDs, code = parseTagIDListInput(tagValue, true)
-		if code != "" {
-			switch code {
-			case "too_many_tags":
-				WriteError(w, r, http.StatusBadRequest, "A reference can have at most 32 tags.")
-			case "invalid_tag_id":
-				WriteError(w, r, http.StatusBadRequest, "One of the selected tags is invalid or no longer available.")
-			default:
-				WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
-			}
-			return
-		}
-	}
-	tagNames := []string{}
-	if hasTagNames {
-		var code string
-		tagNames, code = parseTagNameListInput(tagNamesValue)
-		if code != "" {
+	tagIDs, code := parseTagIDListInput(tagValue)
+	if code != "" {
+		switch code {
+		case "too_many_tags":
+			WriteError(w, r, http.StatusBadRequest, "A reference can have at most 32 tags.")
+		case "invalid_tag_id":
+			WriteError(w, r, http.StatusBadRequest, "One of the selected tags is invalid or no longer available.")
+		default:
 			WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
-			return
 		}
+		return
 	}
 	ctx := r.Context()
 	namespace := s.mediaNamespace()
 	key := mediamodel.LibraryReferencePrefix + assetID
-	rawRef, err := s.Media.ReplaceReferenceTags(ctx, namespace, key, tagIDs, tagNames)
-	if err != nil && serviceTimedOut(err) && tagTimeoutReconciliationAllowed(tagNames) {
+	rawRef, err := s.Media.ReplaceReferenceTags(ctx, namespace, key, tagIDs)
+	if err != nil && (serviceTimedOut(err) || serviceStatus(err) == 0) {
 		current, readErr := s.getMediaReference(ctx, namespace, key)
 		if readErr == nil && current != nil && sameTagIDs(current.Ref.Tags, tagIDs) {
 			WriteSuccess(w, http.StatusOK, map[string]any{"tags": toReferenceTagViews(current.Ref.Tags)})
@@ -989,7 +959,7 @@ func (s *Server) handleAdminMediaLibraryCreateTag(w http.ResponseWriter, r *http
 		WriteError(w, r, http.StatusBadRequest, invalidTagNameMessage)
 		return
 	}
-	rawTag, err := s.Media.CreateTag(r.Context(), s.mediaNamespace(), name)
+	rawTag, err := s.Media.EnsureTag(r.Context(), s.mediaNamespace(), name)
 	if err != nil {
 		WriteError(w, r, http.StatusBadGateway, mediaActionFailureFor(s, "library tag create", err, "Failed to create the tag.", mediaAmbiguousTimeout))
 		return
@@ -1334,7 +1304,7 @@ func (s *Server) handleAdminMediaPickerReconcile(w http.ResponseWriter, r *http.
 		WriteError(w, r, http.StatusBadRequest, "Invalid media item.")
 		return
 	}
-	tagIDs, code := parseTagIDListInput(record["tagIds"], false)
+	tagIDs, code := parseOptionalTagIDsInput(record)
 	if code != "" {
 		WriteError(w, r, http.StatusBadRequest, "The tag selection is invalid.")
 		return
@@ -1361,19 +1331,9 @@ func (s *Server) handleAdminMediaPickerReconcile(w http.ResponseWriter, r *http.
 		failure()
 		return
 	}
-	if len(libraryRef.Ref.Tags) != len(tagIDs) {
+	if !sameTagIDs(libraryRef.Ref.Tags, tagIDs) {
 		failure()
 		return
-	}
-	seen := map[string]bool{}
-	for _, tag := range libraryRef.Ref.Tags {
-		seen[tag.ID] = true
-	}
-	for _, id := range tagIDs {
-		if !seen[id] {
-			failure()
-			return
-		}
 	}
 	WriteSuccess(w, http.StatusOK, map[string]any{
 		"assetId": assetID, "target": target, "key": targetKey, "libraryKey": libraryKey,

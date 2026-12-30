@@ -341,31 +341,31 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 	})
 }
 
-func parseFinalizeBody(raw any) (assetID, target, visibility string, tagIDs []string, ok bool) {
+func parseFinalizeBody(raw any) (assetID, target, visibility string, tagIDs []string, code string) {
 	record, isMap := asJSONMap(raw)
 	if !isMap {
-		return "", "", "", nil, false
+		return "", "", "", nil, "invalid_request_body"
 	}
 	assetID, _ = record["assetId"].(string)
 	if !validateAssetID(assetID) {
-		return "", "", "", nil, false
+		return "", "", "", nil, "invalid_request_body"
 	}
-	tags, code := parseTagIDListInput(record["tagIds"], false)
-	if code != "" {
-		return "", "", "", nil, false
+	tagIDs, tagCode := parseOptionalTagIDsInput(record)
+	if tagCode != "" {
+		return "", "", "", nil, tagCode
 	}
 	rawTarget, _ := record["target"].(string)
 	switch rawTarget {
 	case "library":
 		vis, _ := record["visibility"].(string)
 		if vis != "public" && vis != "private" {
-			return "", "", "", nil, false
+			return "", "", "", nil, "invalid_request_body"
 		}
-		return assetID, "library", vis, tags, true
+		return assetID, "library", vis, tagIDs, ""
 	case "home", "admin":
-		return assetID, rawTarget, "", tags, true
+		return assetID, rawTarget, "", tagIDs, ""
 	default:
-		return "", "", "", nil, false
+		return "", "", "", nil, "invalid_request_body"
 	}
 }
 
@@ -394,22 +394,6 @@ func mediaErrorResponseStatus(err error) (int, string) {
 	return http.StatusBadGateway, "finalize_failed"
 }
 
-func sameTagSet(current []mediamodel.ReferenceTag, desired []string) bool {
-	if len(current) != len(desired) {
-		return false
-	}
-	seen := make(map[string]bool, len(current))
-	for _, tag := range current {
-		seen[tag.ID] = true
-	}
-	for _, id := range desired {
-		if !seen[id] {
-			return false
-		}
-	}
-	return true
-}
-
 func (s *Server) finalizeReferenceMatches(ref *mediamodel.ReferenceResponse, namespace, key, assetID, visibility string, allowedKinds []string) bool {
 	if ref == nil {
 		return false
@@ -434,9 +418,9 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 		writePlainError(w, http.StatusBadRequest, "invalid_request_body")
 		return
 	}
-	assetID, target, visibility, tagIDs, ok := parseFinalizeBody(raw)
-	if !ok {
-		writePlainError(w, http.StatusBadRequest, "invalid_request_body")
+	assetID, target, visibility, tagIDs, code := parseFinalizeBody(raw)
+	if code != "" {
+		writePlainError(w, http.StatusBadRequest, code)
 		return
 	}
 	ctx := r.Context()
@@ -463,7 +447,9 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 			writePlainError(w, status, code)
 			return
 		}
-		if s.finalizeReferenceMatches(existing, namespace, libraryKey, asset.ID, visibility, []string{"image", "video", "audio"}) {
+		allowedKinds := []string{"image", "video", "audio"}
+		if s.finalizeReferenceMatches(existing, namespace, libraryKey, asset.ID, visibility, allowedKinds) &&
+			sameTagIDs(existing.Ref.Tags, tagIDs) {
 			WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": libraryKey})
 			return
 		}
@@ -472,6 +458,20 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if _, putErr := s.Media.PutReference(ctx, namespace, libraryKey, asset.ID, map[string]any{}, tagIDs); putErr != nil {
+			if serviceTimedOut(putErr) || serviceStatus(putErr) == 0 {
+				committedRef, readErr := s.getMediaReference(ctx, namespace, libraryKey)
+				if readErr == nil && committedRef != nil &&
+					s.finalizeReferenceMatches(committedRef, namespace, libraryKey, asset.ID, visibility, allowedKinds) &&
+					sameTagIDs(committedRef.Ref.Tags, tagIDs) {
+					WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": libraryKey})
+					return
+				}
+				if readErr == nil && committedRef == nil {
+					_ = s.Media.DeleteMedia(ctx, asset.ID)
+				}
+				writePlainError(w, http.StatusGatewayTimeout, "finalize_timeout")
+				return
+			}
 			_ = s.Media.DeleteMedia(ctx, asset.ID)
 			status, code := mediaErrorResponseStatus(putErr)
 			writePlainError(w, status, code)
@@ -501,7 +501,7 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 	}
 	if s.finalizeReferenceMatches(libraryRef, namespace, libraryKey, asset.ID, pickerVisibility, allowedKinds) &&
 		s.finalizeReferenceMatches(targetRef, namespace, targetKey, asset.ID, pickerVisibility, allowedKinds) &&
-		sameTagSet(libraryRef.Ref.Tags, tagIDs) {
+		sameTagIDs(libraryRef.Ref.Tags, tagIDs) {
 		WriteJSON(w, http.StatusOK, map[string]any{"success": true, "key": targetKey})
 		return
 	}
@@ -510,10 +510,25 @@ func (s *Server) handleAdminMediaFinalize(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if _, putErr := s.Media.PutReference(ctx, namespace, libraryKey, asset.ID, map[string]any{}, tagIDs); putErr != nil {
-		_ = s.Media.DeleteMedia(ctx, asset.ID)
-		status, code := mediaErrorResponseStatus(putErr)
-		writePlainError(w, status, code)
-		return
+		if serviceTimedOut(putErr) || serviceStatus(putErr) == 0 {
+			committedRef, readErr := s.getMediaReference(ctx, namespace, libraryKey)
+			if readErr == nil && committedRef != nil &&
+				s.finalizeReferenceMatches(committedRef, namespace, libraryKey, asset.ID, pickerVisibility, allowedKinds) &&
+				sameTagIDs(committedRef.Ref.Tags, tagIDs) {
+				// The timed-out library write committed; continue with the target write.
+			} else {
+				if readErr == nil && committedRef == nil {
+					_ = s.Media.DeleteMedia(ctx, asset.ID)
+				}
+				writePlainError(w, http.StatusGatewayTimeout, "finalize_timeout")
+				return
+			}
+		} else {
+			_ = s.Media.DeleteMedia(ctx, asset.ID)
+			status, code := mediaErrorResponseStatus(putErr)
+			writePlainError(w, status, code)
+			return
+		}
 	}
 	if _, putErr := s.Media.PutReference(ctx, namespace, targetKey, asset.ID, map[string]any{}, []string{}); putErr != nil {
 		if serviceTimedOut(putErr) {
