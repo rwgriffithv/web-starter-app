@@ -13,6 +13,7 @@ const background = ref<BackgroundDeliveryView | null>(null);
 const backgroundMediaId = ref<string | null>(null);
 let disposed = false;
 let controller: AbortController | null = null;
+let requestId = 0;
 
 function clearBackground(): void {
   background.value = null;
@@ -39,14 +40,17 @@ function applyHomeBackground(
 }
 
 async function loadBackground(): Promise<void> {
+  const id = requestId + 1;
+  requestId = id;
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   try {
-    const { home } = await fetchSiteBackgrounds(controller.signal);
-    if (disposed) return;
+    const { home } = await fetchSiteBackgrounds(current.signal);
+    if (disposed || id !== requestId) return;
     applyHomeBackground(home);
   } catch {
-    if (disposed) return;
+    if (disposed || id !== requestId) return;
     // A background is optional; the page renders without one.
     clearBackground();
   }

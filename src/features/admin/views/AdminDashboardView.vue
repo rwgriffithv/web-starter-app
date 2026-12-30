@@ -8,6 +8,7 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 let controller: AbortController | null = null;
 let disposed = false;
+let requestId = 0;
 
 function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -21,20 +22,23 @@ function formatBytes(bytes: number): string {
 }
 
 async function load(): Promise<void> {
+  const id = requestId + 1;
+  requestId = id;
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   loading.value = true;
   error.value = null;
   try {
-    const result = await fetchDashboard(controller.signal);
-    if (disposed) return;
+    const result = await fetchDashboard(current.signal);
+    if (disposed || id !== requestId) return;
     data.value = result;
   } catch {
-    if (disposed) return;
+    if (disposed || id !== requestId) return;
     data.value = null;
     error.value = "Dashboard data could not be loaded right now.";
   } finally {
-    if (!disposed) loading.value = false;
+    if (!disposed && id === requestId) loading.value = false;
   }
 }
 

@@ -23,28 +23,32 @@ const revokeOthersState = ref<ActionState | null>(null);
 const revokeOthersPending = ref(false);
 let controller: AbortController | null = null;
 let disposed = false;
+let requestId = 0;
 
 async function load(): Promise<void> {
+  const id = requestId + 1;
+  requestId = id;
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   loading.value = true;
   error.value = null;
   try {
-    const result = await fetchAdminSessions(requestedPage.value, controller.signal);
-    if (disposed) return;
+    const result = await fetchAdminSessions(requestedPage.value, current.signal);
+    if (disposed || id !== requestId) return;
     total.value = result.total;
     limit.value = result.limit || 20;
     page.value = clampPage(result.page, result.total, limit.value);
     sessions.value = result.items;
   } catch (caught) {
-    if (disposed) return;
+    if (disposed || id !== requestId) return;
     sessions.value = null;
     error.value = describeAuthError(
       caught,
       "Auth service unavailable, or this session could not be listed.",
     );
   } finally {
-    if (!disposed) loading.value = false;
+    if (!disposed && id === requestId) loading.value = false;
   }
 }
 

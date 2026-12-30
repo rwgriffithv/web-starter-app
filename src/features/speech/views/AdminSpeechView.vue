@@ -12,6 +12,7 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 let controller: AbortController | null = null;
 let disposed = false;
+let requestId = 0;
 
 function activeProfileMessage(
   active: ActiveInterruptProfile,
@@ -41,20 +42,23 @@ function activeProfileMessage(
 }
 
 async function load(silent = false): Promise<void> {
+  const id = requestId + 1;
+  requestId = id;
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   if (!silent) loading.value = true;
   error.value = null;
   try {
-    const result = await fetchAdminSpeech(controller.signal);
-    if (disposed) return;
+    const result = await fetchAdminSpeech(current.signal);
+    if (disposed || id !== requestId) return;
     data.value = result;
   } catch {
-    if (disposed) return;
+    if (disposed || id !== requestId) return;
     if (!silent) data.value = null;
     error.value = "Speech management is unavailable. Check that the speech service is healthy.";
   } finally {
-    if (!disposed) loading.value = false;
+    if (!disposed && id === requestId) loading.value = false;
   }
 }
 
