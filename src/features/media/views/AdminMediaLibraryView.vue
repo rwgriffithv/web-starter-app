@@ -336,9 +336,6 @@ const selectedTagReferenceLabel = computed(() => {
         :cards="cards"
         :sizes="CARD_SIZES"
         :url-scope="urlScope"
-        :initial-tags="tagItems"
-        :initial-tag-total="tagTotal"
-        :initial-tag-limit="tagLimit"
         @changed="reload"
       />
       <nav class="media-library-pagination" aria-label="Library pagination">

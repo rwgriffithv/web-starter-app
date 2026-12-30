@@ -1,106 +1,184 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
-import {
-  MEDIA_TAG_PAGE_SIZE,
-  type MediaReferenceTagView,
-  type MediaTagView,
-} from "@/lib/media-admin-types";
+import type { MediaReferenceTagView } from "@/lib/media-admin-types";
 import { setLibraryItemTags } from "../api";
-import { useTagSelectorPage } from "../composables/useTagSelectorPage";
 import { mediaActionErrorText } from "../errors";
 
-const props = withDefaults(
-  defineProps<{
-    mediaId: string;
-    label: string;
-    assignedTags: MediaReferenceTagView[];
-    initialTags: MediaTagView[];
-    initialTotal: number;
-    initialLimit?: number | undefined;
-  }>(),
-  {
-    initialLimit: MEDIA_TAG_PAGE_SIZE,
-  },
-);
+const TAG_SEPARATOR_PATTERN = /[,;\r\n\u2028\u2029]/;
+const TAG_SPLIT_PATTERN = /[,;\r\n\u2028\u2029]+/;
+
+interface PendingTagName {
+  id: number;
+  name: string;
+}
+
+type DraftChip =
+  | { key: string; kind: "existing"; id: string; name: string }
+  | { key: string; kind: "pending"; id: number; name: string };
+
+const props = defineProps<{
+  mediaId: string;
+  label: string;
+  assignedTags: MediaReferenceTagView[];
+}>();
 
 const emit = defineEmits<{ changed: [] }>();
 
 const savedTags = ref<MediaReferenceTagView[]>([...props.assignedTags]);
+const keptExisting = ref<MediaReferenceTagView[]>([]);
+const pendingNames = ref<PendingTagName[]>([]);
+const inputText = ref("");
 const open = ref(false);
-const selectedIds = ref<string[]>(props.assignedTags.map((tag) => tag.id));
 const pending = ref(false);
 const error = ref<string | null>(null);
+const inputEl = ref<HTMLInputElement | null>(null);
+const toggleEl = ref<HTMLButtonElement | null>(null);
+let nextPendingId = 1;
+
+const inputId = computed(() => `tag-assignment-input-${props.mediaId}`);
+const helpId = computed(() => `tag-assignment-help-${props.mediaId}`);
 
 watch(
   () => props.assignedTags,
   (next) => {
     savedTags.value = [...next];
-    selectedIds.value = next.map((tag) => tag.id);
   },
 );
 
-const {
-  tags,
-  total,
-  limit,
-  offset,
-  queryInput,
-  setQueryInput,
-  pending: selectorPending,
-  listUnavailable,
-  load,
-} = useTagSelectorPage({
-  initialTags: () => props.initialTags,
-  initialTotal: () => props.initialTotal,
-  initialLimit: () => props.initialLimit,
-  onPageError: (message) => {
-    error.value = message;
-  },
-});
 const feedbackState = computed<ActionState | null>(() =>
   error.value === null ? null : { success: false, error: error.value },
 );
 
-function countLabel(count: number): string {
-  return `${count} namespace-wide reference${count === 1 ? "" : "s"}`;
+const draftChips = computed<DraftChip[]>(() => [
+  ...keptExisting.value.map((tag) => ({
+    key: `existing:${tag.id}`,
+    kind: "existing" as const,
+    id: tag.id,
+    name: tag.name,
+  })),
+  ...pendingNames.value.map((item) => ({
+    key: `pending:${item.id}`,
+    kind: "pending" as const,
+    id: item.id,
+    name: item.name,
+  })),
+]);
+
+function addPendingName(rawName: string): void {
+  const name = rawName.trim();
+  if (name.length === 0) return;
+  if (keptExisting.value.some((tag) => tag.name === name)) return;
+  if (pendingNames.value.some((item) => item.name === name)) return;
+  pendingNames.value.push({ id: nextPendingId++, name });
 }
 
-function rangeLabel(offset: number, count: number, total: number): string {
-  if (total === 0) return "Showing 0 of 0 tags";
-  if (count === 0) return `Showing 0 of ${total} tags`;
-  return `Showing ${offset + 1}–${offset + count} of ${total} tags`;
+function splitTagText(text: string): string[] {
+  return text
+    .split(TAG_SPLIT_PATTERN)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
 }
 
-function toggleTag(tagId: string): void {
-  selectedIds.value = selectedIds.value.includes(tagId)
-    ? selectedIds.value.filter((id) => id !== tagId)
-    : [...selectedIds.value, tagId];
+function commitInput(): void {
+  if (pending.value) return;
+  addPendingName(inputText.value);
+  inputText.value = "";
 }
 
-function toggleOpen(): void {
-  if (!open.value) selectedIds.value = savedTags.value.map((tag) => tag.id);
-  open.value = !open.value;
+function flushInput(): void {
+  const names = splitTagText(inputText.value);
+  inputText.value = "";
+  for (const name of names) addPendingName(name);
+}
+
+function focusInput(): void {
+  void nextTick(() => {
+    inputEl.value?.focus();
+  });
+}
+
+function focusToggle(): void {
+  void nextTick(() => {
+    toggleEl.value?.focus();
+  });
+}
+
+function openDraft(): void {
+  keptExisting.value = savedTags.value.map((tag) => ({ ...tag }));
+  pendingNames.value = [];
+  inputText.value = "";
   error.value = null;
+  open.value = true;
+  focusInput();
 }
 
 function cancel(): void {
-  selectedIds.value = savedTags.value.map((tag) => tag.id);
-  open.value = false;
+  keptExisting.value = [];
+  pendingNames.value = [];
+  inputText.value = "";
   error.value = null;
+  open.value = false;
+  focusToggle();
+}
+
+function toggleOpen(): void {
+  if (pending.value) return;
+  if (open.value) {
+    cancel();
+    return;
+  }
+  openDraft();
+}
+
+function removeChip(chip: DraftChip): void {
+  if (pending.value) return;
+  if (chip.kind === "existing") {
+    keptExisting.value = keptExisting.value.filter((tag) => tag.id !== chip.id);
+  } else {
+    pendingNames.value = pendingNames.value.filter((item) => item.id !== chip.id);
+  }
+  focusInput();
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "," || event.key === ";") {
+    event.preventDefault();
+    commitInput();
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    commitInput();
+  }
+}
+
+function handlePaste(event: ClipboardEvent): void {
+  if (pending.value) return;
+  const text = event.clipboardData?.getData("text/plain") ?? "";
+  if (!TAG_SEPARATOR_PATTERN.test(text)) return;
+  event.preventDefault();
+  for (const name of splitTagText(text)) addPendingName(name);
 }
 
 async function save(): Promise<void> {
   if (pending.value) return;
+  flushInput();
+  const tagIds = keptExisting.value.map((tag) => tag.id);
+  const tagNames = pendingNames.value.map((item) => item.name);
   pending.value = true;
   error.value = null;
   try {
-    const tags = await setLibraryItemTags(props.mediaId, selectedIds.value);
+    const tags = await setLibraryItemTags(props.mediaId, tagIds, tagNames);
     savedTags.value = tags;
-    selectedIds.value = tags.map((tag) => tag.id);
+    keptExisting.value = [];
+    pendingNames.value = [];
+    inputText.value = "";
     open.value = false;
     emit("changed");
+    focusToggle();
   } catch (caught) {
     error.value = mediaActionErrorText(caught, "Failed to update the library item tags.");
   } finally {
@@ -116,6 +194,7 @@ async function save(): Promise<void> {
       <li v-for="tag in savedTags" :key="tag.id" class="media-tag-chip">{{ tag.name }}</li>
     </ul>
     <button
+      ref="toggleEl"
       type="button"
       class="btn btn-outline"
       :aria-expanded="open"
@@ -127,87 +206,141 @@ async function save(): Promise<void> {
     </button>
     <div
       v-if="open"
-      class="media-tag-selector"
+      class="media-tag-editor"
       role="group"
       :aria-label="`Choose tags for ${props.label}`"
     >
-      <form class="media-tag-search" @submit.prevent="load(queryInput, 0)">
-        <div class="form-field media-filter-field">
-          <label :for="`tag-assignment-search-${props.mediaId}`">Search tags</label>
-          <input
-            :id="`tag-assignment-search-${props.mediaId}`"
-            v-model="queryInput"
-            type="search"
-            :disabled="pending || selectorPending"
-            :aria-label="`Search tags for ${props.label}`"
-          />
-        </div>
-        <button type="submit" class="btn btn-outline" :disabled="pending || selectorPending">
-          Search
-        </button>
-      </form>
-      <ActionMessage :state="feedbackState" :pending="pending" pending-text="Saving tags..." />
-      <div v-if="listUnavailable && tags.length === 0" class="media-tag-unavailable" role="status">
-        <p>Tag options are unavailable right now.</p>
-        <button
-          type="button"
-          class="btn btn-outline"
-          :disabled="pending || selectorPending"
-          @click="load('', offset)"
-        >
-          Retry loading tags
-        </button>
-      </div>
-      <p v-else-if="tags.length === 0" class="media-tag-empty">No tags available to assign.</p>
-      <ul v-else class="media-tag-options">
-        <li v-for="tag in tags" :key="tag.id">
-          <label class="media-tag-checkbox">
-            <input
-              type="checkbox"
-              :checked="selectedIds.includes(tag.id)"
-              :disabled="pending || selectorPending"
-              :aria-label="`Assign tag ${tag.name}`"
-              @change="toggleTag(tag.id)"
-            />
-            <span>{{ tag.name }}</span>
-            <span class="media-tag-count">{{ countLabel(tag.referenceCount) }}</span>
-          </label>
+      <ul
+        v-if="draftChips.length > 0"
+        class="media-tag-list media-tag-draft"
+        :aria-label="`Draft tags for ${props.label}`"
+      >
+        <li v-for="chip in draftChips" :key="chip.key" class="media-tag-chip">
+          <span class="media-tag-chip-name">{{ chip.name }}</span>
+          <button
+            type="button"
+            class="media-tag-chip-remove"
+            :aria-label="`Remove tag ${chip.name}`"
+            :disabled="pending"
+            @click="removeChip(chip)"
+          >
+            ×
+          </button>
         </li>
       </ul>
-      <div class="media-tag-pagination">
-        <button
-          type="button"
-          class="btn btn-outline"
-          :disabled="pending || selectorPending || offset === 0"
-          @click="load(queryInput, Math.max(0, offset - limit))"
-        >
-          Previous tags
-        </button>
-        <span class="media-tag-range">
-          {{ rangeLabel(offset, tags.length, total) }}
-        </span>
-        <button
-          type="button"
-          class="btn btn-outline"
-          :disabled="pending || selectorPending || offset + limit >= total"
-          @click="load(queryInput, offset + limit)"
-        >
-          Next tags
-        </button>
-      </div>
-      <div class="form-actions">
-        <button
-          type="button"
-          class="btn btn-outline"
-          :disabled="pending || selectorPending"
-          @click="save"
-        >
-          {{ pending ? "Saving..." : "Save tags" }}
-        </button>
-        <button type="button" class="btn btn-outline" :disabled="pending" @click="cancel">
-          Cancel
-        </button>
-      </div>
+      <form class="media-tag-editor-form" @submit.prevent="save">
+        <div class="media-tag-entry-row">
+          <div class="form-field media-tag-entry-field">
+            <label :for="inputId">Add tag</label>
+            <input
+              :id="inputId"
+              ref="inputEl"
+              v-model="inputText"
+              type="text"
+              autocomplete="off"
+              :disabled="pending"
+              :aria-describedby="helpId"
+              @keydown="handleKeydown"
+              @paste="handlePaste"
+            />
+          </div>
+          <button type="button" class="btn btn-outline" :disabled="pending" @click="commitInput">
+            Add tag
+          </button>
+        </div>
+        <p :id="helpId" class="media-tag-help">
+          Type arbitrary tag names. Separate multiple tags with commas, semicolons, Enter, or
+          <strong>Add tag</strong>; tag names cannot contain ASCII commas or semicolons. Names
+          matching existing tags are reused and new tags are created when you save. Remove a chip to
+          detach that tag; a reference can have at most 32 tags.
+        </p>
+        <ActionMessage :state="feedbackState" :pending="pending" pending-text="Saving tags..." />
+        <div class="form-actions">
+          <button type="submit" class="btn btn-outline" :disabled="pending">
+            {{ pending ? "Saving..." : "Save tags" }}
+          </button>
+          <button type="button" class="btn btn-outline" :disabled="pending" @click="cancel">
+            Cancel
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 </template>
+
+<style scoped>
+.media-tag-assignment {
+  min-width: 0;
+}
+.media-tag-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+}
+.media-tag-assigned,
+.media-tag-draft {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 0.4rem;
+}
+.media-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.1rem 0.4rem 0.1rem 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: 0.75rem;
+}
+.media-tag-chip-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.media-tag-chip-remove {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  padding: 0.1rem 0.2rem;
+}
+.media-tag-chip-remove:hover:not(:disabled),
+.media-tag-chip-remove:focus-visible {
+  color: var(--color-error);
+}
+.media-tag-chip-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.media-tag-editor {
+  margin-top: 0.5rem;
+  min-width: 0;
+}
+.media-tag-editor-form {
+  min-width: 0;
+}
+.media-tag-entry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.media-tag-entry-field {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.media-tag-entry-field input {
+  width: 100%;
+  min-width: 0;
+}
+</style>

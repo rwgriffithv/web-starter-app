@@ -221,11 +221,14 @@ test.describe("media picker", () => {
     const assignment = publicUpload.card.getByRole("group", {
       name: `Choose tags for ${publicName}`,
     });
-    await assignment.getByLabel(`Search tags for ${publicName}`).fill(tagName);
-    await assignment.getByRole("button", { name: /^Search$/ }).click();
-    await expect(assignment.getByLabel(`Assign tag ${tagName}`)).toBeVisible();
-    await assignment.getByLabel(`Assign tag ${tagName}`).check();
+    const tagInput = assignment.getByLabel("Add tag");
+    await tagInput.fill(tagName);
+    await tagInput.press("Enter");
+    await expect(assignment.getByRole("button", { name: `Remove tag ${tagName}` })).toBeVisible();
     await assignment.getByRole("button", { name: "Save tags" }).click();
+    await expect(
+      publicUpload.card.getByRole("button", { name: `Edit tags for ${publicName}` }),
+    ).toHaveAttribute("aria-expanded", "false");
     await expect(publicUpload.card.getByLabel(`Tags for ${publicName}`, { exact: true })).toContainText(
       tagName,
     );

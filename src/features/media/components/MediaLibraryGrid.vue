@@ -8,7 +8,6 @@ import {
   type MediaUrlScope,
 } from "@/lib/media-delivery";
 import type { MediaDeliveryView } from "@/lib/media-delivery";
-import type { MediaTagView } from "@/lib/media-admin-types";
 import type { MediaLibraryCardView } from "../types";
 import { useMediaDerivativePoll } from "../composables/useMediaDerivativePoll";
 import LibraryDeleteForm from "./LibraryDeleteForm.vue";
@@ -17,20 +16,11 @@ import MediaPicture from "./MediaPicture.vue";
 import MediaTagAssignment from "./MediaTagAssignment.vue";
 import MediaVideo from "./MediaVideo.vue";
 
-const props = withDefaults(
-  defineProps<{
-    cards: MediaLibraryCardView[];
-    sizes: string;
-    urlScope: MediaUrlScope | null;
-    initialTags?: MediaTagView[];
-    initialTagTotal?: number;
-    initialTagLimit?: number;
-  }>(),
-  {
-    initialTags: () => [],
-    initialTagTotal: 0,
-  },
-);
+const props = defineProps<{
+  cards: MediaLibraryCardView[];
+  sizes: string;
+  urlScope: MediaUrlScope | null;
+}>();
 
 const emit = defineEmits<{ changed: [] }>();
 
@@ -127,9 +117,6 @@ function visibilityLabel(visibility: MediaLibraryCardView["visibility"]): string
         :media-id="card.mediaId"
         :label="card.originalName"
         :assigned-tags="card.tags"
-        :initial-tags="props.initialTags"
-        :initial-total="props.initialTagTotal"
-        :initial-limit="props.initialTagLimit"
         @changed="emit('changed')"
       />
       <LibraryDeleteForm :media-id="card.mediaId" @changed="emit('changed')" />

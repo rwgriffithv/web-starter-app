@@ -117,15 +117,6 @@ export interface MediaTagDeleteInput {
   tagId: string;
 }
 
-export interface MediaLibrarySetTagsInput {
-  mediaId: string;
-  tagIds: string[];
-}
-
-export interface MediaLibrarySetTagsResult {
-  tags: MediaReferenceTagView[];
-}
-
 /** Media-server tag ids are 64 lowercase hexadecimal characters. */
 export const MEDIA_TAG_ID_PATTERN = /^[0-9a-f]{64}$/;
 

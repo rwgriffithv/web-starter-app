@@ -680,10 +680,11 @@ export async function deleteLibraryTag(tagId: string): Promise<void> {
 export async function setLibraryItemTags(
   mediaId: string,
   tagIds: string[],
+  tagNames: string[] = [],
 ): Promise<MediaReferenceTagView[]> {
   const raw = await apiPut<unknown>(
     `/api/admin/media/library/items/${encodeURIComponent(mediaId)}/tags`,
-    { tagIds },
+    { tagIds, tagNames },
   );
   if (isRecord(raw)) return toReferenceTags(raw.tags);
   return [];

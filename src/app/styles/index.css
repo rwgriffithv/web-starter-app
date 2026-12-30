@@ -990,23 +990,6 @@ footer {
   margin-bottom: 0;
   padding: 0.5rem 0.6rem;
 }
-.media-tag-assigned {
-  flex-direction: row;
-  flex-wrap: wrap;
-  margin-bottom: 0.4rem;
-}
-.media-tag-chip {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  border-radius: 9999px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  font-size: 0.75rem;
-}
-.media-tag-selector {
-  margin-top: 0.5rem;
-  min-width: 0;
-}
 .media-tag-pagination,
 .media-picker-pagination,
 .media-library-pagination {
