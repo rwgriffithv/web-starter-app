@@ -18,7 +18,7 @@
 | Surface          | Route                    | Behavior                                                                                                                  |
 | ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | Media overview   | `/admin/media`           | Home public and admin private background pickers/previews, library link, and media limits form                            |
-| Media library    | `/admin/media/library`   | Public/Private tabs, URL-state search/tag/kind filters, pagination, tag management, uploader, cards, delete               |
+| Media library    | `/admin/media/library`   | Public/Private tabs, URL-state search/tag filters, pagination, tag management, uploader, cards, delete                    |
 | Asset detail     | `/admin/media/asset/:id` | One referenced asset from its manifest with visibility-appropriate delivery, tags, derivative status, and pending polling |
 | Home background  | `/`                      | Public home background rendered from the `home_background` reference                                                      |
 | Admin background | Admin shell              | Private `admin_background` rendered with a short-lived reference capability                                               |
@@ -109,8 +109,8 @@ capabilities. Stale responses cannot overwrite newer loads.
 
 - **Visibility tabs:** each tab lists only references matching that visibility;
   uploads use the tab’s visibility through `media_upload`.
-- **Search/filter/pagination:** filename query, allowed kinds, single tag filter,
-  and bounded pagination/cursor state.
+- **Search/filter/pagination:** filename query, single tag filter, and bounded
+  offset pagination.
 - **Tags:** tag create, rename, delete, search, pagination, and per-card
   assignment/removal. Creating a tag whose normalized name already exists
   reuses that definition idempotently and reports “Tag ready.” Counts are

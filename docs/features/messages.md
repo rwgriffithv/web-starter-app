@@ -22,8 +22,8 @@ rules, and host verification are owned by
 
 ## Message Modes and Crypto
 
-- **Canonical protocol** (`src/lib/message-crypto-protocol.ts` shared with the
-  Go codec/miniature fixture and `src/features/messages/crypto/`): Preset A
+- **Canonical protocol** (`src/lib/message-crypto-protocol.ts`, shared with the
+  Go codec/miniature fixture and `src/lib/message-crypto-browser.ts`): Preset A
   fixed bounds — payload JSON ≤65,536 bytes, subject 1–200 UTF-8 bytes, body
   1–16,384 bytes, optional `data` canonical JSON object ≤16,384 bytes, optional
   `actionUrl` absolute `http(s)` ≤2,048 bytes, optional `sourceRef` 1–128

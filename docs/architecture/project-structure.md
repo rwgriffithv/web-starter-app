@@ -66,7 +66,7 @@ web-starter-app/
 ├── down.sh                 # Symlink → web-deploy-env/scripts/down.sh
 ├── backup.sh               # Symlink → web-deploy-env/scripts/backup.sh
 ├── restore.sh              # Symlink → web-deploy-env/scripts/restore.sh
-├── remote-dev.sh           # Symlink → agent-dev-env/scripts/ (optional remote shell)
+├── remote-dev.sh           # Symlink → agent-dev-env/scripts/remote-dev.sh (optional remote shell)
 ├── setup.sh                # Submodule initialization orchestrator
 ├── index.html              # Vite HTML entry
 ├── vite.config.ts          # Vite config (Vue plugin, `/api` + dev `/media` proxy)

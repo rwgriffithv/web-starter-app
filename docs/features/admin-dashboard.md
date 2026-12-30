@@ -25,8 +25,9 @@ navigation guards are UX only. Unauthorized requests never receive admin data.
   global site header/footer). The scrim, close button, Escape, or link
   navigation closes it; page content is `inert` while open.
 - **Sidebar links:** Dashboard, Users, Sessions, Auth, Media, Library, Speech,
-  Messages, Groups, Moderation, and Settings, plus **Back to Site**. Session
-  sign-out lives in the global site header.
+  Messages, and Settings, plus **Back to Site**. Groups, moderation, and
+  broadcasts are linked from `/admin/messages`. Session sign-out lives in the
+  global site header.
 
 ## Routes
 
