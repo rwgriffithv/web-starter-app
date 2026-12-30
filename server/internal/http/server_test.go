@@ -23,16 +23,15 @@ import (
 )
 
 type authTestState struct {
-	mu             sync.Mutex
-	sessions       map[string]clients.CurrentSession
-	loginResult    *clients.LoginResult
-	loginStatus    int
-	deleteStatus   int
-	currentStatus  int
-	deletedTokens  []string
-	loginHeaders   []http.Header
-	loginBodies    []string
-	currentQueries int
+	mu            sync.Mutex
+	sessions      map[string]clients.CurrentSession
+	loginResult   *clients.LoginResult
+	loginStatus   int
+	deleteStatus  int
+	currentStatus int
+	deletedTokens []string
+	loginHeaders  []http.Header
+	loginBodies   []string
 }
 
 func newAuthTestServer(t *testing.T, state *authTestState) *httptest.Server {

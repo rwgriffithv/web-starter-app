@@ -12,17 +12,6 @@ import (
 	"github.com/rwgriffithv/web-starter-app/server/internal/store"
 )
 
-func identityListResponse(w http.ResponseWriter, r *http.Request, list clients.IdentityList, requestedPage, pageSize int) {
-	page := clampPage(requestedPage, list.Total, pageSize)
-	WriteSuccess(w, http.StatusOK, map[string]any{
-		"items":    list.Items,
-		"total":    list.Total,
-		"limit":    pageSize,
-		"page":     page,
-		"pageSize": pageSize,
-	})
-}
-
 func (s *Server) fetchIdentityPage(ctx context.Context, query, deleted string, requestedPage, pageSize int) (clients.IdentityList, error) {
 	offset := offsetForPage(requestedPage, pageSize)
 	if query != "" {
@@ -153,10 +142,6 @@ func (s *Server) handleAdminDeletedUsers(w http.ResponseWriter, r *http.Request)
 		"page":     page,
 		"pageSize": adminUsersPageSize,
 	})
-}
-
-func authFailureMessage(err error, fallback string, minLength *int) string {
-	return authErrorMessage(err, fallback, minLength)
 }
 
 func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {

@@ -77,14 +77,6 @@ func (s *Store) InsertCryptoGroupWrap(ctx context.Context, v CryptoGroupWrap) (b
 	return n > 0, nil
 }
 
-func wrapFields(w CryptoGroupWrap) messages.WrapFields {
-	return messages.WrapFields{
-		GroupID: w.GroupID, RecipientAuthSub: w.RecipientAuthSub, Suite: w.Suite,
-		RecipientFingerprint: w.RecipientFingerprint, EphemeralPublicKey: w.EphemeralPublicKey,
-		Nonce: w.Nonce, WrappedKey: w.WrappedKey, CreatedByAuthSub: w.CreatedByAuthSub,
-	}
-}
-
 func wrapFromFields(f messages.WrapFields, createdAt int64) CryptoGroupWrap {
 	return CryptoGroupWrap{
 		GroupID: f.GroupID, RecipientAuthSub: f.RecipientAuthSub, Suite: f.Suite,

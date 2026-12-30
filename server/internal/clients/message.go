@@ -254,20 +254,3 @@ func (m *MessageClient) adminRequest(ctx context.Context, method, path string, b
 	}
 	return m.messageRequest(ctx, method, path, body, "service", m.APIToken, timeout, guard)
 }
-
-func (m *MessageClient) capabilityRequest(ctx context.Context, method, path string, body any, sessionToken, purpose string, claims map[string]any, timeout time.Duration, guard func(any) bool) ([]byte, error) {
-	if sessionToken == "" {
-		return nil, &MessageError{Source: "auth", Code: "session_invalid"}
-	}
-	if m.Auth == nil {
-		return nil, &MessageError{Source: "config", Code: "not_configured"}
-	}
-	capResult, err := m.Auth.MintCapability(ctx, sessionToken, purpose, claims, 0, timeout)
-	if err != nil {
-		return nil, normalizeAuthError(err, "mint")
-	}
-	if capResult.Token == "" {
-		return nil, &MessageError{Source: "message", Status: 0, Code: "invalid_request"}
-	}
-	return m.messageRequest(ctx, method, path, body, "capability", capResult.Token, timeout, guard)
-}

@@ -55,14 +55,6 @@ func optionalString(m map[string]any, key string) bool {
 	_, ok = v.(string)
 	return ok
 }
-func optionalNumber(m map[string]any, key string) bool {
-	v, ok := m[key]
-	if !ok {
-		return true
-	}
-	_, ok = v.(float64)
-	return ok
-}
 func optionalInteger(m map[string]any, key string) bool {
 	v, ok := m[key]
 	if !ok {

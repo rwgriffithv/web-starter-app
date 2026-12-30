@@ -19,11 +19,7 @@ import (
 var (
 	mediaNamespacePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	mediaKeyPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-	mediaPrefixPattern    = regexp.MustCompile(`^[A-Za-z0-9._:-]{0,127}$`)
-	mediaFilePattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
-
-const mediaReadTimeout = clients.MediaReadTimeout
 
 func writePlainError(w http.ResponseWriter, status int, code string) {
 	WriteJSON(w, status, map[string]any{"error": code})
@@ -275,8 +271,6 @@ func validateAssetID(id string) bool { return mediamodel.IsAssetID(id) }
 
 func validMediaNamespace(v string) bool { return mediaNamespacePattern.MatchString(v) }
 func validMediaKey(v string) bool       { return mediaKeyPattern.MatchString(v) }
-func validMediaPrefix(v string) bool    { return mediaPrefixPattern.MatchString(v) }
-func validMediaFile(v string) bool      { return mediaFilePattern.MatchString(v) }
 
 func (s *Server) mintReadCapability(ctx context.Context, sessionToken, purpose string, claims map[string]any, ttlSeconds int) (clients.CapabilityResult, error) {
 	return s.Auth.MintCapability(ctx, sessionToken, purpose, claims, ttlSeconds, 3*time.Second)
@@ -407,27 +401,6 @@ func (s *Server) publicBackground(ctx context.Context, key string) (map[string]a
 	}, assetID
 }
 
-func (s *Server) getMediaTag(ctx context.Context, tagID string) (*mediamodel.Tag, error) {
-	if !mediamodel.IsTagID(tagID) {
-		return nil, nil
-	}
-	raw, err := s.Media.GetTag(ctx, tagID)
-	if err != nil {
-		if serviceStatus(err) == http.StatusNotFound {
-			return nil, nil
-		}
-		return nil, mediaServiceUnavailable(err)
-	}
-	tag, ok := mediamodel.ParseTag(raw)
-	if !ok {
-		return nil, &clients.ServiceError{Source: "media", Message: "invalid media service response"}
-	}
-	if tag.Namespace != s.mediaNamespace() {
-		return nil, nil
-	}
-	return &tag, nil
-}
-
 func (s *Server) listLibraryTags(ctx context.Context, q string, limit, offset int) (mediamodel.TagList, error) {
 	if limit < 1 {
 		limit = mediamodel.TagPageSize
@@ -448,8 +421,6 @@ func (s *Server) listLibraryTags(ctx context.Context, q string, limit, offset in
 	}
 	return out, nil
 }
-
-func mediaUUIDPattern(s string) bool { return mediamodel.IsAssetID(s) || mediamodel.IsTagID(s) }
 
 func clampMediaOffset(value int) int {
 	const maxOffset = 2147483647

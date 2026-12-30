@@ -110,10 +110,7 @@ type Payload struct {
 // replacement from an escaped lone surrogate (Go strings cannot hold UTF-16
 // surrogates directly; raw JSON validation rejects escaped pairs).
 func IsWellFormedUnicode(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	return true
+	return utf8.ValidString(s)
 }
 
 func UTF8ByteLength(s string) int {

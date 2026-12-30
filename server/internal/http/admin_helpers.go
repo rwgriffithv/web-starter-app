@@ -2,103 +2,15 @@ package http
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
 )
 
 const defaultAdminPageSize = 20
-
-var (
-	errInvalidBody = errors.New("invalid_request_body")
-	errBodyTooBig  = errors.New("body_too_large")
-)
-
-// decodeJSONObject reads a bounded JSON object body. Empty bodies are accepted
-// only when optional is true.
-func decodeJSONObject(r *http.Request, maxBytes int64, optional bool) (map[string]any, error) {
-	if maxBytes <= 0 {
-		maxBytes = maxJSONBody
-	}
-	if r.Body == nil {
-		if optional {
-			return map[string]any{}, nil
-		}
-		return nil, errInvalidBody
-	}
-	if ct := r.Header.Get("Content-Type"); ct != "" {
-		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0]))
-		if mediaType != "application/json" {
-			return nil, errInvalidBody
-		}
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
-	if err != nil {
-		return nil, errInvalidBody
-	}
-	if int64(len(raw)) > maxBytes {
-		return nil, errBodyTooBig
-	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		if optional {
-			return map[string]any{}, nil
-		}
-		return nil, errInvalidBody
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, errInvalidBody
-	}
-	return out, nil
-}
-
-func readAnyField(m map[string]any, key string) (any, bool) {
-	value, ok := m[key]
-	return value, ok
-}
-
-func stringField(m map[string]any, key string) (string, bool) {
-	value, ok := m[key]
-	if !ok {
-		return "", false
-	}
-	str, ok := value.(string)
-	return str, ok
-}
-
-func trimmedStringField(m map[string]any, key string) (string, bool) {
-	str, ok := stringField(m, key)
-	if !ok {
-		return "", false
-	}
-	return strings.TrimSpace(str), true
-}
-
-func boolField(m map[string]any, key string) (bool, bool) {
-	value, ok := m[key]
-	if !ok {
-		return false, false
-	}
-	if b, ok := value.(bool); ok {
-		return b, true
-	}
-	if s, ok := value.(string); ok {
-		switch strings.TrimSpace(s) {
-		case "on", "true", "1":
-			return true, true
-		case "off", "false", "0", "":
-			return false, true
-		}
-	}
-	return false, false
-}
 
 // parseIntegerValue accepts JSON numbers and numeric strings, requiring a
 // finite whole integer.
@@ -198,20 +110,6 @@ func serviceErrorCode(err error) string {
 		code = code[:idx]
 	}
 	return code
-}
-
-func serviceErrorMessage(err error) string {
-	se, ok := clients.IsServiceError(err)
-	if !ok {
-		return err.Error()
-	}
-	if strings.TrimSpace(se.Message) != "" {
-		return se.Message
-	}
-	if strings.TrimSpace(se.Code) != "" {
-		return se.Code
-	}
-	return "auth service request failed"
 }
 
 func authErrorMessage(err error, fallback string, passwordMinLength *int) string {
@@ -382,15 +280,6 @@ func writeModerationFailure(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	WriteError(w, r, status, messageActionErrorText(err))
 }
-
-func jsonStringOrNull(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func runeLen(s string) int { return utf8.RuneCountInString(s) }
 
 func isValidModerationSub(sub string) bool {
 	if sub == "" || len(sub) > 128 {

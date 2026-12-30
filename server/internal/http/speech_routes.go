@@ -39,13 +39,6 @@ func speechStatus(err error) int {
 	return 0
 }
 
-func speechErrorCode(err error) string {
-	if se, ok := clients.IsServiceError(err); ok {
-		return se.Code
-	}
-	return ""
-}
-
 func writeSpeechEnvelopeError(w http.ResponseWriter, r *http.Request, err error, operation string, notFound bool) {
 	status := speechStatus(err)
 	switch {

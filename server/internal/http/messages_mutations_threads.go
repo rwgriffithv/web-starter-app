@@ -9,6 +9,28 @@ import (
 	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
 )
 
+var (
+	errThreadUnavailable        = errors.New("thread unavailable")
+	errCannotPostInConversation = errors.New("cannot post in conversation")
+)
+
+const msgCannotPostInConversation = "You cannot post in this conversation."
+
+func writeThreadLookupError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errThreadUnavailable):
+		writeMessageError(w, msgThreadUnavailable, nil)
+	case errors.Is(err, errCannotPostInConversation):
+		writeMessageError(w, msgCannotPostInConversation, nil)
+	default:
+		if _, isMessage := clients.IsMessageError(err); isMessage {
+			writeMessageFailure(w, err, "send", nil)
+			return
+		}
+		writeMessageError(w, err.Error(), nil)
+	}
+}
+
 func (s *Server) handleMessageCreateThread(w http.ResponseWriter, r *http.Request) {
 	user, token, ok := s.isSessionUserOK(w, r)
 	if !ok {
@@ -72,16 +94,9 @@ func (s *Server) handleMessageCreateThread(w http.ResponseWriter, r *http.Reques
 	var rootMessage clients.Message
 	var groupID *string
 	var effectiveProtection string
-	var groupRole *string
 	threadExistsState := func(threadID *string) {
-		extra := map[string]any{"error": "This message already has a thread."}
-		if threadID != nil {
-			extra["threadId"] = *threadID
-		}
 		writeActionError(w, "This message already has a thread.", map[string]any{"threadId": derefString(threadID)})
-		_ = extra
 	}
-	_ = groupRole
 	lookupGroup := func(id string) (*clients.MessageGroup, error) {
 		result, err := s.Message.GetGroup(ctx, token, "member", id)
 		if err != nil {
@@ -89,10 +104,10 @@ func (s *Server) handleMessageCreateThread(w http.ResponseWriter, r *http.Reques
 		}
 		group := result.Group
 		if group.DeletedAt != nil {
-			return nil, errors.New(msgThreadUnavailable)
+			return nil, errThreadUnavailable
 		}
 		if group.Role == nil || !messages.CanPostInGroup(*group.Role, group.PostPolicy) {
-			return nil, errors.New("You cannot post in this conversation.")
+			return nil, errCannotPostInConversation
 		}
 		return &group, nil
 	}
@@ -101,13 +116,7 @@ func (s *Server) handleMessageCreateThread(w http.ResponseWriter, r *http.Reques
 		groupID = &reference
 		group, err := lookupGroup(reference)
 		if err != nil {
-			if err.Error() == msgThreadUnavailable {
-				writeMessageError(w, msgThreadUnavailable, nil)
-			} else if _, isMessage := clients.IsMessageError(err); isMessage {
-				writeMessageFailure(w, err, "send", nil)
-			} else {
-				writeMessageError(w, err.Error(), nil)
-			}
+			writeThreadLookupError(w, err)
 			return
 		}
 		item, itemErr := s.findGroupRootItem(ctx, token, "member", reference, rootMessageID)
@@ -148,13 +157,7 @@ func (s *Server) handleMessageCreateThread(w http.ResponseWriter, r *http.Reques
 		if groupID != nil {
 			group, groupErr := lookupGroup(*groupID)
 			if groupErr != nil {
-				if groupErr.Error() == msgThreadUnavailable {
-					writeMessageError(w, msgThreadUnavailable, nil)
-				} else if _, isMessage := clients.IsMessageError(groupErr); isMessage {
-					writeMessageFailure(w, groupErr, "send", nil)
-				} else {
-					writeMessageError(w, groupErr.Error(), nil)
-				}
+				writeThreadLookupError(w, groupErr)
 				return
 			}
 			item, itemErr := s.findGroupRootItem(ctx, token, "member", *groupID, rootMessageID)
@@ -193,13 +196,7 @@ func (s *Server) handleMessageCreateThread(w http.ResponseWriter, r *http.Reques
 		if groupID != nil {
 			group, groupErr := lookupGroup(*groupID)
 			if groupErr != nil {
-				if groupErr.Error() == msgThreadUnavailable {
-					writeMessageError(w, msgThreadUnavailable, nil)
-				} else if _, isMessage := clients.IsMessageError(groupErr); isMessage {
-					writeMessageFailure(w, groupErr, "send", nil)
-				} else {
-					writeMessageError(w, groupErr.Error(), nil)
-				}
+				writeThreadLookupError(w, groupErr)
 				return
 			}
 			item, itemErr := s.findGroupRootItem(ctx, token, "member", *groupID, rootMessageID)

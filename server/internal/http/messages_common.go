@@ -684,13 +684,6 @@ func wrapToClient(wrap *store.CryptoGroupWrap) any {
 	}
 }
 
-type decodedContent struct {
-	Kind       string         `json:"kind"`
-	Payload    map[string]any `json:"payload,omitempty"`
-	Protection string         `json:"protection"`
-	State      string         `json:"state"`
-}
-
 func (s *Server) decodeMessageForServerView(m clients.Message) map[string]any {
 	raw, err := json.Marshal(m)
 	if err != nil {
@@ -774,89 +767,12 @@ func parseQueryCursorStack(r *http.Request) ([]string, bool) {
 	return stack, true
 }
 
-func messageCursorParam(r *http.Request) (*string, bool) {
-	raw := r.URL.Query().Get("cursor")
-	if raw == "" && !r.URL.Query().Has("cursor") {
-		return nil, true
-	}
-	return messages.ParseOpaqueCursor(raw, r.URL.Query().Has("cursor"), 1024)
-}
-
-func messageJSONBody(r *http.Request, max int64) (map[string]any, bool) {
-	raw, ok := readJSONAny(r, max)
-	if !ok {
-		return nil, false
-	}
-	return asJSONMap(raw)
-}
-
-func optionalStringValue(m map[string]any, key string) (string, bool, bool) {
-	raw, present := m[key]
-	if !present {
-		return "", false, true
-	}
-	value, ok := raw.(string)
-	if !ok {
-		return "", false, false
-	}
-	return value, true, true
-}
-
-func requiredSingleField(m map[string]any, key string) (string, bool) {
-	value, ok := m[key]
-	if !ok {
-		return "", false
-	}
-	str, ok := value.(string)
-	return str, ok
-}
-
-func intFieldValue(m map[string]any, key string) (int, bool, bool) {
-	raw, present := m[key]
-	if !present {
-		return 0, false, true
-	}
-	parsed, ok := parseIntegerValue(raw)
-	if !ok || parsed < -1_000_000_000 || parsed > 1_000_000_000 {
-		return 0, false, false
-	}
-	return int(parsed), true, true
-}
-
-func boolFieldValue(m map[string]any, key string) (bool, bool, bool) {
-	raw, present := m[key]
-	if !present {
-		return false, false, true
-	}
-	value, ok := raw.(bool)
-	if !ok {
-		return false, false, false
-	}
-	return value, true, true
-}
-
 func serializeGroups(groups []clients.MessageGroup, catalog messages.LabelCatalog) []map[string]any {
 	rows := make([]map[string]any, 0, len(groups))
 	for _, group := range groups {
 		rows = append(rows, groupMap(group, catalog))
 	}
 	return rows
-}
-
-func messageActionError(err error, context string) map[string]any {
-	return map[string]any{"success": false, "error": messageErrorText(err, context)}
-}
-
-func messageInternalFailure(w http.ResponseWriter, err error, context string) {
-	writeActionFailure(w, err, context, nil)
-}
-
-func pageCursor(r *http.Request) *string {
-	raw := r.URL.Query().Get("cursor")
-	if raw == "" {
-		return nil
-	}
-	return &raw
 }
 
 func (s *Server) isSessionUserOK(w http.ResponseWriter, r *http.Request) (*AppUser, string, bool) {

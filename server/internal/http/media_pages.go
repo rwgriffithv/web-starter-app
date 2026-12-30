@@ -259,26 +259,6 @@ func parseOptionalTagIDsInput(record map[string]any) ([]string, string) {
 	return parseTagIDListInput(value)
 }
 
-func parseSearchQueryInput(value any) (string, bool) {
-	if value == nil {
-		return "", true
-	}
-	str, ok := value.(string)
-	if !ok || utf8.RuneCountInString(str) > mediamodel.MaxQueryCodePoints {
-		return "", false
-	}
-	return str, true
-}
-
-func queryStringValue(r *http.Request, key string) (string, bool) {
-	values := r.URL.Query()[key]
-	if len(values) == 0 {
-		return "", true
-	}
-	// URL query values are always strings; a present value is accepted as-is.
-	return values[0], true
-}
-
 func parseLimitQuery(raw string, present bool, fallback, max int) (int, bool) {
 	if !present || raw == "" {
 		if fallback > max {

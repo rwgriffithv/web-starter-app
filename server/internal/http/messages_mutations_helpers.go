@@ -61,15 +61,6 @@ func mapOptionalInt(m map[string]any, key string) (int, bool, bool) {
 	return int(n), true, true
 }
 
-func mapBool(m map[string]any, key string) (bool, bool) {
-	value, present := m[key]
-	if !present {
-		return false, false
-	}
-	b, ok := value.(bool)
-	return b, ok
-}
-
 func (s *Server) mutationBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	raw, ok := readJSONAny(r, 2<<20)
 	if !ok {
