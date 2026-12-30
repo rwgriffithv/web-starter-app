@@ -178,7 +178,6 @@ const SOURCE_CONTRACTS = [
       "MEDIA_SERVICE_URL",
       "SPEECH_SERVICE_URL",
       "MESSAGE_SERVICE_URL",
-      "AUTH_SERVICE_URL",
     ],
   },
   {
