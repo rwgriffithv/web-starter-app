@@ -6,9 +6,6 @@ import type { MediaReferenceTagView } from "@/lib/media-admin-types";
 import { setLibraryItemTags } from "../api";
 import { mediaActionErrorText } from "../errors";
 
-const TAG_SEPARATOR_PATTERN = /[,;\r\n\u2028\u2029]/;
-const TAG_SPLIT_PATTERN = /[,;\r\n\u2028\u2029]+/;
-
 interface PendingTagName {
   id: number;
   name: string;
@@ -66,6 +63,16 @@ const draftChips = computed<DraftChip[]>(() => [
   })),
 ]);
 
+const displayChips = computed<DraftChip[]>(() => {
+  if (open.value) return draftChips.value;
+  return savedTags.value.map((tag) => ({
+    key: `existing:${tag.id}`,
+    kind: "existing" as const,
+    id: tag.id,
+    name: tag.name,
+  }));
+});
+
 function addPendingName(rawName: string): void {
   const name = rawName.trim();
   if (name.length === 0) return;
@@ -74,23 +81,10 @@ function addPendingName(rawName: string): void {
   pendingNames.value.push({ id: nextPendingId++, name });
 }
 
-function splitTagText(text: string): string[] {
-  return text
-    .split(TAG_SPLIT_PATTERN)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-}
-
 function commitInput(): void {
   if (pending.value) return;
   addPendingName(inputText.value);
   inputText.value = "";
-}
-
-function flushInput(): void {
-  const names = splitTagText(inputText.value);
-  inputText.value = "";
-  for (const name of names) addPendingName(name);
 }
 
 function focusInput(): void {
@@ -144,28 +138,15 @@ function removeChip(chip: DraftChip): void {
 
 function handleKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === "," || event.key === ";") {
-    event.preventDefault();
-    commitInput();
-    return;
-  }
   if (event.key === "Enter") {
     event.preventDefault();
     commitInput();
   }
 }
 
-function handlePaste(event: ClipboardEvent): void {
-  if (pending.value) return;
-  const text = event.clipboardData?.getData("text/plain") ?? "";
-  if (!TAG_SEPARATOR_PATTERN.test(text)) return;
-  event.preventDefault();
-  for (const name of splitTagText(text)) addPendingName(name);
-}
-
 async function save(): Promise<void> {
   if (pending.value) return;
-  flushInput();
+  commitInput();
   const tagIds = keptExisting.value.map((tag) => tag.id);
   const tagNames = pendingNames.value.map((item) => item.name);
   pending.value = true;
@@ -188,10 +169,26 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <div class="media-tag-assignment">
-    <p v-if="savedTags.length === 0" class="media-tag-empty">No tags</p>
+  <div
+    class="media-tag-assignment"
+    :role="open ? 'group' : undefined"
+    :aria-label="open ? `Choose tags for ${props.label}` : undefined"
+  >
+    <p v-if="displayChips.length === 0" class="media-tag-empty">No tags</p>
     <ul v-else class="media-tag-list media-tag-assigned" :aria-label="`Tags for ${props.label}`">
-      <li v-for="tag in savedTags" :key="tag.id" class="media-tag-chip">{{ tag.name }}</li>
+      <li v-for="chip in displayChips" :key="chip.key" class="media-tag-chip">
+        <span class="media-tag-chip-name">{{ chip.name }}</span>
+        <button
+          v-if="open"
+          type="button"
+          class="media-tag-chip-remove"
+          :aria-label="`Remove tag ${chip.name}`"
+          :disabled="pending"
+          @click="removeChip(chip)"
+        >
+          ×
+        </button>
+      </li>
     </ul>
     <button
       ref="toggleEl"
@@ -204,30 +201,7 @@ async function save(): Promise<void> {
     >
       {{ open ? "Close tags" : "Edit tags" }}
     </button>
-    <div
-      v-if="open"
-      class="media-tag-editor"
-      role="group"
-      :aria-label="`Choose tags for ${props.label}`"
-    >
-      <ul
-        v-if="draftChips.length > 0"
-        class="media-tag-list media-tag-draft"
-        :aria-label="`Draft tags for ${props.label}`"
-      >
-        <li v-for="chip in draftChips" :key="chip.key" class="media-tag-chip">
-          <span class="media-tag-chip-name">{{ chip.name }}</span>
-          <button
-            type="button"
-            class="media-tag-chip-remove"
-            :aria-label="`Remove tag ${chip.name}`"
-            :disabled="pending"
-            @click="removeChip(chip)"
-          >
-            ×
-          </button>
-        </li>
-      </ul>
+    <div v-if="open" class="media-tag-editor">
       <form class="media-tag-editor-form" @submit.prevent="save">
         <div class="media-tag-entry-row">
           <div class="form-field media-tag-entry-field">
@@ -241,7 +215,6 @@ async function save(): Promise<void> {
               :disabled="pending"
               :aria-describedby="helpId"
               @keydown="handleKeydown"
-              @paste="handlePaste"
             />
           </div>
           <button type="button" class="btn btn-outline" :disabled="pending" @click="commitInput">
@@ -249,10 +222,9 @@ async function save(): Promise<void> {
           </button>
         </div>
         <p :id="helpId" class="media-tag-help">
-          Type arbitrary tag names. Separate multiple tags with commas, semicolons, Enter, or
-          <strong>Add tag</strong>; tag names cannot contain ASCII commas or semicolons. Names
-          matching existing tags are reused and new tags are created when you save. Remove a chip to
-          detach that tag; a reference can have at most 32 tags.
+          Type one tag name and press Enter or <strong>Add tag</strong>. Names matching existing
+          tags are reused and new tags are created when you save. Remove a tag with its × button to
+          detach it; a reference can have at most 32 tags.
         </p>
         <ActionMessage :state="feedbackState" :pending="pending" pending-text="Saving tags..." />
         <div class="form-actions">
@@ -280,8 +252,7 @@ async function save(): Promise<void> {
   margin: 0;
   padding: 0;
 }
-.media-tag-assigned,
-.media-tag-draft {
+.media-tag-assigned {
   flex-direction: row;
   flex-wrap: wrap;
   margin-bottom: 0.4rem;

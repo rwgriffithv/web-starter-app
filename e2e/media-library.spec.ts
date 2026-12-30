@@ -350,10 +350,10 @@ test.describe("media library", () => {
     const stamp = Date.now();
     const publicName = `library-public-${stamp}.png`;
     const privateName = `library-private-${stamp}.png`;
-    const tagName = `e2e-public-tag-${stamp}`;
-    const renamedTag = `${tagName}-renamed`;
-    const commaTag = `e2e-comma-tag-${stamp}`;
-    const semiTag = `e2e-semi-tag-${stamp}`;
+    const tagName = `e2e-public,tag;${stamp}`;
+    const renamedTag = `${tagName}-renamed,too;ok`;
+    const commaTag = `e2e,comma-tag-${stamp}`;
+    const semiTag = `e2e;semi-tag-${stamp}`;
 
     const originalPrivate = await uploadToLibrary(
       page,
@@ -409,6 +409,7 @@ test.describe("media library", () => {
       page.locator(".media-tag-panel .media-tag-row", { hasText: tagName }),
     ).toContainText("0 namespace-wide references");
     await renameTag(page, tagName, renamedTag);
+    await expect(page.locator(".media-tag-panel")).toContainText(renamedTag);
 
     const editTagsButton = publicCard.getByRole("button", {
       name: `Edit tags for ${publicName}`,
@@ -418,13 +419,12 @@ test.describe("media library", () => {
       name: `Choose tags for ${publicName}`,
     });
     const tagInput = assignment.getByLabel("Add tag");
-    await tagInput.pressSequentially(`${commaTag},${semiTag};${renamedTag}`);
-    await tagInput.press("Enter");
-    await expect(assignment.getByRole("button", { name: `Remove tag ${commaTag}` })).toBeVisible();
-    await expect(assignment.getByRole("button", { name: `Remove tag ${semiTag}` })).toBeVisible();
-    await expect(
-      assignment.getByRole("button", { name: `Remove tag ${renamedTag}` }),
-    ).toBeVisible();
+    for (const newTag of [commaTag, semiTag, renamedTag]) {
+      await tagInput.fill(newTag);
+      await tagInput.press("Enter");
+      await expect(assignment.getByRole("button", { name: `Remove tag ${newTag}` })).toBeVisible();
+    }
+    await expect(assignment.locator(".media-tag-assigned > li")).toHaveCount(3);
     await assignment.getByRole("button", { name: "Save tags" }).click();
     await expect(editTagsButton).toHaveAttribute("aria-expanded", "false");
     await expect(publicCard.getByLabel(`Tags for ${publicName}`, { exact: true })).toContainText(
@@ -437,22 +437,6 @@ test.describe("media library", () => {
       renamedTag,
     );
     await expect(publicCard.getByLabel(`Tags for ${publicName}`, { exact: true })).toBeVisible();
-
-    const tagPanel = page.locator(".media-tag-panel");
-    const invalidTagMessage =
-      "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters.";
-    for (const invalidName of [`bad,${stamp}`, `bad;${stamp}`]) {
-      await tagPanel.getByLabel("New tag name").fill(invalidName);
-      const createResponse = page.waitForResponse(
-        (response) =>
-          response.url().endsWith("/api/admin/media/library/tags") &&
-          response.request().method() === "POST",
-      );
-      await tagPanel.getByRole("button", { name: "Create tag" }).click();
-      await createResponse;
-      await expect(tagPanel.getByText(invalidTagMessage)).toBeVisible();
-      await expect(tagPanel.getByLabel(`Rename tag ${invalidName}`)).toHaveCount(0);
-    }
 
     const tagFilter = page.locator(".media-tag-filter");
     for (const activeTagName of [commaTag, semiTag, renamedTag]) {

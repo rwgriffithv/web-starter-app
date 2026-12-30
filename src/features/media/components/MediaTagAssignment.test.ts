@@ -65,18 +65,6 @@ function dispatchKey(
   return event;
 }
 
-function dispatchPaste(target: Element, text: string): Event {
-  const event =
-    typeof ClipboardEvent === "undefined"
-      ? new Event("paste", { bubbles: true, cancelable: true })
-      : new ClipboardEvent("paste", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "clipboardData", {
-    value: { getData: (type: string) => (type === "text/plain" ? text : "") },
-  });
-  target.dispatchEvent(event);
-  return event;
-}
-
 function addTagButton(wrapper: VueWrapper) {
   return wrapper.get(".media-tag-entry-row button");
 }
@@ -102,20 +90,25 @@ describe("MediaTagAssignment", () => {
       assignedTags: [{ id: "a".repeat(64), name: "Alpha" }],
     });
     expect(wrapper.get('.media-tag-assigned[aria-label="Tags for One.png"]').text()).toBe("Alpha");
+    expect(wrapper.findAll(".media-tag-chip-remove")).toHaveLength(0);
 
     await toggleButton(wrapper).trigger("click");
     const input = textInput(wrapper);
     expect(document.activeElement).toBe(input.element);
+    expect(wrapper.findAll(".media-tag-assigned")).toHaveLength(1);
+    expect(wrapper.findAll(".media-tag-chip-remove")).toHaveLength(1);
 
     await input.setValue("Beta");
     dispatchKey(input.element, "Enter");
     await nextTick();
     expect(chipNames(wrapper)).toEqual(["Alpha", "Beta"]);
+    expect(wrapper.findAll(".media-tag-assigned")).toHaveLength(1);
+    expect(wrapper.findAll(".media-tag-chip-remove")).toHaveLength(2);
 
     await wrapper.setProps({
       assignedTags: [{ id: "b".repeat(64), name: "Gamma" }],
     });
-    expect(wrapper.text()).toContain("Gamma");
+    expect(wrapper.text()).not.toContain("Gamma");
     expect(chipNames(wrapper)).toEqual(["Alpha", "Beta"]);
 
     await wrapper.get('button[aria-label="Remove tag Alpha"]').trigger("click");
@@ -125,6 +118,7 @@ describe("MediaTagAssignment", () => {
     await wrapper.get('.form-actions button[type="button"]').trigger("click");
     expect(toggleButton(wrapper).attributes("aria-expanded")).toBe("false");
     expect(wrapper.get('.media-tag-assigned[aria-label="Tags for One.png"]').text()).toBe("Gamma");
+    expect(wrapper.findAll(".media-tag-chip-remove")).toHaveLength(0);
     expect(document.activeElement).toBe(toggleButton(wrapper).element);
 
     await toggleButton(wrapper).trigger("click");
@@ -132,73 +126,39 @@ describe("MediaTagAssignment", () => {
     wrapper.unmount();
   });
 
-  it("commits comma, semicolon, Enter, and Add tag without inserting delimiters", async () => {
+  it("commits one tag per Enter or Add tag and preserves literal punctuation", async () => {
     const wrapper = mountAssignment();
     await toggleButton(wrapper).trigger("click");
     const input = textInput(wrapper);
 
-    await input.setValue("One");
-    const comma = dispatchKey(input.element, ",");
-    await nextTick();
-    expect(comma.defaultPrevented).toBe(true);
-    expect((input.element as HTMLInputElement).value).toBe("");
-
-    await input.setValue(" Two ");
-    const semicolon = dispatchKey(input.element, ";");
-    await nextTick();
-    expect(semicolon.defaultPrevented).toBe(true);
-
-    await input.setValue("Three");
+    await input.setValue("Smith, John; Team");
+    expect(dispatchKey(input.element, ",").defaultPrevented).toBe(false);
+    expect(dispatchKey(input.element, ";").defaultPrevented).toBe(false);
     const enter = dispatchKey(input.element, "Enter");
     await nextTick();
     expect(enter.defaultPrevented).toBe(true);
+    expect(chipNames(wrapper)).toEqual(["Smith, John; Team"]);
+    expect((input.element as HTMLInputElement).value).toBe("");
 
-    await input.setValue("Four");
+    await input.setValue(" Two ");
     await addTagButton(wrapper).trigger("click");
-
-    expect(chipNames(wrapper)).toEqual(["One", "Two", "Three", "Four"]);
+    expect(chipNames(wrapper)).toEqual(["Smith, John; Team", "Two"]);
     expect((input.element as HTMLInputElement).value).toBe("");
     expect(setTagsMock).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
-  it("ignores separator and Enter keys during IME composition", async () => {
+  it("ignores Enter during IME composition", async () => {
     const wrapper = mountAssignment();
     await toggleButton(wrapper).trigger("click");
     const input = textInput(wrapper);
     await input.setValue("Japanese");
 
     expect(dispatchKey(input.element, "Enter", { isComposing: true }).defaultPrevented).toBe(false);
-    expect(dispatchKey(input.element, ",", { isComposing: true }).defaultPrevented).toBe(false);
-    expect(dispatchKey(input.element, ";", { keyCode: 229 }).defaultPrevented).toBe(false);
+    expect(dispatchKey(input.element, "Enter", { keyCode: 229 }).defaultPrevented).toBe(false);
     await nextTick();
     expect(chipNames(wrapper)).toEqual([]);
     expect((input.element as HTMLInputElement).value).toBe("Japanese");
-    wrapper.unmount();
-  });
-
-  it("splits delimited paste text and leaves plain single-line paste to native input", async () => {
-    const wrapper = mountAssignment();
-    await toggleButton(wrapper).trigger("click");
-    const input = textInput(wrapper);
-
-    const pasted = dispatchPaste(
-      input.element,
-      " Alpha , Beta;\n\n Gamma\r\nDelta\u2028Epsilon\u2029Zeta\u2029 ",
-    );
-    expect(pasted.defaultPrevented).toBe(true);
-    await nextTick();
-    expect(chipNames(wrapper)).toEqual(["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"]);
-
-    const plain = dispatchPaste(input.element, "Smith John");
-    expect(plain.defaultPrevented).toBe(false);
-    await input.setValue("Smith John");
-    expect((input.element as HTMLInputElement).value).toBe("Smith John");
-
-    const literal = dispatchPaste(input.element, "Topic: Media，其他；分号");
-    expect(literal.defaultPrevented).toBe(false);
-    await input.setValue("Topic: Media，其他；分号");
-    expect((input.element as HTMLInputElement).value).toBe("Topic: Media，其他；分号");
     wrapper.unmount();
   });
 
@@ -222,7 +182,6 @@ describe("MediaTagAssignment", () => {
 
     expect(chipNames(wrapper)).toEqual(["Hero", "New", "hero"]);
 
-    await input.setValue("Hero,New,hero");
     setTagsMock.mockResolvedValue([
       { id: existingId, name: "Hero" },
       { id: "b".repeat(64), name: "New" },
@@ -263,7 +222,7 @@ describe("MediaTagAssignment", () => {
     wrapper.unmount();
   });
 
-  it("sends kept ids and flushed pending names on save and collapses the response", async () => {
+  it("commits typed input and pending names on save and collapses the response", async () => {
     const alphaId = "a".repeat(64);
     const responseTags = [
       { id: alphaId, name: "Alpha" },
@@ -275,10 +234,10 @@ describe("MediaTagAssignment", () => {
     });
     await toggleButton(wrapper).trigger("click");
     const input = textInput(wrapper);
-    await input.setValue("Hero, New");
+    await input.setValue("Hero");
     await wrapper.get('button[type="submit"]').trigger("click");
     await vi.waitFor(() => expect(setTagsMock).toHaveBeenCalled());
-    expect(setTagsMock).toHaveBeenCalledWith("media-one", [alphaId], ["Hero", "New"]);
+    expect(setTagsMock).toHaveBeenCalledWith("media-one", [alphaId], ["Hero"]);
     expect((input.element as HTMLInputElement).value).toBe("");
     await vi.waitFor(() => expect(toggleButton(wrapper).attributes("aria-expanded")).toBe("false"));
 
@@ -321,7 +280,7 @@ describe("MediaTagAssignment", () => {
     await wrapper.get('button[type="submit"]').trigger("click");
     await vi.waitFor(() =>
       expect(wrapper.text()).toContain(
-        "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters.",
+        "Tag names must be 1–64 characters with no control or line separator characters.",
       ),
     );
     expect(toggleButton(wrapper).attributes("aria-expanded")).toBe("true");

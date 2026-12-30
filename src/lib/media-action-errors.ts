@@ -25,7 +25,7 @@ const EXPECTED_ERROR_CODES = new Set([
 
 const CODE_MESSAGES: Record<string, string> = {
   invalid_tag_name:
-    "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters.",
+    "Tag names must be 1–64 characters with no control or line separator characters.",
   tag_name_conflict: "A tag with that name already exists.",
   tag_not_found: "That tag no longer exists.",
   invalid_tag_id: "One of the selected tags is invalid or no longer available.",

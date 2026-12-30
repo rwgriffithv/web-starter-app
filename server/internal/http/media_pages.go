@@ -563,7 +563,7 @@ func mediaActionFailureFor(s *Server, operation string, err error, fallback stri
 		code := mediaErrCode(err)
 		switch code {
 		case "invalid_tag_name":
-			return "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters."
+			return "Tag names must be 1–64 characters with no control or line separator characters."
 		case "tag_name_conflict":
 			return "A tag with that name already exists."
 		case "tag_not_found":
@@ -959,7 +959,7 @@ func (s *Server) handleAdminMediaLibraryTags(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-const invalidTagNameMessage = "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters."
+const invalidTagNameMessage = "Tag names must be 1–64 characters with no control or line separator characters."
 const maxTagInputCodePoints = 1024
 
 func validTagNameInput(value any) (string, bool) {

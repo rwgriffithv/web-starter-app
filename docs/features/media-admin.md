@@ -103,31 +103,31 @@ capabilities. Stale responses cannot overwrite newer loads.
   live references carrying the tag across both tabs in the app namespace.
   Deletion confirms memberships are removed while references stay. Assignments
   replace only reference tags, leaving asset lifecycle timestamps untouched.
-- **Card tag editor:** each card’s `Edit tags` toggle opens a freeform chip
-  editor. Existing assigned tags appear as removable chips, and the admin can
-  type arbitrary tag names directly. ASCII comma `,` and semicolon `;` are the
-  recommended tag separators (also banned in tag names), alongside Enter and
-  `Add tag`; pasting comma/semicolon-separated or multiline text splits it into
-  chips. Surrounding whitespace is trimmed for delimiter cleanup only and blank
-  segments are dropped; the browser never folds case or applies Unicode
-  normalization. Names matching an existing tag are reused by the media server,
-  and missing tag definitions are created on save. Removing a chip and saving
-  detaches that tag; clearing all chips and saving clears the reference’s tags.
-  The open draft survives external card refreshes, Cancel discards it, and a
-  failed save keeps the draft and shows the mapped error. The inline help text
-  documents arbitrary entry, separators, the comma/semicolon ban, reuse/create
-  on save, removal, and the 32-tag limit.
+- **Card tag editor:** each card displays its assigned tags once. Clicking
+  `Edit tags` adds a remove `×` control to those displayed chips in place
+  instead of duplicating them in a second draft list; newly entered tags join
+  the same list. The admin types one tag name at a time and commits it with
+  Enter or `Add tag`; commas, semicolons, and other punctuation are literal
+  characters inside a tag name. Save also commits any remaining input as one
+  tag. Surrounding whitespace is trimmed for chip display only and blank input
+  is ignored; the browser never folds case or applies Unicode normalization.
+  Names matching an existing tag are reused by the media server, and missing
+  tag definitions are created on save. Removing a chip and saving detaches that
+  tag; clearing all chips and saving clears the reference’s tags. The open draft
+  survives external card refreshes, Cancel discards it, and a failed save keeps
+  the draft and shows the mapped error. The inline help text documents
+  one-at-a-time entry, reuse/create on save, removal, and the 32-tag limit.
 - **Delete:** after browser confirmation, deletes only the
   `library:<assetId>` reference. Deleting an already-absent reference succeeds
   idempotently; ambiguous timeouts are reconciled with a bounded reference read.
   It never deletes the asset itself; unreferenced assets follow the media
   service retention policy.
 
-Tag-name grammar (including the ASCII comma/semicolon ban and recommended UI
-separators), normalization, Unicode folding, literal substring search, filter
-semantics, limits, and error codes are owned by the
+Tag-name grammar, normalization, Unicode folding, literal substring search,
+filter semantics, limits, and error codes are owned by the
 [media server docs](../../web-deploy-env/docs/media-server.md). The app forwards
-raw typed names and does not duplicate those rules.
+raw typed names, including literal commas and semicolons, and does not duplicate
+those rules.
 
 ## Delivery and Capabilities
 

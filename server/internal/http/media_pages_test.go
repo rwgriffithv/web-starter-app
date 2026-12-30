@@ -210,11 +210,11 @@ func TestLibraryTagAssignmentPresenceForwardingAndErrors(t *testing.T) {
 		upstream := &mediaTagUpstream{}
 		server := newMediaTagTestServer(t, upstream)
 		upstream.setResponse(http.StatusBadRequest, `{"error":"invalid_tag_name"}`)
-		rec := putLibraryTags(t, server, assetID, `{"tagNames":["a,b"]}`)
+		rec := putLibraryTags(t, server, assetID, `{"tagNames":["a\tb"]}`)
 		if rec.Code != http.StatusBadGateway {
 			t.Fatalf("invalid name status = %d %s", rec.Code, rec.Body.String())
 		}
-		want := "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters."
+		want := "Tag names must be 1–64 characters with no control or line separator characters."
 		if got := decodeBody(t, rec)["error"]; got != want {
 			t.Fatalf("invalid name error = %v, want %s", got, want)
 		}
@@ -235,7 +235,7 @@ func TestLibraryTagAssignmentPresenceForwardingAndErrors(t *testing.T) {
 		req.AddCookie(&http.Cookie{Name: appauth.SessionCookie, Value: "admin-token"})
 		rec := httptest.NewRecorder()
 		server.ServeHTTP(rec, req)
-		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["error"] != "Tag names must be 1–64 characters and cannot contain commas, semicolons, control, or line separator characters." {
+		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["error"] != "Tag names must be 1–64 characters with no control or line separator characters." {
 			t.Fatalf("create invalid shape = %d %s", rec.Code, rec.Body.String())
 		}
 	})
