@@ -222,6 +222,7 @@ jobs:
       - run: npm run check:toolchain
       - run: npm run test:layout
       - run: npm run check:layout
+      - run: npm run check:docs
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run typecheck:test
