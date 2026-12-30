@@ -82,6 +82,14 @@ const messageContentKey = firstValue(
   process.env.MESSAGE_CONTENT_KEY,
   sharedEnv.MESSAGE_CONTENT_KEY,
 );
+const messageContentPreviousKeys = firstValue(
+  process.env.MESSAGE_CONTENT_PREVIOUS_KEYS,
+  sharedEnv.MESSAGE_CONTENT_PREVIOUS_KEYS,
+);
+const messageContentMaxKeys = firstValue(
+  process.env.MESSAGE_CONTENT_MAX_KEYS,
+  sharedEnv.MESSAGE_CONTENT_MAX_KEYS,
+);
 
 const mediaServiceUrl = firstValue(process.env.MEDIA_SERVICE_URL, `http://127.0.0.1:${mediaPort}`);
 const authServiceUrl = firstValue(process.env.AUTH_SERVICE_URL, `http://127.0.0.1:${authPort}`);
@@ -101,11 +109,18 @@ const APP_SHELL_KEYS = [
   "MEDIA_UPLOAD_CAPABILITIES_PER_USER",
   "MEDIA_UPLOAD_WINDOW_MS",
   "MEDIA_UPLOAD_MAX_PARALLEL",
+  "APP_HTTP_READ_HEADER_TIMEOUT",
+  "APP_HTTP_READ_TIMEOUT",
+  "APP_HTTP_WRITE_TIMEOUT",
+  "APP_HTTP_IDLE_TIMEOUT",
+  "MEDIA_UPLOAD_TIMEOUT",
   "LOG_LEVEL",
 ];
 const APP_EXCLUDED_KEYS = [
   "APP_VITE_PORT",
   "MESSAGE_CONTENT_KEY",
+  "MESSAGE_CONTENT_PREVIOUS_KEYS",
+  "MESSAGE_CONTENT_MAX_KEYS",
   "MESSAGE_CURSOR_KEY",
   "ADMIN_USERNAME",
   "ADMIN_PASSWORD",
@@ -137,6 +152,10 @@ const baseAppEnv = buildScopedEnv({
 });
 const appRuntimeEnv = { ...baseAppEnv };
 if (messageContentKey) appRuntimeEnv.MESSAGE_CONTENT_KEY = messageContentKey;
+if (messageContentPreviousKeys) {
+  appRuntimeEnv.MESSAGE_CONTENT_PREVIOUS_KEYS = messageContentPreviousKeys;
+}
+if (messageContentMaxKeys) appRuntimeEnv.MESSAGE_CONTENT_MAX_KEYS = messageContentMaxKeys;
 
 // Seed child gets the curated app env plus .env.seed and seed-only shell
 // overrides; the long-running app/Vite children never see seed credentials.
@@ -168,6 +187,8 @@ else delete seedEnv.SPEECH_SERVICE_URL;
 if (speechToken) seedEnv.SPEECH_API_TOKEN = speechToken;
 else delete seedEnv.SPEECH_API_TOKEN;
 delete seedEnv.MESSAGE_CONTENT_KEY;
+delete seedEnv.MESSAGE_CONTENT_PREVIOUS_KEYS;
+delete seedEnv.MESSAGE_CONTENT_MAX_KEYS;
 delete seedEnv.MESSAGE_CURSOR_KEY;
 
 const mediaRoot = path.resolve("data", "media");
@@ -179,6 +200,8 @@ const mediaShellExcluded = [
   "MEDIA_E2E_ADMIN_USERNAME",
   "MEDIA_E2E_ADMIN_PASSWORD",
   "MESSAGE_CONTENT_KEY",
+  "MESSAGE_CONTENT_PREVIOUS_KEYS",
+  "MESSAGE_CONTENT_MAX_KEYS",
   "MESSAGE_CURSOR_KEY",
   "MESSAGE_API_TOKEN",
   "AUTH_API_TOKEN",
@@ -237,6 +260,8 @@ const authEnv = buildScopedEnv({
     "AUTH_CLIENT_ID",
     "AUTH_CLIENT_AUDIENCES",
     "MESSAGE_CONTENT_KEY",
+    "MESSAGE_CONTENT_PREVIOUS_KEYS",
+    "MESSAGE_CONTENT_MAX_KEYS",
     "MESSAGE_CURSOR_KEY",
     "MESSAGE_API_TOKEN",
     "MEDIA_API_TOKEN",
@@ -273,6 +298,8 @@ const messageEnv = buildScopedEnv({
   },
   exclude: [
     "MESSAGE_CONTENT_KEY",
+    "MESSAGE_CONTENT_PREVIOUS_KEYS",
+    "MESSAGE_CONTENT_MAX_KEYS",
     "MESSAGE_SERVICE_URL",
     "MEDIA_API_TOKEN",
     "AUTH_API_TOKEN",

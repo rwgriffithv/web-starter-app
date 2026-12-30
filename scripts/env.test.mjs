@@ -77,6 +77,65 @@ describe("buildScopedEnv", () => {
     }
   });
 
+  it("keeps app-only key-ring keys out of non-app children and allows app timeout shell overrides", () => {
+    const appFile = tempEnvFile(
+      ".env.app",
+      ["APP_NAME=FromAppFile", "APP_HTTP_READ_TIMEOUT=45s", "MEDIA_UPLOAD_TIMEOUT=10m"].join("\n"),
+    );
+    const shared = {
+      PATH: "/usr/bin",
+      APP_HTTP_READ_TIMEOUT: "30s",
+      MEDIA_UPLOAD_TIMEOUT: "2m",
+      MESSAGE_CONTENT_KEY: "active-key",
+      MESSAGE_CONTENT_PREVIOUS_KEYS: "previous-key",
+      MESSAGE_CONTENT_MAX_KEYS: "4",
+    };
+    const appKeys = [
+      "APP_NAME",
+      "APP_HTTP_READ_TIMEOUT",
+      "MEDIA_UPLOAD_TIMEOUT",
+      "MESSAGE_CONTENT_KEY",
+      "MESSAGE_CONTENT_PREVIOUS_KEYS",
+      "MESSAGE_CONTENT_MAX_KEYS",
+    ];
+    const appOnlyExclude = [
+      "MESSAGE_CONTENT_KEY",
+      "MESSAGE_CONTENT_PREVIOUS_KEYS",
+      "MESSAGE_CONTENT_MAX_KEYS",
+    ];
+    const appBase = buildScopedEnv({
+      env: shared,
+      files: [appFile],
+      shellKeys: ["APP_NAME", "APP_HTTP_READ_TIMEOUT", "MEDIA_UPLOAD_TIMEOUT"],
+      exclude: ["APP_VITE_PORT", ...appOnlyExclude],
+    });
+    const app = {
+      ...appBase,
+      MESSAGE_CONTENT_KEY: shared.MESSAGE_CONTENT_KEY,
+      MESSAGE_CONTENT_PREVIOUS_KEYS: shared.MESSAGE_CONTENT_PREVIOUS_KEYS,
+      MESSAGE_CONTENT_MAX_KEYS: shared.MESSAGE_CONTENT_MAX_KEYS,
+    };
+    expect(app).toMatchObject({
+      APP_HTTP_READ_TIMEOUT: "30s",
+      MEDIA_UPLOAD_TIMEOUT: "2m",
+      MESSAGE_CONTENT_KEY: "active-key",
+      MESSAGE_CONTENT_PREVIOUS_KEYS: "previous-key",
+      MESSAGE_CONTENT_MAX_KEYS: "4",
+    });
+
+    const nonApp = buildScopedEnv({
+      env: shared,
+      shellKeys: appKeys.filter((key) => !appOnlyExclude.includes(key)),
+      shellPrefixes: ["MESSAGE_", "MEDIA_", "APP_"],
+      exclude: appOnlyExclude,
+    });
+    expect(nonApp).toMatchObject({
+      APP_HTTP_READ_TIMEOUT: "30s",
+      MEDIA_UPLOAD_TIMEOUT: "2m",
+    });
+    for (const key of appOnlyExclude) expect(nonApp).not.toHaveProperty(key);
+  });
+
   it("treats empty shell values as unset and lets explicit wiring win over shell", () => {
     const file = tempEnvFile("service.env", "APP_NAME=FromFile\n");
     const env = buildScopedEnv({

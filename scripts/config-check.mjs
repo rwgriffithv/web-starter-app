@@ -370,6 +370,241 @@ export function extractComposeVars(contents) {
   return [...vars].sort((a, b) => a.localeCompare(b));
 }
 
+const DURATION_UNIT_MS = {
+  ns: 1 / 1_000_000,
+  us: 1 / 1_000,
+  µs: 1 / 1_000,
+  μs: 1 / 1_000,
+  ms: 1,
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+};
+
+function parseGoDurationMilliseconds(raw) {
+  const value = String(raw ?? "").trim();
+  if (value === "") return null;
+  let offset = 0;
+  let total = 0;
+  const pattern = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)/gy;
+  let match;
+  while ((match = pattern.exec(value)) !== null) {
+    total += Number(match[1]) * DURATION_UNIT_MS[match[2]];
+    offset = pattern.lastIndex;
+  }
+  return offset === value.length ? total : null;
+}
+
+function parseGoTimeoutConstantMilliseconds(source, constant) {
+  const match = source.match(new RegExp(`\\b${constant}\\s*=\\s*([^\\n]+)`));
+  if (!match) return null;
+  const expr = match[1].trim();
+  const multiplied = expr.match(
+    /^(\d+)\s*\*\s*time\.(Nanosecond|Microsecond|Millisecond|Second|Minute|Hour)$/,
+  );
+  if (multiplied) {
+    const unitMs = {
+      Nanosecond: 1 / 1_000_000,
+      Microsecond: 1 / 1_000,
+      Millisecond: 1,
+      Second: 1_000,
+      Minute: 60_000,
+      Hour: 3_600_000,
+    };
+    return Number(multiplied[1]) * unitMs[multiplied[2]];
+  }
+  const duration = expr.match(/^time\.ParseDuration\("([^"]+)"\)$/);
+  return duration ? parseGoDurationMilliseconds(duration[1]) : null;
+}
+
+function parseGoIntConstant(source, constant) {
+  const match = source.match(new RegExp(`\\b${constant}\\s*=\\s*(\\d+)\\b`));
+  return match ? Number(match[1]) : null;
+}
+
+export function checkAppDefaultDrift(root, errors) {
+  const source = readText(path.join(root, "server/internal/config/config.go"));
+  if (source === null) {
+    addIssue(errors, "app defaults: missing server/internal/config/config.go");
+    return;
+  }
+  const parentExample = readText(path.join(root, ".env.example"));
+  const toolkitExample = readText(path.join(root, "web-deploy-env/templates/.env.example"));
+  const durationDefaults = [
+    ["APP_HTTP_READ_HEADER_TIMEOUT", "DefaultHTTPReadHeaderTimeout", parentExample, ".env.example"],
+    ["APP_HTTP_READ_TIMEOUT", "DefaultHTTPReadTimeout", parentExample, ".env.example"],
+    ["APP_HTTP_WRITE_TIMEOUT", "DefaultHTTPWriteTimeout", parentExample, ".env.example"],
+    ["APP_HTTP_IDLE_TIMEOUT", "DefaultHTTPIdleTimeout", parentExample, ".env.example"],
+    ["MEDIA_UPLOAD_TIMEOUT", "DefaultMediaUploadTimeout", parentExample, ".env.example"],
+  ];
+  for (const [key, constant, example, exampleName] of durationDefaults) {
+    const expected = parseGoTimeoutConstantMilliseconds(source, constant);
+    const documented = example === null ? null : parseExample(example).documented.get(key);
+    const documentedValue = documented?.at(-1)?.trim().split(/\s+/)[0] ?? "";
+    const actual = parseGoDurationMilliseconds(documentedValue);
+    if (expected === null) {
+      addIssue(errors, `app defaults: could not parse ${constant} from config.go`);
+    } else if (actual === null) {
+      addIssue(errors, `app defaults: ${key} is not documented with a duration in ${exampleName}`);
+    } else if (actual !== expected) {
+      addIssue(
+        errors,
+        `app defaults: ${key}=${documentedValue} in ${exampleName} does not match ${constant} (${expected}ms)`,
+      );
+    }
+  }
+  if (toolkitExample === null) {
+    addIssue(errors, "app defaults: missing web-deploy-env/templates/.env.example");
+  } else {
+    const expected = parseGoIntConstant(source, "DefaultMessageContentMaxKeys");
+    const documented = parseExample(toolkitExample).documented.get("MESSAGE_CONTENT_MAX_KEYS");
+    const documentedValue = documented?.at(-1)?.trim().split(/\s+/)[0] ?? "";
+    const actual = /^\d+$/.test(documentedValue) ? Number(documentedValue) : null;
+    if (expected === null) {
+      addIssue(errors, "app defaults: could not parse DefaultMessageContentMaxKeys from config.go");
+    } else if (actual !== expected) {
+      addIssue(
+        errors,
+        `app defaults: MESSAGE_CONTENT_MAX_KEYS=${documentedValue} in web-deploy-env/templates/.env.example does not match DefaultMessageContentMaxKeys (${expected})`,
+      );
+    }
+  }
+}
+
+export function composeForwardsOnlyToApp(compose, key) {
+  const matches = [
+    ...compose.matchAll(new RegExp(`^[ \\t]*-?[ \\t]*${key}=\\$\\{${key}:-\\}$`, "gm")),
+  ];
+  if (matches.length !== 1 || matches[0]?.index === undefined) return false;
+  const before = compose.slice(0, matches[0].index);
+  const serviceHeaders = [...before.matchAll(/^  ([a-zA-Z0-9_-]+):$/gm)];
+  return serviceHeaders.at(-1)?.[1] === "app";
+}
+
+export function checkKeyRingConfiguration(root, errors) {
+  const keys = ["MESSAGE_CONTENT_PREVIOUS_KEYS", "MESSAGE_CONTENT_MAX_KEYS"];
+  const source = readText(path.join(root, "server/internal/config/config.go")) ?? "";
+  const defaultMaxKeys = parseGoIntConstant(source, "DefaultMessageContentMaxKeys");
+  const toolkitExample = readText(path.join(root, "web-deploy-env/templates/.env.example"));
+  if (toolkitExample !== null) {
+    const documented = parseExample(toolkitExample).documented;
+    for (const key of keys) {
+      if (!documented.has(key)) {
+        addIssue(
+          errors,
+          `key ring: ${key} is not documented in web-deploy-env/templates/.env.example`,
+        );
+      }
+    }
+  }
+  const compose = readText(path.join(root, "web-deploy-env/templates/docker-compose.yml")) ?? "";
+  for (const key of keys) {
+    if (!composeForwardsOnlyToApp(compose, key)) {
+      addIssue(
+        errors,
+        `primary Compose: ${key} must be forwarded exactly once and only to the app service`,
+      );
+    }
+  }
+  const parentExample = readText(path.join(root, ".env.example")) ?? "";
+  for (const key of keys) {
+    if (
+      new RegExp(`^[ \\t]*(?:#)?[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*=`, "m").test(parentExample)
+    ) {
+      addIssue(
+        errors,
+        `.env.example: ${key} must be documented only by pointer; toolkit .env.example owns its assignment comment`,
+      );
+    }
+  }
+  const forbiddenExamples = [
+    "web-deploy-env/templates/.env.app.example",
+    "web-deploy-env/templates/.env.seed.example",
+    "web-deploy-env/templates/.env.media.example",
+    "web-deploy-env/templates/.env.auth.example",
+    "web-deploy-env/templates/.env.speech.example",
+    "web-deploy-env/templates/.env.message.example",
+    ".env.seed.example",
+  ];
+  for (const file of forbiddenExamples) {
+    const contents = readText(path.join(root, file));
+    if (contents === null) continue;
+    for (const key of keys) {
+      if (new RegExp(`^[ \\t]*(?:#)?[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*=`, "m").test(contents)) {
+        addIssue(errors, `${file}: must not document or assign app-only ${key}`);
+      }
+    }
+  }
+  const forbiddenRealFiles = [
+    ".env.app",
+    ".env.seed",
+    ".env.media",
+    ".env.auth",
+    ".env.speech",
+    ".env.message",
+    ".env.remote-dev",
+  ];
+  for (const file of forbiddenRealFiles) {
+    const full = path.join(root, file);
+    if (!fs.existsSync(full)) continue;
+    const parsed = parseEnvFile(full);
+    for (const key of keys) {
+      if (Object.hasOwn(parsed, key)) {
+        addIssue(errors, `${file}: app-only ${key} must live only in .env; remove it from ${file}`);
+      }
+    }
+  }
+
+  const envPath = path.join(root, ".env");
+  if (!fs.existsSync(envPath)) return;
+  const envValues = parseEnvFile(envPath);
+  const previousRaw = envValues.MESSAGE_CONTENT_PREVIOUS_KEYS ?? "";
+  const maxRaw = (envValues.MESSAGE_CONTENT_MAX_KEYS ?? "").trim();
+  let maxKeys = defaultMaxKeys;
+  if (maxRaw !== "") {
+    if (!/^\d+$/.test(maxRaw) || Number(maxRaw) < 1) {
+      addIssue(errors, ".env: MESSAGE_CONTENT_MAX_KEYS must be a positive integer");
+      maxKeys = null;
+    } else {
+      maxKeys = Number(maxRaw);
+    }
+  }
+  const active = envValues.MESSAGE_CONTENT_KEY ?? "";
+  const trimmedPrevious = previousRaw.trim();
+  if (trimmedPrevious === "") return;
+  if (
+    trimmedPrevious.endsWith(",") ||
+    trimmedPrevious.startsWith(",") ||
+    trimmedPrevious.includes(",,")
+  ) {
+    addIssue(errors, ".env: MESSAGE_CONTENT_PREVIOUS_KEYS must not contain empty segments");
+    return;
+  }
+  const previous = trimmedPrevious.split(",").map((part) => part.trim());
+  const seen = new Set();
+  if (active !== "") seen.add(active);
+  for (const key of previous) {
+    if (!/^[0-9a-f]{64}$/.test(key)) {
+      addIssue(
+        errors,
+        ".env: MESSAGE_CONTENT_PREVIOUS_KEYS must contain only 64 lowercase hex keys",
+      );
+      return;
+    }
+    if (seen.has(key)) {
+      addIssue(errors, ".env: MESSAGE_CONTENT_PREVIOUS_KEYS must not duplicate a key");
+      return;
+    }
+    seen.add(key);
+  }
+  if (maxKeys !== null && 1 + previous.length > maxKeys) {
+    addIssue(
+      errors,
+      `.env: managed content key ring has ${1 + previous.length} keys, exceeding MESSAGE_CONTENT_MAX_KEYS (${maxKeys})`,
+    );
+  }
+}
+
 function walkFiles(dir, predicate) {
   if (!fs.existsSync(dir)) return [];
   const files = [];
@@ -784,6 +1019,9 @@ export function checkConfiguration(options = {}) {
       );
     }
   }
+
+  checkAppDefaultDrift(root, errors);
+  checkKeyRingConfiguration(root, errors);
 
   // Stale port names are a breaking configuration change (A8=A): every owner
   // uses APP_SERVER_PORT; reject PORT/APP_PORT assignments outright.
