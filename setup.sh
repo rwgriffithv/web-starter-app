@@ -13,7 +13,7 @@ set -euo pipefail
 # Logging
 #
 # Orchestrator exception to the shared logger: setup.sh runs before submodule
-# libraries are guaranteed to exist (scripting-standards.md §8).
+# libraries are guaranteed to exist (scripting-standards.md §8.1).
 ########################################
 
 GREEN="\033[0;32m"
