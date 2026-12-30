@@ -1,93 +1,103 @@
 # Vue 3 + Vite Application Standards
 
 This project is a Vue 3 + Vite single-page application backed by an app-owned
-Go HTTP server in `server/`. All code follows the shared TypeScript/Vue
-conventions in `agent-dev-env/rules/typescript-standards.md` and
-`agent-dev-env/rules/vue-standards.md`; this file defines only the parent-app
-layout and boundaries.
+Go HTTP server in `server/`. Shared conventions are owned by
+[`typescript-standards.md`](../agent-dev-env/rules/typescript-standards.md),
+[`vue-standards.md`](../agent-dev-env/rules/vue-standards.md),
+[`css-standards.md`](../agent-dev-env/rules/css-standards.md), and
+[`go-standards.md`](../agent-dev-env/rules/go-standards.md); this file records
+only the parent application's layout, boundaries, and concrete ownership
+decisions.
 
 ## 1. Application Layout
 
-- `src/app/` owns the shell (`App.vue`, `main.ts`), router, and global styles
-  (`tokens.css`, `base.css`, `index.css`).
+- `src/app/` owns the shell (`App.vue`, `main.ts`), the router, and global
+  stylesheets (`src/app/styles/`).
 - `src/app/router.ts` owns the route table and route metadata (title, guards);
   `src/routes.ts` declares the shared `RouteMeta` types.
 - `src/features/<domain>/` owns a domain end to end: `api.ts`, `store.ts`,
   `types.ts`, `views/`, `components/`, and domain composables/helpers.
 - `src/features/<domain>/api.ts` is the domain's only HTTP boundary and calls
-  `src/api/client.ts` (the media background upload XHR exception is documented
-  in §3); no component may call `fetch` or `XMLHttpRequest` directly.
+  `src/api/client.ts`; no component may call `fetch` or `XMLHttpRequest`
+  directly. The background-upload XHR exception is in §3.
 - `src/components/layout/` and `src/components/ui/` hold shared presentational
   components. Shared pure helpers live in `src/lib/`.
 - Cross-feature imports go through shared `src/lib/` or `src/components/`; do
   not reach into another feature's views or private state.
+- `scripts/check-layout.sh` and Oxlint enforce these paths and boundaries.
 
-## 2. Vue & State Conventions
+## 2. State, Routing, and UI Ownership
 
-- Use `<script setup lang="ts">` with explicit imports; no auto-import plugins.
-- Keep views thin: fetch through the feature API, coordinate state in the
-  feature store or local composables, and keep reusable logic in pure modules.
-- Follow [`vue-standards.md` §4](../agent-dev-env/rules/vue-standards.md#4-state-management)
-  for the Pinia vs local/props/provide-inject/storage decision criteria.
+Shared component, state, routing, accessibility, and lifecycle rules are owned
+by [`vue-standards.md`](../agent-dev-env/rules/vue-standards.md) and
+[`css-standards.md`](../agent-dev-env/rules/css-standards.md). The parent-owned
+application of those rules is:
+
 - Cross-route API-backed state lives in feature setup stores:
   `src/features/auth/store.ts` (`useAuthStore`),
   `src/features/site/store.ts` (`useSiteStore`),
   `src/features/media/store.ts` (`useAdminBackgroundStore`), and
   `src/features/messages/store.ts` (`useMessagesLayoutStore`). Do not add ad hoc
   reactive singletons or fallback composables for shared domain state.
-- Keep route page data, form drafts/validation/actions, uploads and progress,
-  media derivative polling, speech controllers/streaming, message drafts
-  (`src/lib/message-drafts.ts`), and sidebar/drawer UI state component-local or
-  in explicit storage helpers. Do not persist browser-only E2EE keys/backups in
-  Pinia.
+- Route page data, form drafts/validation/actions, uploads and progress, media
+  derivative polling, speech controllers/streaming, message drafts
+  (`src/lib/message-drafts.ts`), and sidebar/drawer UI state stay
+  component-local or in explicit storage helpers. Do not persist browser-only
+  E2EE keys/backups in Pinia.
 - Router guards are centralized in `src/app/router.ts`. Only `/admin/**`
   redirects unauthenticated/non-admin users to `/login`; `/login` redirects
   admins only; `/messages/**` and `/features/speech` render signed-out states.
   Client guards are UX only; the Go API enforces authorization.
-- Preserve accessible names, focus handling, reduced-motion behavior, and the
-  shared design tokens. Put component styles in the SFC; keep global CSS in
-  `src/app/styles/`.
+- Global CSS lives in `src/app/styles/`; component styles stay in the SFC.
 
 ## 3. API Boundary
 
-- The Go server in `server/` owns session cookie mediation, CSRF checks,
-  role checks, SQLite app state, service-token calls, capability minting, and
+- The Go server in `server/` owns session cookie mediation, CSRF checks, role
+  checks, SQLite app state, service-token calls, capability minting, and
   message crypto/seed. Never move server secrets or privileged service calls
   into `src/`.
-- All browser API calls go through `src/api/client.ts`:
+- All browser API calls go through `src/api/client.ts`, which owns
   `Cache-Control: no-store`, structured envelope parsing, and error
-  normalization live there. Exception: the streaming media background upload
-  in `src/features/media/api.ts` uses `XMLHttpRequest` because `fetch` has no
+  normalization. Exception: the streaming media background upload in
+  `src/features/media/api.ts` uses `XMLHttpRequest` because `fetch` has no
   upload-progress events; it stays in the feature API module, and views and
   components never open transport directly.
 - Action-derived routes use the standard `{ success, data?, error? }` envelope.
   Preserved routes keep their documented response shapes; see
-  `docs/architecture/api-parity-inventory.md` for the owner list.
-- State-changing requests are same-origin checked by the Go server. Browser
+  [`api-parity-inventory.md`](../docs/architecture/api-parity-inventory.md).
+  State-changing requests are same-origin checked by the Go server. Browser
   code must not add custom identity/forwarding headers or rely on client-side
   identity claims.
 
 ## 4. Server Conventions
 
-- Handlers in `server/internal/http/` stay thin and return structured JSON
-  errors with `Cache-Control: no-store`. Domain logic lives in pure Go packages
-  (`server/internal/store`, `server/internal/auth`, `server/internal/media`,
-  `server/internal/speech`, `server/internal/messages`,
-  `server/internal/clients`).
-- SQLite access is confined to `server/internal/store/`; schema is owned by
-  `server/internal/store/schema.sql` and applied current-shape at startup with
-  no migration or version-compatibility logic.
-- Service clients live in `server/internal/clients/`; never expose management
-  tokens to the browser. Validate all external payloads at the boundary.
-- The long-running app server never loads `.env.seed` or seed credentials. The
+Server language, package, handler, concurrency, and error rules are owned by
+[`go-standards.md`](../agent-dev-env/rules/go-standards.md). Parent-specific
+structure:
+
+- `server/internal/http/` holds the HTTP handlers, middleware, and route table;
+  domain logic lives in `server/internal/auth`, `media`, `speech`, `messages`,
+  `clients`, `config`, `seed`, and `store`, as listed in
+  [`project-structure.md`](../docs/architecture/project-structure.md).
+- SQLite access is confined to `server/internal/store/`; the embedded
+  `schema.sql` is applied current-shape at startup with no migration or
+  version-compatibility logic.
+- Service clients live in `server/internal/clients/`; management tokens never
+  reach the browser. Validate all external payloads at the boundary.
+- The long-running app server never loads `.env.seed` or seed credentials; the
   one-shot `app-server seed` command owns first-account and contract
   initialization.
 
 ## 5. Testing
 
+Shared unit, component, and store testing requirements are owned by
+[`typescript-standards.md`](../agent-dev-env/rules/typescript-standards.md),
+[`vue-standards.md`](../agent-dev-env/rules/vue-standards.md), and
+[`go-standards.md`](../agent-dev-env/rules/go-standards.md). Parent test
+locations and runners:
+
 - Vue/TypeScript unit and component tests use Vitest + Vue Test Utils and live
   beside the code as `*.test.ts` / `*.test.vue`.
-- Go tests use table-driven `testing` and cover HTTP contracts, store/crypto
-  behavior, and seed orchestration.
+- Go tests live beside the packages as `*_test.go` and run with `go test -race`.
 - Playwright E2E specs in `e2e/` use the disposable `.cache/e2e` stack runner
   and shared helpers; keep user-facing flows and accessible selectors.
