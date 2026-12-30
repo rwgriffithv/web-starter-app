@@ -53,10 +53,9 @@ rules, and host verification are owned by
   message-server until GC hard-purges soft-deleted empty groups. UI deletion
   confirmation and deleted notices state this explicitly (non-E2EE readable
   history is unchanged); outbox detail always includes boolean `groupDeleted`.
-  Already-copied keys/plaintext are outside revocation; pre-change deleted wraps
-  are not migrated (manual cleanup/destructive reset only). There is no
-  `gc_purged_groups` table, message route, app client method, background drain,
-  or cross-service purge signal.
+  Already-copied keys/plaintext are outside revocation. Wrap cleanup is
+  parent-owned per conversation deletion; there is no cross-service purge
+  signal.
 - **Managed** uses app-only `MESSAGE_CONTENT_KEY` plus the optional bounded
   previous-key ring configured only in `.env` and forwarded only to the app
   container. Variable/default comments and layering are owned by
@@ -199,8 +198,8 @@ are owned by
 [`web-deploy-env/docs/api-response-contracts.md`](../../web-deploy-env/docs/api-response-contracts.md).
 
 The parent BFF mirrors those contracts: `POST /api/admin/messages/gc` returns
-`202 {run}` and `GET /api/admin/messages/gc` returns `{run}` or `{run:null}`
-with no legacy fallback. The admin UI polls while running, issues one status
+`202 {run}` and `GET /api/admin/messages/gc` returns `{run}` or `{run:null}`.
+The admin UI polls while running, issues one status
 probe after transient trigger failure, guards stale responses/unmounts, emits
 completion once per observed `runId`, and shows failed/interrupted copy.
 Failed email jobs are read through

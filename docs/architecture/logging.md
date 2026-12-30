@@ -40,8 +40,8 @@
 | `media upload deadline extension failed` | warn  | `direction` (`read`/`write`), `err`                  | `http.ResponseController` fails to extend a media upload deadline (other than `http.ErrNotSupported`).                       |
 | `app maintenance task failed`            | warn  | `task` (`prepared_sends`), `code`                    | Bounded prepared-send maintenance tick fails once per failure streak; reset on success, suppressed on shutdown cancellation. |
 
-Retired events: the parent no longer purges prepared sends after message GC;
-GC cleanup is owned by message-server's coordinator and safe GC events are in
+Prepared-send GC cleanup is owned by message-server's coordinator; safe GC
+events are in
 [`service-logging.md`](../../web-deploy-env/docs/service-logging.md). No user,
 group, or message content appears in these fields.
 

@@ -174,9 +174,8 @@ signing keys, and contract registry), and wipe `HOST_MESSAGE_DATA_DIR`. There
 is no migration, backup/restore, or compatibility path for these binaries.
 Before re-seeding, delete every `auth_sub`-keyed app row — `user_roles`,
 `verified_identities`, `message_crypto_identities`, `message_crypto_backups`,
-`message_crypto_group_wraps`, and `message_prepared_sends` (the message
-service reset recreates its `gc_run_state` schema with no `gc_purged_groups`
-table) — or reset the app database; preserve only non-auth-sub-keyed settings such as `site_config`. The
+`message_crypto_group_wraps`, and `message_prepared_sends` — or reset the app
+database; preserve only non-auth-sub-keyed settings such as `site_config`. The
 server store method `Store.WipeAuthKeyedData()` performs exactly that six-table
 delete in one transaction (leaving `site_config` intact) for scripted resets;
 E2E invokes the equivalent against the isolated SQLite file. E2EE identities,
@@ -188,11 +187,10 @@ Then run the coordinated build/deploy/seed, reinitialize the first account and
 roles, and create explicit non-admin test users A/B through the normal admin
 account flow. Each user establishes their own E2EE identity and recovery
 backup in their own browser. Record the new `auth_sub` values; do not assume
-the seed creates A/B or that old app rows match the new identities. If the
-preserved label catalog is malformed (including an old shape whose group
-entries still contain the removed `kind` field), reads/validations fall back
-to the built-in defaults with a warning and never rewrite the stored value
-until an admin explicitly re-saves it.
+the seed creates A/B. If the stored label catalog is malformed or contains
+unknown fields, reads/validations fall back to the built-in defaults with a
+warning and never rewrite the stored value until an admin explicitly re-saves
+it.
 
 Deleted auth accounts leave group membership rows inert (P20): there is no
 cross-service deletion hook, self-promotion, or admin membership override.

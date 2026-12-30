@@ -240,19 +240,13 @@ The fixture and its scripted events are pinned to the app's strict guards by
 ## G4 host verification
 
 Automated E2E does not cover the real client, microphone, AEC, WSS, audio
-playback, Caddy, or the real speech models. The operator completed the original
-Phase 4 checklist on 2026-12-15 and verified the post-G4 demo fixes and
-request-scoped phrases checklist on 2026-12-16 against the **pre-migration**
-Next.js/Node consuming app. The current Vue 3 + Vite/Go app stack has not yet
-passed host verification against the real speech service; operator host
-re-verification of the checklist below is pending for the current stack and
-applies to later releases as well.
+playback, Caddy, or the real speech models. Operator host verification runs
+the checklist below on the current stack.
 
-1. Build and deploy in order: speech (accepts `speech_phrases`/`phrases`), run
-   seed (registers the fourth purpose and leaves the interrupt active key
-   intact), then app; reload any open tabs. Confirm or create at least two
-   enabled phrase profiles (for example `interrupt` = `stop,cancel` and
-   `commands` = `next step`) and the interrupt active profile is `interrupt`.
+1. Build and deploy with `./deploy.sh` (auth/media/speech/message healthy →
+   seed → app); reload any open tabs. Confirm or create at least two enabled
+   phrase profiles (for example `interrupt` = `stop,cancel` and `commands` =
+   `next step`) and the interrupt active profile is `interrupt`.
 2. Sign in and open `/features/speech`. Confirm the profile selector lists enabled
    profiles (IDs/labels only) and request logs show no management token or
    phrase arrays in the browser.
@@ -283,9 +277,6 @@ applies to later releases as well.
    token, auth session token, labels, or phrase arrays. Confirm
    `/speech/api/v1/*` and `/speech/healthz` remain `404` through Caddy while
    the client script/worklet return `200`.
-9. Exercise rollback in a staging deployment: app first (old app sends no
-   phrases request; STT/TTS/interrupt continue), then speech if needed, then
-   reload open tabs. Confirm no database, profile, or interrupt active-key loss.
-   Also run the baseline Phase 4 checks for microphone permission, TTS
-   playback/stop, settings/profile editor CRUD, guest redirect, and absence of
-   the management token in built assets.
+9. Run the baseline checks for microphone permission, TTS playback/stop,
+   settings/profile editor CRUD, guest redirect, and absence of the
+   management token in built assets.

@@ -71,6 +71,12 @@ npm ci
 npm run dev
 ```
 
+`./setup.sh` accepts `--force` (reapply configs without overwriting env
+files), `--deploy-only` (skip `agent-dev-env` setup on deployment-only hosts),
+and `--check` (verify every selected stage script is present and executable
+without changing state). Lifecycle ownership and script contracts are in
+[`web-deploy-env/docs/lifecycle-scripts.md`](web-deploy-env/docs/lifecycle-scripts.md).
+
 <details>
 <summary>Advanced: run the toolkit scripts manually</summary>
 
@@ -157,7 +163,7 @@ an actionable message. The wrapper generates per-run `SPEECH_API_TOKEN`,
 `MESSAGE_API_TOKEN`, `MESSAGE_CURSOR_KEY`, and app-only `MESSAGE_CONTENT_KEY`
 values, resets fresh E2E SQLite databases, and runs message with
 `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}` and SMTP pointed at the fake sink.
-The serial message suite covers signed-out/old-route gates, plaintext and
+The serial message suite covers signed-out and route-gate checks, plaintext and
 managed flows, E2EE identity/recovery/group setup/two-phase
 send/decrypt/restore, P21 reset, admin read-only three-way visibility and
 sender-only retry, notification preferences/mutes and metadata-only email, P19
@@ -196,9 +202,9 @@ Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`,
 The `.env*.example` files are the authoritative key lists;
 [Configuration Architecture](docs/architecture/configuration.md) owns the
 ownership model, precedence, and the media upload-cap behavior. Production and
-Compose use `APP_SERVER_PORT` (with no legacy port alias); local dev uses
-`APP_VITE_PORT` and `APP_SERVER_PORT` shell overrides around dev-runner
-defaults (for example `APP_VITE_PORT=3100 APP_SERVER_PORT=3101 ... npm run dev`).
+Compose use `APP_SERVER_PORT`; local dev uses `APP_VITE_PORT` and
+`APP_SERVER_PORT` shell overrides around dev-runner defaults (for example
+`APP_VITE_PORT=3100 APP_SERVER_PORT=3101 ... npm run dev`).
 App-server logging is documented in
 [App Server Logging](docs/architecture/logging.md).
 After toolkit bootstrap, `setup.sh` appends the parent’s active `.env.example`

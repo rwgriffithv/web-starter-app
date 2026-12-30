@@ -110,8 +110,7 @@ is authoritative (definitions and schema validation are owned by
 The app owns consumer-side operational policy in `site_config` — the label
 catalog (`message_labels`, defaults applied when absent; unknown stored
 fields are rejected and malformed stored catalogs fall back to defaults with
-a warning, never auto-rewritten; group entries have no `kind` field, so old
-stored catalogs containing `kind` are malformed until explicitly re-saved),
+a warning, never auto-rewritten; group entries have no `kind` field),
 the non-admin group member cap
 (`message_group_max_non_admin_members`), and server-only broadcast operation
 records (`message_broadcasts`, plaintext subject/body composer records with
