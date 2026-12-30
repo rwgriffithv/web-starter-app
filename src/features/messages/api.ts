@@ -1503,14 +1503,10 @@ export async function addMute(
   return normalizeActionResult(data, "Sender muted for this category.");
 }
 
-export async function removeMute(
-  authSub: string,
-  category: MuteCategory,
-  muteIndex: number,
-): Promise<ActionResult> {
+export async function removeMute(authSub: string, category: MuteCategory): Promise<ActionResult> {
   const data = await apiDelete<unknown>(
     `/api/messages/settings/mutes/${encodeURIComponent(authSub)}`,
-    { category, muteIndex },
+    { category },
   );
   return normalizeActionResult(data, "Sender unmuted for this category.");
 }

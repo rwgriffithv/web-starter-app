@@ -1,7 +1,6 @@
 package http
 
 import (
-	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -386,16 +385,14 @@ func (s *Server) handleMessageRemoveMute(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	_ = r.PathValue("sub")
+	sub := r.PathValue("sub")
 	body, ok := s.mutationBody(w, r)
 	if !ok {
 		return
 	}
 	category, categoryOK := mapString(body, "category")
 	key, keyOK := mutePreferenceKey(category)
-	rawIndex, hasIndex := body["muteIndex"]
-	parsedIndex, indexOK := parseIntegerValue(rawIndex)
-	if !categoryOK || !keyOK || !hasIndex || !indexOK || parsedIndex < 0 || parsedIndex > 1_000_000 {
+	if sub == "" || !categoryOK || !keyOK {
 		writeActionError(w, msgRequestRejected, nil)
 		return
 	}
@@ -407,16 +404,18 @@ func (s *Server) handleMessageRemoveMute(w http.ResponseWriter, r *http.Request)
 	}
 	loaded := s.loadMuteCandidates(r, token, user)
 	currentList := preferencesMuteList(current.Preferences, key)
-	if int(parsedIndex) >= len(currentList) {
-		writeActionError(w, msgMutedGone, nil)
-		return
-	}
-	nextList := make([]string, 0, len(currentList)-1)
-	for index, sub := range currentList {
-		if index == int(parsedIndex) {
+	nextList := make([]string, 0, len(currentList))
+	found := false
+	for _, mutedSub := range currentList {
+		if mutedSub == sub {
+			found = true
 			continue
 		}
-		nextList = append(nextList, sub)
+		nextList = append(nextList, mutedSub)
+	}
+	if !found {
+		writeActionError(w, msgMutedGone, nil)
+		return
 	}
 	next := current.Preferences
 	setPreferencesMuteList(&next, key, nextList)
@@ -571,5 +570,3 @@ func (s *Server) handleMessageResetCryptoIdentity(w http.ResponseWriter, r *http
 	}
 	writeActionSuccess(w, map[string]any{"message": msgEncryptionReset})
 }
-
-var _ = errors.Is

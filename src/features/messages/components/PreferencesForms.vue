@@ -184,7 +184,7 @@ async function removeFor(category: MuteCategory, entry: MutedSenderView): Promis
   muteStates[category] = null;
   muteSuccessText[category] = "";
   try {
-    const result = await removeMute(entry.authSub, category, entry.index);
+    const result = await removeMute(entry.authSub, category);
     if (result.error) {
       muteStates[category] = { success: false, error: result.error };
       return;

@@ -168,6 +168,69 @@ func insertTestWrap(t *testing.T, st *store.Store, groupID, recipient string) {
 	}
 }
 
+func TestMessageRemoveMuteUsesPathSubject(t *testing.T) {
+	preferences := map[string]any{
+		"direct": true, "group": true, "thread": true,
+		"mutedDirect": []string{"sub-a", "sub-b"}, "mutedGroup": []string{}, "mutedThread": []string{},
+	}
+	var putBodies []map[string]any
+	messageHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/message/api/v1/preferences":
+			writeMessagesTestJSON(w, http.StatusOK, map[string]any{"success": true, "preferences": preferences})
+		case r.Method == http.MethodPut && r.URL.Path == "/message/api/v1/preferences":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode preferences PUT: %v", err)
+			}
+			putBodies = append(putBodies, body)
+			updated := map[string]any{
+				"direct": true, "group": true, "thread": true,
+				"mutedDirect": body["mutedDirect"], "mutedGroup": body["mutedGroup"], "mutedThread": body["mutedThread"],
+			}
+			preferences = updated
+			writeMessagesTestJSON(w, http.StatusOK, map[string]any{"success": true, "preferences": updated})
+		default:
+			writeMessagesTestJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+		}
+	})
+	server, _ := newMessagesTestServer(t, messageHandler)
+
+	rec := doMessagesHTTP(server, http.MethodDelete, "/api/messages/settings/mutes/sub-b", "user-token",
+		[]byte(`{"category":"direct","muteIndex":0}`))
+	body := decodeMessagesResponse(t, rec)
+	if rec.Code != http.StatusOK || body["success"] != true {
+		t.Fatalf("remove mute response = %d %+v", rec.Code, body)
+	}
+	data, ok := body["data"].(map[string]any)
+	if !ok || data["success"] != true {
+		t.Fatalf("remove mute data = %+v", body["data"])
+	}
+	prefs, _ := data["preferences"].(map[string]any)
+	muted, _ := prefs["mutedDirect"].([]any)
+	if len(muted) != 1 || muted[0] != "sub-a" {
+		t.Fatalf("remaining mutes = %#v", prefs["mutedDirect"])
+	}
+	if len(putBodies) != 1 {
+		t.Fatalf("put calls = %d", len(putBodies))
+	}
+	putMuted, _ := putBodies[0]["mutedDirect"].([]any)
+	if len(putMuted) != 1 || putMuted[0] != "sub-a" {
+		t.Fatalf("forwarded mutes = %#v", putBodies[0]["mutedDirect"])
+	}
+
+	rec = doMessagesHTTP(server, http.MethodDelete, "/api/messages/settings/mutes/sub-b", "user-token",
+		[]byte(`{"category":"direct"}`))
+	body = decodeMessagesResponse(t, rec)
+	data, _ = body["data"].(map[string]any)
+	if rec.Code != http.StatusOK || body["success"] != true || data["success"] != false || data["error"] != msgMutedGone {
+		t.Fatalf("missing mute response = %d %+v", rec.Code, body)
+	}
+	if len(putBodies) != 1 {
+		t.Fatalf("missing mute should not write preferences: %d", len(putBodies))
+	}
+}
+
 func TestMessageDeleteConversationDeletesWrapsAndFailsSafely(t *testing.T) {
 	deletedAt := int64(150)
 	messageHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
