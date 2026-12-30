@@ -7,7 +7,12 @@ import E2eeMessageContent from "../components/E2eeMessageContent.vue";
 import InboxActions from "../components/InboxActions.vue";
 import MessageNav from "../components/MessageNav.vue";
 import SecureMessageForm from "../components/SecureMessageForm.vue";
-import { isAbortError, isNotFoundError, messageActionErrorMessage } from "../errors";
+import {
+  DELETED_E2EE_HISTORY_MESSAGE,
+  isAbortError,
+  isNotFoundError,
+  messageActionErrorMessage,
+} from "../errors";
 import {
   protectionLabel,
   resolveMessageContent,
@@ -71,6 +76,7 @@ const effectiveProtection = computed<MessageContentProtection>(
   () => group.value?.contentProtection ?? content.value?.protection ?? "plaintext",
 );
 const groupDeleted = computed(() => group.value?.deletedAt !== undefined);
+const deletedE2ee = computed(() => groupDeleted.value && effectiveProtection.value === "e2ee");
 const oneMemberDirect = computed(
   () =>
     group.value !== null &&
@@ -229,6 +235,7 @@ onBeforeUnmount(() => {
           </RouterLink>
         </p>
         <p v-if="threadExistsNotice" class="message-notice">This message already has a thread.</p>
+        <p v-if="deletedE2ee" class="message-notice">{{ DELETED_E2EE_HISTORY_MESSAGE }}</p>
         <article class="message-detail">
           <h1>{{ view.subject }}</h1>
           <p class="message-meta-line">
@@ -284,6 +291,7 @@ onBeforeUnmount(() => {
               :root-message-id="thread?.rootMessageId"
               :viewer-auth-sub="auth.user.sub"
               :own-wrap="ownWrap"
+              :group-deleted="groupDeleted"
             />
             <p v-else class="message-notice">
               Encrypted message — standalone end-to-end encrypted messages are not supported.

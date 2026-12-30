@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import PageHeader from "@/components/layout/PageHeader.vue";
 import AuthSettingsForm from "../components/AuthSettingsForm.vue";
-import { fetchAuthSettings } from "../api";
+import { describeAuthError, fetchAuthSettings } from "../api";
 import type { AuthSettings } from "../types";
 
 const authSettings = ref<AuthSettings | null>(null);
@@ -17,9 +17,9 @@ async function load(): Promise<void> {
   error.value = null;
   try {
     authSettings.value = await fetchAuthSettings(controller.signal);
-  } catch {
+  } catch (caught) {
     authSettings.value = null;
-    error.value = "Auth service unavailable.";
+    error.value = describeAuthError(caught, "Auth service unavailable.");
   } finally {
     loading.value = false;
   }

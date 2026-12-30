@@ -8,6 +8,7 @@ import FanoutRetryButton from "../components/FanoutRetryButton.vue";
 import MessageNav from "../components/MessageNav.vue";
 import SecureMessageForm from "../components/SecureMessageForm.vue";
 import {
+  DELETED_E2EE_HISTORY_MESSAGE,
   INVALID_PAGE_LINK_MESSAGE,
   isAbortError,
   isInvalidPageLinkError,
@@ -51,6 +52,7 @@ const content = computed(() =>
 const catalog = computed(() => data.value?.catalog);
 const message = computed(() => data.value?.detail.message ?? null);
 const detail = computed(() => data.value?.detail ?? null);
+const groupDeleted = computed(() => data.value?.groupDeleted === true);
 const groupDisplayName = computed(() => {
   const group = detail.value?.group;
   return group ? resolveGroupLabelView(group.label, catalog.value).displayName : undefined;
@@ -97,6 +99,7 @@ const canReplyInThread = computed(
   () =>
     isSender.value &&
     message.value?.threadId === undefined &&
+    !groupDeleted.value &&
     detail.value?.fanout?.audienceKind !== "explicit" &&
     !fanoutActive.value,
 );
@@ -261,13 +264,15 @@ onBeforeUnmount(() => {
             </template>
           </dl>
           <template v-if="content.state === 'e2ee' && content.contentEnvelope && message.groupId">
+            <p v-if="groupDeleted" class="message-notice">{{ DELETED_E2EE_HISTORY_MESSAGE }}</p>
             <E2eeMessageContent
-              v-if="ownWrap"
+              v-else-if="ownWrap"
               :envelope="content.contentEnvelope"
               :source-app="message.sourceApp"
               :group-id="message.groupId"
               :viewer-auth-sub="auth.user.sub"
               :own-wrap="ownWrap"
+              :group-deleted="groupDeleted"
             />
             <p v-else class="message-notice">
               Encrypted message — open with an encryption key setup to decrypt.

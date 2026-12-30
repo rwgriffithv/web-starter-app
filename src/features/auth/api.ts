@@ -1,6 +1,14 @@
-import { ApiError, apiDelete, apiGet, apiPatch, apiPost, apiRequest } from "@/api/client";
+import {
+  ApiError,
+  apiDelete,
+  apiGet,
+  apiPatch,
+  apiPost,
+  apiRequest,
+  registerAuthUnavailableHandler,
+} from "@/api/client";
 
-export { ApiError };
+export { ApiError, registerAuthUnavailableHandler };
 import { isFiniteNumber, isNullableString, isRecord, isString } from "@/lib/guards";
 import type {
   AdminUserRow,
@@ -140,7 +148,10 @@ export async function loginRequest(
   username: string,
   password: string,
 ): Promise<{ redirect: string }> {
-  const payload = await apiPost<unknown>("/api/auth/login", { username, password });
+  const payload = await apiPost<unknown>("/api/auth/login", {
+    username,
+    password,
+  });
   if (!isRecord(payload) || !isString(payload.redirect)) invalidResponse();
   return { redirect: payload.redirect };
 }
@@ -165,10 +176,28 @@ export async function readSessionProbe(): Promise<SessionProbe> {
   };
 }
 
+export const AUTH_PERMISSION_DENIED_MESSAGE = "You do not have permission to perform this action.";
+export const AUTH_SESSION_EXPIRED_MESSAGE = "Your session expired. Sign in again.";
+export const AUTH_UNAVAILABLE_MESSAGE =
+  "Authentication is temporarily unavailable. Please try again shortly.";
+
+function looksLikeHumanMessage(code: string): boolean {
+  return code.includes(" ") || /^[A-Z]/.test(code) || /[.!?]$/.test(code);
+}
+
 export function describeAuthError(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     if (error.status === 0) return fallback;
     if (error.code === "invalid_response" || error.code === "network_error") return fallback;
+    if (error.code === "forbidden") return AUTH_PERMISSION_DENIED_MESSAGE;
+    if (error.status === 403) {
+      if (error.code.startsWith("request_failed") || !looksLikeHumanMessage(error.code)) {
+        return AUTH_PERMISSION_DENIED_MESSAGE;
+      }
+      return error.code;
+    }
+    if (error.status === 401 || error.code === "unauthorized") return AUTH_SESSION_EXPIRED_MESSAGE;
+    if (error.status === 503 || error.code === "auth_unavailable") return AUTH_UNAVAILABLE_MESSAGE;
     if (error.code && !error.code.startsWith("request_failed")) return error.code;
   }
   return fallback;

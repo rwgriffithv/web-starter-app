@@ -6,6 +6,7 @@ import {
   unwrapGroupKey,
 } from "@/lib/message-crypto-browser";
 import type { MessageWrapFields } from "@/lib/message-crypto-protocol";
+import { DELETED_E2EE_HISTORY_MESSAGE } from "../errors";
 import { safeHttpUrl } from "../format";
 
 const props = defineProps<{
@@ -15,6 +16,7 @@ const props = defineProps<{
   rootMessageId?: string | undefined;
   viewerAuthSub: string;
   ownWrap?: MessageWrapFields | null | undefined;
+  groupDeleted?: boolean;
 }>();
 
 interface DecryptedContent {
@@ -32,6 +34,10 @@ async function run(): Promise<void> {
   const current = ++generation;
   content.value = null;
   error.value = null;
+  if (props.groupDeleted === true) {
+    error.value = DELETED_E2EE_HISTORY_MESSAGE;
+    return;
+  }
   if (!props.ownWrap || !props.groupId) {
     error.value = "Encrypted message — no conversation key is available for your account here.";
     return;
@@ -71,6 +77,7 @@ watch(
     props.rootMessageId,
     props.viewerAuthSub,
     props.ownWrap,
+    props.groupDeleted,
   ],
   () => {
     void run();

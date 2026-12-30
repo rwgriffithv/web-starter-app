@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
+import { describeAuthError } from "../api";
 
 const props = withDefaults(
   defineProps<{
@@ -25,10 +26,12 @@ async function run(): Promise<void> {
     state.value = { success: true };
     emit("done");
   } catch (caught) {
+    const mapped = describeAuthError(caught, "");
     const message =
-      caught && typeof caught === "object" && "code" in caught && typeof caught.code === "string"
-        ? caught.code
-        : "Failed to revoke the session.";
+      mapped ||
+      (caught instanceof Error && caught.message
+        ? caught.message
+        : "Failed to revoke the session.");
     state.value = { success: false, error: message };
   } finally {
     pending.value = false;

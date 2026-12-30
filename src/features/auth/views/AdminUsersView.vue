@@ -6,7 +6,7 @@ import PaginationNav from "@/components/ui/PaginationNav.vue";
 import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
 import CreateUserForm from "../components/CreateUserForm.vue";
 import UserRowActions from "../components/UserRowActions.vue";
-import { fetchAdminUsers } from "../api";
+import { describeAuthError, fetchAdminUsers } from "../api";
 import { useAuthStore } from "../store";
 import type { AdminUsersPageData } from "../types";
 
@@ -40,10 +40,10 @@ async function load(): Promise<void> {
     );
     if (disposed) return;
     data.value = result;
-  } catch {
+  } catch (caught) {
     if (disposed) return;
     data.value = null;
-    error.value = "Users could not be loaded right now.";
+    error.value = describeAuthError(caught, "Users could not be loaded right now.");
   } finally {
     if (!disposed) loading.value = false;
   }

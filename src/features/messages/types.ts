@@ -369,6 +369,7 @@ export interface OutboxDetailData {
   labels: UserLabelMap;
   ownWrap: MessageWrapFields | null;
   catalog?: MessageLabelCatalog;
+  groupDeleted: boolean;
 }
 
 export interface ThreadDetailData {

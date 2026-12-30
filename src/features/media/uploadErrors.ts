@@ -187,6 +187,18 @@ export function friendlyLibraryUploadError(
   }
 }
 
+export function formatUploadTimeout(timeoutMs: number): string {
+  if (timeoutMs >= 60_000 && timeoutMs % 60_000 === 0) {
+    const minutes = timeoutMs / 60_000;
+    return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  }
+  if (timeoutMs >= 1000 && timeoutMs % 1000 === 0) {
+    const seconds = timeoutMs / 1000;
+    return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  }
+  return `${timeoutMs} ms`;
+}
+
 export function errorCodeFromBody(body: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(body);

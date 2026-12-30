@@ -22,6 +22,7 @@ import {
 } from "../api";
 import { mediaActionErrorText } from "../errors";
 import {
+  formatUploadTimeout,
   friendlyPickerFinalizeError,
   friendlyPickerUploadFailure,
   pickerSimpleFileError,
@@ -44,6 +45,7 @@ const props = withDefaults(
   defineProps<{
     target: MediaPickerTarget;
     accept: string;
+    uploadTimeoutMs: number;
     initialBrowse?: MediaPickerBrowseResult | null;
     initialBrowseUnavailable?: boolean;
     initialTags?: MediaPickerTagPage | null;
@@ -201,6 +203,7 @@ async function startUpload(file: File): Promise<void> {
     const result = await uploadBackgroundFile({
       target: props.target,
       file,
+      timeoutMs: props.uploadTimeoutMs,
       onProgress(percent) {
         uploadProgress.value = percent;
       },
@@ -213,9 +216,7 @@ async function startUpload(file: File): Promise<void> {
       } else if (caught.kind === "network") {
         markError("Network error while uploading.");
       } else if (caught.kind === "timeout") {
-        markError(
-          "The media service did not respond in time. The upload may have completed; refresh to check.",
-        );
+        markError(caught.message);
       } else {
         markError(friendlyPickerUploadFailure(caught.code) ?? caught.message);
       }
@@ -330,6 +331,7 @@ function toggleKind(kind: MediaKind): void {
 
 const title = computed(() => TARGET_TITLE[props.target]);
 const visibilityLabel = computed(() => FRIENDLY_VISIBILITY[props.target]);
+const uploadTimeoutLabel = computed(() => formatUploadTimeout(props.uploadTimeoutMs));
 const visibility = computed(() =>
   props.target === "home" ? ("public" as const) : ("private" as const),
 );
@@ -395,6 +397,10 @@ const hasActiveBrowseFilters = computed(
         becomes a same-visibility library entry, then the background reference is updated; the old
         background stays if publishing fails. Optional tags apply only to the new library entry; the
         background target stays untagged.
+      </p>
+      <p class="media-picker-hint media-picker-upload-limit">
+        Uploads must finish within the server-enforced limit of {{ uploadTimeoutLabel }}. Larger
+        transfers are unsupported.
       </p>
       <UploadTagEditor :draft="tagDraft" context="picker" :disabled="uploadTagLocked" />
       <div class="media-picker-upload">

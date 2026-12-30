@@ -393,4 +393,69 @@ test.describe("media picker", () => {
     await deleteCard(page, privateCard);
     expect(hydrationWarnings).toEqual([]);
   });
+
+  test("picker uses the server upload timeout and reports expiry", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await login(page);
+
+    let releaseUpload!: () => void;
+    const uploadHeld = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    let uploadHandlerDone!: () => void;
+    const uploadHandlerFinished = new Promise<void>((resolve) => {
+      uploadHandlerDone = resolve;
+    });
+
+    await page.route(/\/api\/admin\/media$/, async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const payload = (await response.json()) as {
+        data: { uploadTimeoutMs: number };
+      };
+      payload.data.uploadTimeoutMs = 100;
+      await route.fulfill({ response, json: payload });
+    });
+    await page.route(/\/api\/admin\/media\/upload\?/, async (route) => {
+      await uploadHeld;
+      try {
+        await route.abort();
+      } catch {
+        // The browser XHR timeout may already have cancelled the request.
+      } finally {
+        uploadHandlerDone();
+      }
+    });
+
+    try {
+      await page.goto("/admin/media");
+      await page.waitForLoadState("networkidle");
+      const homePicker = picker(page, "home");
+      await expect(homePicker.locator(".media-picker-upload-limit")).toContainText(
+        "server-enforced limit of 100 ms",
+      );
+
+      await homePicker.locator("input[type=file]").setInputFiles({
+        name: "timeout.png",
+        mimeType: "image/png",
+        buffer: await fs.readFile(PICKER_IMAGE),
+      });
+      await expect(
+        homePicker.getByText(
+          "Upload exceeded the server-enforced limit of 100 ms.",
+        ),
+      ).toBeVisible();
+      await expect(homePicker.getByText("Upload complete.")).toHaveCount(0);
+    } finally {
+      releaseUpload();
+      await uploadHandlerFinished;
+      await page.unroute(/\/api\/admin\/media$/);
+      await page.unroute(/\/api\/admin\/media\/upload\?/);
+    }
+  });
 });

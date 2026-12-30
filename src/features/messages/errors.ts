@@ -1,4 +1,5 @@
 export const SESSION_EXPIRED_MESSAGE = "Your session expired. Sign in again.";
+export const PERMISSION_DENIED_MESSAGE = "You do not have permission to perform this action.";
 export const MESSAGE_UNAVAILABLE_MESSAGE = "The message service is unavailable. Try again shortly.";
 export const MESSAGE_UNAVAILABLE_RETRY_MESSAGE =
   "The message service is unavailable right now. Try again shortly.";
@@ -11,6 +12,7 @@ export const INVALID_VERIFICATION_MESSAGE =
   "This verification link is invalid or has expired. Request a new one in message settings.";
 export const INVALID_STATE_MESSAGE =
   "That action is not available for this message's current state.";
+export const INVALID_EMAIL_STATE_MESSAGE = "That email job cannot be retried in its current state.";
 export const REQUEST_REJECTED_MESSAGE = "The request was rejected. Check the values and try again.";
 export const INVALID_SETTING_MESSAGE =
   "Some settings were rejected. Check the values and try again.";
@@ -36,8 +38,6 @@ export const GROUP_LABEL_TAKEN_MESSAGE = "That group label is already in use.";
 export const VERIFICATION_LINK_ERROR = "Could not build the verification link.";
 export const NOT_FOUND_MESSAGE = "The message is no longer available.";
 export const INVALID_PAGE_LINK_MESSAGE = "This page link is invalid.";
-export const GC_PARTIAL_MESSAGE =
-  "The cleanup may have been partially applied. Refresh to check the result.";
 export const MUTATION_TIMEOUT_MESSAGE =
   "The message service timed out. The change may have been applied; refresh to check.";
 export const SEND_TIMEOUT_MESSAGE = `${MUTATION_TIMEOUT_MESSAGE} Retrying the same message is safe because it is deduplicated.`;
@@ -72,6 +72,10 @@ export const USER_NOT_BANNED_MESSAGE = "That user does not have an active messag
 export const AUDIENCE_LIMIT_MESSAGE =
   "Too many open explicit audiences are waiting. Finish or clean up an existing broadcast, then try again.";
 
+export const DELETED_E2EE_HISTORY_MESSAGE =
+  "This end-to-end encrypted conversation was deleted and its encryption key wraps were removed. The encrypted history is intentionally unrecoverable and cannot be recovered.";
+export const DELETED_E2EE_CONFIRM_MESSAGE =
+  "Delete this end-to-end encrypted conversation? All conversation key wraps will be deleted and the encrypted history will become permanently unreadable. This cannot be undone.";
 export const E2EE_SETUP_REQUIRED_MESSAGE =
   "Set up end-to-end encryption in Message settings before using encrypted conversations.";
 export const E2EE_RECIPIENT_NOT_READY_MESSAGE =
@@ -163,10 +167,14 @@ export function messageActionErrorMessage(
     if (status === 0) return MESSAGE_UNAVAILABLE_MESSAGE;
     if (status !== undefined && status >= 500) return MESSAGE_UNAVAILABLE_MESSAGE;
     if (status === 429) return rateLimitedMessage(retryAfter);
+    if (status === 403) return PERMISSION_DENIED_MESSAGE;
     if (status === 401) return SESSION_EXPIRED_MESSAGE;
     return UNRECOGNIZED_MESSAGE;
   }
 
+  if (code === "group_directory_forbidden") return GROUP_DIRECTORY_FORBIDDEN_MESSAGE;
+  if (code === "group_post_forbidden") return GROUP_POST_FORBIDDEN_MESSAGE;
+  if (code === "forbidden" || status === 403) return PERMISSION_DENIED_MESSAGE;
   if (looksLikeHumanMessage(code)) return code.trim();
 
   if (code === "not_configured" || code === "message_not_configured") {
@@ -196,8 +204,7 @@ export function messageActionErrorMessage(
   if (code === "rate_limited" || status === 429) return rateLimitedMessage(retryAfter);
   if (
     code === "unauthorized" ||
-    ((context === "admin" || context === "gc") &&
-      (status === 401 || status === 408 || status === 403))
+    ((context === "admin" || context === "gc") && (status === 401 || status === 408))
   ) {
     if (context === "admin" || context === "gc") return ADMIN_CREDENTIALS_MESSAGE;
     return SESSION_EXPIRED_MESSAGE;
@@ -210,10 +217,8 @@ export function messageActionErrorMessage(
   }
   if (code === "invalid_notification_path") return INVALID_NOTIFICATION_PATH_MESSAGE;
   if (code === "group_label_taken") return GROUP_LABEL_TAKEN_MESSAGE;
-  if (code === "group_directory_forbidden") return GROUP_DIRECTORY_FORBIDDEN_MESSAGE;
   if (code === "group_owner_required") return GROUP_OWNER_REQUIRED_MESSAGE;
   if (code === "group_member_limit") return GROUP_MEMBER_LIMIT_MESSAGE;
-  if (code === "group_post_forbidden") return GROUP_POST_FORBIDDEN_MESSAGE;
   if (code === "recipient_not_member") return RECIPIENT_NOT_MEMBER_MESSAGE;
   if (code === "recipient_limit") return RECIPIENT_LIMIT_MESSAGE;
   if (code === "no_recipients") return NO_RECIPIENTS_MESSAGE;
@@ -223,6 +228,7 @@ export function messageActionErrorMessage(
   if (code === "email_disabled") return EMAIL_DISABLED_MESSAGE;
   if (code === "invalid_verification") return INVALID_VERIFICATION_MESSAGE;
   if (code === "invalid_state") return INVALID_STATE_MESSAGE;
+  if (code === "invalid_email_state") return INVALID_EMAIL_STATE_MESSAGE;
   if (code === "invalid_request" || code === "invalid_json_body" || code === "payload_too_large") {
     return REQUEST_REJECTED_MESSAGE;
   }
@@ -242,11 +248,12 @@ export function messageActionErrorMessage(
     if (status === 401) return SESSION_EXPIRED_MESSAGE;
     return MESSAGE_UNAVAILABLE_RETRY_MESSAGE;
   }
-  if (context === "gc" && (code === "gc_partial" || status === 0)) return GC_PARTIAL_MESSAGE;
   if (timedOut) return mutationTimeoutMessage(context);
   if (
     code === "invalid_response" ||
     code === "network_error" ||
+    code === "unavailable" ||
+    code === "service_unavailable" ||
     code.startsWith("request_failed_") ||
     status === 0 ||
     (status !== undefined && status >= 500)

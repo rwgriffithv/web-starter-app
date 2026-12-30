@@ -88,6 +88,7 @@ export interface AdminMediaPageData {
   pickerTags: MediaPickerPreload<MediaPickerTagPage>;
   mediaSettings: MediaSettings | null;
   stats: MediaStats | null;
+  uploadTimeoutMs: number;
 }
 
 export interface MediaLibraryItem {
@@ -121,6 +122,7 @@ export interface AdminMediaLibraryData {
   tagPage: MediaTagPageView | null;
   tagsUnavailable: boolean;
   uploadMaxParallel: number;
+  uploadTimeoutMs: number;
   listError: string | null;
 }
 

@@ -14,13 +14,15 @@ import {
   MESSAGE_LABEL_CATALOG_MAX_THREADS,
   MESSAGE_GROUP_NON_ADMIN_CAP_DEFAULT,
   type AdminBroadcastRecord,
+  type AdminEmailJobsList,
   type AdminModerationPageData,
   type AdminPayloadError as _AdminPayloadErrorType,
   type BroadcastActionOutcome,
   type BroadcastProgress,
   type BroadcastStartFields,
+  type EmailJobFilterState,
   type FanoutJobsList,
-  type GcResult,
+  type GcRun,
   type GroupList,
   type LabelCatalogFields,
   type MessageBroadcastStatus,
@@ -38,10 +40,11 @@ import {
   cloneLabelCatalog,
   defaultLabelCatalogState,
   directoryStateEntries,
+  parseAdminEmailJobsList,
   parseBroadcastActionOutcome,
   parseBroadcastRecord,
   parseFanoutAdminJob,
-  parseGcResult,
+  parseGcStatus,
   parseGroupNonAdminCap,
   parseMessageGroup,
   parseMessageSettings,
@@ -79,9 +82,9 @@ export type LabelCatalogSaveOutcome = ActionState & {
   nonAdminCap?: number;
 };
 
-export type GcOutcome = ActionState & {
-  result?: GcResult;
-};
+export type GcOutcome =
+  | { success: true; run: GcRun }
+  | { success: false; error: string; probeStatus?: boolean };
 
 export interface AdminGroupsPageData {
   configured: boolean;
@@ -101,7 +104,36 @@ export interface AdminBroadcastPageData {
 }
 
 function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
+function isTransientGcFailure(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const status =
+    "status" in error && typeof (error as { status?: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : null;
+  const code =
+    "code" in error && typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : null;
+  if (status === 0 || status === 408 || (status !== null && status >= 500)) return true;
+  if (
+    code === "timeout" ||
+    code === "unavailable" ||
+    code === "service_unavailable" ||
+    code === "network_error"
+  ) {
+    return true;
+  }
+  if (code !== null) {
+    const lowered = code.toLowerCase();
+    if (lowered.includes("timed out") || lowered.includes("is unavailable")) return true;
+  }
+  return false;
 }
 
 function errorText(value: unknown): string | null {
@@ -517,16 +549,58 @@ export async function saveAdminMessageSettings(
 }
 
 export async function runAdminMessageGc(signal?: AbortSignal): Promise<GcOutcome> {
-  const result = await performAction(() => apiPost<unknown>("/api/admin/messages/gc", {}, signal));
-  if (!result.success) return { success: false, error: result.error };
   try {
-    const data = result.data;
-    const raw = isRecord(data) && data.result !== undefined ? data.result : data;
-    const parsed = parseGcResult(raw);
-    return { success: true, result: parsed };
+    const data = await apiPost<unknown>("/api/admin/messages/gc", {}, signal);
+    const status = parseGcStatus(data);
+    if (status.run === null) throw new AdminPayloadError();
+    return { success: true, run: status.run };
   } catch (error) {
-    return { success: false, error: adminErrorMessage(error, "gc") };
+    if (isAbortError(error)) throw error;
+    return {
+      success: false,
+      error: adminErrorMessage(error, "gc"),
+      probeStatus: isTransientGcFailure(error),
+    };
   }
+}
+
+export async function fetchAdminMessageGcStatus(signal?: AbortSignal): Promise<GcRun | null> {
+  const data = await apiGet<unknown>("/api/admin/messages/gc", signal);
+  return parseGcStatus(data).run;
+}
+
+export interface AdminEmailJobsRequest {
+  state?: EmailJobFilterState;
+  limit?: number;
+  cursor?: string;
+}
+
+export async function fetchAdminEmailJobs(
+  options: AdminEmailJobsRequest = {},
+  signal?: AbortSignal,
+): Promise<AdminEmailJobsList> {
+  const path = queryHref("/api/admin/messages/email-jobs", [
+    ["state", options.state],
+    ["limit", options.limit === undefined ? undefined : String(options.limit)],
+    ["cursor", options.cursor],
+  ]);
+  const data = await apiGet<unknown>(path, signal);
+  return parseAdminEmailJobsList(data);
+}
+
+export async function retryAdminEmailJob(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ActionState> {
+  const result = await performAction(async () => {
+    const data = await apiPost<unknown>(
+      `/api/admin/messages/email-jobs/${encodeURIComponent(jobId)}/retry`,
+      {},
+      signal,
+    );
+    if (!isRecord(data) || Object.keys(data).length !== 0) throw new AdminPayloadError();
+  }, "admin");
+  return result.success ? { success: true } : { success: false, error: result.error };
 }
 
 export interface BlockWordsFields {

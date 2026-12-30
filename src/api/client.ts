@@ -21,6 +21,31 @@ export interface ApiRequestOptions {
   headers?: Record<string, string>;
 }
 
+export type AuthUnavailableHandler = () => void;
+
+let authUnavailableHandler: AuthUnavailableHandler | null = null;
+
+/**
+ * Register the single auth-store hook invoked when any shared API request sees
+ * an authoritative `503 auth_unavailable` response. Keeping this hook here
+ * avoids a feature-store import cycle in the sole fetch boundary.
+ */
+export function registerAuthUnavailableHandler(handler: AuthUnavailableHandler | null): () => void {
+  authUnavailableHandler = handler;
+  return () => {
+    if (authUnavailableHandler === handler) authUnavailableHandler = null;
+  };
+}
+
+function notifyAuthUnavailable(): void {
+  if (!authUnavailableHandler) return;
+  try {
+    authUnavailableHandler();
+  } catch {
+    // Notification is best effort and must never mask the API error.
+  }
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json", ...options.headers };
   let body: BodyInit | undefined;
@@ -67,6 +92,9 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       typeof (payload as { error?: unknown }).error === "string"
         ? (payload as { error: string }).error
         : `request_failed_${response.status}`;
+    if (response.status === 503 && code === "auth_unavailable") {
+      notifyAuthUnavailable();
+    }
     throw new ApiError(response.status, code);
   }
   return payload as T;

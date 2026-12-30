@@ -52,9 +52,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function mountPicker(target: "home" | "admin" = "home"): VueWrapper {
+function mountPicker(target: "home" | "admin" = "home", uploadTimeoutMs = 600_000): VueWrapper {
   return mount(MediaPicker, {
-    props: { target, accept: "image/png,image/jpeg" },
+    props: { target, accept: "image/png,image/jpeg", uploadTimeoutMs },
     attachTo: document.body,
   });
 }
@@ -125,7 +125,7 @@ describe("MediaPicker upload tags", () => {
     await selectFile(wrapper, pngFile("background.png"));
     await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(1));
     expect(uploadMock).toHaveBeenCalledWith(
-      expect.objectContaining({ target: "home", file: expect.any(File) }),
+      expect.objectContaining({ target: "home", file: expect.any(File), timeoutMs: 600_000 }),
     );
     expect(editorInput(wrapper).attributes("disabled")).toBeDefined();
     expect(
@@ -241,6 +241,47 @@ describe("MediaPicker upload tags", () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain("Upload complete."));
     expect(chipNames(wrapper)).toEqual([]);
     expect(wrapper.emitted("changed")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("passes the server upload timeout and explains the enforced limit", async () => {
+    const uploadRequest = deferred<{ assetId: string }>();
+    uploadMock.mockReturnValue(uploadRequest.promise);
+    const wrapper = mountPicker("home", 90_000);
+    expect(wrapper.text()).toContain("server-enforced limit of 90 seconds");
+    expect(wrapper.text()).toContain("Larger transfers are unsupported.");
+
+    await selectFile(wrapper, pngFile("background.png"));
+    await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(1));
+    expect(uploadMock).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "home", timeoutMs: 90_000 }),
+    );
+    uploadRequest.resolve({ assetId: "1".repeat(64) });
+    finalizeMock.mockResolvedValue();
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Upload complete."));
+    wrapper.unmount();
+  });
+
+  it("reports a server timeout clearly and keeps the draft", async () => {
+    const alphaId = "a".repeat(64);
+    uploadMock.mockRejectedValue(
+      new BackgroundUploadError(
+        "timeout",
+        "Upload exceeded the server-enforced limit of 10 minutes. Larger transfers are unsupported. The upload may have completed; refresh to check.",
+      ),
+    );
+    const wrapper = mountPicker("home");
+    await addTag(wrapper, "Alpha", "Alpha", alphaId);
+
+    await selectFile(wrapper, pngFile("background.png"));
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        "Upload exceeded the server-enforced limit of 10 minutes. Larger transfers are unsupported.",
+      ),
+    );
+    expect(finalizeMock).not.toHaveBeenCalled();
+    expect(chipNames(wrapper)).toEqual(["Alpha"]);
+    expect(editorInput(wrapper).attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 

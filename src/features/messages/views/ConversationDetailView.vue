@@ -19,6 +19,8 @@ import E2eeMessageContent from "../components/E2eeMessageContent.vue";
 import MessageNav from "../components/MessageNav.vue";
 import SecureMessageForm from "../components/SecureMessageForm.vue";
 import {
+  DELETED_E2EE_CONFIRM_MESSAGE,
+  DELETED_E2EE_HISTORY_MESSAGE,
   displayError,
   INVALID_PAGE_LINK_MESSAGE,
   isAbortError,
@@ -470,11 +472,10 @@ async function updateRole(): Promise<void> {
 
 async function removeConversation(): Promise<void> {
   if (deleteAction.pending || !group.value) return;
-  if (
-    !window.confirm(
-      "Delete this conversation? Members may retain readable history, but writes are disabled.",
-    )
-  ) {
+  const confirmation = e2ee.value
+    ? DELETED_E2EE_CONFIRM_MESSAGE
+    : "Delete this conversation? Members may retain readable history, but writes are disabled.";
+  if (!window.confirm(confirmation)) {
     return;
   }
   beginAction(deleteAction);
@@ -551,7 +552,11 @@ onBeforeUnmount(() => {
             member wrap. You cannot post, manage members, or change settings.
           </p>
           <p v-if="deleted" class="message-notice">
-            This conversation has been deleted; writes are disabled.
+            {{
+              e2ee
+                ? DELETED_E2EE_HISTORY_MESSAGE
+                : "This conversation has been deleted; writes are disabled."
+            }}
           </p>
           <p v-if="e2ee" class="message-notice">
             End-to-end encrypted conversation: membership is fixed, messages are decrypted only in a
@@ -598,6 +603,7 @@ onBeforeUnmount(() => {
                     :group-id="entry.item.message.groupId"
                     :viewer-auth-sub="auth.user.sub"
                     :own-wrap="ownWrap"
+                    :group-deleted="deleted"
                   />
                 </template>
                 <template v-else>
@@ -668,7 +674,7 @@ onBeforeUnmount(() => {
 
         <section class="message-section" aria-labelledby="members-heading">
           <h2 id="members-heading">Members</h2>
-          <p v-if="deleted" class="message-help">
+          <p v-if="deleted && !e2ee" class="message-help">
             Deleted conversations may retain readable history.
           </p>
           <p v-if="e2ee" class="message-notice">

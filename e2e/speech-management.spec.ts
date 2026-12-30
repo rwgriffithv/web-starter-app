@@ -17,7 +17,12 @@ interface CapabilityPayload {
     phraseProfile: string;
     maxSessionSeconds: number;
   };
-  tts?: { token: string; expiresAt: number; maxChars: number; maxRequests: number };
+  tts?: {
+    token: string;
+    expiresAt: number;
+    maxChars: number;
+    maxRequests: number;
+  };
   modes: string[];
 }
 
@@ -61,11 +66,16 @@ function speechBase(): string {
 
 function managementToken(): string {
   const token = process.env.SPEECH_API_TOKEN;
-  if (!token) throw new Error("SPEECH_API_TOKEN is not set; run npm run test:e2e");
+  if (!token)
+    throw new Error("SPEECH_API_TOKEN is not set; run npm run test:e2e");
   return token;
 }
 
-async function service<T>(pathname: string, method = "GET", body?: unknown): Promise<T> {
+async function service<T>(
+  pathname: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${managementToken()}`,
   };
@@ -76,7 +86,9 @@ async function service<T>(pathname: string, method = "GET", body?: unknown): Pro
   }
   const response = await fetch(`${speechBase()}${pathname}`, init);
   if (!response.ok) {
-    throw new Error(`speech fixture ${method} ${pathname} failed (HTTP ${response.status})`);
+    throw new Error(
+      `speech fixture ${method} ${pathname} failed (HTTP ${response.status})`,
+    );
   }
   return (await response.json()) as T;
 }
@@ -85,7 +97,11 @@ async function readProfile(id: string): Promise<SpeechProfile> {
   return service<SpeechProfile>(`/speech/api/v1/phrase-profiles/${id}`);
 }
 
-async function putProfile(id: string, label: string, phrases: string[]): Promise<void> {
+async function putProfile(
+  id: string,
+  label: string,
+  phrases: string[],
+): Promise<void> {
   await service<SpeechProfile>(`/speech/api/v1/phrase-profiles/${id}`, "PUT", {
     label,
     enabled: true,
@@ -99,7 +115,9 @@ async function restoreSpeechState(): Promise<void> {
     idle_timeout_seconds: 120,
     max_session_seconds: 3600,
   });
-  const list = await service<{ profiles: SpeechProfile[] }>("/speech/api/v1/phrase-profiles");
+  const list = await service<{ profiles: SpeechProfile[] }>(
+    "/speech/api/v1/phrase-profiles",
+  );
   for (const profile of list.profiles) {
     if (profile.id.startsWith("e2e")) {
       await service(`/speech/api/v1/phrase-profiles/${profile.id}`, "DELETE");
@@ -179,8 +197,10 @@ async function submitProfile(
     const pathname = new URL(candidate.url()).pathname;
     const method = candidate.request().method();
     return (
-      (method === "PUT" && pathname.startsWith("/api/admin/speech/profiles/")) ||
-      (method === "DELETE" && pathname.startsWith("/api/admin/speech/profiles/"))
+      (method === "PUT" &&
+        pathname.startsWith("/api/admin/speech/profiles/")) ||
+      (method === "DELETE" &&
+        pathname.startsWith("/api/admin/speech/profiles/"))
     );
   });
   await target.getByRole("button", { name }).click();
@@ -224,10 +244,16 @@ test("capability BFF issues bounded capabilities and rejects a foreign origin", 
     phraseProfile: ACTIVE_PROFILE,
     maxSessionSeconds: 600,
   });
-  for (const capabilityValue of [result.body.stt, result.body.interrupt, result.body.tts]) {
+  for (const capabilityValue of [
+    result.body.stt,
+    result.body.interrupt,
+    result.body.tts,
+  ]) {
     expect(capabilityValue?.token).toEqual(expect.any(String));
     expect(Number.isInteger(capabilityValue?.expiresAt)).toBe(true);
-    expect(capabilityValue?.expiresAt ?? 0).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    expect(capabilityValue?.expiresAt ?? 0).toBeGreaterThan(
+      Math.floor(Date.now() / 1000),
+    );
   }
 
   const serialized = JSON.stringify(result.body);
@@ -251,7 +277,9 @@ test("capability BFF issues bounded capabilities and rejects a foreign origin", 
   expect(phrasesSerialized).not.toContain("next step");
   expect(phrasesSerialized).not.toContain("go back");
 
-  const session = (await context.cookies()).find((cookie) => cookie.name === "__Host-app_session");
+  const session = (await context.cookies()).find(
+    (cookie) => cookie.name === "__Host-app_session",
+  );
   if (!session) throw new Error("the signed-in browser has no session cookie");
   const api = await request.newContext({ baseURL: new URL(page.url()).origin });
   try {
@@ -263,13 +291,18 @@ test("capability BFF issues bounded capabilities and rejects a foreign origin", 
     });
     expect(response.status()).toBe(403);
     expect(response.headers()["cache-control"]).toBe("no-store");
-    expect(await response.json()).toEqual({ success: false, error: "cross_origin_request" });
+    expect(await response.json()).toEqual({
+      success: false,
+      error: "cross_origin_request",
+    });
   } finally {
     await api.dispose();
   }
 });
 
-test("the admin selector switches profiles and None without a restart", async ({ page }) => {
+test("the admin selector switches profiles and None without a restart", async ({
+  page,
+}) => {
   const alternate = "e2ealt";
   await service(`/speech/api/v1/phrase-profiles/${alternate}`, "PUT", {
     label: "E2E Alternate",
@@ -292,7 +325,9 @@ test("the admin selector switches profiles and None without a restart", async ({
   expect(result.body.interrupt?.phraseProfile).toBe(ACTIVE_PROFILE);
 
   await chooseActive(page, "");
-  await expect(page.getByText(/No active interrupt profile is selected/)).toBeVisible();
+  await expect(
+    page.getByText(/No active interrupt profile is selected/),
+  ).toBeVisible();
   result = await capability(page);
   expect(result.body.modes).toEqual(["stt"]);
   expect(result.body.interrupt).toBeUndefined();
@@ -320,7 +355,9 @@ test("disabling, deleting, and restoring the active profile changes the capabili
   await expect(active).toBeVisible();
   await active.getByRole("checkbox").uncheck();
   await submitProfile(page, active);
-  await expect(page.getByText(/Active interrupt profile "interrupt" is disabled/)).toBeVisible();
+  await expect(
+    page.getByText(/Active interrupt profile "interrupt" is disabled/),
+  ).toBeVisible();
   const selector = page.locator("#active-profile");
   await expect(selector).toHaveValue(ACTIVE_PROFILE);
   await expect(selector.locator("option:checked")).toContainText("disabled");
@@ -336,16 +373,22 @@ test("disabling, deleting, and restoring the active profile changes the capabili
   const disabled = editor(page, ACTIVE_PROFILE);
   await disabled.getByRole("checkbox").check();
   await submitProfile(page, disabled);
-  await expect(page.getByText(/Active interrupt profile "interrupt" is enabled/)).toBeVisible();
+  await expect(
+    page.getByText(/Active interrupt profile "interrupt" is enabled/),
+  ).toBeVisible();
   result = await capability(page);
   expect(result.body.modes).toEqual(["stt", "interrupt"]);
   expect(result.body.interrupt?.phraseProfile).toBe(ACTIVE_PROFILE);
 
   await service(`/speech/api/v1/phrase-profiles/${ACTIVE_PROFILE}`, "DELETE");
   await page.reload();
-  await expect(page.getByText(/Active interrupt profile "interrupt" is missing/)).toBeVisible();
+  await expect(
+    page.getByText(/Active interrupt profile "interrupt" is missing/),
+  ).toBeVisible();
   await expect(page.locator("#active-profile")).toHaveValue(ACTIVE_PROFILE);
-  await expect(page.locator("#active-profile option:checked")).toContainText("missing");
+  await expect(page.locator("#active-profile option:checked")).toContainText(
+    "missing",
+  );
   result = await capability(page);
   expect(result.body.modes).toEqual(["stt"]);
   expect(result.body.interrupt).toBeUndefined();
@@ -430,19 +473,25 @@ test("phrases requests are validated, request-scoped, and soft-fail independentl
   expect(JSON.stringify(disabled.body)).not.toContain("halt");
 });
 
-test("admin settings save persists and cross-field validation is surfaced", async ({ page }) => {
+test("admin settings save persists and cross-field validation is surfaced", async ({
+  page,
+}) => {
   const { username, password } = credentials();
   await signIn(page, username, password);
   await expect(page).toHaveURL(/\/admin$/);
 
   await page.goto("/admin/speech");
-  await expect(page.locator("legend", { hasText: "Text to speech" })).toBeVisible();
+  await expect(
+    page.locator("legend", { hasText: "Text to speech" }),
+  ).toBeVisible();
   await expect(page.getByText(/tts_speed · 0\.5–2 · default 1/)).toBeVisible();
   await expect(page.locator("#setting_tts_speed")).toHaveValue("1");
 
   await page.locator("#setting_tts_speed").fill("1.1");
   await page.getByRole("button", { name: "Save settings" }).click();
-  await expect(page.getByText("Saved. New sessions use these values.")).toBeVisible();
+  await expect(
+    page.getByText("Saved. New sessions use these values."),
+  ).toBeVisible();
 
   await page.reload();
   await expect(page.locator("#setting_tts_speed")).toHaveValue("1.1");
@@ -456,11 +505,17 @@ test("admin settings save persists and cross-field validation is surfaced", asyn
 
   await page.reload();
   await expect(page.locator("#setting_tts_speed")).toHaveValue("1.1");
-  await expect(page.locator("#setting_idle_timeout_seconds")).toHaveValue("120");
-  await expect(page.locator("#setting_max_session_seconds")).toHaveValue("3600");
+  await expect(page.locator("#setting_idle_timeout_seconds")).toHaveValue(
+    "120",
+  );
+  await expect(page.locator("#setting_max_session_seconds")).toHaveValue(
+    "3600",
+  );
 });
 
-test("admin edits phrase rows, order, presets, and disabled drafts", async ({ page }) => {
+test("admin edits phrase rows, order, presets, and disabled drafts", async ({
+  page,
+}) => {
   const { username, password } = credentials();
   await signIn(page, username, password);
   await expect(page).toHaveURL(/\/admin$/);
@@ -486,28 +541,54 @@ test("admin edits phrase rows, order, presets, and disabled drafts", async ({ pa
   await expect(fresh.locator("#profile-id-new")).toHaveValue("");
   await expect(fresh.getByLabel("Phrase 1", { exact: true })).toHaveValue("");
   let profileEditor = editor(page, id);
-  await expect(profileEditor.getByLabel("Phrase 1", { exact: true })).toHaveValue("stop now");
-  await expect(profileEditor.getByLabel("Phrase 2", { exact: true })).toHaveValue("halt");
-  await expect(profileEditor.getByLabel("Phrase 3", { exact: true })).toHaveValue("stop the music");
+  await expect(
+    profileEditor.getByLabel("Phrase 1", { exact: true }),
+  ).toHaveValue("stop now");
+  await expect(
+    profileEditor.getByLabel("Phrase 2", { exact: true }),
+  ).toHaveValue("halt");
+  await expect(
+    profileEditor.getByLabel("Phrase 3", { exact: true }),
+  ).toHaveValue("stop the music");
   await expect(profileEditor.getByText("Phrases (3/32)")).toBeVisible();
-  await expect(profileEditor.getByLabel("Phrase 1 character count")).toHaveText("8/64");
-  expect((await readProfile(id)).phrases).toEqual(["stop now", "halt", "stop the music"]);
+  await expect(profileEditor.getByLabel("Phrase 1 character count")).toHaveText(
+    "8/64",
+  );
+  expect((await readProfile(id)).phrases).toEqual([
+    "stop now",
+    "halt",
+    "stop the music",
+  ]);
 
   await profileEditor.getByRole("button", { name: "Move phrase 3 up" }).click();
   await submitProfile(page, profileEditor);
   await page.reload();
   profileEditor = editor(page, id);
-  await expect(profileEditor.getByLabel("Phrase 1", { exact: true })).toHaveValue("stop now");
-  await expect(profileEditor.getByLabel("Phrase 2", { exact: true })).toHaveValue("stop the music");
-  await expect(profileEditor.getByLabel("Phrase 3", { exact: true })).toHaveValue("halt");
-  expect((await readProfile(id)).phrases).toEqual(["stop now", "stop the music", "halt"]);
+  await expect(
+    profileEditor.getByLabel("Phrase 1", { exact: true }),
+  ).toHaveValue("stop now");
+  await expect(
+    profileEditor.getByLabel("Phrase 2", { exact: true }),
+  ).toHaveValue("stop the music");
+  await expect(
+    profileEditor.getByLabel("Phrase 3", { exact: true }),
+  ).toHaveValue("halt");
+  expect((await readProfile(id)).phrases).toEqual([
+    "stop now",
+    "stop the music",
+    "halt",
+  ]);
 
   await profileEditor.getByRole("button", { name: "Remove phrase 2" }).click();
   await submitProfile(page, profileEditor);
   await page.reload();
   profileEditor = editor(page, id);
-  await expect(profileEditor.getByLabel("Phrase 1", { exact: true })).toHaveValue("stop now");
-  await expect(profileEditor.getByLabel("Phrase 2", { exact: true })).toHaveValue("halt");
+  await expect(
+    profileEditor.getByLabel("Phrase 1", { exact: true }),
+  ).toHaveValue("stop now");
+  await expect(
+    profileEditor.getByLabel("Phrase 2", { exact: true }),
+  ).toHaveValue("halt");
 
   await profileEditor.getByRole("checkbox").uncheck();
   await profileEditor.getByRole("button", { name: "Remove phrase 2" }).click();
@@ -516,12 +597,16 @@ test("admin edits phrase rows, order, presets, and disabled drafts", async ({ pa
   await page.reload();
   profileEditor = editor(page, id);
   await expect(profileEditor.getByRole("checkbox")).not.toBeChecked();
-  await expect(profileEditor.getByLabel("Phrase 1", { exact: true })).toHaveValue("");
+  await expect(
+    profileEditor.getByLabel("Phrase 1", { exact: true }),
+  ).toHaveValue("");
   expect((await readProfile(id)).phrases).toEqual([]);
 
   await profileEditor.getByRole("checkbox").check();
   await profileEditor.getByRole("button", { name: "Save profile" }).click();
-  await expect(page.getByText("Enabled profiles need at least one phrase.")).toBeVisible();
+  await expect(
+    page.getByText("Enabled profiles need at least one phrase."),
+  ).toBeVisible();
 
   profileEditor = editor(page, id);
   await profileEditor.getByLabel("Phrase 1", { exact: true }).fill("stop-now");
@@ -530,7 +615,9 @@ test("admin edits phrase rows, order, presets, and disabled drafts", async ({ pa
   await page.reload();
   profileEditor = editor(page, id);
   await expect(profileEditor.getByRole("checkbox")).toBeChecked();
-  await expect(profileEditor.getByLabel("Phrase 1", { exact: true })).toHaveValue("stop now");
+  await expect(
+    profileEditor.getByLabel("Phrase 1", { exact: true }),
+  ).toHaveValue("stop now");
   expect((await readProfile(id)).phrases).toEqual(["stop now"]);
 
   page.once("dialog", (dialog) => dialog.accept());
@@ -546,7 +633,10 @@ test("admin edits phrase rows, order, presets, and disabled drafts", async ({ pa
     .toBe(false);
 });
 
-test("a guest is redirected away from speech administration", async ({ page, browser }) => {
+test("a guest is redirected away from speech administration", async ({
+  page,
+  browser,
+}) => {
   const { username, password } = credentials();
   page.on("dialog", (dialog) => dialog.accept());
 
@@ -566,9 +656,12 @@ test("a guest is redirected away from speech administration", async ({ page, bro
   await signIn(guest, guestName, guestPassword);
   await expect(guest).toHaveURL("/");
   await guest.goto("/admin/speech");
-  await expect(guest).toHaveURL(/\/login$/);
+  await expect(guest).toHaveURL("/");
   await guest.close();
 
-  await page.locator("tr", { hasText: guestName }).getByRole("button", { name: "Remove" }).click();
+  await page
+    .locator("tr", { hasText: guestName })
+    .getByRole("button", { name: "Remove" })
+    .click();
   await expect(page.locator("tr", { hasText: guestName })).toHaveCount(0);
 });

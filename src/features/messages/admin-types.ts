@@ -31,8 +31,10 @@ export const INVALID_SETTING_MESSAGE =
   "Some settings were rejected. Check the values and try again.";
 export const REQUEST_REJECTED_MESSAGE = "The request was rejected. Check the values and try again.";
 export const INVALID_PAGE_LINK_MESSAGE = "This page link is invalid.";
-export const GC_PARTIAL_MESSAGE =
-  "The cleanup may have been partially applied. Refresh to check the result.";
+export const INVALID_STATE_MESSAGE =
+  "That action is not available for this message's current state.";
+export const INVALID_EMAIL_STATE_MESSAGE = "That email job cannot be retried in its current state.";
+export const PERMISSION_DENIED_MESSAGE = "You do not have permission to perform this action.";
 export const MUTATION_TIMEOUT_MESSAGE =
   "The message service timed out. The change may have been applied; refresh to check.";
 export const UNRECOGNIZED_MESSAGE = "The message action could not be completed.";
@@ -54,7 +56,8 @@ export const MESSAGING_BANNED_MESSAGE =
 export const FANOUT_BACKLOG_FULL_MESSAGE = "The message queue is busy. Try again shortly.";
 export const FANOUT_CAPACITY_EXHAUSTED_MESSAGE =
   "The message service is at shared delivery capacity. Try again shortly.";
-export const TARGET_NOT_FOUND_MESSAGE = "The message is no longer available.";
+export const NOT_FOUND_MESSAGE = "The message is no longer available.";
+export const TARGET_NOT_FOUND_MESSAGE = NOT_FOUND_MESSAGE;
 
 export type MessageErrorContext = "default" | "admin" | "gc";
 
@@ -87,6 +90,7 @@ export function adminErrorMessage(error: unknown, context: MessageErrorContext =
       ? (error as { code: string }).code
       : null;
   if (code === null) {
+    if (status === 403) return PERMISSION_DENIED_MESSAGE;
     return error instanceof Error && error.message !== "" && /\s|[A-Z]/.test(error.message)
       ? error.message
       : UNRECOGNIZED_MESSAGE;
@@ -103,6 +107,8 @@ export function adminErrorMessage(error: unknown, context: MessageErrorContext =
   if (code === "content_blocked") return CONTENT_BLOCKED_MESSAGE;
   if (code === "messaging_banned") return MESSAGING_BANNED_MESSAGE;
   if (code === "invalid_setting") return INVALID_SETTING_MESSAGE;
+  if (code === "invalid_state") return INVALID_STATE_MESSAGE;
+  if (code === "invalid_email_state") return INVALID_EMAIL_STATE_MESSAGE;
   if (
     code === "invalid_request" ||
     code === "invalid_content_type" ||
@@ -117,19 +123,26 @@ export function adminErrorMessage(error: unknown, context: MessageErrorContext =
   if (code === "rate_limited" || status === 429) {
     return "Too many requests. Try again shortly.";
   }
-  if (code === "unauthorized" || status === 401 || status === 403) {
+  if (code === "forbidden" || status === 403) return PERMISSION_DENIED_MESSAGE;
+  if (code === "unauthorized" || status === 401) {
     return context === "admin" || context === "gc"
       ? ADMIN_CREDENTIALS_MESSAGE
       : REQUEST_REJECTED_MESSAGE;
-  }
-  if (context === "gc" && (code === "gc_partial" || status === 0)) {
-    return GC_PARTIAL_MESSAGE;
   }
   if (code === "timeout") return MUTATION_TIMEOUT_MESSAGE;
   if (code === "auth_unavailable") return AUTH_UNAVAILABLE_MESSAGE;
   if (code === "auth_contract_error") return AUTH_CONTRACT_MESSAGE;
   if (code === "session_invalid") return SESSION_EXPIRED_MESSAGE;
-  if (status === 0 || (status !== null && status >= 500)) return MESSAGE_UNAVAILABLE_MESSAGE;
+  if (
+    code === "unavailable" ||
+    code === "network_error" ||
+    code === "invalid_response" ||
+    code.startsWith("request_failed_") ||
+    status === 0 ||
+    (status !== null && status >= 500)
+  ) {
+    return MESSAGE_UNAVAILABLE_MESSAGE;
+  }
   if (/\s|[A-Z]/.test(code)) return code;
   return UNRECOGNIZED_MESSAGE;
 }
@@ -579,9 +592,30 @@ export interface MessageSettings {
   definitions: MessageSettingDefinition[];
 }
 
+export const MESSAGE_STATS_COUNTER_KEYS = [
+  "requests",
+  "rateLimited",
+  "httpServerErrors",
+  "emailSent",
+  "emailRetried",
+  "emailFailed",
+  "emailSkipped",
+  "emailReclaimed",
+  "fanoutBatches",
+  "fanoutCompleted",
+  "fanoutFailed",
+  "gcStarted",
+  "gcCompleted",
+  "gcFailed",
+  "gcInterrupted",
+] as const;
+
+export type MessageStatsCounterKey = (typeof MESSAGE_STATS_COUNTER_KEYS)[number];
+export type MessageStatsCounters = Record<MessageStatsCounterKey, number>;
+
 export interface MessageStats {
   uptimeSeconds: number;
-  counters: { requests: number; rateLimited: number };
+  counters: MessageStatsCounters;
   storage: {
     messages: number;
     deliveries: number;
@@ -612,6 +646,47 @@ export interface GcResult {
   verificationHashesCleared: number;
   moderationWarningsPurged: number;
   moderationEventsPurged: number;
+}
+
+export type GcRunTrigger = "manual" | "periodic";
+export type GcRunState = "running" | "completed" | "failed" | "interrupted";
+export type GcRunErrorCode = "gc_error" | "interrupted";
+
+export interface GcRun {
+  runId: string;
+  trigger: GcRunTrigger;
+  state: GcRunState;
+  startedAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+  errorCode: GcRunErrorCode | null;
+  result: GcResult;
+}
+
+export interface GcStatus {
+  run: GcRun | null;
+}
+
+export const EMAIL_JOB_STATES = ["pending", "sending", "sent", "failed", "skipped"] as const;
+export type EmailJobState = (typeof EMAIL_JOB_STATES)[number];
+export type EmailJobFilterState = EmailJobState | "all";
+
+export interface AdminEmailJob {
+  id: string;
+  purpose: string;
+  state: EmailJobState;
+  attempts: number;
+  nextAttemptAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  skipReason: string | null;
+  lastError: string | null;
+  sentAt: number | null;
+}
+
+export interface AdminEmailJobsList {
+  jobs: AdminEmailJob[];
+  nextCursor: string | null;
 }
 
 export type SettingsFormFields = Record<string, string>;
@@ -688,6 +763,50 @@ export function parseMessageSettings(value: unknown): MessageSettings {
   return { settings, definitions };
 }
 
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+const MESSAGE_STATS_COUNTER_KEY_SET = new Set<string>(MESSAGE_STATS_COUNTER_KEYS);
+const GC_RESULT_KEYS = [
+  "deliveriesPurged",
+  "messagesPurged",
+  "emailJobsPurged",
+  "audiencesPurged",
+  "tombstonesCreated",
+  "tombstonesPurged",
+  "verificationHashesCleared",
+  "moderationWarningsPurged",
+  "moderationEventsPurged",
+] as const;
+const GC_RESULT_KEY_SET = new Set<string>(GC_RESULT_KEYS);
+const GC_RUN_KEYS = [
+  "runId",
+  "trigger",
+  "state",
+  "startedAt",
+  "updatedAt",
+  "finishedAt",
+  "errorCode",
+  "result",
+] as const;
+const GC_RUN_KEY_SET = new Set<string>(GC_RUN_KEYS);
+const GC_STATUS_KEY_SET = new Set<string>(["run"]);
+const EMAIL_JOB_KEY_SET = new Set<string>([
+  "id",
+  "purpose",
+  "state",
+  "attempts",
+  "nextAttemptAt",
+  "createdAt",
+  "updatedAt",
+  "skipReason",
+  "lastError",
+  "sentAt",
+]);
+const EMAIL_JOBS_LIST_KEY_SET = new Set<string>(["jobs", "nextCursor"]);
+const EMAIL_JOB_STATE_SET = new Set<string>(EMAIL_JOB_STATES);
+
 export function parseMessageStats(value: unknown): MessageStats {
   if (!isRecord(value)) failPayload("message stats");
   const { counters, storage, emailJobs, uptimeSeconds } = value;
@@ -695,7 +814,8 @@ export function parseMessageStats(value: unknown): MessageStats {
     !Number.isFinite(uptimeSeconds) ||
     !isRecord(counters) ||
     !isRecord(storage) ||
-    !isRecord(emailJobs)
+    !isRecord(emailJobs) ||
+    !hasOnlyKeys(counters, MESSAGE_STATS_COUNTER_KEY_SET)
   ) {
     failPayload("message stats");
   }
@@ -704,12 +824,18 @@ export function parseMessageStats(value: unknown): MessageStats {
     if (!Number.isFinite(raw)) failPayload("message stats");
     return raw as number;
   };
+  const counterField = (key: MessageStatsCounterKey): number => {
+    const raw = counters[key];
+    if (!isNonNegativeInteger(raw)) failPayload("message stats");
+    return raw;
+  };
+  const parsedCounters = {} as MessageStatsCounters;
+  for (const key of MESSAGE_STATS_COUNTER_KEYS) {
+    parsedCounters[key] = counterField(key);
+  }
   return {
     uptimeSeconds: uptimeSeconds as number,
-    counters: {
-      requests: numberField(counters, "requests"),
-      rateLimited: numberField(counters, "rateLimited"),
-    },
+    counters: parsedCounters,
     storage: {
       messages: numberField(storage, "messages"),
       deliveries: numberField(storage, "deliveries"),
@@ -732,22 +858,132 @@ export function parseMessageStats(value: unknown): MessageStats {
 }
 
 export function parseGcResult(value: unknown): GcResult {
-  if (!isRecord(value)) failPayload("message cleanup");
+  if (!isRecord(value) || !hasOnlyKeys(value, GC_RESULT_KEY_SET)) failPayload("message cleanup");
   const field = (key: keyof GcResult): number => {
     const raw = value[key];
-    if (!isInteger(raw)) failPayload("message cleanup");
+    if (!isNonNegativeInteger(raw)) failPayload("message cleanup");
     return raw;
   };
+  const result = {} as GcResult;
+  for (const key of GC_RESULT_KEYS) {
+    result[key] = field(key);
+  }
+  return result;
+}
+
+export function parseGcRun(value: unknown): GcRun {
+  if (!isRecord(value) || !hasOnlyKeys(value, GC_RUN_KEY_SET)) failPayload("message cleanup run");
+  const runId = value.runId;
+  const trigger = value.trigger;
+  const state = value.state;
+  const startedAt = value.startedAt;
+  const updatedAt = value.updatedAt;
+  const finishedAt = value.finishedAt;
+  const errorCode = value.errorCode;
+  if (
+    typeof runId !== "string" ||
+    runId.length === 0 ||
+    (trigger !== "manual" && trigger !== "periodic") ||
+    (state !== "running" &&
+      state !== "completed" &&
+      state !== "failed" &&
+      state !== "interrupted") ||
+    !isNonNegativeInteger(startedAt) ||
+    !isNonNegativeInteger(updatedAt) ||
+    updatedAt < startedAt ||
+    (finishedAt !== null && !isNonNegativeInteger(finishedAt)) ||
+    (finishedAt !== null && finishedAt < startedAt) ||
+    (errorCode !== null && errorCode !== "gc_error" && errorCode !== "interrupted")
+  ) {
+    failPayload("message cleanup run");
+  }
+  const stateConsistent =
+    (state === "running" && finishedAt === null && errorCode === null) ||
+    (state === "completed" && finishedAt !== null && errorCode === null) ||
+    (state === "failed" && finishedAt !== null && errorCode === "gc_error") ||
+    (state === "interrupted" && finishedAt !== null && errorCode === "interrupted");
+  if (!stateConsistent) failPayload("message cleanup run");
   return {
-    deliveriesPurged: field("deliveriesPurged"),
-    messagesPurged: field("messagesPurged"),
-    emailJobsPurged: field("emailJobsPurged"),
-    audiencesPurged: field("audiencesPurged"),
-    tombstonesCreated: field("tombstonesCreated"),
-    tombstonesPurged: field("tombstonesPurged"),
-    verificationHashesCleared: field("verificationHashesCleared"),
-    moderationWarningsPurged: field("moderationWarningsPurged"),
-    moderationEventsPurged: field("moderationEventsPurged"),
+    runId,
+    trigger,
+    state,
+    startedAt,
+    updatedAt,
+    finishedAt,
+    errorCode,
+    result: parseGcResult(value.result),
+  };
+}
+
+export function parseGcStatus(value: unknown): GcStatus {
+  if (!isRecord(value) || !hasOnlyKeys(value, GC_STATUS_KEY_SET) || !("run" in value)) {
+    failPayload("message cleanup status");
+  }
+  if (value.run === null) return { run: null };
+  return { run: parseGcRun(value.run) };
+}
+
+export function parseAdminEmailJob(value: unknown): AdminEmailJob {
+  if (!isRecord(value) || !hasOnlyKeys(value, EMAIL_JOB_KEY_SET)) failPayload("email job");
+  const {
+    id,
+    purpose,
+    state,
+    attempts,
+    nextAttemptAt,
+    createdAt,
+    updatedAt,
+    skipReason,
+    lastError,
+    sentAt,
+  } = value;
+  if (
+    typeof id !== "string" ||
+    id.length === 0 ||
+    typeof purpose !== "string" ||
+    !isString(state) ||
+    !EMAIL_JOB_STATE_SET.has(state) ||
+    !isNonNegativeInteger(attempts) ||
+    (nextAttemptAt !== null && !isNonNegativeInteger(nextAttemptAt)) ||
+    !isNonNegativeInteger(createdAt) ||
+    !isNonNegativeInteger(updatedAt) ||
+    (skipReason !== null && typeof skipReason !== "string") ||
+    (lastError !== null && typeof lastError !== "string") ||
+    (sentAt !== null && !isNonNegativeInteger(sentAt)) ||
+    !("nextAttemptAt" in value) ||
+    !("skipReason" in value) ||
+    !("lastError" in value) ||
+    !("sentAt" in value)
+  ) {
+    failPayload("email job");
+  }
+  return {
+    id,
+    purpose,
+    state: state as EmailJobState,
+    attempts,
+    nextAttemptAt,
+    createdAt,
+    updatedAt,
+    skipReason,
+    lastError,
+    sentAt,
+  };
+}
+
+export function parseAdminEmailJobsList(value: unknown): AdminEmailJobsList {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, EMAIL_JOBS_LIST_KEY_SET) ||
+    !Array.isArray(value.jobs) ||
+    !("nextCursor" in value) ||
+    (value.nextCursor !== null && typeof value.nextCursor !== "string")
+  ) {
+    failPayload("email jobs");
+  }
+  return {
+    jobs: value.jobs.map((job) => parseAdminEmailJob(job)),
+    nextCursor: value.nextCursor,
   };
 }
 

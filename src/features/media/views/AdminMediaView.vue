@@ -93,6 +93,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
       <BackgroundUploader
         target="home"
         :accept="PICKER_ACCEPT"
+        :upload-timeout-ms="data.uploadTimeoutMs"
         :initial-browse="data.homePicker.data"
         :initial-browse-unavailable="data.homePicker.unavailable"
         :initial-tags="data.pickerTags.data"
@@ -124,6 +125,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
       <BackgroundUploader
         target="admin"
         :accept="PICKER_ACCEPT"
+        :upload-timeout-ms="data.uploadTimeoutMs"
         :initial-browse="data.adminPicker.data"
         :initial-browse-unavailable="data.adminPicker.unavailable"
         :initial-tags="data.pickerTags.data"

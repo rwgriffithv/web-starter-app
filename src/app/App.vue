@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onErrorCaptured, onMounted, ref, shallowRef } from "vue";
-import { RouterView, useRoute } from "vue-router";
+import { RouterLink, RouterView, useRoute } from "vue-router";
 import SiteHeader from "@/components/layout/SiteHeader.vue";
 import SiteFooter from "@/components/layout/SiteFooter.vue";
 import AdminShell from "@/components/layout/AdminShell.vue";
@@ -17,6 +17,11 @@ const renderKey = ref(0);
 
 const isAdminLayout = computed(() => route.meta.layout === "admin");
 const isMessagesLayout = computed(() => route.meta.layout === "messages");
+const authUnavailableLink = computed(() =>
+  route.path === "/auth-unavailable"
+    ? "/auth-unavailable"
+    : { path: "/auth-unavailable", query: { redirect: route.fullPath } },
+);
 
 onErrorCaptured((error) => {
   capturedError.value = error instanceof Error ? error : new Error(String(error));
@@ -57,6 +62,12 @@ onBeforeUnmount(() => {
 
 <template>
   <SiteHeader />
+  <div v-if="auth.unavailable" class="session-unavailable-notice" role="status">
+    <div class="container session-unavailable-inner">
+      <span>Session checks are temporarily unavailable. This view may be out of date.</span>
+      <RouterLink :to="authUnavailableLink">Retry session check</RouterLink>
+    </div>
+  </div>
   <div class="site-body">
     <ErrorView v-if="capturedError" :error="capturedError" @retry="retry" />
     <AdminShell v-else-if="isAdminLayout" :key="renderKey">
@@ -76,3 +87,27 @@ onBeforeUnmount(() => {
   </div>
   <SiteFooter />
 </template>
+
+<style scoped>
+.session-unavailable-notice {
+  border-bottom: 1px solid var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-sm);
+}
+
+.session-unavailable-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.session-unavailable-inner a {
+  font-weight: 600;
+  white-space: nowrap;
+}
+</style>

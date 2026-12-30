@@ -2,20 +2,40 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { RouterLink } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
+import EmailJobsList from "../admin-components/EmailJobsList.vue";
 import GcForm from "../admin-components/GcForm.vue";
 import LabelCatalogForm from "../admin-components/LabelCatalogForm.vue";
 import MessageSettingsForm from "../admin-components/MessageSettingsForm.vue";
 import {
   adminErrorMessage,
+  fetchAdminMessageGcStatus,
   fetchAdminMessagesPage,
   type AdminMessagesPageData,
 } from "../admin-api";
-import { formatUptime } from "../admin-types";
+import { formatUptime, formatUtcTimestamp, type GcResult, type GcRun } from "../admin-types";
 
 const data = shallowRef<AdminMessagesPageData | null>(null);
 const loading = ref(true);
 const error = ref<string | null>(null);
 let controller: AbortController | null = null;
+
+const gcStatus = shallowRef<GcRun | null>(null);
+const gcStatusLoaded = ref(false);
+const gcStatusLoading = ref(true);
+const gcStatusError = ref<string | null>(null);
+let gcController: AbortController | null = null;
+
+const GC_SUMMARY_FIELDS: ReadonlyArray<{ key: keyof GcResult; label: string }> = [
+  { key: "deliveriesPurged", label: "Deliveries purged" },
+  { key: "messagesPurged", label: "Messages purged" },
+  { key: "emailJobsPurged", label: "Email jobs purged" },
+  { key: "audiencesPurged", label: "Audiences purged" },
+  { key: "tombstonesCreated", label: "Tombstones created" },
+  { key: "tombstonesPurged", label: "Tombstones purged" },
+  { key: "verificationHashesCleared", label: "Verification hashes cleared" },
+  { key: "moderationWarningsPurged", label: "Moderation warnings purged" },
+  { key: "moderationEventsPurged", label: "Moderation events purged" },
+];
 
 const statCards = computed(() => {
   const stats = data.value?.stats;
@@ -24,6 +44,19 @@ const statCards = computed(() => {
     { label: "Uptime", value: formatUptime(stats.uptimeSeconds) },
     { label: "Requests", value: stats.counters.requests },
     { label: "Rate limited", value: stats.counters.rateLimited },
+    { label: "HTTP server errors", value: stats.counters.httpServerErrors },
+    { label: "Emails sent", value: stats.counters.emailSent },
+    { label: "Emails retried", value: stats.counters.emailRetried },
+    { label: "Emails failed", value: stats.counters.emailFailed },
+    { label: "Emails skipped", value: stats.counters.emailSkipped },
+    { label: "Emails reclaimed", value: stats.counters.emailReclaimed },
+    { label: "Fan-out batches", value: stats.counters.fanoutBatches },
+    { label: "Fan-out completed", value: stats.counters.fanoutCompleted },
+    { label: "Fan-out failed", value: stats.counters.fanoutFailed },
+    { label: "GC started", value: stats.counters.gcStarted },
+    { label: "GC completed", value: stats.counters.gcCompleted },
+    { label: "GC failed", value: stats.counters.gcFailed },
+    { label: "GC interrupted", value: stats.counters.gcInterrupted },
     { label: "Messages", value: stats.storage.messages },
     { label: "Deliveries", value: stats.storage.deliveries },
     { label: "Unread", value: stats.storage.unread },
@@ -63,13 +96,47 @@ async function load(showLoading = true): Promise<void> {
   }
 }
 
+async function loadGcStatus(showLoading = true): Promise<void> {
+  gcController?.abort();
+  const current = new AbortController();
+  gcController = current;
+  if (showLoading) gcStatusLoading.value = true;
+  gcStatusError.value = null;
+  try {
+    const result = await fetchAdminMessageGcStatus(current.signal);
+    if (current.signal.aborted) return;
+    gcStatus.value = result;
+    gcStatusLoaded.value = true;
+  } catch (caught) {
+    if (current.signal.aborted) return;
+    gcStatusError.value = adminErrorMessage(caught, "gc");
+  } finally {
+    if (gcController === current) {
+      if (showLoading) gcStatusLoading.value = false;
+      gcController = null;
+    }
+  }
+}
+
+function onGcCompleted(): void {
+  void load(false);
+  void loadGcStatus(false);
+}
+
+function onEmailRetried(): void {
+  void load(false);
+}
+
 onMounted(() => {
   void load();
+  void loadGcStatus();
 });
 
 onBeforeUnmount(() => {
   controller?.abort();
   controller = null;
+  gcController?.abort();
+  gcController = null;
 });
 </script>
 
@@ -103,6 +170,11 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <section class="message-section" aria-labelledby="message-email-jobs-heading">
+        <h2 id="message-email-jobs-heading">Failed email jobs</h2>
+        <EmailJobsList @retried="onEmailRetried" />
+      </section>
+
       <section class="message-section" aria-labelledby="message-settings-heading">
         <h2 id="message-settings-heading">Settings</h2>
         <p v-if="data.settings === null" class="message-error">{{ data.settingsError }}</p>
@@ -126,9 +198,62 @@ onBeforeUnmount(() => {
         />
       </section>
 
+      <section class="message-section" aria-labelledby="message-gc-status-heading">
+        <h2 id="message-gc-status-heading">Cleanup status</h2>
+        <p v-if="gcStatusLoading && !gcStatusLoaded" class="message-loading" role="status">
+          Loading cleanup status...
+        </p>
+        <template v-else>
+          <p v-if="gcStatusError" class="message-error" role="alert">{{ gcStatusError }}</p>
+          <dl v-if="gcStatus" class="message-meta-list" aria-label="Cleanup status summary">
+            <div>
+              <dt>Run ID</dt>
+              <dd>{{ gcStatus.runId }}</dd>
+            </div>
+            <div>
+              <dt>Trigger</dt>
+              <dd>{{ gcStatus.trigger }}</dd>
+            </div>
+            <div>
+              <dt>State</dt>
+              <dd>{{ gcStatus.state }}</dd>
+            </div>
+            <div>
+              <dt>Started</dt>
+              <dd>{{ formatUtcTimestamp(gcStatus.startedAt) }}</dd>
+            </div>
+            <div>
+              <dt>Updated</dt>
+              <dd>{{ formatUtcTimestamp(gcStatus.updatedAt) }}</dd>
+            </div>
+            <div>
+              <dt>Finished</dt>
+              <dd>
+                {{
+                  gcStatus.finishedAt === null
+                    ? "Not finished"
+                    : formatUtcTimestamp(gcStatus.finishedAt)
+                }}
+              </dd>
+            </div>
+            <div>
+              <dt>Error code</dt>
+              <dd>{{ gcStatus.errorCode ?? "None" }}</dd>
+            </div>
+            <div v-for="field in GC_SUMMARY_FIELDS" :key="field.key">
+              <dt>{{ field.label }}</dt>
+              <dd>{{ gcStatus.result[field.key] }}</dd>
+            </div>
+          </dl>
+          <p v-else-if="!gcStatusError" class="message-empty">
+            No cleanup runs have been recorded yet.
+          </p>
+        </template>
+      </section>
+
       <section class="message-section" aria-labelledby="message-maintenance-heading">
         <h2 id="message-maintenance-heading">Maintenance</h2>
-        <GcForm @completed="load(false)" />
+        <GcForm @completed="onGcCompleted" />
       </section>
     </template>
   </div>

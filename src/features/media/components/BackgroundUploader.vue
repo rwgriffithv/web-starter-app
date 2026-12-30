@@ -10,6 +10,7 @@ const props = withDefaults(
   defineProps<{
     target: MediaPickerTarget;
     accept: string;
+    uploadTimeoutMs: number;
     initialBrowse?: MediaPickerBrowseResult | null;
     initialBrowseUnavailable?: boolean;
     initialTags?: MediaPickerTagPage | null;
@@ -30,6 +31,7 @@ const emit = defineEmits<{ changed: [] }>();
   <MediaPicker
     :target="props.target"
     :accept="props.accept"
+    :upload-timeout-ms="props.uploadTimeoutMs"
     :initial-browse="props.initialBrowse"
     :initial-browse-unavailable="props.initialBrowseUnavailable"
     :initial-tags="props.initialTags"

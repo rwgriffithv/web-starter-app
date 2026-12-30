@@ -6,7 +6,7 @@ import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
 import PaginationNav from "@/components/ui/PaginationNav.vue";
 import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
-import { fetchDeletedUsers, mapUserActionError, purgeUser } from "../api";
+import { describeAuthError, fetchDeletedUsers, mapUserActionError, purgeUser } from "../api";
 import type { DeletedUsersPageData, DeletedUserRow } from "../types";
 
 const route = useRoute();
@@ -28,10 +28,10 @@ async function load(): Promise<void> {
     const result = await fetchDeletedUsers(requestedPage.value, controller.signal);
     if (disposed) return;
     data.value = result;
-  } catch {
+  } catch (caught) {
     if (disposed) return;
     data.value = null;
-    error.value = "Deleted accounts could not be loaded right now.";
+    error.value = describeAuthError(caught, "Deleted accounts could not be loaded right now.");
   } finally {
     if (!disposed) loading.value = false;
   }

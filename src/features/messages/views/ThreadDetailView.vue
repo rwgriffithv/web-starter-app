@@ -7,6 +7,7 @@ import E2eeMessageContent from "../components/E2eeMessageContent.vue";
 import MessageNav from "../components/MessageNav.vue";
 import SecureMessageForm from "../components/SecureMessageForm.vue";
 import {
+  DELETED_E2EE_HISTORY_MESSAGE,
   INVALID_PAGE_LINK_MESSAGE,
   isAbortError,
   isInvalidPageLinkError,
@@ -104,6 +105,8 @@ const sourceApp = computed(
 const rootIsGroupLessE2ee = computed(
   () => thread.value?.groupId === undefined && rootProtection.value === "e2ee",
 );
+const groupDeleted = computed(() => data.value?.group?.deletedAt !== undefined);
+const deletedE2ee = computed(() => groupDeleted.value && effectiveProtection.value === "e2ee");
 const replyDisabledMessage = computed<string | undefined>(() => {
   if (canPost.value) return undefined;
   if (rootIsGroupLessE2ee.value) {
@@ -352,6 +355,9 @@ onBeforeUnmount(() => {
             Standalone thread on a group-less root: explicit managed or plaintext protection
             matching the root; flat replies only.
           </p>
+          <p v-if="deletedE2ee" class="message-notice">
+            {{ DELETED_E2EE_HISTORY_MESSAGE }}
+          </p>
           <p v-if="rootIsGroupLessE2ee" class="message-error">
             End-to-end encryption is not supported for standalone threads.
           </p>
@@ -380,6 +386,7 @@ onBeforeUnmount(() => {
                 :group-id="thread.groupId"
                 :viewer-auth-sub="auth.user.sub"
                 :own-wrap="ownWrap"
+                :group-deleted="deletedE2ee"
               />
             </template>
             <template v-else-if="rootContent.state === 'decoded'">
@@ -427,6 +434,7 @@ onBeforeUnmount(() => {
                     :root-message-id="thread.rootMessageId"
                     :viewer-auth-sub="auth.user.sub"
                     :own-wrap="ownWrap"
+                    :group-deleted="deletedE2ee"
                   />
                 </template>
                 <template v-else>

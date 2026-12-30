@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { readSessionProbe } from "../api";
+import { ApiError, readSessionProbe } from "../api";
 
 const pending = ref(false);
 const message = ref<string | null>(null);
@@ -15,8 +15,12 @@ async function probe(): Promise<void> {
     } else {
       message.value = `Authenticated as ${result.username ?? "unknown"}${result.isAdmin ? " (admin)" : ""}.`;
     }
-  } catch {
-    message.value = "Session probe failed.";
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503 && error.code === "auth_unavailable") {
+      message.value = "Session service is unavailable. Try again shortly.";
+    } else {
+      message.value = "Session probe failed.";
+    }
   } finally {
     pending.value = false;
   }

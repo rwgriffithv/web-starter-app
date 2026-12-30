@@ -31,6 +31,7 @@ const limit = ref(20);
 const loading = ref(true);
 const notFound = ref(false);
 const unavailable = ref(false);
+const unavailableMessage = ref("The auth service is unavailable. Try again shortly.");
 const listError = ref(false);
 const revokeAllState = ref<ActionState | null>(null);
 const revokeAllPending = ref(false);
@@ -58,6 +59,10 @@ async function load(): Promise<void> {
       notFound.value = true;
     } else {
       unavailable.value = true;
+      unavailableMessage.value = describeAuthError(
+        caught,
+        "The auth service is unavailable. Try again shortly.",
+      );
     }
     sessions.value = null;
   } finally {
@@ -129,7 +134,7 @@ function onRetry(): void {
   <NotFoundView v-if="notFound" />
   <template v-else-if="unavailable">
     <PageHeader title="User Sessions" description="Sessions for this account." />
-    <p class="admin-note">The auth service is unavailable. Try again shortly.</p>
+    <p class="admin-note">{{ unavailableMessage }}</p>
     <button type="button" class="btn btn-outline" @click="onRetry">Retry</button>
   </template>
   <template v-else>

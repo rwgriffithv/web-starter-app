@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
+import { sanitizeRedirect } from "@/features/auth/redirect";
 import { useAuthStore } from "@/features/auth/store";
 import NotFoundView from "@/components/ui/NotFoundView.vue";
 import "../routes";
@@ -33,6 +34,12 @@ const routes: RouteRecordRaw[] = [
     name: "login",
     component: () => import("@/features/auth/views/LoginView.vue"),
     meta: { title: "Sign In", layout: "site" },
+  },
+  {
+    path: "/auth-unavailable",
+    name: "auth-unavailable",
+    component: () => import("@/features/auth/views/AuthUnavailableView.vue"),
+    meta: { title: "Session unavailable", layout: "site", robotsNoIndex: true },
   },
   {
     path: "/verify",
@@ -211,8 +218,19 @@ export const router = createRouter({
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   await auth.ensureLoaded();
-  if (to.meta.requiresAdmin && !auth.isAdmin) {
-    return { path: "/login" };
+  if (to.path === "/auth-unavailable") {
+    if (!auth.unavailable) {
+      return sanitizeRedirect(to.query.redirect);
+    }
+    return true;
+  }
+  if (to.meta.requiresAdmin) {
+    if (auth.isAdmin) return true;
+    if (auth.user) return { path: "/" };
+    if (auth.unavailable) {
+      return { name: "auth-unavailable", query: { redirect: to.fullPath } };
+    }
+    return { path: "/login", query: { redirect: to.fullPath } };
   }
   if (to.path === "/login" && auth.isAdmin) {
     return { path: "/admin" };

@@ -36,10 +36,13 @@ async function load(): Promise<void> {
     limit.value = result.limit || 20;
     page.value = clampPage(result.page, result.total, limit.value);
     sessions.value = result.items;
-  } catch {
+  } catch (caught) {
     if (disposed) return;
     sessions.value = null;
-    error.value = "Auth service unavailable, or this session could not be listed.";
+    error.value = describeAuthError(
+      caught,
+      "Auth service unavailable, or this session could not be listed.",
+    );
   } finally {
     if (!disposed) loading.value = false;
   }

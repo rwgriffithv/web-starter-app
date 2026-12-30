@@ -62,12 +62,16 @@ import {
   type MediaDeliveryView,
   type MediaUrlScope,
 } from "@/lib/media-delivery";
-import { errorCodeFromBody } from "./uploadErrors";
+import { errorCodeFromBody, formatUploadTimeout } from "./uploadErrors";
 
 const WINDOW_MEDIA_CONTEXT = "web-starter-app";
 
 function isVisibility(value: unknown): value is MediaVisibility {
   return value === "public" || value === "private";
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return isFiniteNumber(value) && Number.isInteger(value) && value > 0;
 }
 
 function isKind(value: unknown): value is MediaKind {
@@ -364,8 +368,11 @@ function pickFromRecord(record: Record<string, unknown>, keys: string[]): unknow
   return undefined;
 }
 
-function normalizeAdminMediaPage(raw: unknown): AdminMediaPageData {
-  const record = isRecord(raw) ? raw : {};
+function normalizeAdminMediaPage(raw: unknown): AdminMediaPageData | null {
+  if (!isRecord(raw)) return null;
+  const record = raw;
+  const uploadTimeoutMs = record.uploadTimeoutMs;
+  if (!isPositiveInteger(uploadTimeoutMs)) return null;
   const backgrounds = isRecord(record.backgrounds) ? record.backgrounds : null;
   const picker = isRecord(record.picker) ? record.picker : null;
   const homeBackgroundRaw =
@@ -403,6 +410,7 @@ function normalizeAdminMediaPage(raw: unknown): AdminMediaPageData {
     pickerTags: toTagsPreload(tagsRaw, record.pickerTagsUnavailable ?? record.tagsUnavailable),
     mediaSettings,
     stats: normalizeStats(record.stats),
+    uploadTimeoutMs,
   };
 }
 
@@ -456,8 +464,11 @@ function normalizeAdminMediaLibrary(
   raw: unknown,
   query: MediaLibraryQuery,
   fallbackLimit: number,
-): AdminMediaLibraryData {
-  const record = isRecord(raw) ? raw : {};
+): AdminMediaLibraryData | null {
+  if (!isRecord(raw)) return null;
+  const record = raw;
+  const uploadTimeoutMs = record.uploadTimeoutMs;
+  if (!isPositiveInteger(uploadTimeoutMs)) return null;
   const pageSource = isRecord(record.page) ? record.page : record;
   const items: MediaLibraryItem[] = [];
   if (Array.isArray(pageSource.items)) {
@@ -523,6 +534,7 @@ function normalizeAdminMediaLibrary(
     tagPage,
     tagsUnavailable: record.tagsUnavailable === true,
     uploadMaxParallel,
+    uploadTimeoutMs,
     listError,
   };
 }
@@ -609,7 +621,9 @@ export async function fetchAdminBackground(
 
 export async function fetchAdminMediaPage(signal?: AbortSignal): Promise<AdminMediaPageData> {
   const raw = await apiGet<unknown>("/api/admin/media", signal);
-  return normalizeAdminMediaPage(raw);
+  const page = normalizeAdminMediaPage(raw);
+  if (page === null) throw new ApiError(200, "invalid_response");
+  return page;
 }
 
 export async function fetchAdminMediaLibrary(
@@ -628,7 +642,9 @@ export async function fetchAdminMediaLibrary(
   }
   params.set("limit", String(limit));
   const raw = await apiGet<unknown>(appendQuery("/api/admin/media/library", params), signal);
-  return normalizeAdminMediaLibrary(raw, query, limit);
+  const library = normalizeAdminMediaLibrary(raw, query, limit);
+  if (library === null) throw new ApiError(200, "invalid_response");
+  return library;
 }
 
 export async function fetchAdminMediaAsset(
@@ -879,6 +895,7 @@ export class BackgroundUploadError extends Error {
 export interface BackgroundUploadOptions {
   target: "home" | "admin";
   file: File;
+  timeoutMs: number;
   onProgress?: (percent: number) => void;
   signal?: AbortSignal;
 }
@@ -890,7 +907,7 @@ export interface BackgroundUploadOptions {
 export function uploadBackgroundFile(
   options: BackgroundUploadOptions,
 ): Promise<{ assetId: string }> {
-  const { target, file, onProgress, signal } = options;
+  const { target, file, timeoutMs, onProgress, signal } = options;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let settled = false;
@@ -920,7 +937,7 @@ export function uploadBackgroundFile(
       `/api/admin/media/upload?target=${target}&filename=${encodeURIComponent(file.name)}`,
     );
     xhr.setRequestHeader("content-type", file.type || "application/octet-stream");
-    xhr.timeout = 10 * 60_000;
+    xhr.timeout = timeoutMs;
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
         onProgress?.(Math.round((event.loaded / event.total) * 100));
@@ -976,7 +993,7 @@ export function uploadBackgroundFile(
         reject(
           new BackgroundUploadError(
             "timeout",
-            "The media service did not respond in time. The upload may have completed; refresh to check.",
+            `Upload exceeded the server-enforced limit of ${formatUploadTimeout(timeoutMs)}. Larger transfers are unsupported. The upload may have completed; refresh to check.`,
           ),
         ),
       );

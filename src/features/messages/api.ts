@@ -1,4 +1,6 @@
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost, apiPut } from "@/api/client";
+
+export { ApiError };
 import { isRecord } from "@/lib/guards";
 import { isMessageContentProtection } from "@/lib/message-crypto-protocol";
 import type {
@@ -907,9 +909,10 @@ export function normalizeOutboxListData(raw: unknown): OutboxListData {
   return result;
 }
 
-async function normalizeOutboxDetailData(raw: unknown): Promise<OutboxDetailData> {
+export async function normalizeOutboxDetailData(raw: unknown): Promise<OutboxDetailData> {
   const r = asRecord(raw);
   if (r === null) throw new ApiError(502, "invalid_response");
+  if (typeof r.groupDeleted !== "boolean") throw new ApiError(502, "invalid_response");
   const detailSource = firstRecord(r.detail) ?? r;
   const messageRaw = detailSource.message;
   if (messageRaw === undefined) throw new ApiError(502, "invalid_response");
@@ -945,6 +948,7 @@ async function normalizeOutboxDetailData(raw: unknown): Promise<OutboxDetailData
     detail,
     labels: normalizeLabelMap(r.labels ?? r.userLabels ?? r.users),
     ownWrap: normalizeWrap(r.ownWrap ?? r.own_wrap ?? r.wrap ?? firstRecord(r.crypto)?.ownWrap),
+    groupDeleted: r.groupDeleted,
   };
   const catalog = normalizeCatalog(r);
   setOptional(result, "catalog", catalog);
