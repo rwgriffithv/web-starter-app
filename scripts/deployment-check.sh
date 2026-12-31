@@ -306,9 +306,10 @@ section "Stack status and images"
 run_check "All long-running services are healthy/running" check_stack_status
 
 check_images() {
-  local ok=0 svc image expected_tunnel expected_caddy base cid local_id container_id
-  local expected_tunnel_id actual_tunnel_id actual_caddy
-  for svc in postgres app media auth speech message caddy; do
+  local ok=0 svc image expected_tunnel expected_caddy expected_postgres base cid local_id container_id
+  local expected_tunnel_id actual_tunnel_id actual_caddy actual_postgres
+  local expected_postgres_id actual_postgres_id
+  for svc in app media auth speech message caddy; do
     image="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-${svc}:latest"
     local_id="$(docker image inspect "$image" --format '{{.Id}}' 2>/dev/null || true)"
     if [[ -z "$local_id" ]]; then
@@ -335,6 +336,20 @@ check_images() {
       ok=1
     fi
   done
+
+  expected_postgres="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*\).*/\1/p' "$PROJECT_DIR/docker-compose.yml" | head -n1)"
+  cid="$(service_cid postgres)"
+  actual_postgres="$(docker inspect "$cid" --format '{{.Config.Image}}' 2>/dev/null || true)"
+  expected_postgres_id="$(docker image inspect "$expected_postgres" --format '{{.Id}}' 2>/dev/null || true)"
+  actual_postgres_id="$(docker inspect "$cid" --format '{{.Image}}' 2>/dev/null || true)"
+  info "PostgreSQL image: ${actual_postgres:-unknown} (expected ${expected_postgres:-unknown})"
+  if [[ -z "$expected_postgres" || "$actual_postgres" != "$expected_postgres" ||
+    -z "$expected_postgres_id" || "$actual_postgres_id" != "$expected_postgres_id" ]]; then
+    warn "PostgreSQL container is not using the current compose-pinned image"
+    ok=1
+  else
+    info "OK: postgres container uses current $expected_postgres"
+  fi
 
   expected_tunnel="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(cloudflare\/cloudflared:[^[:space:]]*\).*/\1/p' "$PROJECT_DIR/docker-compose.yml" | head -n1)"
   cid="$(service_cid tunnel)"
@@ -495,6 +510,10 @@ check_credentials() {
 
   for key in POSTGRES_PASSWORD AUTH_DB_PASSWORD MEDIA_DB_PASSWORD MESSAGE_DB_PASSWORD SPEECH_DB_PASSWORD APP_DB_PASSWORD; do
     if ! check_env_presence postgres "$key" present; then ok=1; fi
+  done
+  for key in DATABASE_URL ADMIN_PASSWORD TUNNEL_TOKEN MESSAGE_CONTENT_KEY MESSAGE_CURSOR_KEY \
+    MEDIA_API_TOKEN AUTH_API_TOKEN SPEECH_API_TOKEN MESSAGE_API_TOKEN; do
+    if ! check_env_presence postgres "$key" absent; then ok=1; fi
   done
 
   for key in MEDIA_API_TOKEN AUTH_API_TOKEN SPEECH_API_TOKEN MESSAGE_API_TOKEN; do
