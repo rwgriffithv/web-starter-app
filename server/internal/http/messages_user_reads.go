@@ -539,7 +539,7 @@ func (s *Server) handleMessageThreadDetail(w http.ResponseWriter, r *http.Reques
 	var rootItem any
 	if thread.GroupID != nil {
 		if item, rootErr := s.findGroupRootItem(ctx, token, scope, *thread.GroupID, thread.RootMessageID); rootErr == nil && item != nil {
-			rootItem = map[string]any{"message": s.decodeMessageForServerView(item.Message), "delivery": item.Delivery, "thread": item.Thread}
+			rootItem = s.messageListItems([]clients.MessageListItem{*item})[0]
 		}
 	} else if outbox, rootErr := s.Message.GetOutboxItem(ctx, token, thread.RootMessageID, clients.OutboxDetailOptions{}); rootErr == nil {
 		rootItem = map[string]any{"message": s.decodeMessageForServerView(outbox.Message)}

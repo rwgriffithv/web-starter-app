@@ -182,13 +182,20 @@ func parseUploadCapabilityBody(raw any) (maxBytes *int64, visibility string, kin
 	if !isMap {
 		return nil, "", nil, nil, false
 	}
+	for key := range record {
+		switch key {
+		case "visibility", "maxBytes", "kind", "ttl":
+		default:
+			return nil, "", nil, nil, false
+		}
+	}
 	vis, _ := record["visibility"].(string)
 	if vis != "public" && vis != "private" {
 		return nil, "", nil, nil, false
 	}
 	visibility = vis
 	if rawMax, present := record["maxBytes"]; present {
-		value, isNum := jsonNumber(rawMax)
+		value, isNum := strictJSONNumber(rawMax)
 		if !isNum || value < 1 || value != float64(int64(value)) {
 			return nil, "", nil, nil, false
 		}
@@ -203,7 +210,7 @@ func parseUploadCapabilityBody(raw any) (maxBytes *int64, visibility string, kin
 		kind = &value
 	}
 	if rawTTL, present := record["ttl"]; present {
-		value, isNum := jsonNumber(rawTTL)
+		value, isNum := strictJSONNumber(rawTTL)
 		if !isNum || value < mediaUploadMinTTL || value > mediaUploadMaxTTL || value != float64(int64(value)) {
 			return nil, "", nil, nil, false
 		}

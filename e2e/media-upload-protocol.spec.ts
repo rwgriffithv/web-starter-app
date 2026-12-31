@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page, type Route } from "@playwright/test";
@@ -155,7 +156,6 @@ async function installProtocolRoutes(
 ): Promise<void> {
   const { uploads } = options;
   const firstChunkAttempts = new Map<string, number>();
-  let nextUploadSeq = 0;
   await page.route("**/media/uploads**", async (route) => {
     recordRequest(route, harness);
     const request = route.request();
@@ -171,9 +171,8 @@ async function installProtocolRoutes(
         body = {};
       }
       const filename = body.filename ?? "upload.png";
-      nextUploadSeq += 1;
       const upload: UploadState = {
-        uploadId: nextUploadSeq.toString(16).padStart(32, "0"),
+        uploadId: randomBytes(16).toString("hex"),
         length: body.length ?? 0,
         chunkSize: CHUNK_SIZE,
         offset: 0,
@@ -262,9 +261,6 @@ async function installProtocolRoutes(
 
     if (method === "DELETE" && pathname === `${base}/${upload.uploadId}`) {
       harness.deletes.push(upload.uploadId);
-      uploads.delete(
-        [...uploads.entries()].find(([, entry]) => entry.uploadId === upload.uploadId)?.[0] ?? "",
-      );
       await route.fulfill({ status: 204 });
       return;
     }

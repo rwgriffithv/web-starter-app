@@ -1284,6 +1284,20 @@ async function cleanupUploadSession(base: string, uploadId: string, token: strin
   }
 }
 
+function cleanupUploadSessionOnUnload(base: string, uploadId: string, token: string): void {
+  if (!MEDIA_UPLOAD_ID_PATTERN.test(uploadId)) return;
+  try {
+    void fetch(`${base}/${uploadId}`, {
+      method: "DELETE",
+      headers: uploadAuthHeaders(token),
+      credentials: "same-origin",
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    // Cleanup is best-effort; the server expires abandoned sessions.
+  }
+}
+
 export interface CapabilityUploadOptions {
   file: File;
   capability: UploadCapability;
@@ -1333,8 +1347,18 @@ export async function uploadCapabilityFile(
   let uploadId: string | null = null;
   let lastState: MediaUploadState | null = null;
   let terminal = false;
+  let cleanupStarted = false;
   let length = file.size;
   let chunkSize = 0;
+  const onPageHide = (): void => {
+    if (uploadId === null || terminal || lastState !== "active" || cleanupStarted) return;
+    cleanupStarted = true;
+    cleanupUploadSessionOnUnload(base, uploadId, capability.token);
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("beforeunload", onPageHide);
+    window.addEventListener("pagehide", onPageHide);
+  }
   try {
     const createBody: Record<string, unknown> = {
       length,
@@ -1469,13 +1493,18 @@ export async function uploadCapabilityFile(
       error instanceof MediaUploadError
         ? error
         : new MediaUploadError(0, "invalid_response", { kind: "invalid_response" });
-    if (uploadId !== null && !terminal && lastState === "active") {
+    if (uploadId !== null && !terminal && lastState === "active" && !cleanupStarted) {
+      cleanupStarted = true;
       await cleanupUploadSession(base, uploadId, capability.token);
     }
     throw uploadError;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onCallerAbort);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener("pagehide", onPageHide);
+    }
   }
 }
 

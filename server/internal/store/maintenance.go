@@ -110,8 +110,8 @@ func (s *Store) MaintenanceBatch(ctx context.Context, owner, runID, claimToken s
 		deletedLimits, _ = result.RowsAffected()
 		_, err = tx.ExecContext(ctx,
 			`UPDATE maintenance_status
-			 SET prepared_sends_pruned = prepared_sends_pruned + $4,
-			     rate_limit_buckets_pruned = rate_limit_buckets_pruned + $5
+			 SET prepared_sends_pruned = prepared_sends_pruned + $2,
+			     rate_limit_buckets_pruned = rate_limit_buckets_pruned + $3
 			 WHERE id = 1 AND claim_token = $1`,
 			claimToken, deletedPrepared, deletedLimits)
 		return err

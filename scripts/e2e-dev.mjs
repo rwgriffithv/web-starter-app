@@ -256,6 +256,7 @@ async function main() {
     DEV_BIN_DIR: binDir,
     E2E_SKIP_GO_BUILD: "1",
     PUBLIC_ORIGIN: `http://127.0.0.1:${vitePort}`,
+    AUTH_ISSUER: `http://127.0.0.1:${vitePort}`,
     DATABASE_URL: process.env.E2E_APP_DATABASE_URL,
     AUTH_DATABASE_URL: process.env.E2E_AUTH_DATABASE_URL,
     MEDIA_DATABASE_URL: process.env.E2E_MEDIA_DATABASE_URL,

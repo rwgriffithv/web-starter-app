@@ -689,6 +689,7 @@ func TestRouteContractPopulatedFixturesMatchHandlers(t *testing.T) {
 	t.Run("messages configured reads", func(t *testing.T) {
 		message := messagesTestMessage("msg-1", "e2ee", nil)
 		message["senderAuthSub"] = "sub-user"
+		message["idempotencyKey"] = "idem-1"
 		delivery := map[string]any{
 			"id": "del-1", "messageId": "msg-1", "recipientAuthSub": "sub-user",
 			"state": "unread", "createdAt": 100, "updatedAt": 100,

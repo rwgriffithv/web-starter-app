@@ -83,27 +83,38 @@ func (s *Store) AcquireAdminRemovalLease(ctx context.Context, owner, claimToken 
 
 func (s *Store) revokeExpiredAdminRemovalLease(ctx context.Context) (bool, error) {
 	var pid sql.NullInt64
+	evicted := false
 	err := s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
-			`UPDATE admin_removal_lease
-			 SET owner = '', claim_token = md5(random()::text || clock_timestamp()::text),
-			     lease_expires_at = NULL, holder_backend_pid = NULL, updated_at = now()
+			`SELECT holder_backend_pid
+			 FROM admin_removal_lease
 			 WHERE id = 1
 			   AND lease_expires_at IS NOT NULL
 			   AND lease_expires_at <= now()
-			 RETURNING holder_backend_pid`).Scan(&pid)
+			 FOR UPDATE`).Scan(&pid)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE admin_removal_lease
+			 SET owner = '', claim_token = md5(random()::text || clock_timestamp()::text),
+			     lease_expires_at = NULL, holder_backend_pid = NULL, updated_at = now()
+			 WHERE id = 1`); err != nil {
+			return err
+		}
+		evicted = true
+		return nil
 	})
 	if err != nil {
 		return false, err
 	}
-	if !pid.Valid {
+	if !evicted {
 		return false, nil
 	}
-	if pid.Int64 > 0 {
+	if pid.Valid && pid.Int64 > 0 {
 		_, _ = s.db.ExecContext(ctx, `SELECT pg_terminate_backend($1)`, pid.Int64)
 	}
 	return true, nil

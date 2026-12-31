@@ -104,6 +104,25 @@ func jsonNumber(value any) (float64, bool) {
 	return 0, false
 }
 
+// strictJSONNumber accepts JSON numbers only; string coercion is not part of
+// current-shape request bodies.
+func strictJSONNumber(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return v, true
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	}
+	return 0, false
+}
+
 // parseSettingsPatch accepts either { "settings": {"key": number} } or form
 // field names { "setting_key": number }. Invalid values are returned by key.
 func parseSettingsPatch(raw any) (map[string]float64, []string, bool) {

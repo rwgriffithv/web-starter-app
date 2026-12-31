@@ -1336,14 +1336,18 @@ func TestPickerUploadAndFinalizeVisibilityPolicy(t *testing.T) {
 			want   string
 		}{{"home", "public"}, {"admin", "private"}} {
 			var gotVisibility string
+			protocol := uploadProtocolTestHandler(assetID, 4)
 			server, _ := newMediaTestServer(t, func(call mediaTestCall, w http.ResponseWriter, r *http.Request) {
-				if call.Method != http.MethodPost || call.Path != "/media/api/v1/media" {
-					t.Fatalf("unexpected call %+v", call)
+				if call.Method == http.MethodPost && call.Path == "/media/uploads" {
+					var created struct {
+						Visibility string `json:"visibility"`
+					}
+					if err := json.Unmarshal([]byte(call.Body), &created); err != nil {
+						t.Fatalf("decode create body %q: %v", call.Body, err)
+					}
+					gotVisibility = created.Visibility
 				}
-				gotVisibility = r.Header.Get("X-Visibility")
-				writeJSONBody(w, http.StatusOK, mustJSONString(t, map[string]any{
-					"id": assetID, "kind": "image", "mime": "image/png",
-				}))
+				protocol(call, w, r)
 			})
 			req := httptest.NewRequest(http.MethodPost, "http://app.test/api/admin/media/upload?target="+tc.target+"&filename=x.png", bytes.NewBufferString("png"))
 			req.Host = "app.test"

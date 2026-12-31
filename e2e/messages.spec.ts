@@ -326,13 +326,13 @@ async function waitForThreadDeliveries(
 }
 
 async function markFanoutFailed(messageId: string): Promise<void> {
-  const now = Math.floor(Date.now() / 1000);
-  const rows = await queryMessage<{ id: string }>(
+  const now = new Date();
+  const rows = await queryMessage<{ message_id: string }>(
     `UPDATE fanout_jobs
      SET state = 'failed', failed_at = $1, next_attempt_at = NULL,
          leased_until = NULL, claim_token = NULL, last_error = 'e2e_injected_failure'
      WHERE message_id = $2
-     RETURNING id`,
+     RETURNING message_id`,
     [now, messageId],
   );
   expect(rows).toHaveLength(1);
@@ -1416,7 +1416,7 @@ test("recipient preferences, address verification preservation, metadata-only SM
       mutedThread: [recipient.sub, sender.sub],
     },
   });
-  expect(apiCanonical.status).toBe(200);
+  expect(apiCanonical.status, apiCanonical.text).toBe(200);
   const canonicalPreferences = preferencesOf(apiCanonical.body);
   expect(canonicalPreferences).toEqual({
     direct: true,
@@ -1672,7 +1672,7 @@ test("recipient preferences, address verification preservation, metadata-only SM
          last_error = $1, updated_at = $2
      WHERE id = $3
      RETURNING id`,
-    [failedMarker, Math.floor(Date.now() / 1000), emailJobId],
+    [failedMarker, new Date(), emailJobId],
   );
   expect(updatedEmailJobs).toHaveLength(1);
 
@@ -1769,9 +1769,10 @@ test("P19 board-style plaintext group with flat first-reply threads, group-less 
   const tables = await queryMessage<{ name: string }>(
     "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name",
   );
-  expect(tables).toHaveLength(20);
+  expect(tables).toHaveLength(22);
   const tableNames = tables.map((row) => row.name);
   expect(tableNames).toContain("gc_run_state");
+  expect(tableNames).toContain("fanout_jobs");
   expect(tableNames.some((name) => /board|conversation|nested/i.test(name))).toBe(false);
   const [boardRoot] = await queryMessage<{
     id: string;
@@ -2631,7 +2632,7 @@ test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site
     await client.query(
       `INSERT INTO message_crypto_identities
        (auth_sub, public_identity_json, fingerprint, suite, created_at)
-       VALUES ($1, '{}', $2, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 1)`,
+       VALUES ($1, '{}', $2, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', to_timestamp(1))`,
       [authSub, fingerprint],
     );
     await client.query(
@@ -2639,7 +2640,7 @@ test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site
        (auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
         ciphertext, version, updated_at)
        VALUES ($1, $2, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 'PBKDF2-SHA-256',
-        600000, $3, $4, 'A', 1, 1)`,
+        600000, $3, $4, 'A', 1, to_timestamp(1))`,
       [authSub, fingerprint, base64url22, "A".repeat(16)],
     );
     await client.query(
@@ -2647,14 +2648,14 @@ test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site
        (group_id, recipient_auth_sub, suite, recipient_fingerprint,
         ephemeral_public_key, nonce, wrapped_key, created_by_auth_sub, created_at)
        VALUES ('g1', $1, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', $2,
-        $3, $4, $5, $1, 1)`,
+        $3, $4, $5, $1, to_timestamp(1))`,
       [authSub, fingerprint, "A".repeat(43), "A".repeat(16), "A".repeat(64)],
     );
     await client.query(
       `INSERT INTO message_prepared_sends
        (auth_sub, route, idempotency_key, request_hash, content_protection,
         content_envelope, created_at, expires_at)
-       VALUES ($1, 'message.group.send', 'wipe-key', $2, 'plaintext', 'AAAA', 1, 2)`,
+       VALUES ($1, 'message.group.send', 'wipe-key', $2, 'plaintext', 'AAAA', to_timestamp(1), to_timestamp(2))`,
       [authSub, fingerprint],
     );
 

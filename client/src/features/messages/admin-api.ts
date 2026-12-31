@@ -147,6 +147,11 @@ function requireCatalogState(value: Record<string, unknown>): MessageLabelCatalo
   return parseLabelCatalogStateField(value.catalog);
 }
 
+function requireLabelCatalogState(value: Record<string, unknown>): MessageLabelCatalogState {
+  if (!("labelCatalog" in value)) throw new AdminPayloadError();
+  return parseLabelCatalogStateField(value.labelCatalog);
+}
+
 function requireNonAdminCap(value: unknown): number {
   if (typeof value !== "number") throw new AdminPayloadError();
   const parsed = parseGroupNonAdminCap(value);
@@ -168,7 +173,7 @@ function requireErrorText(value: unknown, label: string): string {
 
 function parseAdminMessagesPageData(value: unknown): AdminMessagesPageData {
   if (!isRecord(value)) throw new AdminPayloadError();
-  const labelCatalog = requireCatalogState(value);
+  const labelCatalog = requireLabelCatalogState(value);
   const nonAdminCap = requireNonAdminCap(value.nonAdminCap);
   const maxGroups = requirePositiveInt(value.maxGroups, "messages page");
   const maxThreads = requirePositiveInt(value.maxThreads, "messages page");
