@@ -444,11 +444,32 @@ function requireDatabaseUrl(label, env) {
 }
 
 function ensureDevAuthKeys(binary, env) {
-  if (fs.existsSync(path.join(env.AUTH_KEY_DIR, "keys.json"))) return;
+  const operationId = "local-dev-provision";
+  const kind = "provision";
+  const keyDir = env.AUTH_KEY_DIR;
+  const markerPath = path.join(keyDir, "pending-operation.json");
+  const hasKeys = fs.existsSync(path.join(keyDir, "keys.json"));
+  if (fs.existsSync(markerPath)) {
+    let marker;
+    try {
+      marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fatal(`auth key pending-operation marker is unreadable (${markerPath}): ${detail}`);
+    }
+    if (marker?.operationId !== operationId || marker?.kind !== kind) {
+      fatal(
+        `auth key directory has an unfinished ${marker?.kind ?? "unknown"} operation; resolve pending-operation.json before starting dev`,
+      );
+    }
+    console.log("[dev] resuming interrupted local auth key provisioning...");
+  } else if (hasKeys) {
+    return;
+  }
   for (const command of ["provision", "finalize"]) {
     const result = spawnSync(
       binary,
-      ["keys", command, "--operation-id", "local-dev-provision", "--kind", "provision"],
+      ["keys", command, "--operation-id", operationId, "--kind", kind],
       { env, stdio: "inherit", cwd: path.join("web-deploy-env", "services", "auth-server") },
     );
     if (result.error) fatal(`auth key ${command} failed: ${result.error.message}`);
