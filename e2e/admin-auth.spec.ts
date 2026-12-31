@@ -1,8 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { adminCredentials } from "./credentials";
 
-const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } =
-  adminCredentials();
+const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = adminCredentials();
 
 async function login(page: Page): Promise<void> {
   await page.goto("/login");
@@ -12,9 +11,7 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/admin/);
 }
 
-test("redirects to login with a deep link when accessing admin without auth", async ({
-  page,
-}) => {
+test("redirects to login with a deep link when accessing admin without auth", async ({ page }) => {
   await page.goto("/admin");
   await expect(page).toHaveURL("/login?redirect=/admin");
 });

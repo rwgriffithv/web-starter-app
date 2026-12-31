@@ -1,14 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { adminCredentials } from "./credentials";
 
-const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } =
-  adminCredentials();
+const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = adminCredentials();
 
-async function loginAs(
-  page: Page,
-  username: string,
-  password: string,
-): Promise<void> {
+async function loginAs(page: Page, username: string, password: string): Promise<void> {
   await page.goto("/login");
   await page.fill("input[name=username]", username);
   await page.fill("input[name=password]", password);
@@ -78,10 +73,7 @@ test("a removed username stays reserved until the tombstone is permanently delet
   await page.getByRole("button", { name: "Create user" }).click();
   await expect(page.locator("tr", { hasText: username })).toBeVisible();
 
-  await page
-    .locator("tr", { hasText: username })
-    .getByRole("button", { name: "Remove" })
-    .click();
+  await page.locator("tr", { hasText: username }).getByRole("button", { name: "Remove" }).click();
   await expect(page.locator("tr", { hasText: username })).toHaveCount(0);
 
   // The username is reserved: creation is refused until it is purged.
@@ -89,9 +81,7 @@ test("a removed username stays reserved until the tombstone is permanently delet
   await page.fill("#new-user-name", "E2E Reserved Again");
   await page.fill("#new-user-password", password);
   await page.getByRole("button", { name: "Create user" }).click();
-  await expect(
-    page.getByText("That username belongs to a deleted account."),
-  ).toBeVisible();
+  await expect(page.getByText("That username belongs to a deleted account.")).toBeVisible();
 
   // A deliberate permanent delete frees the username for reuse.
   await page.goto("/admin/users/deleted");
@@ -108,9 +98,6 @@ test("a removed username stays reserved until the tombstone is permanently delet
   await expect(page.locator("tr", { hasText: username })).toBeVisible();
 
   // Leave the suite clean.
-  await page
-    .locator("tr", { hasText: username })
-    .getByRole("button", { name: "Remove" })
-    .click();
+  await page.locator("tr", { hasText: username }).getByRole("button", { name: "Remove" }).click();
   await expect(page.locator("tr", { hasText: username })).toHaveCount(0);
 });

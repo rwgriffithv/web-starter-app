@@ -88,13 +88,7 @@ test("the management token never reaches browser HTML or capability responses", 
   });
 
   expect(Object.keys(withPhrases).sort()).toEqual(
-    [
-      "modes",
-      "stt",
-      "tts",
-      "phrases",
-      ...(withPhrases.interrupt ? ["interrupt"] : []),
-    ].sort(),
+    ["modes", "stt", "tts", "phrases", ...(withPhrases.interrupt ? ["interrupt"] : [])].sort(),
   );
   expect(withPhrases.modes[0]).toBe("stt");
   expect(withPhrases.modes).toContain("phrases");

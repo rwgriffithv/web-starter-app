@@ -250,9 +250,7 @@ export function decodeCapturedMail(mail: CapturedMail): DecodedCapturedMail {
  * envelope recipient and decoded subject. Prior verification tokens can be
  * excluded so a resend must produce a distinct message.
  */
-export async function waitForMail(
-  options: WaitForMailOptions,
-): Promise<DecodedCapturedMail> {
+export async function waitForMail(options: WaitForMailOptions): Promise<DecodedCapturedMail> {
   const timeoutMs = options.timeoutMs ?? 15_000;
   const deadline = Date.now() + timeoutMs;
   const recipient = options.to.toLowerCase();
@@ -266,10 +264,7 @@ export async function waitForMail(
       const decoded = decodeCapturedMail(mail);
       const envelopeRecipients = mail.to.map((value) => value.toLowerCase());
       const headerRecipients = decoded.recipients.map((value) => value.toLowerCase());
-      if (
-        !envelopeRecipients.includes(recipient) &&
-        !headerRecipients.includes(recipient)
-      ) {
+      if (!envelopeRecipients.includes(recipient) && !headerRecipients.includes(recipient)) {
         continue;
       }
       if (decoded.subject !== options.subject) continue;
@@ -308,10 +303,7 @@ export async function getAdminIdentity(): Promise<AdminIdentity> {
   if (cachedAdminIdentity) return cachedAdminIdentity;
   const { username } = adminCredentials();
   let match: AdminIdentity | null = null;
-  for (const query of [
-    `username=${encodeURIComponent(username)}`,
-    "limit=200",
-  ]) {
+  for (const query of [`username=${encodeURIComponent(username)}`, "limit=200"]) {
     const response = await authAdmin(`/auth/api/v1/admin/users?${query}`);
     const payload = await readJson(response, "auth admin user lookup");
     const items =
@@ -400,9 +392,7 @@ interface AuthUserListingItem {
 async function listVisibleAuthUsers(): Promise<AuthUserListingItem[]> {
   const users: AuthUserListingItem[] = [];
   for (let offset = 0; offset < 10_000; offset += 200) {
-    const response = await authAdmin(
-      `/auth/api/v1/admin/users?limit=200&offset=${offset}`,
-    );
+    const response = await authAdmin(`/auth/api/v1/admin/users?limit=200&offset=${offset}`);
     const payload = await readJson(response, "auth admin user list");
     if (
       typeof payload !== "object" ||
@@ -438,9 +428,7 @@ async function listVisibleAuthUsers(): Promise<AuthUserListingItem[]> {
 /** Resolve an active auth account's sub by username for local assertions. */
 export async function getAuthUserSub(username: string): Promise<string> {
   const users = await listVisibleAuthUsers();
-  const match = users.find(
-    (user) => user.username.toLowerCase() === username.toLowerCase(),
-  );
+  const match = users.find((user) => user.username.toLowerCase() === username.toLowerCase());
   if (!match) {
     throw new Error(`could not resolve the auth sub for "${username}"`);
   }
@@ -581,10 +569,7 @@ export async function getMessageServiceStats(): Promise<MessageServiceStats> {
     throw new Error("message service stats returned an unexpected payload");
   }
   const storage = (payload as { storage: Record<string, unknown> }).storage;
-  if (
-    typeof storage.addresses !== "number" ||
-    typeof storage.preferences !== "number"
-  ) {
+  if (typeof storage.addresses !== "number" || typeof storage.preferences !== "number") {
     throw new Error("message service stats omitted address counts");
   }
   return {
@@ -631,12 +616,9 @@ export interface ServiceSendInput {
  * required explicit plaintext envelope contract. Service sends are not part of
  * the human admin's outbox.
  */
-export async function sendServiceMessage(
-  input: ServiceSendInput,
-): Promise<ServiceSendResult> {
+export async function sendServiceMessage(input: ServiceSendInput): Promise<ServiceSendResult> {
   const idempotencyKey =
-    input.idempotencyKey ??
-    `service-${runId}-${crypto.randomBytes(6).toString("hex")}`;
+    input.idempotencyKey ?? `service-${runId}-${crypto.randomBytes(6).toString("hex")}`;
   const contentEnvelope = buildPlaintextEnvelope({
     kind: input.kind ?? "demo_note",
     subject: input.subject,
@@ -657,9 +639,7 @@ export async function sendServiceMessage(
       contentEnvelope,
       idempotencyKey,
       sourceApp: input.sourceApp ?? "app",
-      ...(input.notificationPath === undefined
-        ? {}
-        : { notificationPath: input.notificationPath }),
+      ...(input.notificationPath === undefined ? {} : { notificationPath: input.notificationPath }),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -741,11 +721,7 @@ export function acceptDialogs(page: Page): void {
  * Sign in through the standard login form on the given page/context, then wait
  * for the app's post-login redirect (admin dashboard or home).
  */
-export async function signInAs(
-  page: Page,
-  username: string,
-  password: string,
-): Promise<void> {
+export async function signInAs(page: Page, username: string, password: string): Promise<void> {
   // Switching accounts on the same page must not bounce an existing admin
   // session from /login to /admin before the form renders.
   await page.context().clearCookies();

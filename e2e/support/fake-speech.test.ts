@@ -57,14 +57,13 @@ describe("fake speech fixture parity", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     const payload: unknown = await response.json();
     expect(isSpeechCapabilityContract(payload)).toBe(true);
-    if (isSpeechCapabilityContract(payload)) {
-      expect(payload.purposes.map((purpose) => purpose.name)).toEqual([
-        "speech_stt",
-        "speech_interrupt",
-        "speech_phrases",
-        "speech_tts",
-      ]);
-    }
+    if (!isSpeechCapabilityContract(payload)) throw new Error("capability contract was malformed");
+    expect(payload.purposes.map((purpose) => purpose.name)).toEqual([
+      "speech_stt",
+      "speech_interrupt",
+      "speech_phrases",
+      "speech_tts",
+    ]);
   });
 
   it("serves settings accepted by the app's guard", async () => {
@@ -72,19 +71,18 @@ describe("fake speech fixture parity", () => {
     expect(response.status).toBe(200);
     const payload: unknown = await response.json();
     expect(isSpeechSettings(payload)).toBe(true);
-    if (isSpeechSettings(payload)) {
-      expect(payload.definitions).toHaveLength(22);
-      expect(payload.definitions.some((definition) => definition.unit === undefined)).toBe(true);
-      const keys = payload.definitions.map((definition) => definition.key);
-      expect(keys).toContain("tts_max_requests");
-      expect(keys).toContain("tts_requests_per_minute_per_subject");
-      expect(keys).toContain("rate_limit_assets_per_ip");
-      expect(keys).toContain("rate_limit_recognition_per_ip");
-      expect(keys).toContain("rate_limit_synthesis_per_ip");
-      expect(keys).toContain("rate_limit_window_seconds");
-      expect(keys).toContain("rate_limit_max_entries");
-      expect(keys).not.toContain("tts_requests_per_minute");
-    }
+    if (!isSpeechSettings(payload)) throw new Error("speech settings were malformed");
+    expect(payload.definitions).toHaveLength(22);
+    expect(payload.definitions.some((definition) => definition.unit === undefined)).toBe(true);
+    const keys = payload.definitions.map((definition) => definition.key);
+    expect(keys).toContain("tts_max_requests");
+    expect(keys).toContain("tts_requests_per_minute_per_subject");
+    expect(keys).toContain("rate_limit_assets_per_ip");
+    expect(keys).toContain("rate_limit_recognition_per_ip");
+    expect(keys).toContain("rate_limit_synthesis_per_ip");
+    expect(keys).toContain("rate_limit_window_seconds");
+    expect(keys).toContain("rate_limit_max_entries");
+    expect(keys).not.toContain("tts_requests_per_minute");
   });
 
   it("normalizes profile phrases and supports list/read/delete", async () => {
@@ -96,7 +94,8 @@ describe("fake speech fixture parity", () => {
     expect(put.status).toBe(200);
     const profile: unknown = await put.json();
     expect(isSpeechPhraseProfile(profile)).toBe(true);
-    if (isSpeechPhraseProfile(profile)) expect(profile.phrases).toEqual(["stop now"]);
+    if (!isSpeechPhraseProfile(profile)) throw new Error("phrase profile was malformed");
+    expect(profile.phrases).toEqual(["stop now"]);
 
     const list = await fetch(`${base}/speech/api/v1/phrase-profiles`, { headers: headers() });
     expect(list.status).toBe(200);
@@ -166,8 +165,7 @@ describe("fake speech fixture parity", () => {
     });
     expect(put.status).toBe(200);
 
-    const payload = (value: unknown) =>
-      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const payload = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const token = `${payload({ alg: "EdDSA", kid: "fixture", typ: "JWT" })}.${payload({
       purpose: "speech_phrases",
       claims: { phrase_profile: "commands", max_session_seconds: 600 },
@@ -218,7 +216,11 @@ describe("fake speech fixture parity", () => {
     });
 
     expect(events.map((event) => event.type)).toEqual(["ready", "partial", "final", "phrase"]);
-    expect(events[0]).toMatchObject({ mode: "phrases", modes: ["phrases"], phraseProfile: "commands" });
+    expect(events[0]).toMatchObject({
+      mode: "phrases",
+      modes: ["phrases"],
+      phraseProfile: "commands",
+    });
     const final = events.find((event) => event.type === "final");
     const phrase = events.find((event) => event.type === "phrase");
     expect(final).toMatchObject({ text: "please next step now", audioMs: 40 });
@@ -237,8 +239,7 @@ describe("fake speech fixture parity", () => {
   });
 
   it("requires phraseProfile only for active phrase-bearing modes", async () => {
-    const payload = (value: unknown) =>
-      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const payload = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const token = `${payload({ alg: "EdDSA", kid: "fixture", typ: "JWT" })}.${payload({
       purpose: "speech_stt",
       claims: { max_session_seconds: 600 },

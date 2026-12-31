@@ -10,7 +10,10 @@ async function loginAs(page: Page, username: string, password: string): Promise<
   await page.getByRole("button", { name: "Sign In" }).click();
 }
 
-test("admin mints a one-time verification link and the identity is marked verified", async ({ page, browser }) => {
+test("admin mints a one-time verification link and the identity is marked verified", async ({
+  page,
+  browser,
+}) => {
   page.on("dialog", (dialog) => dialog.accept());
 
   const username = `verify${Date.now().toString(36)}`;

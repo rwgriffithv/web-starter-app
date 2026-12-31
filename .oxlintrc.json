@@ -12,8 +12,7 @@
     "backups/**",
     "web-deploy-env/**",
     "agent-dev-env/**",
-    "docs/**",
-    "e2e/**"
+    "docs/**"
   ],
   "options": {
     "typeAware": true
@@ -69,6 +68,12 @@
       ],
       "rules": {
         "no-control-regex": "off"
+      }
+    },
+    {
+      "files": ["e2e/**"],
+      "rules": {
+        "no-restricted-globals": "off"
       }
     }
   ]

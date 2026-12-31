@@ -35,9 +35,7 @@ beforeAll(async () => {
     let output = "";
     proc.stdout?.on("data", (chunk: Buffer) => {
       output += chunk.toString("utf8");
-      const match = output.match(
-        /listening smtp=127\.0\.0\.1:(\d+) http=127\.0\.0\.1:(\d+)/,
-      );
+      const match = output.match(/listening smtp=127\.0\.0\.1:(\d+) http=127\.0\.0\.1:(\d+)/);
       if (!match) return;
       smtpPort = Number(match[1]);
       httpPort = Number(match[2]);
@@ -152,32 +150,14 @@ describe("fake SMTP helpers", () => {
   it("dot-unstuffs only the first leading dot on each line", () => {
     expect(
       dotUnstuff(
-        [
-          "From: sender@example.test",
-          "..leading-dot",
-          "...two-extra",
-          "plain",
-          "",
-        ].join("\r\n"),
+        ["From: sender@example.test", "..leading-dot", "...two-extra", "plain", ""].join("\r\n"),
       ),
-    ).toBe(
-      [
-        "From: sender@example.test",
-        ".leading-dot",
-        "..two-extra",
-        "plain",
-        "",
-      ].join("\r\n"),
-    );
+    ).toBe(["From: sender@example.test", ".leading-dot", "..two-extra", "plain", ""].join("\r\n"));
   });
 
   it("decodes quoted-printable soft breaks and UTF-8 bytes", () => {
-    expect(decodeQuotedPrintable("caf=C3=A9 =\r\nline break=2E")).toBe(
-      "café line break.",
-    );
-    expect(decodeQuotedPrintable("soft=\nbreak and =3D sign")).toBe(
-      "softbreak and = sign",
-    );
+    expect(decodeQuotedPrintable("caf=C3=A9 =\r\nline break=2E")).toBe("café line break.");
+    expect(decodeQuotedPrintable("soft=\nbreak and =3D sign")).toBe("softbreak and = sign");
   });
 
   it("selects the DATA completion reply at the size boundary", () => {
@@ -188,11 +168,7 @@ describe("fake SMTP helpers", () => {
 
   it("caps stored messages to the newest entries", () => {
     const initial = Array.from({ length: 3 }, (_, index) => ({ id: index + 1 }));
-    expect(appendStoredMessage(initial, { id: 4 }, 3)).toEqual([
-      { id: 2 },
-      { id: 3 },
-      { id: 4 },
-    ]);
+    expect(appendStoredMessage(initial, { id: 4 }, 3)).toEqual([{ id: 2 }, { id: 3 }, { id: 4 }]);
     expect(appendStoredMessage(initial, { id: 4 }).length).toBe(4);
     expect(MAX_STORED_MESSAGES).toBe(100);
   });
@@ -225,11 +201,7 @@ describe("fake SMTP helpers", () => {
   });
 
   it("decodes RFC 2047-encoded subjects", () => {
-    const raw = [
-      "Subject: =?utf-8?q?Hello_=C3=A9?= =?utf-8?q?_world?=",
-      "",
-      "body",
-    ].join("\r\n");
+    const raw = ["Subject: =?utf-8?q?Hello_=C3=A9?= =?utf-8?q?_world?=", "", "body"].join("\r\n");
     expect(extractMailSubject(raw)).toBe("Hello é world");
   });
 });
@@ -292,9 +264,7 @@ describe("fake SMTP server", () => {
     expect(message.raw).not.toContain("\r\n..leading-dot\r\n");
     expect(message.size).toBe(Buffer.byteLength(message.raw, "utf8"));
     expect(Number.isNaN(Date.parse(message.receivedAt))).toBe(false);
-    expect(extractConfirmLink(message.raw, "http://127.0.0.1:3100")?.token).toBe(
-      "token-1",
-    );
+    expect(extractConfirmLink(message.raw, "http://127.0.0.1:3100")?.token).toBe("token-1");
 
     const cleared = await fetch(`${base}/messages`, { method: "DELETE" });
     expect(cleared.status).toBe(200);

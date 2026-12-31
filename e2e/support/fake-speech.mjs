@@ -798,7 +798,7 @@ function handleRecognitionUpgrade(request, socket) {
   socket.on("error", () => socket.destroy());
 }
 
-const server = http.createServer(async (request, response) => {
+async function handleHttpRequest(request, response) {
   const url = new URL(request.url ?? "/", `http://${host}:${port}`);
   const pathname = url.pathname;
 
@@ -876,6 +876,10 @@ const server = http.createServer(async (request, response) => {
   }
 
   error(response, 404, "not_found");
+}
+
+const server = http.createServer((request, response) => {
+  void handleHttpRequest(request, response);
 });
 
 server.on("upgrade", (request, socket) => {

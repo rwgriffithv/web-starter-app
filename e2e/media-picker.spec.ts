@@ -42,9 +42,7 @@ async function uploadLibraryItem(
   name: string,
 ): Promise<{ link: Locator; card: Locator }> {
   await page.goto(
-    visibility === "public"
-      ? "/admin/media/library?visibility=public"
-      : "/admin/media/library",
+    visibility === "public" ? "/admin/media/library?visibility=public" : "/admin/media/library",
   );
   await page.waitForLoadState("networkidle");
   await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
@@ -106,7 +104,9 @@ test.afterAll(() => {
 });
 
 test.describe("media picker", () => {
-  test("picker upload tags only the new library entry, clears on success, and keeps drafts on failure", async ({ page }) => {
+  test("picker upload tags only the new library entry, clears on success, and keeps drafts on failure", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
@@ -134,9 +134,7 @@ test.describe("media picker", () => {
     const tagInput = homeEditor.getByLabel("Add tag");
     await tagInput.fill(uploadTag);
     await tagInput.press("Enter");
-    await expect(
-      homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
-    ).toBeVisible();
+    await expect(homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` })).toBeVisible();
     await expect(homeEditor.locator(".media-tag-chip")).toHaveCount(1);
 
     // Case-variant input reuses the canonical definition and collapses duplicates.
@@ -149,9 +147,7 @@ test.describe("media picker", () => {
     await homePicker.getByRole("tab", { name: "Browse" }).click();
     await expect(homePicker.locator(".upload-tag-editor")).toHaveCount(0);
     await homePicker.getByRole("tab", { name: "Upload" }).click();
-    await expect(
-      homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
-    ).toBeVisible();
+    await expect(homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` })).toBeVisible();
 
     // File validation runs before flushing pending tag input, and a failed
     // selection keeps both the chip and the pending input.
@@ -162,9 +158,7 @@ test.describe("media picker", () => {
       buffer: Buffer.from("GIF89a"),
     });
     await expect(homePicker.getByText("GIF is not supported.")).toBeVisible();
-    await expect(
-      homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
-    ).toBeVisible();
+    await expect(homeEditor.getByRole("button", { name: `Remove tag ${uploadTag}` })).toBeVisible();
     await expect(tagInput).toHaveValue(deferredTag);
 
     await homePicker.locator("input[type=file]").setInputFiles({
@@ -223,7 +217,9 @@ test.describe("media picker", () => {
     expect(hydrationWarnings).toEqual([]);
   });
 
-  test("picker browse enforces visibility, searches filenames/tags/kinds, and selects without copying tags", async ({ page }) => {
+  test("picker browse enforces visibility, searches filenames/tags/kinds, and selects without copying tags", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
@@ -238,9 +234,7 @@ test.describe("media picker", () => {
     await uploadLibraryItem(page, "private", privateName);
     const publicUpload = await uploadLibraryItem(page, "public", publicName);
 
-    await publicUpload.card
-      .getByRole("button", { name: `Edit tags for ${publicName}` })
-      .click();
+    await publicUpload.card.getByRole("button", { name: `Edit tags for ${publicName}` }).click();
     const assignment = publicUpload.card.getByRole("group", {
       name: `Choose tags for ${publicName}`,
     });
@@ -252,9 +246,9 @@ test.describe("media picker", () => {
     await expect(
       publicUpload.card.getByRole("button", { name: `Edit tags for ${publicName}` }),
     ).toHaveAttribute("aria-expanded", "false");
-    await expect(publicUpload.card.getByLabel(`Tags for ${publicName}`, { exact: true })).toContainText(
-      tagName,
-    );
+    await expect(
+      publicUpload.card.getByLabel(`Tags for ${publicName}`, { exact: true }),
+    ).toContainText(tagName);
 
     await page.goto("/admin/media");
     await page.waitForLoadState("networkidle");
@@ -266,9 +260,7 @@ test.describe("media picker", () => {
     await search.fill(privateName);
     await homePicker.getByRole("button", { name: /^Search$/ }).click();
     await expect(homePicker.getByText("No matches for the active filters.")).toBeVisible();
-    await expect(
-      homePicker.getByRole("button", { name: `Select ${privateName}` }),
-    ).toHaveCount(0);
+    await expect(homePicker.getByRole("button", { name: `Select ${privateName}` })).toHaveCount(0);
 
     await search.fill(publicName);
     await homePicker.getByRole("button", { name: /^Search$/ }).click();
@@ -313,9 +305,9 @@ test.describe("media picker", () => {
     const tagFilter = page.locator(".media-tag-filter");
     await tagFilter.getByLabel("Search filter tags").fill(tagName);
     await tagFilter.getByRole("button", { name: "Search tags" }).click();
-    await expect(
-      tagFilter.locator(".media-tag-option").filter({ hasText: tagName }),
-    ).toContainText("1 namespace-wide reference");
+    await expect(tagFilter.locator(".media-tag-option").filter({ hasText: tagName })).toContainText(
+      "1 namespace-wide reference",
+    );
 
     // Admin browse covers both visibilities by default, filters server-side,
     // and delivers a selected public asset through the private capability path.
@@ -323,9 +315,7 @@ test.describe("media picker", () => {
     await page.waitForLoadState("networkidle");
     const adminSection = mediaSection(page, "Admin Background");
     const adminPicker = picker(page, "admin");
-    await expect(adminSection).toContainText(
-      /A selected public asset\s+keeps visibility public/,
-    );
+    await expect(adminSection).toContainText(/A selected public asset\s+keeps visibility public/);
     await adminPicker.getByRole("tab", { name: "Browse" }).click();
     await expect(adminPicker.locator(".media-picker-hint")).toContainText("public and private");
     const visibilitySelect = adminPicker.getByLabel("Visibility");
@@ -389,13 +379,9 @@ test.describe("media picker", () => {
     await expect(shellBackground.locator("picture img")).toHaveAttribute("src", previewSrc ?? "");
     const shellUrls = await collectMediaUrls(shellBackground);
     expect(assertSharedCapability(shellUrls, page.url())).toBe(adminCapability);
-    const unsignedPrivate = await page.request.get(
-      unsignedPath(publicAdminUrls[0]!, page.url()),
-    );
+    const unsignedPrivate = await page.request.get(unsignedPath(publicAdminUrls[0]!, page.url()));
     expect(unsignedPrivate.status()).toBe(401);
-    const publicAssetPath = previewSrc?.match(
-      /\/media\/private\/([a-f0-9]{64})\/([^?]+)/,
-    );
+    const publicAssetPath = previewSrc?.match(/\/media\/private\/([a-f0-9]{64})\/([^?]+)/);
     expect(publicAssetPath).toBeTruthy();
     const publicAssetResponse = await page.request.get(
       `/media/public/${publicAssetPath![1]}/${publicAssetPath![2]}`,
@@ -461,9 +447,9 @@ test.describe("media picker", () => {
     await pickerHome.getByRole("tab", { name: "Browse" }).click();
     await pickerHome.getByLabel("Search tags to filter browse").fill(tagName);
     await pickerHome.getByRole("button", { name: "Search tags" }).click();
-    await expect(
-      pickerHome.locator(".media-tag-option").filter({ hasText: tagName }),
-    ).toHaveCount(0);
+    await expect(pickerHome.locator(".media-tag-option").filter({ hasText: tagName })).toHaveCount(
+      0,
+    );
 
     await page.goto("/admin/media/library?visibility=public");
     await page.waitForLoadState("networkidle");
@@ -478,9 +464,7 @@ test.describe("media picker", () => {
     expect(hydrationWarnings).toEqual([]);
   });
 
-  test("picker uses the server upload timeout and reports expiry", async ({
-    page,
-  }) => {
+  test("picker uses the server upload timeout and reports expiry", async ({ page }) => {
     test.setTimeout(120_000);
     await login(page);
 
@@ -530,9 +514,7 @@ test.describe("media picker", () => {
         buffer: await fs.readFile(PICKER_IMAGE),
       });
       await expect(
-        homePicker.getByText(
-          "Upload exceeded the server-enforced limit of 100 ms.",
-        ),
+        homePicker.getByText("Upload exceeded the server-enforced limit of 100 ms."),
       ).toBeVisible();
       await expect(homePicker.getByText("Upload complete.")).toHaveCount(0);
     } finally {

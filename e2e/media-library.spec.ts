@@ -39,9 +39,7 @@ async function uploadToLibrary(
   visibility: "public" | "private" = "private",
 ) {
   await page.goto(
-    visibility === "public"
-      ? "/admin/media/library?visibility=public"
-      : "/admin/media/library",
+    visibility === "public" ? "/admin/media/library?visibility=public" : "/admin/media/library",
   );
   await page.waitForLoadState("networkidle");
   await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
@@ -101,7 +99,9 @@ async function deleteCard(page: Page, card: ReturnType<Page["locator"]>): Promis
 test.describe.configure({ mode: "serial" });
 
 test.describe("media library", () => {
-  test("admin uploads an image and reads a manifest-driven responsive picture with one namespace capability", async ({ page }) => {
+  test("admin uploads an image and reads a manifest-driven responsive picture with one namespace capability", async ({
+    page,
+  }) => {
     await login(page);
     const name = `library-${Date.now()}.png`;
     const { link, card } = await uploadToLibrary(page, name, "image/png", LIBRARY_IMAGE);
@@ -122,24 +122,21 @@ test.describe("media library", () => {
     expect(cardSrcSet).toMatch(/\d+w/);
     expect(await pictureImg.getAttribute("sizes")).toBeTruthy();
     expect(
-      await card.locator(".media-library-preview").evaluate((element) =>
-        getComputedStyle(element).backgroundImage,
-      ),
+      await card
+        .locator(".media-library-preview")
+        .evaluate((element) => getComputedStyle(element).backgroundImage),
     ).toBe("none");
     await expect(card.locator(".media-library-picture img")).toHaveCSS("object-fit", "cover");
-    assertSharedCapability(
-      await collectMediaUrls(page.locator(".media-library-grid")),
-      page.url(),
-    );
+    assertSharedCapability(await collectMediaUrls(page.locator(".media-library-grid")), page.url());
 
     await link.click();
     await expect(page).toHaveURL(/\/admin\/media\/asset\/[a-f0-9]{64}$/);
     const detail = page.locator(".media-detail-picture");
     await expect(detail.locator("source")).toHaveCount(2);
     expect(
-      await detail.locator("source").evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("type")),
-      ),
+      await detail
+        .locator("source")
+        .evaluateAll((elements) => elements.map((element) => element.getAttribute("type"))),
     ).toEqual(["image/avif", "image/webp"]);
     const detailImg = detail.locator("img");
     await expect(detailImg).toHaveAttribute("src", /\/media\/private\/.*\.jpg\?cap=/);
@@ -157,7 +154,9 @@ test.describe("media library", () => {
     expect(unsigned.status()).toBe(401);
   });
 
-  test("admin uploads a video, observes pending refresh, and gets AV1 WebM then H.264 MP4 with a poster chain", async ({ page }) => {
+  test("admin uploads a video, observes pending refresh, and gets AV1 WebM then H.264 MP4 with a poster chain", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     await login(page);
     const name = `library-video-${Date.now()}.mp4`;
@@ -170,10 +169,7 @@ test.describe("media library", () => {
     await expect(card.locator(".badge")).toBeVisible({ timeout: 10000 });
     await expect(card.locator(".media-status")).toHaveCount(0);
     await expect(card.locator(".media-library-preview .media-video")).toBeVisible();
-    const pendingCapability = assertSharedCapability(
-      await collectMediaUrls(card),
-      page.url(),
-    );
+    const pendingCapability = assertSharedCapability(await collectMediaUrls(card), page.url());
 
     const video = card.locator("video");
     await expect(video).toBeVisible({ timeout: 60000 });
@@ -204,9 +200,9 @@ test.describe("media library", () => {
     const overlay = card.locator(".media-video-poster");
     await expect(overlay.locator("picture source")).toHaveCount(2);
     expect(
-      await overlay.locator("picture source").evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("type")),
-      ),
+      await overlay
+        .locator("picture source")
+        .evaluateAll((elements) => elements.map((element) => element.getAttribute("type"))),
     ).toEqual(["image/avif", "image/webp"]);
     await expect(overlay.locator("img")).toHaveAttribute(
       "src",
@@ -224,9 +220,9 @@ test.describe("media library", () => {
     const detailVideo = page.locator(".media-detail-video video");
     await expect(detailVideo.locator("source")).toHaveCount(2);
     expect(
-      await detailVideo.locator("source").evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("type")),
-      ),
+      await detailVideo
+        .locator("source")
+        .evaluateAll((elements) => elements.map((element) => element.getAttribute("type"))),
     ).toEqual(["video/webm", "video/mp4"]);
     await expect(page.getByRole("heading", { name: "Video derivatives" })).toBeVisible();
     const detailText = await page.locator(".admin-main").innerText();
@@ -240,7 +236,9 @@ test.describe("media library", () => {
     expect(unsigned.status()).toBe(401);
   });
 
-  test("admin uploads audio and gets Opus Ogg then AAC M4A sources with status handling", async ({ page }) => {
+  test("admin uploads audio and gets Opus Ogg then AAC M4A sources with status handling", async ({
+    page,
+  }) => {
     await login(page);
     const name = `library-audio-${Date.now()}.wav`;
     const { link, card } = await uploadToLibrary(page, name, "audio/wav", LIBRARY_AUDIO);
@@ -267,19 +265,16 @@ test.describe("media library", () => {
     expect(
       await audio.evaluate((element: HTMLAudioElement) => element.canPlayType("audio/ogg")),
     ).not.toBe("");
-    assertSharedCapability(
-      await collectMediaUrls(page.locator(".media-library-grid")),
-      page.url(),
-    );
+    assertSharedCapability(await collectMediaUrls(page.locator(".media-library-grid")), page.url());
 
     await link.click();
     await expect(page).toHaveURL(/\/admin\/media\/asset\/[a-f0-9]{64}$/);
     const detailAudio = page.locator(".media-detail-audio audio");
     await expect(detailAudio.locator("source")).toHaveCount(2);
     expect(
-      await detailAudio.locator("source").evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("type")),
-      ),
+      await detailAudio
+        .locator("source")
+        .evaluateAll((elements) => elements.map((element) => element.getAttribute("type"))),
     ).toEqual(["audio/ogg", "audio/mp4"]);
     await expect(page.getByRole("heading", { name: "Audio derivatives" })).toBeVisible();
     const detailText = await page.locator(".admin-main").innerText();
@@ -311,10 +306,7 @@ test.describe("media library", () => {
     const secondLink = page.getByRole("link", { name: secondName, exact: true });
     await expect(firstLink).toBeVisible({ timeout: 30000 });
     await expect(secondLink).toBeVisible({ timeout: 30000 });
-    assertSharedCapability(
-      await collectMediaUrls(page.locator(".media-library-grid")),
-      page.url(),
-    );
+    assertSharedCapability(await collectMediaUrls(page.locator(".media-library-grid")), page.url());
     const detailHref = await firstLink.getAttribute("href");
     expect(detailHref).toMatch(/^\/admin\/media\/asset\/[a-f0-9]{64}$/);
 
@@ -328,10 +320,7 @@ test.describe("media library", () => {
     await firstCard.getByRole("button", { name: "Delete" }).click();
     await expect(firstLink).toHaveCount(0, { timeout: 15000 });
     await expect(secondLink).toBeVisible();
-    assertSharedCapability(
-      await collectMediaUrls(page.locator(".media-library-grid")),
-      page.url(),
-    );
+    assertSharedCapability(await collectMediaUrls(page.locator(".media-library-grid")), page.url());
     const secondCard = page.locator(".media-library-card").filter({ has: secondLink });
     const secondImageSrc = await secondCard.locator("picture img").getAttribute("src");
     expect(secondImageSrc).toBeTruthy();
@@ -343,7 +332,9 @@ test.describe("media library", () => {
     await expect(page.getByText("Page not found.")).toBeVisible();
   });
 
-  test("public and private tabs isolate uploads/delivery and support search, tags, and deletion", async ({ page }) => {
+  test("public and private tabs isolate uploads/delivery and support search, tags, and deletion", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
@@ -406,9 +397,9 @@ test.describe("media library", () => {
 
     const panel = page.locator(".media-tag-panel");
     await createTag(page, tagName);
-    await expect(
-      panel.locator(".media-tag-row", { hasText: tagName }),
-    ).toContainText("0 namespace-wide references");
+    await expect(panel.locator(".media-tag-row", { hasText: tagName })).toContainText(
+      "0 namespace-wide references",
+    );
     const duplicateCreate = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/admin/media/library/tags") &&
@@ -485,9 +476,9 @@ test.describe("media library", () => {
     await removeDraft.getByRole("button", { name: `Remove tag ${semiTag}` }).click();
     await removeDraft.getByRole("button", { name: "Save tags" }).click();
     await expect(editTagsButton).toHaveAttribute("aria-expanded", "false");
-    await expect(publicCard.getByLabel(`Tags for ${publicName}`, { exact: true })).not.toContainText(
-      semiTag,
-    );
+    await expect(
+      publicCard.getByLabel(`Tags for ${publicName}`, { exact: true }),
+    ).not.toContainText(semiTag);
     await expect(publicCard.getByLabel(`Tags for ${publicName}`, { exact: true })).toContainText(
       commaTag,
     );
@@ -496,9 +487,9 @@ test.describe("media library", () => {
     );
     await tagFilter.getByLabel("Search filter tags").fill(semiTag);
     await tagFilter.getByRole("button", { name: "Search tags" }).click();
-    await expect(
-      tagFilter.locator(".media-tag-option").filter({ hasText: semiTag }),
-    ).toContainText("0 namespace-wide references");
+    await expect(tagFilter.locator(".media-tag-option").filter({ hasText: semiTag })).toContainText(
+      "0 namespace-wide references",
+    );
 
     for (const activeTagName of [commaTag, renamedTag]) {
       await tagFilter.getByLabel("Search filter tags").fill(activeTagName);
@@ -507,9 +498,7 @@ test.describe("media library", () => {
         tagFilter.locator(".media-tag-option").filter({ hasText: activeTagName }),
       ).toContainText("1 namespace-wide reference");
     }
-    const filterOption = tagFilter
-      .locator(".media-tag-option")
-      .filter({ hasText: renamedTag });
+    const filterOption = tagFilter.locator(".media-tag-option").filter({ hasText: renamedTag });
     await expect(filterOption).toContainText("1 namespace-wide reference");
     await filterOption.click();
     await expect(page).toHaveURL(/[?&]tag=[a-f0-9]{64}/);
@@ -528,16 +517,14 @@ test.describe("media library", () => {
     await page.getByRole("link", { name: "Private", exact: true }).click();
     await expect(page).toHaveURL(/[?&]q=library-public-/);
     await expect(page).toHaveURL(/[?&]tag=[a-f0-9]{64}/);
-    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
-      "Private",
-    );
-    await expect(page.getByText("No matches for the active filters in the Private library.")).toBeVisible();
+    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText("Private");
+    await expect(
+      page.getByText("No matches for the active filters in the Private library."),
+    ).toBeVisible();
     await expect(publicLink).toHaveCount(0);
     await filters.getByRole("link", { name: "Clear filters" }).click();
     await expect(page).not.toHaveURL(/[?&](q|tag|offset)=/);
-    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText(
-      "Private",
-    );
+    await expect(page.locator(".media-library-tab[aria-current=page]")).toHaveText("Private");
     await expect(originalPrivate.link).toBeVisible();
     await expect(publicLink).toHaveCount(0);
 
@@ -555,9 +542,7 @@ test.describe("media library", () => {
     await filters.getByRole("link", { name: "Clear filters" }).click();
     await expect(publicLink).toBeVisible();
 
-    await publicCard
-      .getByRole("button", { name: `Edit tags for ${publicName}` })
-      .click();
+    await publicCard.getByRole("button", { name: `Edit tags for ${publicName}` }).click();
     const cleanupDraft = publicCard.getByRole("group", {
       name: `Choose tags for ${publicName}`,
     });
@@ -579,7 +564,9 @@ test.describe("media library", () => {
     expect(hydrationWarnings).toEqual([]);
   });
 
-  test("library upload tags apply to accepted files, clear on success, and stay after rejected selections", async ({ page }) => {
+  test("library upload tags apply to accepted files, clear on success, and stay after rejected selections", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     const hydrationWarnings = collectHydrationWarnings(page);
     await login(page);
@@ -599,18 +586,14 @@ test.describe("media library", () => {
     const editorInput = editor.getByLabel("Add tag");
     await editorInput.fill(reusedTag);
     await editorInput.press("Enter");
-    await expect(
-      editor.getByRole("button", { name: `Remove tag ${reusedTag}` }),
-    ).toBeVisible();
+    await expect(editor.getByRole("button", { name: `Remove tag ${reusedTag}` })).toBeVisible();
 
     await editorInput.fill(uploadTag);
     await editorInput.press("Enter");
-    await expect(
-      editor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
-    ).toBeVisible();
-    await expect(
-      editor.locator(".media-tag-chip-name").filter({ hasText: uploadTag }),
-    ).toHaveText(uploadTag);
+    await expect(editor.getByRole("button", { name: `Remove tag ${uploadTag}` })).toBeVisible();
+    await expect(editor.locator(".media-tag-chip-name").filter({ hasText: uploadTag })).toHaveText(
+      uploadTag,
+    );
 
     // Rejected-only selection creates no tag and keeps chips and pending input.
     await editorInput.fill(notCreatedTag);
@@ -622,12 +605,8 @@ test.describe("media library", () => {
     await expect(
       page.locator(".library-uploader-row").filter({ hasText: rejectedName }),
     ).toContainText("Only images, videos, and audio files can be added to the library.");
-    await expect(
-      editor.getByRole("button", { name: `Remove tag ${reusedTag}` }),
-    ).toBeVisible();
-    await expect(
-      editor.getByRole("button", { name: `Remove tag ${uploadTag}` }),
-    ).toBeVisible();
+    await expect(editor.getByRole("button", { name: `Remove tag ${reusedTag}` })).toBeVisible();
+    await expect(editor.getByRole("button", { name: `Remove tag ${uploadTag}` })).toBeVisible();
     await expect(editorInput).toHaveValue(notCreatedTag);
     const tagListResponse = await page.request.get(
       `/api/admin/media/library/tags?q=${encodeURIComponent(notCreatedTag)}`,

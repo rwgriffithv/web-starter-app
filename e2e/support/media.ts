@@ -66,7 +66,6 @@ export function firstSrcSetUrl(srcSet: string | null): string {
   return first;
 }
 
-
 /** Collect console/page errors that indicate a client mount or hydration mismatch. */
 export function collectHydrationWarnings(page: Page): string[] {
   const warnings: string[] = [];
@@ -96,9 +95,7 @@ function processAlive(pid: number): boolean {
  * references. Playwright runs spec files in parallel workers, so a small
  * process-aware lock file keeps background flows deterministic across files.
  */
-export async function acquireBackgroundMediaLock(
-  timeoutMs = 180_000,
-): Promise<() => void> {
+export async function acquireBackgroundMediaLock(timeoutMs = 180_000): Promise<() => void> {
   const lockPath = path.resolve(".cache/e2e/media-backgrounds.lock");
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const deadline = Date.now() + timeoutMs;

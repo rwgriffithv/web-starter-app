@@ -10,7 +10,10 @@ async function loginAs(page: Page, username: string, password: string): Promise<
   await page.getByRole("button", { name: "Sign In" }).click();
 }
 
-test("admin bans a user (timed), the user cannot sign in, and unban restores access", async ({ page, browser }) => {
+test("admin bans a user (timed), the user cannot sign in, and unban restores access", async ({
+  page,
+  browser,
+}) => {
   page.on("dialog", (dialog) => dialog.accept());
 
   const username = `banme${Date.now().toString(36)}`;
@@ -45,7 +48,9 @@ test("admin bans a user (timed), the user cannot sign in, and unban restores acc
 
   const unbanned = await browser.newPage();
   await loginAs(unbanned, username, password);
-  await expect(unbanned.getByText("This account is banned. Please contact an administrator.")).toHaveCount(0);
+  await expect(
+    unbanned.getByText("This account is banned. Please contact an administrator."),
+  ).toHaveCount(0);
   await unbanned.close();
 
   // Cleanup: remove the user entirely.
