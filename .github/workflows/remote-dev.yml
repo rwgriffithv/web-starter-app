@@ -6,12 +6,14 @@ on:
       - ".nvmrc"
       - "agent-dev-env"
       - "web-deploy-env"
+      - "remote-dev.sh"
       - ".github/workflows/remote-dev.yml"
   pull_request:
     paths:
       - ".nvmrc"
       - "agent-dev-env"
       - "web-deploy-env"
+      - "remote-dev.sh"
       - ".github/workflows/remote-dev.yml"
 
 jobs:
@@ -74,10 +76,16 @@ jobs:
           submodules: recursive
       - name: ShellCheck
         run: |
-          shellcheck -x agent-dev-env/scripts/remote-dev.sh
-          shellcheck agent-dev-env/remote-dev/entrypoint.sh \
+          shellcheck -x \
+            agent-dev-env/scripts/*.sh \
+            agent-dev-env/scripts/lib/*.sh \
+            agent-dev-env/scripts/tests/*.sh \
+            agent-dev-env/remote-dev/entrypoint.sh \
+            agent-dev-env/.devcontainer/base/configure.sh \
             web-deploy-env/scripts/lib/*.sh \
             web-deploy-env/scripts/deploy.sh
+      - name: Run remote-dev validation regression tests
+        run: bash agent-dev-env/scripts/tests/remote-dev_test.sh
       - name: Init env and validate the Compose model with empty required values
         run: |
           rm -f .env.remote-dev

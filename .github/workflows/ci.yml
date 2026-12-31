@@ -12,7 +12,7 @@ jobs:
         with:
           submodules: recursive
       - name: ShellCheck parent scripts
-        run: shellcheck -x setup.sh scripts/deployment-check.sh scripts/check-layout.sh scripts/tests/layout_test.sh
+        run: shellcheck -x setup.sh scripts/*.sh scripts/tests/*.sh
 
   contract:
     runs-on: ubuntu-latest

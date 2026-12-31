@@ -149,6 +149,20 @@ if [[ "$CHECK" == true ]]; then
         warn "Parent: missing Dockerfile (select a toolkit template or own the file)"
         failures=$((failures + 1))
     fi
+    if [[ -L "$PWD/setup-host.sh" ]]; then
+        setup_host_target="$(readlink "$PWD/setup-host.sh")"
+        if [[ -f "$PWD/setup-host.sh" && -x "$PWD/setup-host.sh" ]]; then
+            success "Parent: setup-host.sh symlink resolves to $setup_host_target"
+        else
+            warn "Parent: setup-host.sh symlink target is missing or not executable: $setup_host_target"
+            failures=$((failures + 1))
+        fi
+    elif [[ -f "$PWD/setup-host.sh" && -x "$PWD/setup-host.sh" ]]; then
+        success "Parent: setup-host.sh is a parent-owned executable file"
+    else
+        warn "Parent: missing or non-executable setup-host.sh"
+        failures=$((failures + 1))
+    fi
 
     if ((failures > 0)); then
         fail "$failures contract check(s) failed."
@@ -254,11 +268,11 @@ SEED_ENV_EXAMPLE="$PWD/.env.seed.example"
 [[ -f "$APP_ENV_EXAMPLE" && -f "$SEED_ENV_EXAMPLE" ]] \
     || fail "Missing .env.example or .env.seed.example."
 
-# Committed shared library; plain ShellCheck cannot follow it.
+# Committed toolkit library; ShellCheck resolves it with -x.
 # shellcheck source=web-deploy-env/scripts/lib/env.sh
 # shellcheck disable=SC1091
 source "web-deploy-env/scripts/lib/env.sh"
-# Committed shared library; plain ShellCheck cannot follow it.
+# Committed toolkit library; ShellCheck resolves it with -x.
 # shellcheck source=web-deploy-env/scripts/lib/env-init.sh
 # shellcheck disable=SC1091
 source "web-deploy-env/scripts/lib/env-init.sh"
