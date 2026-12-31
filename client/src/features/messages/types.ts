@@ -254,6 +254,7 @@ export interface MessageLabelCatalog {
 export interface UserLabelEntry {
   label: string;
   admin: boolean;
+  canReply: boolean;
   username?: string;
 }
 

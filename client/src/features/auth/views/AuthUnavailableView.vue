@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { sanitizeRedirect } from "../redirect";
+import { sanitizeRedirect } from "@/lib/redirect";
 import { useAuthStore } from "../store";
 
 const auth = useAuthStore();

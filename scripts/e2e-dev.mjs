@@ -263,7 +263,6 @@ async function main() {
     AUTH_KEY_DIR: path.join(dataRoot, "auth-keys"),
     MEDIA_DATA_DIR: path.join(dataRoot, "media", "data"),
     MEDIA_TMP_DIR: path.join(dataRoot, "media", "tmp"),
-    MEDIA_TUS_DIR: path.join(dataRoot, "media", "tmp", "tus"),
     AUTH_SERVICE_URL: `http://127.0.0.1:${authPort}`,
     MEDIA_SERVICE_URL: `http://127.0.0.1:${mediaPort}`,
     SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,

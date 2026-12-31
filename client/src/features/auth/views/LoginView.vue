@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
 import { ApiError, describeAuthError } from "../api";
-import { sanitizeRedirect } from "../redirect";
+import { sanitizeRedirect } from "@/lib/redirect";
 import { useAuthStore } from "../store";
 
 const auth = useAuthStore();

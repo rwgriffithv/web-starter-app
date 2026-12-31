@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
-import { sanitizeRedirect } from "@/features/auth/redirect";
+import { sanitizeRedirect } from "@/lib/redirect";
 import { useAuthStore } from "@/features/auth/store";
 import NotFoundView from "@/components/ui/NotFoundView.vue";
 import "../routes";

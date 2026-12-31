@@ -236,10 +236,6 @@ const mediaEnv = buildScopedEnv({
     DATABASE_URL: mediaDatabaseUrl,
     MEDIA_DATA_DIR: firstValue(process.env.MEDIA_DATA_DIR, path.join(mediaRoot, "data")),
     MEDIA_TMP_DIR: firstValue(process.env.MEDIA_TMP_DIR, path.join(mediaRoot, "tmp")),
-    MEDIA_TUS_DIR: firstValue(
-      process.env.MEDIA_TUS_DIR,
-      path.join(firstValue(process.env.MEDIA_TMP_DIR, path.join(mediaRoot, "tmp")), "tus"),
-    ),
     MEDIA_PORT: mediaPort,
     ...(firstValue(process.env.AUTH_JWKS_URL)
       ? { AUTH_JWKS_URL: firstValue(process.env.AUTH_JWKS_URL) }

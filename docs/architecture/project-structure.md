@@ -15,7 +15,7 @@ web-starter-app/
 │   ├── postgres/           # PostgreSQL data volume (HOST_POSTGRES_DATA_DIR)
 │   ├── media/              # Shared media root (HOST_MEDIA_DATA_DIR)
 │   │   ├── data/           # Durable originals/derivatives (backed up)
-│   │   └── tmp/            # Scratch + tmp/tus (never backed up, never wiped on rollout)
+│   │   └── tmp/            # Scratch (never backed up; cleared on schema/protocol cutover or restore)
 │   └── auth-keys/          # Provisioned signing keys (0700 dir, 0600 files)
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── dist/                   # Production Vite build output (gitignored; baked into Caddy image)

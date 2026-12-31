@@ -8,12 +8,12 @@ import {
   type MediaUrlScope,
 } from "@/lib/media-delivery";
 import type { MediaLibraryCardView } from "../types";
-import { useMediaDerivativePoll } from "../composables/useMediaDerivativePoll";
+import { useMediaDerivativePoll } from "@/composables/useMediaDerivativePoll";
+import MediaPicture from "@/components/media/MediaPicture.vue";
+import MediaVideo from "@/components/media/MediaVideo.vue";
 import LibraryDeleteForm from "./LibraryDeleteForm.vue";
 import MediaAudio from "./MediaAudio.vue";
-import MediaPicture from "./MediaPicture.vue";
 import MediaTagAssignment from "./MediaTagAssignment.vue";
-import MediaVideo from "./MediaVideo.vue";
 
 const props = defineProps<{
   cards: MediaLibraryCardView[];

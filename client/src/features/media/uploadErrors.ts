@@ -50,39 +50,6 @@ export const SVG_LIBRARY_REJECTED =
 export const LIBRARY_UNSUPPORTED_TYPE =
   "Only images, videos, and audio files can be added to the library.";
 
-const KNOWN_UPLOAD_ERROR_CODES = new Set([
-  "unauthorized",
-  "rate_limited",
-  "too_many_active_uploads",
-  "upload_capacity_exhausted",
-  "upload_expired",
-  "invalid_request_body",
-  "invalid_asset",
-  "asset_already_referenced",
-  "invalid_tags",
-  "invalid_tag_id",
-  "too_many_tags",
-  "unsupported_media_type",
-  "unsupported_media_kind",
-  "invalid_image",
-  "image_too_large",
-  "video_too_long",
-  "video_too_large",
-  "video_hdr_unsupported",
-  "video_decode_failed",
-  "audio_too_long",
-  "audio_decode_failed",
-  "video_pipeline_unavailable",
-  "audio_pipeline_unavailable",
-  "image_pipeline_unavailable",
-  "video_transcode_queue_full",
-  "audio_transcode_queue_full",
-  "transform_queue_full",
-  "storage_quota_exceeded",
-  "payload_too_large",
-  "upload_too_large",
-]);
-
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "avif"]);
 const AUDIO_EXTENSIONS = new Set(["mp3", "ogg", "oga", "wav", "m4a", "flac", "weba", "opus"]);
 const PROBE_VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov"]);
@@ -131,14 +98,57 @@ export function friendlyLibraryUploadError(
       return "Your session expired. Sign in again and retry.";
     case "rate_limited":
       return "Too many uploads. Try again in a minute.";
-    case "too_many_active_uploads":
-      return "Too many uploads are already in progress. Wait for one to finish and try again.";
-    case "upload_capacity_exhausted":
-      return "The media upload service is busy. Try again shortly.";
+    case "invalid_request_body":
+    case "validation_error":
+      return "The upload request was rejected. Check the file and try again.";
+    case "capability_invalid":
+      return "The upload authorization is invalid. Refresh and try again.";
+    case "capability_expired":
+      return "The upload authorization expired. Select the file again to retry.";
+    case "capability_ttl_too_short":
+      return "The upload session could not be authorized. Try again.";
+    case "binding_mismatch":
+      return "The upload does not match its authorization. Select the file again to retry.";
+    case "upload_not_found":
+      return "The upload session is no longer available. Select the file again to retry.";
+    case "upload_claim_mismatch":
+      return "The upload session could not be restored. Select the file again to retry.";
+    case "offset_mismatch":
+      return "The upload progress was out of sync. Try again.";
+    case "upload_incomplete":
+      return "The upload is incomplete. Try again.";
+    case "upload_finishing":
+      return "The upload is still being processed. Refresh to check.";
+    case "upload_terminal":
+      return "The upload ended and cannot be resumed. Select the file again to retry.";
     case "upload_expired":
       return "The upload session expired. Select the file again to retry.";
-    case "invalid_request_body":
-      return "The upload request was rejected. Check the file and try again.";
+    case "length_required":
+      return "The file size could not be determined. Select the file again to retry.";
+    case "length_exceeds_limit":
+    case "payload_too_large":
+    case "upload_too_large":
+      return "The file is larger than the current upload limit.";
+    case "chunk_hash_mismatch":
+      return "The upload could not be verified. Try again.";
+    case "lock_busy":
+    case "storage_unavailable":
+      return "The media upload service is busy. Try again shortly.";
+    case "auth_unavailable":
+      return "Upload authorization is temporarily unavailable. Try again shortly.";
+    case "upload_capability_failed":
+      return "The upload capability service is unavailable. Try again shortly.";
+    case "storage_full":
+    case "storage_quota_exceeded":
+      return "Media storage is full.";
+    case "network_error":
+      return "Network error while uploading. Check your connection and try again.";
+    case "timeout":
+      return "The upload exceeded the server-enforced upload time limit. Refresh to check before retrying.";
+    case "upload_aborted":
+      return "The upload was cancelled.";
+    case "crypto_unavailable":
+      return "This browser could not verify the upload. Try a different browser.";
     case "unsupported_media_type":
       return "That file type is not supported by the upload policy.";
     case "unsupported_media_kind":
@@ -167,11 +177,6 @@ export function friendlyLibraryUploadError(
     case "video_transcode_queue_full":
     case "audio_transcode_queue_full":
       return "Media processing queue is full. Try again later.";
-    case "storage_quota_exceeded":
-      return "Media storage is full.";
-    case "payload_too_large":
-    case "upload_too_large":
-      return "The file is larger than the current upload limit.";
     case "asset_already_referenced":
       return "That asset is already published by another reference.";
     case "invalid_tags":
@@ -197,24 +202,6 @@ export function formatUploadTimeout(timeoutMs: number): string {
     return `${seconds} second${seconds === 1 ? "" : "s"}`;
   }
   return `${timeoutMs} ms`;
-}
-
-export function errorCodeFromBody(body: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
-      const rawValue = parsed.error;
-      const raw = typeof rawValue === "string" ? rawValue : "";
-      const code = raw.trim().split(/[\s:]/, 1)[0];
-      if (code && KNOWN_UPLOAD_ERROR_CODES.has(code)) return code;
-    }
-  } catch {
-    // Non-JSON bodies are token-scanned below.
-  }
-  for (const token of body.split(/[^a-z0-9_]+/)) {
-    if (KNOWN_UPLOAD_ERROR_CODES.has(token)) return token;
-  }
-  return undefined;
 }
 
 export function friendlyPickerFinalizeError(code: string | null): string {

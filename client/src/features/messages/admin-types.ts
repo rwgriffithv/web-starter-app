@@ -385,20 +385,12 @@ export function validateMessageLabelCatalog(
   return parsed.ok ? { ok: true, catalog: parsed.catalog } : parsed;
 }
 
-/** Parse a stored/returned catalog object; malformed values fall back safely. */
+/** Parse a stored/returned catalog object strictly against the current shape. */
 export function parseReturnedLabelCatalogState(raw: unknown): MessageLabelCatalogState {
-  if (raw === undefined || raw === null) return defaultLabelCatalogState();
+  if (!isRecord(raw)) failPayload("label catalog");
   const parsed = parseCatalogValue(raw, "warn");
-  if (parsed.ok) {
-    return { catalog: parsed.catalog, warnings: parsed.warnings, readable: true };
-  }
-  return {
-    catalog: cloneLabelCatalog(DEFAULT_MESSAGE_LABEL_CATALOG),
-    warnings: [
-      "The stored label catalog could not be read; built-in defaults are shown. Re-save the catalog to replace it.",
-    ],
-    readable: false,
-  };
+  if (!parsed.ok) failPayload("label catalog");
+  return { catalog: parsed.catalog, warnings: parsed.warnings, readable: true };
 }
 
 export function parseGroupNonAdminCap(
@@ -1182,10 +1174,7 @@ export function validateBroadcastContent(
   return { ok: true, subject, body };
 }
 
-export function parseBroadcastRecord(
-  value: unknown,
-  viewerSub: string | null,
-): AdminBroadcastRecord {
+export function parseBroadcastRecord(value: unknown): AdminBroadcastRecord {
   if (!isRecord(value)) failPayload("broadcast");
   if (
     typeof value.broadcastId !== "string" ||
@@ -1195,6 +1184,8 @@ export function parseBroadcastRecord(
     value.revision < 1 ||
     typeof value.subject !== "string" ||
     typeof value.body !== "string" ||
+    typeof value.excludeAuthSub !== "string" ||
+    typeof value.owned !== "boolean" ||
     !isInteger(value.eligibleCount) ||
     value.eligibleCount < 0 ||
     !isInteger(value.entryCount) ||
@@ -1208,50 +1199,42 @@ export function parseBroadcastRecord(
   }
   const content = validateBroadcastContent(value.subject, value.body);
   if (!content.ok) failPayload("broadcast");
-  const excludeAuthSub =
-    typeof value.excludeAuthSub === "string" ? value.excludeAuthSub : undefined;
-  const explicitOwned =
-    typeof value.owned === "boolean"
-      ? value.owned
-      : typeof value.isOwner === "boolean"
-        ? value.isOwner
-        : typeof value.startedByCurrentUser === "boolean"
-          ? value.startedByCurrentUser
-          : null;
-  const owned =
-    explicitOwned ??
-    (excludeAuthSub !== undefined && viewerSub !== null && excludeAuthSub === viewerSub);
+  const authCursor = optionalStringField(value, "authCursor", "broadcast");
+  const audienceId = optionalStringField(value, "audienceId", "broadcast");
+  const messageId = optionalStringField(value, "messageId", "broadcast");
+  const lastError = optionalStringField(value, "lastError", "broadcast");
   return {
     broadcastId: value.broadcastId,
     status: value.status,
     revision: value.revision,
     subject: content.subject,
     body: content.body,
-    ...(typeof value.authCursor === "string" ? { authCursor: value.authCursor } : {}),
-    ...(typeof value.audienceId === "string" ? { audienceId: value.audienceId } : {}),
-    ...(excludeAuthSub === undefined ? {} : { excludeAuthSub }),
-    owned,
+    ...(authCursor === undefined ? {} : { authCursor }),
+    ...(audienceId === undefined ? {} : { audienceId }),
+    excludeAuthSub: value.excludeAuthSub,
+    owned: value.owned,
     eligibleCount: value.eligibleCount,
     entryCount: value.entryCount,
-    ...(typeof value.messageId === "string" ? { messageId: value.messageId } : {}),
-    ...(typeof value.lastError === "string" ? { lastError: value.lastError } : {}),
+    ...(messageId === undefined ? {} : { messageId }),
+    ...(lastError === undefined ? {} : { lastError }),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   };
 }
 
-export function parseBroadcastActionOutcome(
-  value: unknown,
-  fallbackBroadcastId?: string,
-): BroadcastActionOutcome {
-  if (value === null || value === undefined) {
-    return {
-      success: true,
-      ...(fallbackBroadcastId === undefined ? {} : { broadcastId: fallbackBroadcastId }),
-    };
-  }
+export function parseBroadcastActionOutcome(value: unknown): BroadcastActionOutcome {
   if (!isRecord(value)) failPayload("broadcast action");
-  if (typeof value.error === "string" && value.error !== "") {
+  if (typeof value.success !== "boolean" || typeof value.continue !== "boolean") {
+    failPayload("broadcast action");
+  }
+  if (!value.success) {
+    if (typeof value.error !== "string" || value.error === "") failPayload("broadcast action");
+    if ("broadcastId" in value && typeof value.broadcastId !== "string") {
+      failPayload("broadcast action");
+    }
+    if ("status" in value && !isMessageBroadcastStatus(value.status)) {
+      failPayload("broadcast action");
+    }
     return {
       success: false,
       error: value.error,
@@ -1259,26 +1242,39 @@ export function parseBroadcastActionOutcome(
       ...(isMessageBroadcastStatus(value.status) ? { status: value.status } : {}),
     };
   }
-  const broadcastId =
-    typeof value.broadcastId === "string" ? value.broadcastId : fallbackBroadcastId;
+  if ("error" in value) failPayload("broadcast action");
+  if (typeof value.broadcastId !== "string" || value.broadcastId === "") {
+    failPayload("broadcast action");
+  }
+  if (!isMessageBroadcastStatus(value.status)) failPayload("broadcast action");
+  for (const key of ["message", "redirectTo"] as const) {
+    if (key in value && typeof value[key] !== "string") failPayload("broadcast action");
+  }
   let progress: BroadcastProgress | undefined;
-  if (isRecord(value.progress)) {
-    const entryCount = value.progress.entryCount;
-    const eligibleCount = value.progress.eligibleCount;
-    if (isInteger(entryCount) && isInteger(eligibleCount)) {
-      progress = {
-        advanced: value.progress.advanced === true,
-        entryCount,
-        eligibleCount,
-      };
+  if ("progress" in value) {
+    const raw = value.progress;
+    if (
+      !isRecord(raw) ||
+      typeof raw.advanced !== "boolean" ||
+      !isInteger(raw.entryCount) ||
+      raw.entryCount < 0 ||
+      !isInteger(raw.eligibleCount) ||
+      raw.eligibleCount < 0
+    ) {
+      failPayload("broadcast action");
     }
+    progress = {
+      advanced: raw.advanced,
+      entryCount: raw.entryCount,
+      eligibleCount: raw.eligibleCount,
+    };
   }
   return {
     success: true,
     ...(typeof value.message === "string" ? { message: value.message } : {}),
-    ...(broadcastId === undefined ? {} : { broadcastId }),
-    ...(isMessageBroadcastStatus(value.status) ? { status: value.status } : {}),
-    ...(typeof value.continue === "boolean" ? { continue: value.continue } : {}),
+    broadcastId: value.broadcastId,
+    status: value.status,
+    continue: value.continue,
     ...(progress === undefined ? {} : { progress }),
     ...(typeof value.redirectTo === "string" ? { redirectTo: value.redirectTo } : {}),
   };
@@ -1417,19 +1413,33 @@ export function parseMessageGroup(value: unknown): MessageGroup {
     typeof value.id !== "string" ||
     typeof value.label !== "string" ||
     typeof value.displayName !== "string" ||
-    typeof value.contentProtection !== "string" ||
-    typeof value.postPolicy !== "string" ||
-    typeof value.memberVisibility !== "string" ||
+    (value.contentProtection !== "e2ee" &&
+      value.contentProtection !== "managed" &&
+      value.contentProtection !== "plaintext") ||
+    (value.postPolicy !== "members" && value.postPolicy !== "owners") ||
+    (value.memberVisibility !== "members" && value.memberVisibility !== "owners") ||
     !isInteger(value.memberLimit) ||
+    value.memberLimit < 1 ||
     !isInteger(value.membershipVersion) ||
-    (value.role !== null &&
-      value.role !== "owner" &&
-      value.role !== "member" &&
-      value.role !== undefined) ||
+    value.membershipVersion < 0 ||
+    !("role" in value) ||
+    (value.role !== null && value.role !== "owner" && value.role !== "member") ||
     !isInteger(value.createdAt) ||
-    !isInteger(value.updatedAt)
+    value.createdAt < 0 ||
+    !isInteger(value.updatedAt) ||
+    value.updatedAt < 0
   ) {
     failPayload("message group");
+  }
+  let memberCount: number | undefined;
+  if ("memberCount" in value) {
+    if (!isInteger(value.memberCount) || value.memberCount < 0) failPayload("message group");
+    memberCount = value.memberCount;
+  }
+  let deletedAt: number | undefined;
+  if ("deletedAt" in value) {
+    if (!isInteger(value.deletedAt) || value.deletedAt < 0) failPayload("message group");
+    deletedAt = value.deletedAt;
   }
   return {
     id: value.id,
@@ -1439,12 +1449,12 @@ export function parseMessageGroup(value: unknown): MessageGroup {
     postPolicy: value.postPolicy,
     memberVisibility: value.memberVisibility,
     memberLimit: value.memberLimit,
-    ...(isInteger(value.memberCount) ? { memberCount: value.memberCount } : {}),
+    ...(memberCount === undefined ? {} : { memberCount }),
     membershipVersion: value.membershipVersion,
-    role: value.role === "owner" || value.role === "member" ? value.role : null,
+    role: value.role,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
-    ...(isInteger(value.deletedAt) ? { deletedAt: value.deletedAt } : {}),
+    ...(deletedAt === undefined ? {} : { deletedAt }),
   };
 }
 
@@ -1452,27 +1462,41 @@ export function parseFanoutAdminJob(value: unknown): FanoutAdminJob {
   if (!isRecord(value)) failPayload("fanout job");
   if (
     typeof value.messageId !== "string" ||
-    typeof value.audienceKind !== "string" ||
-    typeof value.state !== "string" ||
+    (value.audienceKind !== "group" && value.audienceKind !== "explicit") ||
+    (value.state !== "pending" &&
+      value.state !== "sending" &&
+      value.state !== "complete" &&
+      value.state !== "failed") ||
     !isInteger(value.targetCount) ||
+    value.targetCount < 0 ||
     !isInteger(value.deliveredCount) ||
+    value.deliveredCount < 0 ||
     !isInteger(value.attempts) ||
+    value.attempts < 0 ||
     !isInteger(value.createdAt) ||
-    !isInteger(value.updatedAt)
+    value.createdAt < 0 ||
+    !isInteger(value.updatedAt) ||
+    value.updatedAt < 0
   ) {
     failPayload("fanout job");
   }
+  const groupId = optionalStringField(value, "groupId", "fanout job");
+  const membershipVersion = optionalIntegerField(value, "membershipVersion", "fanout job");
+  if (membershipVersion !== undefined && membershipVersion < 0) failPayload("fanout job");
+  const lastError = optionalStringField(value, "lastError", "fanout job");
+  const failedAt = optionalIntegerField(value, "failedAt", "fanout job");
+  if (failedAt !== undefined && failedAt < 0) failPayload("fanout job");
   return {
     messageId: value.messageId,
     audienceKind: value.audienceKind,
-    ...(typeof value.groupId === "string" ? { groupId: value.groupId } : {}),
+    ...(groupId === undefined ? {} : { groupId }),
     state: value.state,
-    ...(isInteger(value.membershipVersion) ? { membershipVersion: value.membershipVersion } : {}),
+    ...(membershipVersion === undefined ? {} : { membershipVersion }),
     targetCount: value.targetCount,
     deliveredCount: value.deliveredCount,
     attempts: value.attempts,
-    ...(typeof value.lastError === "string" ? { lastError: value.lastError } : {}),
-    ...(isInteger(value.failedAt) ? { failedAt: value.failedAt } : {}),
+    ...(lastError === undefined ? {} : { lastError }),
+    ...(failedAt === undefined ? {} : { failedAt }),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   };
@@ -1813,12 +1837,26 @@ export function moderationIdentityView(
   return { username: authSub, name: "App user", fallback: true };
 }
 
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
+function optionalStringField(
+  value: Record<string, unknown>,
+  key: string,
+  label: string,
+): string | undefined {
+  if (!(key in value)) return undefined;
+  const field = value[key];
+  if (typeof field !== "string") failPayload(label);
+  return field;
 }
 
-function optionalInteger(value: unknown): number | undefined {
-  return isInteger(value) ? value : undefined;
+function optionalIntegerField(
+  value: Record<string, unknown>,
+  key: string,
+  label: string,
+): number | undefined {
+  if (!(key in value)) return undefined;
+  const field = value[key];
+  if (!isInteger(field)) failPayload(label);
+  return field;
 }
 
 export function parseModerationLexicon(value: unknown): ModerationLexicon {
@@ -1827,6 +1865,7 @@ export function parseModerationLexicon(value: unknown): ModerationLexicon {
     !isInteger(value.revision) ||
     value.revision < 1 ||
     !isInteger(value.updatedAt) ||
+    value.updatedAt < 0 ||
     !Array.isArray(value.terms)
   ) {
     failPayload("moderation lexicon");
@@ -1844,7 +1883,7 @@ export function parseModerationLexicon(value: unknown): ModerationLexicon {
 }
 
 export function parseModerationAdminBan(value: unknown): ModerationAdminBan | null {
-  if (value === null || value === undefined) return null;
+  if (value === null) return null;
   if (
     !isRecord(value) ||
     !isInteger(value.bannedUntil) ||
@@ -1854,7 +1893,7 @@ export function parseModerationAdminBan(value: unknown): ModerationAdminBan | nu
   ) {
     failPayload("moderation ban");
   }
-  const reason = optionalString(value.reason);
+  const reason = optionalStringField(value, "reason", "moderation ban");
   return {
     bannedUntil: value.bannedUntil,
     ...(reason === undefined ? {} : { reason }),
@@ -1874,9 +1913,9 @@ export function parseModerationAdminWarning(value: unknown): ModerationAdminWarn
   ) {
     failPayload("moderation warning");
   }
-  const acknowledgedAt = optionalInteger(value.acknowledgedAt);
-  const revokedAt = optionalInteger(value.revokedAt);
-  const revokedBy = optionalString(value.revokedBy);
+  const acknowledgedAt = optionalIntegerField(value, "acknowledgedAt", "moderation warning");
+  const revokedAt = optionalIntegerField(value, "revokedAt", "moderation warning");
+  const revokedBy = optionalStringField(value, "revokedBy", "moderation warning");
   return {
     id: value.id,
     reason: value.reason,
@@ -1892,6 +1931,7 @@ export function parseModerationUserDetail(value: unknown): ModerationUserDetail 
   if (
     !isRecord(value) ||
     typeof value.authSub !== "string" ||
+    !("activeBan" in value) ||
     !isRecord(value.warningSummary) ||
     !Array.isArray(value.warnings)
   ) {
@@ -1935,9 +1975,12 @@ export function parseModerationDirectoryPage(value: unknown): ModerationDirector
     if (
       !isRecord(raw) ||
       typeof raw.authSub !== "string" ||
+      !("activeBan" in raw) ||
       !isInteger(raw.unacknowledgedWarnings) ||
       !isInteger(raw.totalWarnings) ||
+      !("lastWarningAt" in raw) ||
       (raw.lastWarningAt !== null && !isInteger(raw.lastWarningAt)) ||
+      !("lastBannedAt" in raw) ||
       (raw.lastBannedAt !== null && !isInteger(raw.lastBannedAt))
     ) {
       failPayload("moderation directory");
@@ -1947,8 +1990,8 @@ export function parseModerationDirectoryPage(value: unknown): ModerationDirector
       activeBan: parseModerationAdminBan(raw.activeBan),
       unacknowledgedWarnings: raw.unacknowledgedWarnings,
       totalWarnings: raw.totalWarnings,
-      lastWarningAt: raw.lastWarningAt === null ? null : raw.lastWarningAt,
-      lastBannedAt: raw.lastBannedAt === null ? null : raw.lastBannedAt,
+      lastWarningAt: raw.lastWarningAt,
+      lastBannedAt: raw.lastBannedAt,
     });
   }
   return { users, total: value.total, limit: value.limit, offset: value.offset };
@@ -1968,8 +2011,8 @@ export function parseModerationEvent(value: unknown): ModerationEvent {
   ) {
     failPayload("moderation event");
   }
-  const authSub = optionalString(value.authSub);
-  const detail = optionalString(value.detail);
+  const authSub = optionalStringField(value, "authSub", "moderation event");
+  const detail = optionalStringField(value, "detail", "moderation event");
   return {
     seq: value.seq,
     kind: value.kind,
@@ -1982,7 +2025,7 @@ export function parseModerationEvent(value: unknown): ModerationEvent {
 
 export function parseModerationEventsList(value: unknown): ModerationEventsList {
   if (!isRecord(value) || !Array.isArray(value.events)) failPayload("moderation events");
-  const nextCursor = optionalString(value.nextCursor);
+  const nextCursor = optionalStringField(value, "nextCursor", "moderation events");
   return {
     events: value.events.map((event) => parseModerationEvent(event)),
     ...(nextCursor === undefined ? {} : { nextCursor }),
@@ -1991,39 +2034,31 @@ export function parseModerationEventsList(value: unknown): ModerationEventsList 
 
 export function parseModerationDirectoryIdentity(value: unknown): ModerationDirectoryIdentity {
   if (!isRecord(value) || typeof value.sub !== "string") failPayload("moderation identity");
-  const state =
-    value.state === "resolved" || value.state === "missing" || value.state === "unavailable"
-      ? value.state
-      : "unavailable";
-  const username = optionalString(value.username);
-  const name = optionalString(value.name);
-  return {
-    sub: value.sub,
-    state,
-    ...(username === undefined ? {} : { username }),
-    ...(name === undefined ? {} : { name }),
-  };
+  if (value.state !== "resolved" && value.state !== "missing" && value.state !== "unavailable") {
+    failPayload("moderation identity");
+  }
+  if (value.state === "resolved") {
+    if (typeof value.username !== "string") failPayload("moderation identity");
+    const name = optionalStringField(value, "name", "moderation identity");
+    return {
+      sub: value.sub,
+      state: value.state,
+      username: value.username,
+      ...(name === undefined ? {} : { name }),
+    };
+  }
+  if ("username" in value || "name" in value) failPayload("moderation identity");
+  return { sub: value.sub, state: value.state };
 }
 
 export function parseModerationDirectoryIdentities(
   value: unknown,
 ): Map<string, ModerationDirectoryIdentity> {
+  if (!Array.isArray(value)) failPayload("moderation identities");
   const identities = new Map<string, ModerationDirectoryIdentity>();
-  if (value === undefined || value === null) return identities;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const identity = parseModerationDirectoryIdentity(item);
-      identities.set(identity.sub, identity);
-    }
-    return identities;
+  for (const item of value) {
+    const identity = parseModerationDirectoryIdentity(item);
+    identities.set(identity.sub, identity);
   }
-  if (isRecord(value)) {
-    for (const [sub, item] of Object.entries(value)) {
-      if (!isRecord(item)) continue;
-      const identity = parseModerationDirectoryIdentity({ ...item, sub });
-      identities.set(sub, identity);
-    }
-    return identities;
-  }
-  failPayload("moderation identities");
+  return identities;
 }

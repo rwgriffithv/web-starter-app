@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, DEFAULT_API_TIMEOUT_MS, apiGet, apiRequest } from "@/api/client";
 import { fetchMe, logoutRequest, readSessionProbe } from "@/features/auth/api";
+import { fetchAdminMediaPage } from "@/features/media/api";
 import {
   fetchMessagesLayout,
   fetchInboxList,
@@ -31,7 +32,7 @@ interface RouteContractFixture {
 
 const fixture = JSON.parse(
   readFileSync(
-    join(process.cwd(), "server", "internal", "http", "testdata", "route-contracts.json"),
+    join(process.cwd(), "server", "testdata", "api-contracts", "route-contracts.json"),
     "utf8",
   ),
 ) as RouteContractFixture;
@@ -169,7 +170,211 @@ describe("shared route contract fixtures", () => {
       configured: false,
       groups: [],
       labels: {},
-      catalog: { groups: [], threads: [] },
+    });
+  });
+
+  it("consumes the populated messages read fixtures with strict decoders", async () => {
+    mockFetch(
+      envelope({ ...route("GET", "/api/messages/layout"), response: "messagesLayoutConfigured" }),
+    );
+    await expect(fetchMessagesLayout()).resolves.toEqual({
+      configured: true,
+      moderationStatus: {
+        activeBan: null,
+        warnings: [{ id: "warn-1", reason: "Spam", createdAt: 100 }],
+      },
+    });
+
+    mockFetch(
+      envelope({ ...route("GET", "/api/messages/groups"), response: "messagesGroupsConfigured" }),
+    );
+    const groups = await fetchMessageGroups();
+    expect(groups.configured).toBe(true);
+    expect(groups.groups).toHaveLength(1);
+    expect(groups.groups[0]).toMatchObject({
+      id: "group-1",
+      label: "general",
+      role: "owner",
+      memberLimit: 50,
+    });
+    expect(groups.catalog).toEqual({
+      groups: [
+        {
+          label: "general",
+          displayName: "General",
+          postPolicy: "members",
+          memberVisibility: "members",
+          createPolicy: "users",
+        },
+        {
+          label: "announcements",
+          displayName: "Announcements",
+          postPolicy: "owners",
+          memberVisibility: "members",
+          createPolicy: "admin",
+        },
+      ],
+      threads: [{ label: "general", displayName: "General" }],
+    });
+    expect(groups.nextCursor).toBe("cursor-1");
+
+    mockFetch(
+      envelope({ ...route("GET", "/api/messages/inbox"), response: "messagesInboxConfigured" }),
+    );
+    const inbox = await fetchInboxList();
+    expect(inbox).toEqual({
+      configured: true,
+      items: [
+        {
+          delivery: {
+            id: "del-1",
+            messageId: "msg-1",
+            recipientAuthSub: "sub-user",
+            state: "unread",
+            createdAt: 100,
+            updatedAt: 100,
+          },
+          message: {
+            id: "msg-1",
+            sourceApp: "ContractApp",
+            senderPrincipal: "user:sub-user",
+            senderAuthSub: "sub-user",
+            senderKind: "user",
+            contentProtection: "e2ee",
+            idempotencyKey: "idem-1",
+            createdAt: 100,
+          },
+        },
+      ],
+      labels: {
+        "sub-user": { label: "You", admin: false, canReply: true, username: "user" },
+      },
+      nextCursor: "cursor-1",
+    });
+
+    mockFetch(
+      envelope({ ...route("GET", "/api/messages/outbox"), response: "messagesOutboxConfigured" }),
+    );
+    const outbox = await fetchOutboxList();
+    expect(outbox.configured).toBe(true);
+    expect(outbox.items).toHaveLength(1);
+    expect(outbox.items[0]).toMatchObject({ id: "msg-1", senderAuthSub: "sub-user" });
+    expect(outbox.nextCursor).toBe("cursor-1");
+  });
+
+  it("consumes the populated admin media page fixture with strict decoders", async () => {
+    const fixtureResponse = fixture.responses.adminMediaPageConfigured;
+    mockFetch({ success: true, data: fixtureResponse });
+    const mediaPage = await fetchAdminMediaPage();
+    expect(mediaPage).toEqual({
+      homeBackground: null,
+      adminBackground: null,
+      adminDelivery: null,
+      homePicker: {
+        unavailable: false,
+        data: {
+          items: [
+            {
+              key: `library:${"a".repeat(64)}`,
+              assetId: "a".repeat(64),
+              originalName: "poster.png",
+              kind: "image",
+              visibility: "public",
+              tags: [],
+            },
+          ],
+          total: 1,
+          limit: 12,
+          offset: 0,
+        },
+      },
+      adminPicker: {
+        unavailable: false,
+        data: {
+          items: [
+            {
+              key: `library:${"a".repeat(64)}`,
+              assetId: "a".repeat(64),
+              originalName: "poster.png",
+              kind: "image",
+              visibility: "public",
+              tags: [],
+            },
+          ],
+          total: 1,
+          limit: 12,
+          offset: 0,
+        },
+      },
+      pickerTags: {
+        unavailable: false,
+        data: {
+          items: [{ id: "b".repeat(64), name: "hero", referenceCount: 1 }],
+          total: 1,
+          limit: 20,
+          offset: 0,
+        },
+      },
+      mediaSettings: {
+        settings: { private_url_ttl: 300, max_upload_mb: 50 },
+        definitions: [
+          {
+            key: "private_url_ttl",
+            label: "Private URL TTL",
+            default: 300,
+            min: 60,
+            max: 600,
+            unit: "seconds",
+          },
+        ],
+        variants: [{ name: "thumb", width: 320 }],
+      },
+      uploadTimeoutMs: 90000,
+    });
+  });
+
+  it("rejects aliases and malformed entries in whole lists", async () => {
+    const inbox = fixture.responses.messagesInboxConfigured as {
+      configured: boolean;
+      items: Array<Record<string, unknown>>;
+      labels: Record<string, unknown>;
+      nextCursor?: string;
+    };
+    mockFetch({
+      success: true,
+      data: {
+        ...inbox,
+        items: [
+          ...inbox.items,
+          {
+            message: { id: "msg-2" },
+            delivery: { id: "del-2" },
+          },
+        ],
+      },
+    });
+    await expect(fetchInboxList()).rejects.toMatchObject({
+      name: "ApiError",
+      code: "invalid_response",
+    });
+
+    const groups = fixture.responses.messagesGroupsConfigured as Record<string, unknown>;
+    const { catalog: _catalog, ...groupsWithoutCatalog } = groups;
+    mockFetch({ success: true, data: { ...groupsWithoutCatalog, groupList: groups.groups } });
+    await expect(fetchMessageGroups()).rejects.toMatchObject({
+      name: "ApiError",
+      code: "invalid_response",
+    });
+
+    const mediaPage = fixture.responses.adminMediaPageConfigured as Record<string, unknown>;
+    const { uploadTimeoutMs: _timeout, ...aliasedMediaPage } = mediaPage;
+    mockFetch({
+      success: true,
+      data: { ...aliasedMediaPage, upload_timeout_ms: 90000 },
+    });
+    await expect(fetchAdminMediaPage()).rejects.toMatchObject({
+      name: "ApiError",
+      code: "invalid_response",
     });
   });
 

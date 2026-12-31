@@ -8,10 +8,10 @@ import {
   type VideoDeliveryView,
 } from "@/lib/media-delivery";
 import type { MediaManifest } from "@/lib/media-manifest";
-import { useMediaDerivativePoll } from "../composables/useMediaDerivativePoll";
+import { useMediaDerivativePoll } from "@/composables/useMediaDerivativePoll";
+import MediaVideo from "@/components/media/MediaVideo.vue";
 import DerivativeDetails from "./DerivativeDetails.vue";
 import MediaAudio from "./MediaAudio.vue";
-import MediaVideo from "./MediaVideo.vue";
 
 const props = defineProps<{
   initialManifest: MediaManifest;

@@ -127,7 +127,7 @@ function conversationData(overrides: Partial<MessageGroup> = {}): ConversationDe
     readScope: "member",
     messages: [],
     members: [{ authSub: "owner-1", role: "owner", addedAt: 1_700_000_000 }],
-    labels: { "owner-1": { label: "Owner", admin: false, username: "owner" } },
+    labels: { "owner-1": { label: "Owner", admin: false, canReply: true, username: "owner" } },
     ownWrap: null,
     coverageComplete: true,
   };

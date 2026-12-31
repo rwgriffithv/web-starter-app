@@ -29,14 +29,16 @@ import type {
   UserSessionsPageData,
 } from "./types";
 
-const DEFAULT_PAGE_SIZE = 20;
-
 function invalidResponse(): never {
   throw new ApiError(200, "invalid_response");
 }
 
 function isAppRole(value: unknown): value is AppRole {
   return value === "admin" || value === "guest";
+}
+
+function isFiniteInteger(value: unknown): value is number {
+  return isFiniteNumber(value) && Number.isInteger(value);
 }
 
 function parseAppUser(value: unknown): AppUser | null {
@@ -71,7 +73,11 @@ function parseIdentityUser(value: unknown): IdentityUser | null {
     !isString(value.name) ||
     !(value.bannedUntil === null || isFiniteNumber(value.bannedUntil)) ||
     !isNullableString(value.banReason) ||
-    !isString(value.createdAt)
+    typeof value.isActive !== "boolean" ||
+    !isString(value.createdAt) ||
+    !isString(value.updatedAt) ||
+    !("deletedAt" in value) ||
+    !isNullableString(value.deletedAt)
   ) {
     return null;
   }
@@ -81,10 +87,10 @@ function parseIdentityUser(value: unknown): IdentityUser | null {
     name: value.name,
     bannedUntil: value.bannedUntil,
     banReason: value.banReason,
-    isActive: typeof value.isActive === "boolean" ? value.isActive : true,
+    isActive: value.isActive,
     createdAt: value.createdAt,
-    updatedAt: isString(value.updatedAt) ? value.updatedAt : value.createdAt,
-    deletedAt: isNullableString(value.deletedAt) ? value.deletedAt : null,
+    updatedAt: value.updatedAt,
+    deletedAt: value.deletedAt,
   };
 }
 
@@ -94,11 +100,18 @@ function parseSessionSummary(value: unknown): SessionSummary | null {
     !isString(value.id) ||
     !isString(value.createdAt) ||
     !isString(value.lastSeenAt) ||
-    !isFiniteNumber(value.idleExpiresAt) ||
-    !isFiniteNumber(value.absoluteExpiresAt) ||
+    !isFiniteInteger(value.idleExpiresAt) ||
+    !isFiniteInteger(value.absoluteExpiresAt) ||
     !isString(value.clientId) ||
+    !("userAgent" in value) ||
     !isNullableString(value.userAgent) ||
-    !isNullableString(value.clientIp)
+    !("clientIp" in value) ||
+    !isNullableString(value.clientIp) ||
+    !("revokedAt" in value) ||
+    !isNullableString(value.revokedAt) ||
+    !("revokeReason" in value) ||
+    !isNullableString(value.revokeReason) ||
+    typeof value.current !== "boolean"
   ) {
     return null;
   }
@@ -111,14 +124,20 @@ function parseSessionSummary(value: unknown): SessionSummary | null {
     clientId: value.clientId,
     userAgent: value.userAgent,
     clientIp: value.clientIp,
-    revokedAt: isNullableString(value.revokedAt) ? value.revokedAt : null,
-    revokeReason: isNullableString(value.revokeReason) ? value.revokeReason : null,
-    current: typeof value.current === "boolean" ? value.current : false,
+    revokedAt: value.revokedAt,
+    revokeReason: value.revokeReason,
+    current: value.current,
   };
 }
 
 function parseSessionList(value: unknown): SessionList | null {
-  if (!isRecord(value) || !Array.isArray(value.items) || !isFiniteNumber(value.total)) {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.items) ||
+    !isFiniteInteger(value.total) ||
+    !isFiniteInteger(value.limit) ||
+    !isFiniteInteger(value.offset)
+  ) {
     return null;
   }
   const items: SessionSummary[] = [];
@@ -130,8 +149,8 @@ function parseSessionList(value: unknown): SessionList | null {
   return {
     items,
     total: value.total,
-    limit: isFiniteNumber(value.limit) ? value.limit : DEFAULT_PAGE_SIZE,
-    offset: isFiniteNumber(value.offset) ? value.offset : 0,
+    limit: value.limit,
+    offset: value.offset,
   };
 }
 
@@ -169,10 +188,14 @@ export async function confirmVerificationRequest(token: string): Promise<{ usern
 export async function readSessionProbe(): Promise<SessionProbe> {
   const payload = await apiRequest("/api/auth/session");
   if (!isRecord(payload) || typeof payload.authenticated !== "boolean") invalidResponse();
+  if (!payload.authenticated) {
+    return { authenticated: false, username: null, isAdmin: false };
+  }
+  if (!isString(payload.username) || typeof payload.isAdmin !== "boolean") invalidResponse();
   return {
-    authenticated: payload.authenticated,
-    username: isString(payload.username) ? payload.username : null,
-    isAdmin: typeof payload.isAdmin === "boolean" ? payload.isAdmin : false,
+    authenticated: true,
+    username: payload.username,
+    isAdmin: payload.isAdmin,
   };
 }
 
@@ -302,28 +325,45 @@ export async function saveAuthSettings(patch: Record<string, number>): Promise<v
 // --- Admin: users ---------------------------------------------------------
 
 function parseModerationBan(value: unknown): ModerationBan | null {
-  if (!isRecord(value) || !isFiniteNumber(value.bannedUntil)) return null;
+  if (!isRecord(value) || !isFiniteInteger(value.bannedUntil)) return null;
+  if (
+    !isString(value.issuedBy) ||
+    !isFiniteInteger(value.issuedAt) ||
+    !isFiniteInteger(value.updatedAt)
+  ) {
+    return null;
+  }
+  let reason: string | undefined;
+  if ("reason" in value) {
+    if (!isString(value.reason)) return null;
+    reason = value.reason;
+  }
   return {
     bannedUntil: value.bannedUntil,
-    ...(isString(value.reason) ? { reason: value.reason } : {}),
-    ...(isString(value.issuedBy) ? { issuedBy: value.issuedBy } : {}),
-    ...(isFiniteNumber(value.issuedAt) ? { issuedAt: value.issuedAt } : {}),
-    ...(isFiniteNumber(value.updatedAt) ? { updatedAt: value.updatedAt } : {}),
+    ...(reason === undefined ? {} : { reason }),
+    issuedBy: value.issuedBy,
+    issuedAt: value.issuedAt,
+    updatedAt: value.updatedAt,
   };
 }
 
 function parseModerationSummary(value: unknown): ModerationSummary | null {
-  if (!isRecord(value)) return null;
+  if (!isRecord(value) || !("activeBan" in value)) return null;
   const activeBanRaw = value.activeBan;
-  const activeBan =
-    activeBanRaw === null || activeBanRaw === undefined ? null : parseModerationBan(activeBanRaw);
-  if (activeBanRaw !== null && activeBanRaw !== undefined && !activeBan) return null;
+  const activeBan = activeBanRaw === null ? null : parseModerationBan(activeBanRaw);
+  if (activeBanRaw !== null && !activeBan) return null;
+  if (
+    !isFiniteInteger(value.unacknowledgedWarnings) ||
+    value.unacknowledgedWarnings < 0 ||
+    !isFiniteInteger(value.totalWarnings) ||
+    value.totalWarnings < 0
+  ) {
+    return null;
+  }
   return {
     activeBan,
-    unacknowledgedWarnings: isFiniteNumber(value.unacknowledgedWarnings)
-      ? value.unacknowledgedWarnings
-      : 0,
-    totalWarnings: isFiniteNumber(value.totalWarnings) ? value.totalWarnings : 0,
+    unacknowledgedWarnings: value.unacknowledgedWarnings,
+    totalWarnings: value.totalWarnings,
   };
 }
 
@@ -366,7 +406,7 @@ function extractIdentityItems(data: Record<string, unknown>): {
   limit: number;
 } {
   const container = data.items;
-  if (!Array.isArray(container) || !isFiniteNumber(data.total) || !isFiniteNumber(data.limit)) {
+  if (!Array.isArray(container) || !isFiniteInteger(data.total) || !isFiniteInteger(data.limit)) {
     invalidResponse();
   }
   return { rawItems: container, total: data.total, limit: data.limit };
@@ -382,31 +422,8 @@ function parseAdminUsersPage(value: unknown): AdminUsersPageData {
   const items: AdminUserRow[] = [];
   for (const raw of extracted.rawItems) {
     const identity = parseIdentityUser(raw);
-    if (!identity || !isRecord(raw)) invalidResponse();
-    const role = isAppRole(raw.role) ? raw.role : (roles[identity.sub] ?? "guest");
-    const rawVerifiedAt = raw.verifiedAt;
-    if (rawVerifiedAt !== undefined && !(rawVerifiedAt === null || isString(rawVerifiedAt))) {
-      invalidResponse();
-    }
-    const rowVerifiedAt =
-      rawVerifiedAt !== undefined ? rawVerifiedAt : (verified[identity.sub] ?? null);
-    const rawModeration = raw.moderation;
-    if (rawModeration !== undefined && rawModeration !== null) {
-      const parsedModeration = parseModerationSummary(rawModeration);
-      if (!parsedModeration) invalidResponse();
-      items.push({
-        sub: identity.sub,
-        username: identity.username,
-        name: identity.name,
-        bannedUntil: identity.bannedUntil,
-        banReason: identity.banReason,
-        createdAt: identity.createdAt,
-        role,
-        verifiedAt: rowVerifiedAt,
-        moderation: parsedModeration,
-      });
-      continue;
-    }
+    if (!identity) invalidResponse();
+    const role = roles[identity.sub] ?? "guest";
     items.push({
       sub: identity.sub,
       username: identity.username,
@@ -415,21 +432,26 @@ function parseAdminUsersPage(value: unknown): AdminUsersPageData {
       banReason: identity.banReason,
       createdAt: identity.createdAt,
       role,
-      verifiedAt: rowVerifiedAt,
-      moderation: rawModeration === null ? null : (moderation.get(identity.sub) ?? null),
+      verifiedAt: verified[identity.sub] ?? null,
+      moderation: moderation.get(identity.sub) ?? null,
     });
   }
 
   const passwordMinLength = value.passwordMinLength;
-  if (!(passwordMinLength === null || isFiniteNumber(passwordMinLength))) invalidResponse();
+  if (!(passwordMinLength === null || isFiniteInteger(passwordMinLength))) invalidResponse();
   if (typeof value.messageConfigured !== "boolean") invalidResponse();
-  if (!(value.moderationError === null || isString(value.moderationError))) invalidResponse();
-  if (!isFiniteNumber(value.page)) invalidResponse();
+  if (
+    !("moderationError" in value) ||
+    !(value.moderationError === null || isString(value.moderationError))
+  ) {
+    invalidResponse();
+  }
+  if (!isFiniteInteger(value.page) || !isFiniteInteger(value.pageSize)) invalidResponse();
   return {
     items,
     total: extracted.total,
     page: value.page,
-    pageSize: extracted.limit,
+    pageSize: value.pageSize,
     passwordMinLength,
     messageConfigured: value.messageConfigured,
     moderationError: value.moderationError,
@@ -457,14 +479,10 @@ export async function fetchDeletedUsers(
     signal,
   );
   if (!isRecord(payload)) invalidResponse();
-  const rawItems = Array.isArray(payload.items)
-    ? payload.items
-    : isRecord(payload.users) && Array.isArray(payload.users.items)
-      ? payload.users.items
-      : null;
-  if (!rawItems) invalidResponse();
+  const extracted = extractIdentityItems(payload);
+  if (!isFiniteInteger(payload.page) || !isFiniteInteger(payload.pageSize)) invalidResponse();
   const items: DeletedUserRow[] = [];
-  for (const raw of rawItems) {
+  for (const raw of extracted.rawItems) {
     const identity = parseIdentityUser(raw);
     if (!identity) invalidResponse();
     items.push({
@@ -474,20 +492,11 @@ export async function fetchDeletedUsers(
       deletedAt: identity.deletedAt,
     });
   }
-  const totalSource = isFiniteNumber(payload.total)
-    ? payload.total
-    : isRecord(payload.users) && isFiniteNumber(payload.users.total)
-      ? payload.users.total
-      : items.length;
   return {
     items,
-    total: totalSource,
-    page: isFiniteNumber(payload.page) ? payload.page : page,
-    pageSize: isFiniteNumber(payload.limit)
-      ? payload.limit
-      : isFiniteNumber(payload.pageSize)
-        ? payload.pageSize
-        : DEFAULT_PAGE_SIZE,
+    total: extracted.total,
+    page: payload.page,
+    pageSize: payload.pageSize,
   };
 }
 
@@ -501,19 +510,21 @@ export async function fetchUserSessions(
     signal,
   );
   if (!isRecord(payload)) invalidResponse();
-  const list = parseSessionList(payload.sessions ?? payload);
-  if (!list) invalidResponse();
-  const username = isString(payload.username)
-    ? payload.username
-    : isRecord(payload.user) && isString(payload.user.username)
-      ? payload.user.username
-      : sub;
+  if (
+    !isString(payload.username) ||
+    !isFiniteInteger(payload.page) ||
+    !isFiniteInteger(payload.pageSize)
+  ) {
+    invalidResponse();
+  }
+  const list = parseSessionList(payload.sessions);
+  if (!list || !isFiniteInteger(payload.total) || payload.total !== list.total) invalidResponse();
   return {
-    username,
+    username: payload.username,
     items: list.items,
     total: list.total,
-    page: isFiniteNumber(payload.page) ? payload.page : page,
-    pageSize: list.limit,
+    page: payload.page,
+    pageSize: payload.pageSize,
   };
 }
 
@@ -549,9 +560,8 @@ export async function createVerificationLink(sub: string): Promise<string> {
     `/api/admin/users/${encodeURIComponent(sub)}/verification-link`,
     {},
   );
-  if (isRecord(payload) && isString(payload.link)) return payload.link;
-  if (isString(payload)) return payload;
-  invalidResponse();
+  if (!isRecord(payload) || !isString(payload.link)) invalidResponse();
+  return payload.link;
 }
 
 export async function warnUserFromMessaging(sub: string, warningReason: string): Promise<void> {
@@ -586,9 +596,10 @@ export async function fetchAdminSessions(
     signal,
   );
   if (!isRecord(payload)) invalidResponse();
-  const list = parseSessionList(payload.sessions ?? payload);
+  if (!isFiniteInteger(payload.page)) invalidResponse();
+  const list = parseSessionList(payload.sessions);
   if (!list) invalidResponse();
-  return { ...list, page: isFiniteNumber(payload.page) ? payload.page : page };
+  return { ...list, page: payload.page };
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {

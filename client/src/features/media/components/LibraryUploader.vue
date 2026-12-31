@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId } from "vue";
-import { Upload, type DetailedError } from "tus-js-client";
-import { ApiError } from "../api";
 import type { MediaVisibility } from "@/lib/media-manifest";
-import { finalizeLibraryUpload, requestUploadCapability } from "../api";
+import {
+  ApiError,
+  MediaUploadError,
+  finalizeLibraryUpload,
+  requestUploadCapability,
+  uploadCapabilityFile,
+} from "../api";
 import {
   LIBRARY_ACCEPT,
-  errorCodeFromBody,
   friendlyLibraryUploadError,
   validateAndClassifyLibraryFile,
   type MediaKindHint,
@@ -14,7 +17,6 @@ import {
 import { useTagDraft } from "../composables/useTagDraft";
 import UploadTagEditor from "./UploadTagEditor.vue";
 
-const TTL_SECONDS = 900;
 const DEFAULT_MAX_PARALLEL = 3;
 const uploadInputId = useId();
 
@@ -74,9 +76,7 @@ let nextId = 1;
 let nextBatchId = 1;
 let currentBatch: UploadBatch | null = null;
 let alive = true;
-const activeUploaders = new Set<Upload>();
 const controllers = new Set<AbortController>();
-const uploadTimeouts = new Set<ReturnType<typeof setTimeout>>();
 
 function normalizeMaxParallel(value: number): number {
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_PARALLEL;
@@ -85,18 +85,8 @@ const parallelLimit = normalizeMaxParallel(props.maxParallel);
 
 onBeforeUnmount(() => {
   alive = false;
-  for (const timeoutId of uploadTimeouts) clearTimeout(timeoutId);
-  uploadTimeouts.clear();
   for (const controller of controllers) controller.abort();
   controllers.clear();
-  for (const uploader of activeUploaders) {
-    try {
-      uploader.abort(true);
-    } catch {
-      // Best-effort abort when leaving the page.
-    }
-  }
-  activeUploaders.clear();
 });
 
 function rowStatusText(row: UploadRow): string {
@@ -145,15 +135,6 @@ function removeRow(id: number): void {
   rows.value = rows.value.filter((row) => row.id !== id);
 }
 
-function isDetailedTusError(error: Error): error is DetailedError {
-  return "originalResponse" in error && "originalRequest" in error;
-}
-
-function uploadErrorCode(error: Error): string | undefined {
-  const body = isDetailedTusError(error) ? (error.originalResponse?.getBody() ?? "") : "";
-  return errorCodeFromBody(body) ?? errorCodeFromBody(error.message);
-}
-
 function capabilityErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 0) return "The upload capability service is unavailable.";
@@ -162,163 +143,96 @@ function capabilityErrorText(error: unknown): string {
   return friendlyLibraryUploadError(undefined, props.visibility);
 }
 
+function uploadFailureText(error: unknown): string {
+  if (error instanceof MediaUploadError || error instanceof ApiError) {
+    return friendlyLibraryUploadError(error.code, props.visibility);
+  }
+  return "The upload could not be completed. Try again.";
+}
+
 async function runJob(job: UploadJob): Promise<boolean> {
   const { id, file, kind, tagIds } = job;
   setRowState(id, { status: "preparing" });
 
   const controller = new AbortController();
   controllers.add(controller);
-  let capability: Awaited<ReturnType<typeof requestUploadCapability>>;
+  let assetId: string;
   try {
-    capability = await requestUploadCapability(
-      {
-        maxBytes: file.size,
+    let capability: Awaited<ReturnType<typeof requestUploadCapability>>;
+    try {
+      capability = await requestUploadCapability(
+        {
+          maxBytes: file.size,
+          visibility: props.visibility,
+          ...(kind === undefined ? {} : { kind }),
+        },
+        controller.signal,
+      );
+      if (!alive) return false;
+    } catch (error) {
+      if (!alive) return false;
+      setRowState(id, { status: "error", error: capabilityErrorText(error) });
+      return false;
+    }
+
+    if (file.size > capability.maxBytes) {
+      setRowState(id, {
+        status: "error",
+        error: "The file is larger than the current upload limit.",
+      });
+      return false;
+    }
+
+    setRowState(id, { status: "uploading", progress: 0 });
+    try {
+      const result = await uploadCapabilityFile({
+        file,
+        capability,
         visibility: props.visibility,
         ...(kind === undefined ? {} : { kind }),
-        ttl: TTL_SECONDS,
-      },
-      controller.signal,
-    );
-    if (!alive) return false;
-  } catch (error) {
-    if (!alive) return false;
-    setRowState(id, { status: "error", error: capabilityErrorText(error) });
-    return false;
+        timeoutMs: props.uploadTimeoutMs,
+        signal: controller.signal,
+        onProgress(percent) {
+          if (alive) setRowProgress(id, percent);
+        },
+      });
+      if (!alive) return false;
+      assetId = result.assetId;
+    } catch (error) {
+      if (!alive) return false;
+      setRowState(id, { status: "error", error: uploadFailureText(error) });
+      return false;
+    }
   } finally {
     controllers.delete(controller);
   }
 
-  if (file.size > capability.maxBytes) {
-    setRowState(id, {
-      status: "error",
-      error: "The file is larger than the current upload limit.",
-    });
-    return false;
-  }
-
-  setRowState(id, { status: "uploading", progress: 0 });
-  let uploader: Upload | null = null;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-  const clearUploadTimeout = (): void => {
-    if (timeoutId === null) return;
-    clearTimeout(timeoutId);
-    uploadTimeouts.delete(timeoutId);
-    timeoutId = null;
-  };
+  setRowState(id, { status: "finalizing" });
+  const finalizeController = new AbortController();
+  controllers.add(finalizeController);
   try {
-    return await new Promise<boolean>((resolve) => {
-      let settled = false;
-      const finish = (succeeded: boolean): void => {
-        if (settled) return;
-        settled = true;
-        clearUploadTimeout();
-        resolve(succeeded);
-      };
-      uploader = new Upload(file, {
-        endpoint: capability.uploadUrl,
-        headers: { Authorization: `Upload ${capability.token}` },
-        metadata: {
-          filename: file.name,
-          visibility: props.visibility,
-          ...(kind === undefined ? {} : { kind }),
-        },
-        uploadSize: file.size,
-        retryDelays: [0, 1000, 3000, 5000],
-        removeFingerprintOnSuccess: true,
-        onProgress(bytesSent, bytesTotal) {
-          if (!alive) return;
-          if (bytesTotal > 0) {
-            setRowProgress(id, Math.round((bytesSent / bytesTotal) * 100));
-          }
-        },
-        async onSuccess({ lastResponse }) {
-          clearUploadTimeout();
-          if (!alive) {
-            finish(false);
-            return;
-          }
-          const assetId = lastResponse.getHeader("x-media-asset-id");
-          if (!assetId) {
-            setRowState(id, {
-              status: "error",
-              error: "The media service did not return the created asset.",
-            });
-            finish(false);
-            return;
-          }
-          setRowState(id, { status: "finalizing" });
-          const finalizeController = new AbortController();
-          controllers.add(finalizeController);
-          try {
-            await finalizeLibraryUpload(
-              assetId,
-              props.visibility,
-              tagIds,
-              finalizeController.signal,
-            );
-            if (!alive) {
-              finish(false);
-              return;
-            }
-            removeRow(id);
-            emit("changed");
-            finish(true);
-          } catch (error) {
-            if (!alive) {
-              finish(false);
-              return;
-            }
-            if (error instanceof ApiError) {
-              setRowState(id, {
-                status: "error",
-                error: friendlyLibraryUploadError(error.code, props.visibility),
-              });
-              if (error.code === "finalize_timeout") emit("changed");
-            } else {
-              setRowState(id, {
-                status: "error",
-                error: "The upload finished but publishing it failed. Try the upload again.",
-              });
-            }
-            finish(false);
-          } finally {
-            controllers.delete(finalizeController);
-          }
-        },
-        onError(uploadError) {
-          clearUploadTimeout();
-          if (!alive) {
-            finish(false);
-            return;
-          }
-          const code = uploadErrorCode(uploadError);
-          setRowState(id, {
-            status: "error",
-            error: friendlyLibraryUploadError(code, props.visibility),
-          });
-          finish(false);
-        },
+    await finalizeLibraryUpload(assetId, props.visibility, tagIds, finalizeController.signal);
+    if (!alive) return false;
+    removeRow(id);
+    emit("changed");
+    return true;
+  } catch (error) {
+    if (!alive) return false;
+    if (error instanceof ApiError) {
+      setRowState(id, {
+        status: "error",
+        error: friendlyLibraryUploadError(error.code, props.visibility),
       });
-      timeoutId = setTimeout(() => {
-        if (timeoutId !== null) uploadTimeouts.delete(timeoutId);
-        timeoutId = null;
-        void uploader?.abort(true);
-        if (alive) {
-          setRowState(id, {
-            status: "error",
-            error:
-              "The upload exceeded the server-enforced upload time limit. Refresh to check before retrying.",
-          });
-        }
-        finish(false);
-      }, props.uploadTimeoutMs);
-      uploadTimeouts.add(timeoutId);
-      activeUploaders.add(uploader);
-      uploader.start();
-    });
+      if (error.code === "finalize_timeout") emit("changed");
+    } else {
+      setRowState(id, {
+        status: "error",
+        error: "The upload finished but publishing it failed. Try the upload again.",
+      });
+    }
+    return false;
   } finally {
-    clearUploadTimeout();
-    if (uploader) activeUploaders.delete(uploader);
+    controllers.delete(finalizeController);
   }
 }
 

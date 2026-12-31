@@ -1,65 +1,45 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaTagView } from "@/lib/media-admin-types";
-import { ApiError, createLibraryTag, finalizeLibraryUpload, requestUploadCapability } from "../api";
+import {
+  ApiError,
+  MediaUploadError,
+  createLibraryTag,
+  finalizeLibraryUpload,
+  requestUploadCapability,
+  uploadCapabilityFile,
+} from "../api";
+import type { MediaUploadResult } from "../types";
 import LibraryUploader from "./LibraryUploader.vue";
 
-const tusState = vi.hoisted(() => {
-  type HeaderResponse = { getHeader(name: string): string | null };
-  type Options = {
-    onProgress?: (bytesSent: number, bytesTotal: number) => void;
-    onSuccess?: (payload: { lastResponse: HeaderResponse }) => void | Promise<void>;
-    onError?: (error: Error) => void;
-  };
-  class MockUpload {
-    static instances: MockUpload[] = [];
-    static throwOnNext = false;
-    file: File;
-    options: Options;
-    constructor(file: File, options: Options) {
-      if (MockUpload.throwOnNext) {
-        MockUpload.throwOnNext = false;
-        throw new Error("constructor failed");
-      }
-      this.file = file;
-      this.options = options;
-      MockUpload.instances.push(this);
-    }
-    start(): void {
-      // Tests complete uploads explicitly via succeed()/fail().
-    }
-    abort(): void {
-      // No-op for tests.
-    }
-    async succeed(assetId: string): Promise<void> {
-      await this.options.onSuccess?.({
-        lastResponse: {
-          getHeader: (name: string) => (name === "x-media-asset-id" ? assetId : null),
-        },
-      });
-    }
-    fail(message = "upload failed"): void {
-      this.options.onError?.(new Error(message));
-    }
-    static reset(): void {
-      this.instances = [];
-      this.throwOnNext = false;
-    }
-  }
-  return { MockUpload };
-});
-
-vi.mock("tus-js-client", () => ({ Upload: tusState.MockUpload }));
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   createLibraryTag: vi.fn<typeof createLibraryTag>(),
   finalizeLibraryUpload: vi.fn<typeof finalizeLibraryUpload>(),
   requestUploadCapability: vi.fn<typeof requestUploadCapability>(),
+  uploadCapabilityFile: vi.fn<typeof uploadCapabilityFile>(),
 }));
 
 const createTagMock = vi.mocked(createLibraryTag);
 const finalizeMock = vi.mocked(finalizeLibraryUpload);
 const capabilityMock = vi.mocked(requestUploadCapability);
+const uploadMock = vi.mocked(uploadCapabilityFile);
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+let uploadRequests: ReturnType<typeof deferred<MediaUploadResult>>[] = [];
+
+function uploadResult(assetId: string): MediaUploadResult {
+  return { uploadId: "a".repeat(32), assetId };
+}
 
 function tagView(id: string, name: string): MediaTagView {
   return {
@@ -125,7 +105,13 @@ beforeEach(() => {
     exp: 0,
     uploadUrl: "/media/uploads",
   });
-  tusState.MockUpload.reset();
+  uploadRequests = [];
+  uploadMock.mockReset();
+  uploadMock.mockImplementation(() => {
+    const request = deferred<MediaUploadResult>();
+    uploadRequests.push(request);
+    return request.promise;
+  });
   document.body.innerHTML = "";
 });
 
@@ -141,7 +127,7 @@ describe("LibraryUploader upload tags", () => {
     expect(wrapper.get(".library-uploader-row").text()).toContain("bad.txt");
     expect(createTagMock).not.toHaveBeenCalled();
     expect(capabilityMock).not.toHaveBeenCalled();
-    expect(tusState.MockUpload.instances).toHaveLength(0);
+    expect(uploadMock).not.toHaveBeenCalled();
     expect((input.element as HTMLInputElement).value).toBe("NotCreated");
 
     createTagMock.mockRejectedValueOnce(new ApiError(400, "invalid_tag_name"));
@@ -158,7 +144,7 @@ describe("LibraryUploader upload tags", () => {
       "Tag names must be 1–64 characters with no control or line separator characters.",
     );
     expect(capabilityMock).not.toHaveBeenCalled();
-    expect(tusState.MockUpload.instances).toHaveLength(0);
+    expect(uploadMock).not.toHaveBeenCalled();
     expect((input.element as HTMLInputElement).value).toBe("NotCreated");
     wrapper.unmount();
   });
@@ -173,7 +159,7 @@ describe("LibraryUploader upload tags", () => {
     await addTag(wrapper, "Beta", "Beta", betaId);
 
     await selectFiles(wrapper, [validFile("one.png"), validFile("two.png")]);
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(1));
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(1));
     expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeDefined();
     expect(editorInput(wrapper).attributes("disabled")).toBeDefined();
     expect(
@@ -186,7 +172,7 @@ describe("LibraryUploader upload tags", () => {
         .join("|"),
     ).toContain("Queued");
 
-    await tusState.MockUpload.instances[0]!.succeed(firstAsset);
+    uploadRequests[0]!.resolve(uploadResult(firstAsset));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(1));
     expect(finalizeMock).toHaveBeenNthCalledWith(
       1,
@@ -195,12 +181,12 @@ describe("LibraryUploader upload tags", () => {
       [alphaId, betaId],
       expect.any(AbortSignal),
     );
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(2));
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(2));
     expect(chipNames(wrapper)).toEqual(["Alpha", "Beta"]);
     expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeDefined();
     expect(editorInput(wrapper).attributes("disabled")).toBeDefined();
 
-    await tusState.MockUpload.instances[1]!.succeed(secondAsset);
+    uploadRequests[1]!.resolve(uploadResult(secondAsset));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(2));
     expect(finalizeMock).toHaveBeenNthCalledWith(
       2,
@@ -217,6 +203,49 @@ describe("LibraryUploader upload tags", () => {
     wrapper.unmount();
   });
 
+  it("requests the default capability TTL and uses the chunk uploader with progress and abort", async () => {
+    const wrapper = mountUploader(1);
+    await selectFiles(wrapper, [validFile("one.png")]);
+    await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(1));
+    expect(capabilityMock).toHaveBeenCalledWith(
+      { maxBytes: 5, visibility: "private", kind: "image" },
+      expect.any(AbortSignal),
+    );
+    const call = uploadMock.mock.calls[0]![0]!;
+    expect(call.capability.token).toBe("upload-token");
+    expect(call.capability.uploadUrl).toBe("/media/uploads");
+    expect(call.file.name).toBe("one.png");
+    expect(call.visibility).toBe("private");
+    expect(call.timeoutMs).toBe(600_000);
+    expect(call.signal).toBeInstanceOf(AbortSignal);
+    call.onProgress?.(42);
+    await vi.waitFor(() =>
+      expect(wrapper.get(".library-uploader-row").text()).toContain("Uploading… 42%"),
+    );
+    wrapper.unmount();
+    expect(call.signal?.aborted).toBe(true);
+  });
+
+  it("maps chunk upload errors without finalizing and keeps the draft", async () => {
+    const alphaId = "a".repeat(64);
+    uploadMock.mockRejectedValueOnce(
+      new MediaUploadError(422, "chunk_hash_mismatch", { kind: "http" }),
+    );
+    const wrapper = mountUploader(1);
+    await addTag(wrapper, "Alpha", "Alpha", alphaId);
+
+    await selectFiles(wrapper, [validFile("one.png")]);
+    await vi.waitFor(() =>
+      expect(wrapper.get(".library-uploader-row-error").text()).toBe(
+        "The upload could not be verified. Try again.",
+      ),
+    );
+    expect(finalizeMock).not.toHaveBeenCalled();
+    expect(chipNames(wrapper)).toEqual(["Alpha"]);
+    expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+
   it("keeps the draft when a selection includes a rejected file, unlocking after jobs finish", async () => {
     const alphaId = "a".repeat(64);
     const assetId = "1".repeat(64);
@@ -224,7 +253,7 @@ describe("LibraryUploader upload tags", () => {
     await addTag(wrapper, "Alpha", "Alpha", alphaId);
 
     await selectFiles(wrapper, [validFile("good.png"), rejectedFile("bad.txt")]);
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(1));
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(1));
     expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeDefined();
     expect(
       wrapper
@@ -233,7 +262,7 @@ describe("LibraryUploader upload tags", () => {
         .join("|"),
     ).toContain("bad.txt");
 
-    await tusState.MockUpload.instances[0]!.succeed(assetId);
+    uploadRequests[0]!.resolve(uploadResult(assetId));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(1));
     await vi.waitFor(() =>
       expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeUndefined(),
@@ -253,8 +282,8 @@ describe("LibraryUploader upload tags", () => {
     await addTag(wrapper, "Alpha", "Alpha", alphaId);
 
     await selectFiles(wrapper, [validFile("one.png")]);
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(1));
-    await tusState.MockUpload.instances[0]!.succeed(assetId);
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(1));
+    uploadRequests[0]!.resolve(uploadResult(assetId));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(1));
     await vi.waitFor(() =>
       expect(wrapper.get(".library-uploader-row-error").text()).toBe(
@@ -267,12 +296,14 @@ describe("LibraryUploader upload tags", () => {
     wrapper.unmount();
   });
 
-  it("waits for queued jobs after a pump failure and keeps the draft", async () => {
+  it("waits for queued jobs after an upload failure and keeps the draft", async () => {
     const alphaId = "a".repeat(64);
     const secondAsset = "2".repeat(64);
     const wrapper = mountUploader(1);
     await addTag(wrapper, "Alpha", "Alpha", alphaId);
-    tusState.MockUpload.throwOnNext = true;
+    uploadMock.mockImplementationOnce(() => {
+      throw new Error("upload failed");
+    });
 
     await selectFiles(wrapper, [validFile("one.png"), validFile("two.png")]);
     await vi.waitFor(() =>
@@ -283,11 +314,11 @@ describe("LibraryUploader upload tags", () => {
           .join("|"),
       ).toContain("The upload could not be completed. Try again."),
     );
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(1));
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(1));
     expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeDefined();
     expect(chipNames(wrapper)).toEqual(["Alpha"]);
 
-    await tusState.MockUpload.instances[0]!.succeed(secondAsset);
+    uploadRequests[0]!.resolve(uploadResult(secondAsset));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(1));
     expect(finalizeMock).toHaveBeenCalledWith(
       secondAsset,
@@ -313,15 +344,15 @@ describe("LibraryUploader upload tags", () => {
     await addTag(wrapper, "Alpha", "Alpha", alphaId);
 
     await selectFiles(wrapper, [validFile("one.png"), validFile("two.png")]);
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(1));
-    await tusState.MockUpload.instances[0]!.succeed("1".repeat(64));
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(1));
+    uploadRequests[0]!.resolve(uploadResult("1".repeat(64)));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(tusState.MockUpload.instances).toHaveLength(2));
+    await vi.waitFor(() => expect(uploadRequests).toHaveLength(2));
     await flushPromises();
     expect(wrapper.get('input[type="file"]').attributes("disabled")).toBeDefined();
     expect(chipNames(wrapper)).toEqual(["Alpha"]);
 
-    await tusState.MockUpload.instances[1]!.succeed("2".repeat(64));
+    uploadRequests[1]!.resolve(uploadResult("2".repeat(64)));
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(2));
     await vi.waitFor(() =>
       expect(wrapper.get(".library-uploader-row-error").text()).toBe(

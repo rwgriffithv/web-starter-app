@@ -7,8 +7,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 CHECKER="$PROJECT_DIR/scripts/check-layout.sh"
+LINTER="$PROJECT_DIR/node_modules/.bin/oxlint"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/layout-test-XXXXXX")"
-trap 'rm -rf "$TMP_ROOT"' EXIT
+FIXTURE_DIR="$PROJECT_DIR/client/src/features/__layout_fixtures_$$"
+trap 'rm -rf "$TMP_ROOT" "$FIXTURE_DIR"' EXIT
 
 PASS=0
 FAIL=0
@@ -120,6 +122,74 @@ make_valid_root "$ROOT"
 mkdir -p "$ROOT/client/src/features/messages/views"
 : > "$ROOT/client/src/features/messages/views/MessagesView.vue"
 expect_pass "allowed app files" "$ROOT"
+
+# 8. Feature-boundary import fixtures are enforced by the single Oxlint allowlist.
+if [[ ! -x "$LINTER" ]]; then
+    echo "FAIL: oxlint is required for feature-boundary fixtures: $LINTER" >&2
+    exit 1
+fi
+
+require_oxlint_failure() {
+    local label="$1" file="$2"
+    if (cd "$PROJECT_DIR" && "$LINTER" --config .oxlintrc.json --no-ignore "$file" >/dev/null 2>&1); then
+        echo "FAIL: expected Oxlint boundary failure: $label" >&2
+        FAIL=$((FAIL + 1))
+    else
+        PASS=$((PASS + 1))
+    fi
+}
+
+require_oxlint_pass() {
+    local label="$1" file="$2"
+    if (cd "$PROJECT_DIR" && "$LINTER" --config .oxlintrc.json --no-ignore "$file" >/dev/null 2>&1); then
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: expected Oxlint boundary pass: $label" >&2
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+rm -rf "$FIXTURE_DIR"
+mkdir -p "$FIXTURE_DIR/views"
+
+ALIAS_FIXTURE="$FIXTURE_DIR/views/alias.ts"
+cat > "$ALIAS_FIXTURE" <<'EOF'
+export { default as LoginView } from "@/features/auth/views/LoginView.vue";
+EOF
+require_oxlint_failure "alias cross-feature import" "$ALIAS_FIXTURE"
+
+RELATIVE_FIXTURE="$FIXTURE_DIR/views/relative.ts"
+cat > "$RELATIVE_FIXTURE" <<'EOF'
+export { default as LoginView } from "../../auth/views/LoginView.vue";
+EOF
+require_oxlint_failure "relative cross-feature import" "$RELATIVE_FIXTURE"
+
+TYPE_ONLY_FIXTURE="$FIXTURE_DIR/views/type-only.ts"
+cat > "$TYPE_ONLY_FIXTURE" <<'EOF'
+import type { AppUser } from "@/features/auth/views/LoginView.vue";
+export type FixtureUser = AppUser;
+EOF
+require_oxlint_failure "type-only cross-feature private import" "$TYPE_ONLY_FIXTURE"
+
+BARREL_FIXTURE="$FIXTURE_DIR/api.ts"
+cat > "$BARREL_FIXTURE" <<'EOF'
+export { default as LoginView } from "./views/LoginView.vue";
+EOF
+require_oxlint_failure "barrel re-export of private component" "$BARREL_FIXTURE"
+
+TEST_FIXTURE="$FIXTURE_DIR/views/test-bypass.test.ts"
+cat > "$TEST_FIXTURE" <<'EOF'
+import { LoginView } from "@/features/auth/views/LoginView.vue";
+export const fixture = LoginView;
+EOF
+require_oxlint_failure "test-file cross-feature private import" "$TEST_FIXTURE"
+
+PUBLIC_FIXTURE="$FIXTURE_DIR/views/public-entry.ts"
+cat > "$PUBLIC_FIXTURE" <<'EOF'
+import { useAuthStore } from "@/features/auth/store";
+export const fixture = useAuthStore;
+EOF
+require_oxlint_pass "public feature entry import" "$PUBLIC_FIXTURE"
 
 echo "layout tests: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

@@ -21,6 +21,7 @@ type recordedRequest struct {
 	Auth        string
 	ClientIP    string
 	Cache       string
+	Custom      string
 	Body        string
 }
 
@@ -39,7 +40,8 @@ func TestHTTPClientDoRequestOptionsAndResponseErrors(t *testing.T) {
 		recorded = append(recorded, recordedRequest{
 			Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
 			ContentType: r.Header.Get("Content-Type"), Auth: r.Header.Get("Authorization"),
-			ClientIP: r.Header.Get("X-Client-IP"), Cache: r.Header.Get("Cache-Control"), Body: string(body),
+			ClientIP: r.Header.Get("X-Client-IP"), Cache: r.Header.Get("Cache-Control"),
+			Custom: r.Header.Get("X-Upload-Test"), Body: string(body),
 		})
 		mu.Unlock()
 		switch r.URL.Path {
@@ -52,6 +54,7 @@ func TestHTTPClientDoRequestOptionsAndResponseErrors(t *testing.T) {
 		case "/plain":
 			http.Error(w, "boom", http.StatusInternalServerError)
 		case "/limited":
+			w.Header().Set("Retry-After", "7")
 			jsonResponse(w, http.StatusTooManyRequests, `{"error":"slow_down"}`)
 		case "/slow":
 			time.Sleep(80 * time.Millisecond)
@@ -65,7 +68,8 @@ func TestHTTPClientDoRequestOptionsAndResponseErrors(t *testing.T) {
 
 	data, status, err := client.Do(ctx, "auth", RequestOptions{
 		Method: http.MethodPost, Path: "/ok?x=1", Body: map[string]any{"hello": "world"},
-		Bearer: "service-token", ClientIP: "203.0.113.9", NoStore: true,
+		Bearer: "service-token", ClientIP: "203.0.113.9", Headers: map[string]string{"X-Upload-Test": "custom"},
+		NoStore: true,
 	})
 	if err != nil || status != http.StatusOK || string(data) != `{"ok":true}` {
 		t.Fatalf("Do success = %q status=%d err=%v", data, status, err)
@@ -105,8 +109,16 @@ func TestHTTPClientDoRequestOptionsAndResponseErrors(t *testing.T) {
 
 	_, _, err = client.Do(ctx, "message", RequestOptions{Method: http.MethodGet, Path: "/limited"})
 	se = nil
-	if !errors.As(err, &se) || se.Status != http.StatusTooManyRequests || se.Code != "slow_down" || se.Message != "rate_limited" {
+	if !errors.As(err, &se) || se.Status != http.StatusTooManyRequests || se.Code != "slow_down" ||
+		se.Message != "rate_limited" || se.RetryAfter != 7 {
 		t.Fatalf("limited error = %#v %v", se, err)
+	}
+	responseData, responseStatus, responseHeaders, responseErr := client.DoResponse(ctx, "message", RequestOptions{
+		Method: http.MethodGet, Path: "/limited",
+	})
+	if responseErr == nil || responseStatus != http.StatusTooManyRequests || string(responseData) == "" ||
+		responseHeaders.Get("Retry-After") != "7" {
+		t.Fatalf("DoResponse limited = %q status=%d headers=%v err=%v", responseData, responseStatus, responseHeaders, responseErr)
 	}
 
 	_, _, err = client.Do(ctx, "message", RequestOptions{Method: http.MethodGet, Path: "/slow", Timeout: 5 * time.Millisecond})
@@ -216,13 +228,6 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 			jsonResponse(w, http.StatusNotFound, `{"error":"not_found"}`)
 		case r.URL.Path == "/media/api/v1/media/broken":
 			jsonResponse(w, http.StatusInternalServerError, `{"error":"storage_error: disk full"}`)
-		case r.URL.Path == "/media/api/v1/media" && r.Method == http.MethodPost:
-			if r.Header.Get("X-Filename-B64") == "" || r.Header.Get("X-Visibility") != "private" ||
-				r.Header.Get("X-Allowed-Kinds") != "image,video" {
-				jsonResponse(w, http.StatusBadRequest, `{"error":"missing_upload_headers"}`)
-				return
-			}
-			jsonResponse(w, http.StatusOK, `{"id":"asset-1"}`)
 		case r.URL.Path == "/media/api/v1/refs":
 			jsonResponse(w, http.StatusOK, `{"items":[],"total":0,"limit":10,"offset":0}`)
 		default:
@@ -236,7 +241,7 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 	if _, err := empty.Do(ctx, http.MethodGet, "/media/api/v1/media/x", nil, 0); err == nil {
 		t.Fatal("media Do without token succeeded")
 	}
-	if _, err := empty.UploadMedia(ctx, strings.NewReader("x"), "a.png", "image/png", "public", nil, 0); err == nil {
+	if _, err := empty.UploadMedia(ctx, strings.NewReader("x"), 1, "a.png", "public", "", 2*time.Second); err == nil {
 		t.Fatal("media UploadMedia without token succeeded")
 	}
 
@@ -257,11 +262,7 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 		t.Fatal("MediaErrorCode accepted non-service error")
 	}
 
-	raw, err := client.UploadMedia(ctx, strings.NewReader("payload"), "photo.png", "image/png", "private", []string{"image", "video"}, 2*time.Second)
-	if err != nil || !strings.Contains(string(raw), "asset-1") {
-		t.Fatalf("UploadMedia = %q, %v", raw, err)
-	}
-	if _, err := client.UploadMedia(ctx, strings.NewReader("payload"), "photo.png", "image/png", "private", []string{"image", "video"}, 0); err == nil {
+	if _, err := client.UploadMedia(ctx, strings.NewReader("payload"), 7, "photo.png", "private", "image", 0); err == nil {
 		t.Fatal("UploadMedia accepted non-positive timeout")
 	}
 	if _, err := client.ListReferences(ctx, "test-ns", "library/", "tag-1", "q", "public", []string{"image"}, 10, 5); err != nil {
@@ -272,17 +273,11 @@ func TestMediaClientHeadersErrorsAndTokenGuards(t *testing.T) {
 	if len(recorded) == 0 {
 		t.Fatal("no requests recorded")
 	}
-	var upload, list *recordedRequest
+	var list *recordedRequest
 	for i := range recorded {
-		switch {
-		case recorded[i].Method == http.MethodPost && recorded[i].Path == "/media/api/v1/media":
-			upload = &recorded[i]
-		case recorded[i].Path == "/media/api/v1/refs":
+		if recorded[i].Path == "/media/api/v1/refs" {
 			list = &recorded[i]
 		}
-	}
-	if upload == nil || upload.Auth != "Bearer media-token" || upload.ContentType != "image/png" {
-		t.Fatalf("upload request = %+v", upload)
 	}
 	if list == nil || !strings.Contains(list.Query, "namespace=test-ns") ||
 		!strings.Contains(list.Query, "prefix=library%2F") || !strings.Contains(list.Query, "kind=image") ||

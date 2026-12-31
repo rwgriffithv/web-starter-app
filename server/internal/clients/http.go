@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,6 +19,7 @@ type ServiceError struct {
 	Code        string
 	Message     string
 	TimedOut    bool
+	RetryAfter  int
 	BannedUntil *int64
 }
 
@@ -54,6 +56,7 @@ type RequestOptions struct {
 	ContentType string
 	Bearer      string
 	ClientIP    string
+	Headers     map[string]string
 	Timeout     time.Duration
 	NoStore     bool
 }
@@ -62,6 +65,13 @@ type RequestOptions struct {
 // status. Non-2xx statuses are converted to *ServiceError with the service
 // error code parsed from JSON when present.
 func (c *HTTPClient) Do(ctx context.Context, source string, opts RequestOptions) ([]byte, int, error) {
+	data, status, _, err := c.DoResponse(ctx, source, opts)
+	return data, status, err
+}
+
+// DoResponse is Do with the response headers exposed to callers that need
+// protocol metadata such as Retry-After on accepted responses.
+func (c *HTTPClient) DoResponse(ctx context.Context, source string, opts RequestOptions) ([]byte, int, http.Header, error) {
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -72,7 +82,7 @@ func (c *HTTPClient) Do(ctx context.Context, source string, opts RequestOptions)
 	if opts.Body != nil {
 		raw, err := json.Marshal(opts.Body)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		body = bytes.NewReader(raw)
 	} else if opts.RawBody != nil {
@@ -80,7 +90,7 @@ func (c *HTTPClient) Do(ctx context.Context, source string, opts RequestOptions)
 	}
 	req, err := http.NewRequestWithContext(reqCtx, opts.Method, c.baseURL+opts.Path, body)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	if opts.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -93,18 +103,21 @@ func (c *HTTPClient) Do(ctx context.Context, source string, opts RequestOptions)
 	if opts.ClientIP != "" {
 		req.Header.Set("X-Client-IP", opts.ClientIP)
 	}
+	for key, value := range opts.Headers {
+		req.Header.Set(key, value)
+	}
 	if opts.NoStore {
 		req.Header.Set("Cache-Control", "no-store")
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
 		timedOut := errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Client.Timeout")
-		return nil, 0, &ServiceError{Source: source, TimedOut: timedOut, Message: source + " service unavailable"}
+		return nil, 0, nil, &ServiceError{Source: source, TimedOut: timedOut, Message: source + " service unavailable"}
 	}
 	defer resp.Body.Close()
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if readErr != nil {
-		return nil, resp.StatusCode, &ServiceError{Source: source, Status: resp.StatusCode, Message: source + " service unavailable"}
+		return nil, resp.StatusCode, resp.Header, &ServiceError{Source: source, Status: resp.StatusCode, Message: source + " service unavailable"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		code := strings.TrimSpace(string(data))
@@ -115,11 +128,12 @@ func (c *HTTPClient) Do(ctx context.Context, source string, opts RequestOptions)
 		if json.Unmarshal(data, &parsed) == nil && parsed.Error != "" {
 			code = parsed.Error
 		}
-		se := &ServiceError{Source: source, Status: resp.StatusCode, Code: code, Message: code, BannedUntil: parsed.BannedUntil}
+		retryAfter, _ := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After")))
+		se := &ServiceError{Source: source, Status: resp.StatusCode, Code: code, Message: code, RetryAfter: retryAfter, BannedUntil: parsed.BannedUntil}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			se.Message = "rate_limited"
 		}
-		return data, resp.StatusCode, se
+		return data, resp.StatusCode, resp.Header, se
 	}
-	return data, resp.StatusCode, nil
+	return data, resp.StatusCode, resp.Header, nil
 }

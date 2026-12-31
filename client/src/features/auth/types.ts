@@ -63,9 +63,9 @@ export interface AuthSettings {
 export interface ModerationBan {
   bannedUntil: number;
   reason?: string;
-  issuedBy?: string;
-  issuedAt?: number;
-  updatedAt?: number;
+  issuedBy: string;
+  issuedAt: number;
+  updatedAt: number;
 }
 
 export interface ModerationSummary {

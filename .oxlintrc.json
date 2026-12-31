@@ -34,6 +34,62 @@
           {
             "group": ["next/*", "react", "react-dom", "react/*"],
             "message": "This legacy framework package is not part of this application."
+          },
+          {
+            "group": [
+              "@/features/*/**",
+              "!@/features/*/api",
+              "!@/features/*/store",
+              "!@/features/*/types"
+            ],
+            "message": "Import another feature only through its public api, store, or types entry."
+          },
+          {
+            "group": ["./views/**", "./components/**", "./composables/**", "./admin-components/**"],
+            "message": "Feature public entries must not reach or re-export private views, components, or composables."
+          },
+          {
+            "group": [
+              "../../*/views/**",
+              "../../*/components/**",
+              "../../*/composables/**",
+              "../../*/admin-components/**",
+              "../../*/admin-api",
+              "../../*/admin-types",
+              "../../*/conversation-form",
+              "../../*/errors",
+              "../../*/format",
+              "../../*/labels",
+              "../../*/params",
+              "../../*/pagination",
+              "../../*/redirect",
+              "../../*/settings-groups",
+              "../../*/speech-script",
+              "../../*/thread-tree",
+              "../../*/uploadErrors",
+              "../../../*/views/**",
+              "../../../*/components/**",
+              "../../../*/composables/**",
+              "../../../*/admin-components/**",
+              "../*/views/**",
+              "../*/components/**",
+              "../*/composables/**",
+              "../*/admin-components/**",
+              "../*/admin-api",
+              "../*/admin-types",
+              "../*/conversation-form",
+              "../*/errors",
+              "../*/format",
+              "../*/labels",
+              "../*/params",
+              "../*/pagination",
+              "../*/redirect",
+              "../*/settings-groups",
+              "../*/speech-script",
+              "../*/thread-tree",
+              "../*/uploadErrors"
+            ],
+            "message": "Use @/ shared paths or a feature public entry; relative imports may not cross feature boundaries."
           }
         ]
       }
@@ -44,8 +100,110 @@
     {
       "files": ["client/src/api/**", "client/src/features/*/api.ts"],
       "rules": {
-        "no-restricted-imports": "off",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["next/*", "react", "react-dom", "react/*"],
+                "message": "This legacy framework package is not part of this application."
+              },
+              {
+                "group": [
+                  "@/features/*/**",
+                  "!@/features/*/api",
+                  "!@/features/*/store",
+                  "!@/features/*/types"
+                ],
+                "message": "Import another feature only through its public api, store, or types entry."
+              },
+              {
+                "group": [
+                  "./views/**",
+                  "./components/**",
+                  "./composables/**",
+                  "./admin-components/**"
+                ],
+                "message": "Feature public entries must not reach or re-export private views, components, or composables."
+              },
+              {
+                "group": [
+                  "../../*/views/**",
+                  "../../*/components/**",
+                  "../../*/composables/**",
+                  "../../*/admin-components/**",
+                  "../../*/admin-api",
+                  "../../*/admin-types",
+                  "../../*/conversation-form",
+                  "../../*/errors",
+                  "../../*/format",
+                  "../../*/labels",
+                  "../../*/params",
+                  "../../*/pagination",
+                  "../../*/redirect",
+                  "../../*/settings-groups",
+                  "../../*/speech-script",
+                  "../../*/thread-tree",
+                  "../../*/uploadErrors",
+                  "../../../*/views/**",
+                  "../../../*/components/**",
+                  "../../../*/composables/**",
+                  "../../../*/admin-components/**",
+                  "../*/views/**",
+                  "../*/components/**",
+                  "../*/composables/**",
+                  "../*/admin-components/**",
+                  "../*/admin-api",
+                  "../*/admin-types",
+                  "../*/conversation-form",
+                  "../*/errors",
+                  "../*/format",
+                  "../*/labels",
+                  "../*/params",
+                  "../*/pagination",
+                  "../*/redirect",
+                  "../*/settings-groups",
+                  "../*/speech-script",
+                  "../*/thread-tree",
+                  "../*/uploadErrors"
+                ],
+                "message": "Use @/ shared paths or a feature public entry; relative imports may not cross feature boundaries."
+              }
+            ]
+          }
+        ],
         "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": ["client/src/app/App.vue", "client/src/app/router.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@/api/client",
+                "message": "Import the API client only from client/src/api/** or a feature api.ts."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["next/*", "react", "react-dom", "react/*"],
+                "message": "This legacy framework package is not part of this application."
+              },
+              {
+                "group": [
+                  "./views/**",
+                  "./components/**",
+                  "./composables/**",
+                  "./admin-components/**"
+                ],
+                "message": "Feature public entries must not reach or re-export private views, components, or composables."
+              }
+            ]
+          }
+        ]
       }
     },
     {

@@ -74,7 +74,7 @@ function parseMediaStats(value: unknown): DashboardMediaStats | null {
     !isFiniteNumber(value.storageBytes) ||
     !isFiniteNumber(value.references)
   ) {
-    return null;
+    invalidResponse();
   }
   return {
     referencedMedia: value.referencedMedia,
@@ -89,7 +89,8 @@ function parseDashboard(value: unknown): DashboardData {
     !isRecord(value) ||
     !isFiniteNumber(value.totalUsers) ||
     !isFiniteNumber(value.usableAdmins) ||
-    !Array.isArray(value.recentUsers)
+    !Array.isArray(value.recentUsers) ||
+    !("mediaStats" in value)
   ) {
     invalidResponse();
   }
@@ -100,7 +101,7 @@ function parseDashboard(value: unknown): DashboardData {
     if (!user) invalidResponse();
     recentUsers.push(user);
   }
-  const mediaStats = value.mediaStats === undefined ? null : parseMediaStats(value.mediaStats);
+  const mediaStats = parseMediaStats(value.mediaStats);
   return {
     totalUsers: value.totalUsers,
     usableAdmins: value.usableAdmins,

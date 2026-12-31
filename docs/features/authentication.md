@@ -150,12 +150,12 @@ capability tokens (short-lived operation-scoped grants) are issued by auth.
 - **Access tokens never reach browser JavaScript.** The Go auth client can
   exchange a session for an audience-scoped access token for backend features.
 - **Capabilities are browser-delivered bearer grants** for one operation. Media
-  reads and tus uploads use them (`?cap=<jwt>` or `Authorization: Upload <jwt>`
-  scoped to asset/reference/namespace/upload). Speech uses
-  `POST /api/speech/capability` to mint `speech_stt`, `speech_interrupt`,
+  reads use `?cap=<jwt>` and capability uploads use `Authorization: Upload <jwt>
+  on the media chunk-upload routes (scoped to asset/reference/namespace/upload
+  and bound to one upload session by `jti`). Speech uses
+  `POST /api/speech/capability`to mint`speech_stt`, `speech_interrupt`,
   optional `speech_tts`, and optional request-scoped `speech_phrases`; the
-  service-owned speech client presents them to `/speech/recognition` and
-  `/speech/synthesis`. Capabilities are never stored in cookies by this app.
+  service-owned speech client presents them to `/speech/recognition`and`/speech/synthesis`. Capabilities are never stored in cookies by this app.
 - Media code never imports access-token minting; media-server rejects access
   tokens as capabilities. Speech management code stays server-only and never
   exposes `SPEECH_API_TOKEN` to the browser.

@@ -24,15 +24,16 @@ import (
 )
 
 type authTestState struct {
-	mu            sync.Mutex
-	sessions      map[string]clients.CurrentSession
-	loginResult   *clients.LoginResult
-	loginStatus   int
-	deleteStatus  int
-	currentStatus int
-	deletedTokens []string
-	loginHeaders  []http.Header
-	loginBodies   []string
+	mu               sync.Mutex
+	sessions         map[string]clients.CurrentSession
+	loginResult      *clients.LoginResult
+	loginStatus      int
+	deleteStatus     int
+	currentStatus    int
+	deletedTokens    []string
+	loginHeaders     []http.Header
+	loginBodies      []string
+	capabilityBodies []string
 }
 
 func newAuthTestServer(t *testing.T, state *authTestState) *httptest.Server {
@@ -72,6 +73,8 @@ func newAuthTestServer(t *testing.T, state *authTestState) *httptest.Server {
 				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 				return
 			}
+			body, _ := io.ReadAll(r.Body)
+			state.capabilityBodies = append(state.capabilityBodies, string(body))
 			writeJSON(w, http.StatusOK, map[string]any{
 				"token": "capability-token", "jti": "jti-1", "expiresAt": 999,
 				"purpose": "media_upload", "audience": "media", "sub": "sub-admin",
@@ -510,7 +513,7 @@ type routeContractFixture struct {
 
 func loadRouteContractFixture(t *testing.T) routeContractFixture {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "route-contracts.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "api-contracts", "route-contracts.json"))
 	if err != nil {
 		t.Fatalf("read route contracts: %v", err)
 	}
@@ -677,6 +680,81 @@ func TestRouteContractHardeningFixturesMatchHandlers(t *testing.T) {
 		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodGet, "/api/admin/messages/email-jobs?state=failed&limit=5&cursor=cursor-abc", "admin-token", nil), "adminMessageEmailJobs", http.StatusOK)
 		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodPost, "/api/admin/messages/email-jobs/job-1/retry", "admin-token", nil), "adminMessageEmailRetry", http.StatusOK)
 		assertRouteFixtureData(t, fixture, doMessagesHTTP(server, http.MethodGet, "/api/messages/outbox/deleted-group", "user-token", nil), "messagesOutboxDeletedGroup", http.StatusOK)
+	})
+}
+
+func TestRouteContractPopulatedFixturesMatchHandlers(t *testing.T) {
+	fixture := loadRouteContractFixture(t)
+
+	t.Run("messages configured reads", func(t *testing.T) {
+		message := messagesTestMessage("msg-1", "e2ee", nil)
+		message["senderAuthSub"] = "sub-user"
+		delivery := map[string]any{
+			"id": "del-1", "messageId": "msg-1", "recipientAuthSub": "sub-user",
+			"state": "unread", "createdAt": 100, "updatedAt": 100,
+		}
+		messageHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/message/api/v1/moderation/status":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{
+					"activeBan": nil,
+					"warnings": []any{map[string]any{
+						"id": "warn-1", "reason": "Spam", "createdAt": 100,
+					}},
+				})
+			case "/message/api/v1/groups":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{
+					"groups":     []any{messagesTestGroup("group-1", nil, "e2ee")},
+					"nextCursor": "cursor-1",
+				})
+			case "/message/api/v1/inbox":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{
+					"items":      []any{map[string]any{"message": message, "delivery": delivery}},
+					"nextCursor": "cursor-1",
+				})
+			case "/message/api/v1/outbox":
+				writeMessagesTestJSON(w, http.StatusOK, map[string]any{
+					"items":      []any{message},
+					"nextCursor": "cursor-1",
+				})
+			default:
+				writeMessagesTestJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+			}
+		})
+		server, _ := newMessagesTestServer(t, messageHandler)
+		for _, tc := range []struct {
+			path     string
+			response string
+		}{
+			{"/api/messages/layout", "messagesLayoutConfigured"},
+			{"/api/messages/groups", "messagesGroupsConfigured"},
+			{"/api/messages/inbox", "messagesInboxConfigured"},
+			{"/api/messages/outbox", "messagesOutboxConfigured"},
+		} {
+			rec := doMessagesHTTP(server, http.MethodGet, tc.path, "user-token", nil)
+			assertRouteFixtureData(t, fixture, rec, tc.response, http.StatusOK)
+		}
+	})
+
+	t.Run("admin media page configured", func(t *testing.T) {
+		assetID := strings.Repeat("a", 64)
+		tagID := strings.Repeat("b", 64)
+		app, _ := newMediaTimeoutApp(t, config.Config{MediaUploadTimeout: 90 * time.Second}, func(call mediaTestCall, w http.ResponseWriter, _ *http.Request) {
+			switch {
+			case call.Method == http.MethodGet && call.Path == "/media/api/v1/settings":
+				writeJSONBody(w, http.StatusOK, `{"settings":{"private_url_ttl":300,"max_upload_mb":50},"definitions":[{"key":"private_url_ttl","label":"Private URL TTL","default":300,"min":60,"max":600,"unit":"seconds"}],"variants":[{"name":"thumb","width":320}]}`)
+			case call.Method == http.MethodGet && call.Path == "/media/api/v1/refs":
+				writeJSONBody(w, http.StatusOK, `{"items":[{"ref":{"namespace":"web-starter-app","key":"library:`+assetID+`","assetId":"`+assetID+`","payload":{},"tags":[],"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},"asset":{"id":"`+assetID+`","blobId":"`+strings.Repeat("c", 64)+`","originalName":"poster.png","mime":"image/png","ext":"png","size":1024,"width":120,"height":80,"kind":"image","visibility":"public","createdAt":"2026-01-01T00:00:00Z","referenced":true,"referencedAt":"2026-01-01T00:00:00Z","unreferencedAt":null}}],"total":1,"limit":12,"offset":0}`)
+			case call.Method == http.MethodGet && call.Path == "/media/api/v1/tags":
+				writeJSONBody(w, http.StatusOK, `{"items":[{"id":"`+tagID+`","namespace":"web-starter-app","name":"hero","referenceCount":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}],"total":1,"limit":20,"offset":0}`)
+			case call.Method == http.MethodGet && strings.HasPrefix(call.Path, "/media/api/v1/refs/"):
+				writeJSONBody(w, http.StatusNotFound, `{"error":"not_found"}`)
+			default:
+				t.Fatalf("unexpected upstream call %+v", call)
+			}
+		})
+		rec := adminMediaRequest(t, app, http.MethodGet, "/api/admin/media", "")
+		assertRouteFixtureData(t, fixture, rec, "adminMediaPageConfigured", http.StatusOK)
 	})
 }
 

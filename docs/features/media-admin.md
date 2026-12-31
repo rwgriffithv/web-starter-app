@@ -56,7 +56,9 @@ and bounds, not target policy.
   endpoint; chips carry server IDs. Any remaining input is resolved before the
   upload starts, and the resolved tag IDs are snapshotted for that upload. The
   file streams to `POST /api/admin/media/upload?target=home|admin` with
-  progress, receives `{assetId}`, then posts JSON to
+  progress (the Go handler forwards it through the media service's
+  first-party chunk protocol with a service-principal `Idempotency-Key`),
+  receives `{assetId}`, then posts JSON to
   `POST /api/admin/media/finalize` with `{assetId, target, tagIds}`. Those tags
   apply only to the new `library:<assetId>` reference; the target reference is
   written with `tagIds: []`, so the background stays untagged and repointing
@@ -163,6 +165,13 @@ capabilities. Stale responses cannot overwrite newer loads.
   while that selection is being prepared or its batch is queued or active. The
   draft clears only when every selected file was accepted and every accepted
   file publishes; any rejected file or upload/finalize failure keeps the draft.
+  Accepted files request a `media_upload` capability without a `ttl` override,
+  then upload directly to the media service's `/media/uploads` chunk protocol
+  through `client/src/features/media/api.ts`: create, server-sized chunk `PUT`
+  with WebCrypto SHA-256, `GET` status resume after retryable chunk failures,
+  async `complete` with bounded `finishing` polling honoring `Retry-After`,
+  and best-effort `DELETE` cleanup of active sessions on abort/error. The
+  uploader shows progress/error rows and uses explicit media error mapping.
 - **Delete:** after browser confirmation, deletes only the
   `library:<assetId>` reference. Deleting an already-absent reference succeeds
   idempotently; ambiguous timeouts are reconciled with a bounded reference read.
@@ -195,9 +204,10 @@ contain file names only — never URLs, tokens, or paths.
   the live `private_url_ttl` cap (app requests at most 600 seconds). Status
   polling reuses the initial grant and never mints replacements; an open page
   beyond that lifetime needs a reload.
-- Capabilities are never placed in cookies or logged. Browser components call
-  only same-origin app status endpoints and never call media management or
-  capability APIs directly.
+- Capabilities are never placed in cookies or logged. Browser components
+  never call media management APIs or read capability tokens; the library
+  uploader feature API sends the short-lived upload capability to
+  `/media/uploads`, while delivery/status reads use same-origin app endpoints.
 - `MediaBackground` labels its child slot (`media-background-picture` or
   `media-background-video`) and preview status slot; styles remain parent-owned
   under those hooks. `MediaPicture`/`MediaVideo` keep internal markup, and
@@ -220,16 +230,19 @@ contain file names only — never URLs, tokens, or paths.
 
 The app-server config owns `MEDIA_UPLOAD_TIMEOUT` (default 10m). Both
 `/api/admin/media` and `/api/admin/media/library` page payloads include
-required positive integer `uploadTimeoutMs`, and the browser background-upload
-XHR uses that server value with no hard-coded timeout. The upload handler uses
-the same configured timeout for the media-service call and extends connection
-read/write deadlines to that timeout plus 30s headroom; the headroom is only
-deadline slack, not extra transfer allowance. Uploads requiring more than the
-configured limit are unsupported and report a clear timeout error. Invalid
-timeout configuration fails app startup; names and comments are documented in
-[`.env.example`](../../.env.example), defaults and validation are owned by
-`server/internal/config`, and the architecture inventory lives in
-[`overview.md`](../architecture/overview.md).
+required positive integer `uploadTimeoutMs`. The background-upload XHR uses it
+as the server-enforced request timeout; the capability chunk uploader uses it
+as the overall create/chunk/complete/poll budget. The background upload handler
+uses the same configured timeout for the media-service chunk-protocol call and
+extends connection read/write deadlines to that timeout plus 30s headroom; the
+headroom is only deadline slack, not extra transfer allowance. Uploads requiring
+more than the configured limit are unsupported and report a clear timeout
+error. Invalid timeout configuration fails app startup; names and comments are
+documented in [`.env.example`](../../.env.example), defaults and validation are
+owned by `server/internal/config`, and the architecture inventory lives in
+[`overview.md`](../architecture/overview.md). Media-owned chunk/session bounds
+(`MEDIA_UPLOAD_CHUNK_BYTES`, stall/request/finish/lease/session TTLs) are
+documented in the [media server docs](../../web-deploy-env/docs/media-server.md).
 
 ### Upload rate limits
 
@@ -239,10 +252,15 @@ limit before minting using `MEDIA_UPLOAD_CAPABILITIES_PER_USER` per
 [`.env.example`](../../.env.example). Bulk library selection uses this limit;
 a file whose capability request returns `429` shows “Too many uploads. Try again
 in a minute.” while other files proceed. Exceeding the limit returns `429` with
-`Retry-After`. Guests are refused. The capability is single-use (bound by
-`jti`), scoped to `max_bytes`/`visibility`/optional `kind`, and validated by the
-media service on every tus request. The media service’s per-IP limits remain a
-backstop.
+`Retry-After`. Guests are refused. Request `ttl` is optional; when supplied it
+must be an integer in 88500–172800 seconds (default 90000) so the capability
+outlives the media session TTL plus finish/retry window, otherwise the request
+is `400 invalid_request_body`. The capability is bound to one upload session
+through its `jti` idempotency key, scoped to `max_bytes`/`visibility`/optional
+`kind`, and validated by the media service on every chunk-protocol request.
+Response status is `{uploadId,state,offset,length,chunkSize,expiresAt,assetId?,
+error?}`; media per-principal session/byte-rate limits and the per-IP request
+limiter remain backstops.
 
 ## Media Server Limits Form
 

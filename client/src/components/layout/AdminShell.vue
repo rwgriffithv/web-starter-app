@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
-import MediaBackground from "@/features/media/components/MediaBackground.vue";
+import MediaBackground from "@/components/media/MediaBackground.vue";
 import { useAdminBackgroundStore } from "@/features/media/store";
 
 const DESKTOP_MEDIA = "(min-width: 900px)";

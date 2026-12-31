@@ -34,7 +34,7 @@ const features: Feature[] = [
   },
   {
     title: "Content-Addressed Media",
-    desc: "A dedicated Go media service for content-addressed originals; AVIF/WebP/JPEG image variants, AV1/H.264 video, and Opus/AAC audio derivatives; plan-derived manifests; resumable tus uploads; public and capability-gated private reads; and public or private page backgrounds.",
+    desc: "A dedicated Go media service for content-addressed originals; AVIF/WebP/JPEG image variants, AV1/H.264 video, and Opus/AAC audio derivatives; plan-derived manifests; resumable chunked uploads; public and capability-gated private reads; and public or private page backgrounds.",
   },
   {
     title: "Self-Hosted Speech",

@@ -124,6 +124,87 @@
       "urlScope": null,
       "visibility": "private"
     },
+    "adminMediaPageConfigured": {
+      "adminBackground": null,
+      "adminDelivery": null,
+      "adminPicker": {
+        "data": {
+          "items": [
+            {
+              "assetId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "key": "library:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kind": "image",
+              "originalName": "poster.png",
+              "tags": [],
+              "visibility": "public"
+            }
+          ],
+          "limit": 12,
+          "offset": 0,
+          "total": 1
+        },
+        "unavailable": false
+      },
+      "homeBackground": null,
+      "homePicker": {
+        "data": {
+          "items": [
+            {
+              "assetId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "key": "library:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kind": "image",
+              "originalName": "poster.png",
+              "tags": [],
+              "visibility": "public"
+            }
+          ],
+          "limit": 12,
+          "offset": 0,
+          "total": 1
+        },
+        "unavailable": false
+      },
+      "homeView": null,
+      "mediaSettings": {
+        "definitions": [
+          {
+            "default": 300,
+            "key": "private_url_ttl",
+            "label": "Private URL TTL",
+            "max": 600,
+            "min": 60,
+            "unit": "seconds"
+          }
+        ],
+        "settings": {
+          "max_upload_mb": 50,
+          "private_url_ttl": 300
+        },
+        "variants": [
+          {
+            "name": "thumb",
+            "width": 320
+          }
+        ]
+      },
+      "pickerTags": {
+        "data": {
+          "items": [
+            {
+              "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "name": "hero",
+              "referenceCount": 1
+            }
+          ],
+          "limit": 20,
+          "offset": 0,
+          "total": 1
+        },
+        "unavailable": false
+      },
+      "uploadMaxParallel": 3,
+      "uploadTimeoutMs": 90000
+    },
     "adminMessageGcStatus": {
       "run": {
         "errorCode": null,
@@ -164,6 +245,113 @@
       "nextCursor": "next-1"
     },
     "adminMessageEmailRetry": {},
+    "messagesLayoutConfigured": {
+      "configured": true,
+      "moderationStatus": {
+        "activeBan": null,
+        "warnings": [
+          {
+            "createdAt": 100,
+            "id": "warn-1",
+            "reason": "Spam"
+          }
+        ]
+      }
+    },
+    "messagesGroupsConfigured": {
+      "catalog": {
+        "groups": [
+          {
+            "createPolicy": "users",
+            "displayName": "General",
+            "label": "general",
+            "memberVisibility": "members",
+            "postPolicy": "members"
+          },
+          {
+            "createPolicy": "admin",
+            "displayName": "Announcements",
+            "label": "announcements",
+            "memberVisibility": "members",
+            "postPolicy": "owners"
+          }
+        ],
+        "threads": [
+          {
+            "displayName": "General",
+            "label": "general"
+          }
+        ]
+      },
+      "configured": true,
+      "groups": [
+        {
+          "contentProtection": "e2ee",
+          "createdAt": 100,
+          "displayName": "General",
+          "id": "group-1",
+          "label": "general",
+          "memberLimit": 50,
+          "memberVisibility": "members",
+          "membershipVersion": 1,
+          "postPolicy": "members",
+          "role": "owner",
+          "updatedAt": 100
+        }
+      ],
+      "labels": {},
+      "nextCursor": "cursor-1"
+    },
+    "messagesInboxConfigured": {
+      "configured": true,
+      "items": [
+        {
+          "delivery": {
+            "createdAt": 100,
+            "id": "del-1",
+            "messageId": "msg-1",
+            "recipientAuthSub": "sub-user",
+            "state": "unread",
+            "updatedAt": 100
+          },
+          "message": {
+            "contentProtection": "e2ee",
+            "createdAt": 100,
+            "id": "msg-1",
+            "idempotencyKey": "idem-1",
+            "senderAuthSub": "sub-user",
+            "senderKind": "user",
+            "senderPrincipal": "user:sub-user",
+            "sourceApp": "ContractApp"
+          }
+        }
+      ],
+      "labels": {
+        "sub-user": {
+          "admin": false,
+          "canReply": true,
+          "label": "You",
+          "username": "user"
+        }
+      },
+      "nextCursor": "cursor-1"
+    },
+    "messagesOutboxConfigured": {
+      "configured": true,
+      "items": [
+        {
+          "contentProtection": "e2ee",
+          "createdAt": 100,
+          "id": "msg-1",
+          "idempotencyKey": "idem-1",
+          "senderAuthSub": "sub-user",
+          "senderKind": "user",
+          "senderPrincipal": "user:sub-user",
+          "sourceApp": "ContractApp"
+        }
+      ],
+      "nextCursor": "cursor-1"
+    },
     "messagesOutboxDeletedGroup": {
       "catalog": {
         "groups": [

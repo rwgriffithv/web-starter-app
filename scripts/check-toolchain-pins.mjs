@@ -3,6 +3,7 @@
 // - parent package.json + package-lock.json own Vue/Vite/TS7 bridge/Oxc/Vitest pins
 // - root Dockerfile selects the expected toolkit template
 // - app-server Go version and Dockerfile base-image args agree with toolkit pins
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +28,6 @@ const lock = readJson("package-lock.json");
 
 const expectedDeps = {
   pinia: "4.1.1",
-  "tus-js-client": "4.3.1",
   vue: "3.5.48",
   "vue-router": "5.7.7",
 };
@@ -71,9 +71,12 @@ for (const removed of [
   "@testing-library/jest-dom",
   "@vitejs/plugin-react",
   "@types/better-sqlite3",
+  "tus-js-client",
 ]) {
   if (pkg.dependencies?.[removed] || pkg.devDependencies?.[removed])
     fail(`removed dependency still present: ${removed}`);
+  if (lock.packages?.[`node_modules/${removed}`])
+    fail(`removed dependency remains in package-lock.json: ${removed}`);
 }
 if (pkg.overrides?.typescript !== "$typescript")
   fail("package.json overrides.typescript must be $typescript");
@@ -93,7 +96,6 @@ for (const [name, version] of Object.entries({
   "@vitejs/plugin-vue": "6.1.2",
   "@vue/test-utils": "2.6.0",
   jsdom: "31.3.0",
-  "tus-js-client": "4.3.1",
 })) {
   const resolved = lock.packages?.[`node_modules/${name}`]?.version;
   if (resolved !== version)
@@ -133,60 +135,42 @@ if (dockerfileStat?.isSymbolicLink()) {
   fail("root Dockerfile must be a symlink or regular file");
 }
 
-function argDefaults(text) {
-  const args = {};
-  for (const match of text.matchAll(/^ARG\s+([A-Z0-9_]+)=(.+)$/gm)) {
-    args[match[1]] = match[2].trim();
-  }
-  return args;
-}
-
-const templateArgs = argDefaults(dockerfileText ?? "");
-if (templateArgs.IMAGE_REGISTRY !== "local")
-  fail("Dockerfile selected template must default IMAGE_REGISTRY=local");
-if (templateArgs.APP_DEV_BASE_IMAGE !== "web-deploy-ts-base:latest")
-  fail("Dockerfile selected template must default APP_DEV_BASE_IMAGE=web-deploy-ts-base:latest");
-if (templateArgs.APP_PROD_BASE_IMAGE !== "web-deploy-go-base:latest")
-  fail("Dockerfile selected template must default APP_PROD_BASE_IMAGE=web-deploy-go-base:latest");
-if (!/^golang:\d+\.\d+\.\d+-trixie$/.test(templateArgs.GO_IMAGE ?? ""))
-  fail("Dockerfile selected template must pin GO_IMAGE as golang:<version>-trixie");
-if (!/^caddy:[0-9]+\.[0-9]+\.[0-9]+-alpine$/.test(templateArgs.CADDY_IMAGE ?? ""))
-  fail("Dockerfile selected template must pin CADDY_IMAGE as caddy:<version>-alpine");
-
-const goMod = read("server/go.mod");
-const goVersionMatch = goMod.match(/^go\s+(\d+\.\d+\.\d+)$/m);
-const goVersion = goVersionMatch?.[1];
-const devBaseGo = read("web-deploy-env/docker/Dockerfile.dev-base").match(
-  /^ARG\s+GO_VERSION=(\d+\.\d+\.\d+)$/m,
-)?.[1];
-if (!goVersion) fail("server/go.mod must pin a full go X.Y.Z version");
-if (goVersion && devBaseGo && goVersion !== devBaseGo)
-  fail(`server/go.mod Go ${goVersion} does not match toolkit GO_VERSION ${devBaseGo}`);
-if (goVersion && templateArgs.GO_IMAGE !== `golang:${goVersion}-trixie`) {
-  fail(
-    `Dockerfile GO_IMAGE ${templateArgs.GO_IMAGE ?? "missing"} must match server/go.mod Go ${goVersion}`,
-  );
-}
-
-// Compose caddy base arg must agree with the selected template.
-const compose = read("web-deploy-env/deploy/compose/docker-compose.yml");
-const caddyArg = compose.match(/CADDY_IMAGE=\$\{CADDY_IMAGE:-([^}]+)\}/)?.[1];
-if (!caddyArg || caddyArg !== templateArgs.CADDY_IMAGE) {
-  fail(
-    `toolkit Compose CADDY_IMAGE default ${caddyArg ?? "missing"} must match template default ${templateArgs.CADDY_IMAGE ?? "missing"}`,
-  );
-}
-
-// Node pin agreement: .nvmrc / engines / toolkit ts-base.
+// Node pin agreement: .nvmrc and parent package engines. Toolkit Node/Go
+// owners and derived declarations are verified by check-image-lineage.sh.
 const nvmrc = read(".nvmrc").trim();
-const nodePin = read("web-deploy-env/docker/Dockerfile.ts-base").match(
-  /^ARG\s+NODE_VERSION=(\S+)$/m,
-)?.[1];
-if (!nodePin) fail("toolkit Dockerfile.ts-base must declare NODE_VERSION");
-if (nvmrc !== nodePin) fail(`.nvmrc ${nvmrc} does not match toolkit NODE_VERSION ${nodePin}`);
 const major = nvmrc.split(".")[0];
-if (pkg.engines?.node !== `>=${major}.0.0 <${Number(major) + 1}.0.0`) {
+if (!/^\d+$/.test(major)) fail(".nvmrc must pin a Node major version");
+else if (pkg.engines?.node !== `>=${major}.0.0 <${Number(major) + 1}.0.0`) {
   fail(`package.json engines.node must agree with Node ${major}`);
+}
+
+// Shared image-lineage/derived-declaration owner check.
+const lineageScript = path.join(ROOT, "web-deploy-env/scripts/check-image-lineage.sh");
+if (!fs.existsSync(lineageScript)) {
+  fail("missing web-deploy-env/scripts/check-image-lineage.sh");
+} else {
+  const result = spawnSync(
+    "bash",
+    [
+      lineageScript,
+      "--root",
+      path.join(ROOT, "web-deploy-env"),
+      "--parent-root",
+      ROOT,
+      "--agent-root",
+      path.join(ROOT, "agent-dev-env"),
+    ],
+    { cwd: ROOT, encoding: "utf8" },
+  );
+  if (result.error) {
+    fail(`image-lineage check could not run: ${result.error.message}`);
+  } else if (result.status !== 0) {
+    const output = [result.stdout, result.stderr]
+      .filter((part) => typeof part === "string" && part.trim() !== "")
+      .join("\n")
+      .trim();
+    fail(`image-lineage check failed${output ? `: ${output}` : ""}`);
+  }
 }
 
 if (failures.length > 0) {

@@ -100,6 +100,12 @@ by `server/internal/http`.
 | derivative status route            | `POST /api/admin/media/derivative-status` _preserved_                                                                                                                                 |
 | public background status           | `GET /api/media/background-status?assetId=` _preserved_                                                                                                                               |
 
+Library capability uploads use the media service's first-party chunk routes
+under `/media/uploads` directly with `Authorization: Upload <capability>` and
+WebCrypto SHA-256 chunk hashes; background uploads still use
+`POST /api/admin/media/upload`, whose Go handler streams through the same
+chunk protocol as the service principal with an `Idempotency-Key`.
+
 `POST /api/admin/media/library/tags` is an idempotent get-or-create by
 normalized name: a new definition or the existing canonical tag is returned.
 `PUT /api/admin/media/library/items/{assetId}/tags` requires a JSON object with

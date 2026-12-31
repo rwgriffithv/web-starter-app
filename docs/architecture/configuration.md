@@ -237,9 +237,9 @@ Project-specific consequences:
   `DATABASE_LOCK_MAX_CONNS`, `DATABASE_CONN_MAX_LIFETIME`,
   `DATABASE_CONN_MAX_IDLE_TIME`, `DATABASE_HEALTH_CHECK_PERIOD`) are owned by
   the consuming service. There are no `*_DB_PATH` aliases or SQLite files.
-  Media keeps durable `data/` and scratch `tmp/` (including `tmp/tus`) under
-  the shared media root; `tmp/` is excluded from backups and never wiped on
-  rollout. Auth keys live in the required mode-`0700` `AUTH_KEY_DIR` (host
+  Media keeps durable `data/` and scratch `tmp/` under the shared media root;
+  `tmp/` is excluded from backups and cleared on schema/protocol cutover or
+  restore, not on rollout. Auth keys live in the required mode-`0700` `AUTH_KEY_DIR` (host
   `HOST_AUTH_KEY_DIR`, mounted read-only in containers; provisioned by the
   auth-keys lifecycle, never self-initialized by a serving replica).
 - Host backup defaults are owned by `web-deploy-env/deploy/compose/.env.example`:

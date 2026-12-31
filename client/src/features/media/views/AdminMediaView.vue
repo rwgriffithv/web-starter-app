@@ -6,7 +6,7 @@ import { buildBackgroundView } from "@/lib/background";
 import type { BackgroundDeliveryView } from "@/lib/media-delivery";
 import BackgroundUploader from "../components/BackgroundUploader.vue";
 import ClearBackgroundForm from "../components/ClearBackgroundForm.vue";
-import MediaBackground, { type BackgroundPollTarget } from "../components/MediaBackground.vue";
+import MediaBackground, { type BackgroundPollTarget } from "@/components/media/MediaBackground.vue";
 import MediaSettingsForm from "../components/MediaSettingsForm.vue";
 import { fetchAdminMediaPage } from "../api";
 import { useAdminBackgroundStore } from "../store";

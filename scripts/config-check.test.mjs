@@ -94,6 +94,17 @@ function keyRingRoot() {
       "      - MESSAGE_API_TOKEN=${MESSAGE_API_TOKEN:-}",
     ].join("\n"),
   );
+  for (const fragment of [
+    "base.yml",
+    "services/auth-keys.yml",
+    "services/auth.yml",
+    "services/media.yml",
+    "services/message.yml",
+    "services/seed.yml",
+    "services/speech.yml",
+  ]) {
+    writeFile(root, `web-deploy-env/deploy/compose/${fragment}`, "# fragment\n");
+  }
   writeFile(root, ".env.example", "# Pointer only; see toolkit template.\n");
   return root;
 }

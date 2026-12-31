@@ -137,7 +137,7 @@ defaults and logs per-stage warnings without blocking startup. `app-server
 serve` receives only `.env.app` values, app-owned shell overrides, and explicit
 local wiring; it never receives seed credentials or another service's env.
 Local media state targets `data/media/data` (durable) and `data/media/tmp`
-(with `tmp/tus`), and local auth keys live in `data/auth-keys` and are
+(scratch), and local auth keys live in `data/auth-keys` and are
 provisioned once through the auth `keys provision`/`finalize` CLI when
 `keys.json` is absent. Local dev defaults `PUBLIC_ORIGIN` to
 `http://localhost:<APP_VITE_PORT>` on loopback, resolves the app-only
@@ -221,7 +221,7 @@ Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`,
 PostgreSQL passwords/DSNs are generated and owned by toolkit bootstrap in
 `.env`; services consume `DATABASE_URL` plus optional pool/timing bounds.
 Host state lives in `data/postgres`, `data/media` (`data/` durable, `tmp/`
-scratch including `tmp/tus`, excluded from backups), and `data/auth-keys`
+scratch, excluded from backups and cleared on schema/protocol cutover or restore), and `data/auth-keys`
 (mode `0700`, read-only in containers). Host backups use `BACKUP_PERIOD`
 (`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`, and
 `BACKUP_MAX_BYTES=107374182400` (no retention-count key).
@@ -380,14 +380,14 @@ multi-repository commit/push order, and report-only treatment of external data
 artifacts. This section records parent-specific cadence, owners, and verification
 commands; version values stay in the owning files.
 
-| Pin class                   | Authoritative owner(s)                                                                                                                                           | Mirrors / references                                                                                                           |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                              | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners    |
-| Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/docker/Dockerfile.ts-base`                                | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                     |
-| Go app/server pins          | `server/go.mod`; `web-deploy-env/docker/Dockerfile.go-base`/`Dockerfile.dev-base`; `web-deploy-env/templates/Dockerfile.vite-go` `GO_IMAGE`; Compose `GO_IMAGE`  | `scripts/check-toolchain-pins.mjs` verifies agreement                                                                          |
-| Caddy and base images       | `web-deploy-env/templates/Dockerfile.vite-go` `CADDY_IMAGE`; `web-deploy-env/deploy/compose/docker-compose.yml`; `web-deploy-env/docker/Dockerfile.{go,ts}-base` | `scripts/check-toolchain-pins.mjs` and toolkit base-arg checks                                                                 |
-| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml`                                                                                                   | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in workflow files                       |
-| Submodule gitlinks          | `agent-dev-env`, `web-deploy-env`                                                                                                                                | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run |
+| Pin class                   | Authoritative owner(s)                                                                                                                                                        | Mirrors / references                                                                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                                           | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners                       |
+| Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/docker/Dockerfile.ts-base`                                             | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                                        |
+| Go app/server pins          | `web-deploy-env/docker/Dockerfile.go-toolchain` (`GO_VERSION`); derived `server/go.mod`, toolkit Dockerfile templates/build args (`GO_TOOLCHAIN_IMAGE`), and CI Go setup      | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/check-image-lineage.sh` for lineage and derived-declaration checks        |
+| Caddy and base images       | `web-deploy-env/docker/Dockerfile.ts-base` (Node), `Dockerfile.go-base` (Debian runtime), and `web-deploy-env/deploy/service-catalog.json` (external service/base image refs) | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/check-image-lineage.sh`; derived template/Compose refs are checked copies |
+| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml`                                                                                                                | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in workflow files                                          |
+| Submodule gitlinks          | `agent-dev-env`, `web-deploy-env`                                                                                                                                             | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run                    |
 
 Project-specific cadence: apply security advisories immediately; refresh
 patch/minor updates monthly; evaluate majors quarterly or when required by a

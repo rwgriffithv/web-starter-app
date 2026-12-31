@@ -92,10 +92,22 @@ const ENV_CONTRACTS = [
   },
 ];
 
+const PRIMARY_COMPOSE_FILES = [
+  "web-deploy-env/deploy/compose/docker-compose.yml",
+  "web-deploy-env/deploy/compose/base.yml",
+  "web-deploy-env/deploy/compose/services/auth-keys.yml",
+  "web-deploy-env/deploy/compose/services/auth.yml",
+  "web-deploy-env/deploy/compose/services/media.yml",
+  "web-deploy-env/deploy/compose/services/message.yml",
+  "web-deploy-env/deploy/compose/services/seed.yml",
+  "web-deploy-env/deploy/compose/services/speech.yml",
+];
+
 const COMPOSE_CONTRACTS = [
   {
     name: "primary Compose",
     file: "web-deploy-env/deploy/compose/docker-compose.yml",
+    files: PRIMARY_COMPOSE_FILES,
     example: "web-deploy-env/deploy/compose/.env.example",
     allow: [],
   },
@@ -213,7 +225,6 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "MEDIA_DATA_DIR",
   "MEDIA_TMP_DIR",
   "MEDIA_SERVICE_URL",
-  "MEDIA_TUS_DIR",
   "MESSAGE_SERVICE_URL",
   "SPEECH_SERVICE_URL",
   "DATABASE_URL",
@@ -524,8 +535,7 @@ export function checkKeyRingConfiguration(root, errors) {
       }
     }
   }
-  const compose =
-    readText(path.join(root, "web-deploy-env/deploy/compose/docker-compose.yml")) ?? "";
+  const compose = readPrimaryComposeBundle(root) ?? "";
   for (const key of keys) {
     if (!composeForwardsOnlyToApp(compose, key)) {
       addIssue(
@@ -760,11 +770,29 @@ function checkRealFile(root, contract, documented, allowIncomplete, errors, warn
   }
 }
 
+function composeFilesFor(contract) {
+  return contract.files ?? [contract.file];
+}
+
+function readComposeSource(root, contract) {
+  const parts = [];
+  for (const file of composeFilesFor(contract)) {
+    const contents = readText(path.join(root, file));
+    if (contents === null) return { contents: null, missing: file };
+    parts.push(contents);
+  }
+  return { contents: parts.join("\n"), missing: null };
+}
+
+function readPrimaryComposeBundle(root) {
+  const primary = COMPOSE_CONTRACTS.find((contract) => contract.name === "primary Compose");
+  return readComposeSource(root, primary).contents;
+}
+
 function checkCompose(root, contract, errors) {
-  const file = path.join(root, contract.file);
-  const contents = readText(file);
-  if (contents === null) {
-    addIssue(errors, `${contract.name}: missing ${contract.file}`);
+  const source = readComposeSource(root, contract);
+  if (source.contents === null) {
+    addIssue(errors, `${contract.name}: missing ${source.missing}`);
     return;
   }
   const example = readText(path.join(root, contract.example));
@@ -774,7 +802,7 @@ function checkCompose(root, contract, errors) {
   }
   const documented = new Set(parseExample(example).documented.keys());
   const allowed = new Set([...documented, ...contract.allow]);
-  for (const variable of extractComposeVars(contents)) {
+  for (const variable of extractComposeVars(source.contents)) {
     if (!allowed.has(variable)) {
       addIssue(
         errors,
@@ -1014,9 +1042,7 @@ export function checkConfiguration(options = {}) {
 
   // Redacted Compose key-isolation check: interpolation appears exactly once,
   // inside the app service block. Never prints Compose contents.
-  const primaryCompose = readText(
-    path.join(root, "web-deploy-env/deploy/compose/docker-compose.yml"),
-  );
+  const primaryCompose = readPrimaryComposeBundle(root);
   if (primaryCompose !== null) {
     const matches = [
       ...primaryCompose.matchAll(
@@ -1079,8 +1105,7 @@ export function checkConfiguration(options = {}) {
   if (!/import\s+\/etc\/caddy\/Caddyfile\.app/.test(toolkitCaddy)) {
     addIssue(errors, "toolkit Caddyfile must import /etc/caddy/Caddyfile.app");
   }
-  const composeText =
-    readText(path.join(root, "web-deploy-env/deploy/compose/docker-compose.yml")) ?? "";
+  const composeText = readPrimaryComposeBundle(root) ?? "";
   if (!composeText.includes("./Caddyfile.app:/etc/caddy/Caddyfile.app:ro")) {
     addIssue(errors, "Compose must mount ./Caddyfile.app read-only at /etc/caddy/Caddyfile.app");
   }
@@ -1114,9 +1139,11 @@ export function checkConfiguration(options = {}) {
 
   const consumed = new Set(SCRIPT_ONLY_KEYS);
   for (const contract of COMPOSE_CONTRACTS) {
-    const contents = readText(path.join(root, contract.file));
-    if (contents !== null) {
-      for (const variable of extractComposeVars(contents)) consumed.add(variable);
+    for (const file of composeFilesFor(contract)) {
+      const contents = readText(path.join(root, file));
+      if (contents !== null) {
+        for (const variable of extractComposeVars(contents)) consumed.add(variable);
+      }
     }
   }
   for (const contract of SOURCE_CONTRACTS) {

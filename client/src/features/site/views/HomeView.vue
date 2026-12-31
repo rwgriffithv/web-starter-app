@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
-import MediaBackground, {
-  type BackgroundPollTarget,
-} from "@/features/media/components/MediaBackground.vue";
+import MediaBackground, { type BackgroundPollTarget } from "@/components/media/MediaBackground.vue";
 import type { BackgroundDeliveryView } from "@/lib/media-delivery";
 import type { MediaManifest } from "@/lib/media-manifest";
 import { buildBackgroundView } from "@/lib/background";

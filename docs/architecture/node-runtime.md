@@ -23,19 +23,28 @@ rebuilds them.
 ## Runtime Pins
 
 - `.nvmrc` is the parent host/CI pin; CI reads `node-version-file: .nvmrc`.
-- `web-deploy-env/docker/Dockerfile.ts-base` owns `NODE_VERSION`; `docker/Dockerfile.go-base`
-  and `docker/Dockerfile.dev-base` own the Go/Debian base lineage.
+- `web-deploy-env/docker/Dockerfile.ts-base` owns `NODE_VERSION` and builds
+  `web-deploy-ts-base:latest`.
+- `web-deploy-env/docker/Dockerfile.go-toolchain` owns `GO_VERSION` and builds
+  `web-deploy-go-toolchain:latest`; `docker/Dockerfile.go-base` owns the pinned
+  Debian runtime base; `docker/Dockerfile.dev-base` inherits the ts-base and
+  copies `/usr/local/go` from the Go toolchain image instead of declaring a
+  second Go version.
+- `web-deploy-env/deploy/service-catalog.json` owns external deployed image
+  refs (PostgreSQL, cloudflared, Caddy base); toolkit templates/Compose/Helm
+  and remote-dev carry checked derived literals.
 - `package.json` `engines.node` matches the `.nvmrc` major and `.npmrc` sets
   `engine-strict=true`, so a wrong-major install fails instead of warns.
 - `@types/node` stays on the Node major; it need not match the patch.
-- `server/go.mod` pins Go; `web-deploy-env/templates/Dockerfile.vite-go` owns
-  the matching `GO_IMAGE`, while the toolkit Dockerfile templates and Compose
-  own the `CADDY_IMAGE` pin.
+- `server/go.mod` and CI Go setup are checked derived copies of the toolkit
+  Go toolchain owner; the root Dockerfile selects a template that consumes
+  registry-relative `GO_TOOLCHAIN_IMAGE` and `APP_*_BASE_IMAGE` names.
 - `npm run check:node` verifies `.nvmrc`, `engines`, `.npmrc`, `@types/node`,
   the ts-base Dockerfile pin, and the running Node version.
-- `npm run check:toolchain` verifies the package/lock pins, the root Dockerfile
-  symlink target and template build args, Go version agreement, Caddy image
-  agreement, and the Node pin agreement.
+- `npm run check:toolchain` verifies package/lock pins and the root Dockerfile
+  selection, then delegates to `web-deploy-env/scripts/check-image-lineage.sh`
+  for toolkit lineage, derived literals, CI pins, and parent/agent derived
+  declarations.
 
 ## TypeScript 7 + Oxc Toolchain
 
@@ -64,8 +73,8 @@ rebuilds them.
 ## Latest-Only Local Bases
 
 Local toolkit images use `:latest` only. There are no image version tags and no
-release process. The web-deploy bootstrap builds the TypeScript, Go, and dev
-bases; the agent bootstrap builds the agent image. Both build missing images and
+release process. The web-deploy bootstrap builds the TypeScript, Go toolchain, Go runtime,
+and dev bases in that order; the agent bootstrap builds the agent image. Both build missing images and
 skip existing ones unless `--force` is passed. Pulling toolkit updates is a
 manual operation: review the changes and run `./setup.sh --force` so every
 image is rebuilt from current Dockerfiles.
@@ -84,10 +93,10 @@ Node version differs from the toolkit pin.
 
 - [x] `.nvmrc`, `engines.node`, `.npmrc`, `@types/node`, ts-base
       `NODE_VERSION`, and CI agree on the same Node version.
-- [x] `server/go.mod`, `web-deploy-env/docker/Dockerfile.go-base`, and
-      `web-deploy-env/templates/Dockerfile.vite-go` agree on
-      the same Go version and Debian base lineage.
-- [x] `npm run check:node` and `npm run check:toolchain` verify the pins.
+- [x] `server/go.mod`, CI Go setup, and toolkit build stages derive from the
+      Go toolchain owner; all Debian bases use the same trixie runtime lineage.
+- [x] `npm run check:node` verifies Node pins; `npm run check:toolchain` runs
+      the shared image-lineage checker for toolkit and derived declarations.
 - [x] `npm run typecheck`, `npm run typecheck:test`, `npm run typecheck:node`,
       `npm run lint`, `npm run format:check`, `npm run build`, and `npm test` pass
       with the TS 7 bridge/Oxc toolchain.

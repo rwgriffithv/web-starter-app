@@ -103,18 +103,13 @@ function parsePhraseProfile(value: unknown): SpeechPhraseProfile | null {
   };
 }
 
-function parsePhraseProfileList(value: unknown): SpeechPhraseProfile[] | null {
-  const raw = Array.isArray(value)
-    ? value
-    : isRecord(value) && Array.isArray(value.profiles)
-      ? value.profiles
-      : null;
-  if (!raw) return null;
+function parsePhraseProfileList(value: unknown): SpeechPhraseProfile[] {
+  if (!Array.isArray(value)) invalidResponse();
   const items: SpeechPhraseProfile[] = [];
   const ids = new Set<string>();
-  for (const entry of raw) {
+  for (const entry of value) {
     const profile = parsePhraseProfile(entry);
-    if (!profile || ids.has(profile.id)) return null;
+    if (!profile || ids.has(profile.id)) invalidResponse();
     ids.add(profile.id);
     items.push(profile);
   }
@@ -122,7 +117,6 @@ function parsePhraseProfileList(value: unknown): SpeechPhraseProfile[] | null {
 }
 
 function parseActiveProfile(value: unknown): ActiveInterruptProfile {
-  if (value === undefined || value === null) return { raw: null, id: null };
   if (!isRecord(value)) invalidResponse();
   if (!isNullableString(value.raw) || !isNullableString(value.id)) invalidResponse();
   return { raw: value.raw, id: value.id };
@@ -163,7 +157,7 @@ export async function fetchSpeechSiteData(signal?: AbortSignal): Promise<SpeechS
 }
 
 function parseNullableSettings(value: unknown): SpeechSettings | null {
-  if (value === null || value === undefined) return null;
+  if (value === null) return null;
   if (!isSpeechSettings(value)) invalidResponse();
   return {
     settings: { ...value.settings },
@@ -172,35 +166,30 @@ function parseNullableSettings(value: unknown): SpeechSettings | null {
 }
 
 function parseAdminSpeech(value: unknown): AdminSpeechData {
-  if (!isRecord(value)) invalidResponse();
-  const managementConfigured =
-    typeof value.managementConfigured === "boolean"
-      ? value.managementConfigured
-      : typeof value.configured === "boolean"
-        ? value.configured
-        : true;
-  if (!managementConfigured) {
+  if (
+    !isRecord(value) ||
+    !isBoolean(value.managementConfigured) ||
+    !isBoolean(value.activeAvailable)
+  ) {
+    invalidResponse();
+  }
+  const active = parseActiveProfile(value.active);
+  if (!value.managementConfigured) {
+    if (value.settings !== null || value.profiles !== null) invalidResponse();
     return {
       managementConfigured: false,
-      active: { raw: null, id: null },
-      activeAvailable: true,
+      active,
+      activeAvailable: value.activeAvailable,
       settings: null,
       profiles: null,
     };
   }
-  const activeRaw = value.active ?? value.activeProfile;
-  const active = parseActiveProfile(activeRaw);
-  const profilesRaw = value.profiles ?? value.phraseProfiles;
   const settings = parseNullableSettings(value.settings);
-  let profiles: SpeechPhraseProfile[] | null = null;
-  if (profilesRaw !== null && profilesRaw !== undefined) {
-    profiles = parsePhraseProfileList(profilesRaw);
-    if (profiles === null) invalidResponse();
-  }
+  const profiles = value.profiles === null ? null : parsePhraseProfileList(value.profiles);
   return {
     managementConfigured: true,
     active,
-    activeAvailable: value.activeAvailable !== false,
+    activeAvailable: value.activeAvailable,
     settings,
     profiles,
   };

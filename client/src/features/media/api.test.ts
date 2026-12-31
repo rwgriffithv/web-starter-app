@@ -71,50 +71,110 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function adminMediaPagePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    homeBackground: null,
+    adminBackground: null,
+    adminDelivery: null,
+    homeView: null,
+    homePicker: { data: null, unavailable: true },
+    adminPicker: { data: null, unavailable: true },
+    pickerTags: { data: null, unavailable: true },
+    mediaSettings: null,
+    uploadMaxParallel: 3,
+    uploadTimeoutMs: 90_000,
+    ...overrides,
+  };
+}
+
+function adminMediaLibraryPayload(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    visibility: "private",
+    q: "",
+    tag: "",
+    page: 1,
+    maxParallel: 3,
+    uploadTimeoutMs: 90_000,
+    total: 0,
+    limit: 24,
+    offset: 0,
+    from: 0,
+    to: 0,
+    hasPrevious: false,
+    hasNext: false,
+    pastEnd: false,
+    tagFilterUnavailable: false,
+    tagsUnavailable: false,
+    listError: null,
+    cards: [],
+    items: [],
+    libraryPage: null,
+    manifests: {},
+    urlScope: null,
+    activeTag: null,
+    tagPage: null,
+    ...overrides,
+  };
+}
+
 describe("admin media page uploadTimeoutMs parsing", () => {
   it("accepts a required positive integer uploadTimeoutMs", async () => {
-    mockEnvelope({ uploadTimeoutMs: 123_456, homePicker: null, adminPicker: null });
+    mockEnvelope(adminMediaPagePayload({ uploadTimeoutMs: 123_456 }));
     const page = await fetchAdminMediaPage();
     expect(page.uploadTimeoutMs).toBe(123_456);
   });
 
-  it.each([
-    {},
-    { uploadTimeoutMs: 0 },
-    { uploadTimeoutMs: -1 },
-    { uploadTimeoutMs: 1.5 },
-    { uploadTimeoutMs: "600000" },
-    { uploadTimeoutMs: null },
-  ])("rejects invalid uploadTimeoutMs payload %j", async (payload) => {
+  it("rejects missing uploadTimeoutMs", async () => {
+    const payload = adminMediaPagePayload();
+    delete payload.uploadTimeoutMs;
     mockEnvelope(payload);
     await expect(fetchAdminMediaPage()).rejects.toMatchObject({
       status: 200,
       code: "invalid_response",
     });
   });
+
+  it.each([0, -1, 1.5, "600000", null])(
+    "rejects invalid uploadTimeoutMs value %j",
+    async (value) => {
+      mockEnvelope(adminMediaPagePayload({ uploadTimeoutMs: value }));
+      await expect(fetchAdminMediaPage()).rejects.toMatchObject({
+        status: 200,
+        code: "invalid_response",
+      });
+    },
+  );
 });
 
 describe("admin media library page uploadTimeoutMs parsing", () => {
   it("accepts a required positive integer uploadTimeoutMs", async () => {
-    mockEnvelope({ uploadTimeoutMs: 600_000 });
+    mockEnvelope(adminMediaLibraryPayload({ uploadTimeoutMs: 600_000 }));
     const library = await fetchAdminMediaLibrary({ visibility: "private" });
     expect(library.uploadTimeoutMs).toBe(600_000);
   });
 
-  it.each([
-    {},
-    { uploadTimeoutMs: 0 },
-    { uploadTimeoutMs: -1 },
-    { uploadTimeoutMs: 1.5 },
-    { uploadTimeoutMs: "600000" },
-    { uploadTimeoutMs: null },
-  ])("rejects invalid uploadTimeoutMs payload %j", async (payload) => {
+  it("rejects missing uploadTimeoutMs", async () => {
+    const payload = adminMediaLibraryPayload();
+    delete payload.uploadTimeoutMs;
     mockEnvelope(payload);
     await expect(fetchAdminMediaLibrary({ visibility: "private" })).rejects.toMatchObject({
       status: 200,
       code: "invalid_response",
     });
   });
+
+  it.each([0, -1, 1.5, "600000", null])(
+    "rejects invalid uploadTimeoutMs value %j",
+    async (value) => {
+      mockEnvelope(adminMediaLibraryPayload({ uploadTimeoutMs: value }));
+      await expect(fetchAdminMediaLibrary({ visibility: "private" })).rejects.toMatchObject({
+        status: 200,
+        code: "invalid_response",
+      });
+    },
+  );
 });
 
 describe("uploadBackgroundFile", () => {

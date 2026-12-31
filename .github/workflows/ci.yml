@@ -35,8 +35,9 @@ jobs:
           submodules: recursive
       - name: Build the shared bases
         run: |
-          docker build -t local/web-deploy-ts-base:latest -f web-deploy-env/docker/Dockerfile.ts-base web-deploy-env
-          docker build -t local/web-deploy-go-base:latest -f web-deploy-env/docker/Dockerfile.go-base web-deploy-env
+          docker build -t local/web-deploy-ts-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.ts-base web-deploy-env
+          docker build -t local/web-deploy-go-toolchain:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.go-toolchain web-deploy-env
+          docker build -t local/web-deploy-go-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.go-base web-deploy-env
           docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.dev-base web-deploy-env
       - name: Verify the Node runtime and Debian release
         run: |
@@ -46,12 +47,13 @@ jobs:
             test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
           done
           test "$(docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
+          test "$(docker run --rm --entrypoint go local/web-deploy-go-toolchain:latest version | awk '{print $3}')" = "go$(sed -n 's/^go \([0-9.]*\)$/\1/p' server/go.mod)"
           if docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c 'command -v node >/dev/null 2>&1'; then
             echo 'Go runtime base must not contain Node.' >&2
             exit 1
           fi
       - name: Export the bases
-        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-go-base:latest local/web-deploy-dev-base:latest
+        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-go-toolchain:latest local/web-deploy-go-base:latest local/web-deploy-dev-base:latest
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: web-deploy-bases
@@ -81,7 +83,7 @@ jobs:
             --target prod \
             --build-arg IMAGE_REGISTRY=local \
             --build-arg APP_PROD_BASE_IMAGE=web-deploy-go-base:latest \
-            --build-arg GO_IMAGE=golang:1.27.5-trixie \
+            --build-arg GO_TOOLCHAIN_IMAGE=web-deploy-go-toolchain:latest \
             .
       - name: Build the caddy image
         run: |

@@ -13,9 +13,11 @@ import (
 )
 
 const (
-	mediaUploadMinTTL      = 60
-	mediaUploadDefaultTTL  = 900
-	mediaUploadMaxTTL      = 3600
+	// Upload capabilities must outlive the 24h upload session plus the 30m
+	// finish budget and the 5m create-time retry window enforced by media.
+	mediaUploadMinTTL      = 24*60*60 + 30*60 + 5*60
+	mediaUploadDefaultTTL  = 90000
+	mediaUploadMaxTTL      = 172800
 	mediaUploadMaxWindow   = 10000
 	mediaUploadBatchMaxIDs = 256
 )
@@ -38,12 +40,27 @@ func uploadErrorMessage(err error) (int, string) {
 			return http.StatusBadGateway, "The media service did not respond in time. The upload may have completed; refresh to check."
 		}
 		return http.StatusBadGateway, "The media service is unavailable. Try again shortly."
+	case 400:
+		if mediaErrCode(err) == "validation_error" {
+			return http.StatusBadRequest, "The upload request was rejected. Check the file and try again."
+		}
+		return http.StatusBadRequest, "The media service rejected the upload."
+	case 401, 403, 404:
+		return http.StatusServiceUnavailable, "Media upload authentication is unavailable. Try again shortly."
+	case 409:
+		return http.StatusConflict, "The upload could not be completed. Start a new upload."
+	case 411:
+		return http.StatusLengthRequired, "The file size is required."
 	case 413:
 		return http.StatusRequestEntityTooLarge, "The file is too large."
 	case 415:
 		return http.StatusUnsupportedMediaType, unsupportedType
 	case 422:
 		switch mediaErrCode(err) {
+		case "chunk_hash_mismatch":
+			return http.StatusBadGateway, "The upload could not be verified. Try again."
+		case "media_upload_failed":
+			return http.StatusUnprocessableEntity, "The media file could not be processed."
 		case "image_too_large":
 			return http.StatusUnprocessableEntity, "The image dimensions are too large."
 		case "video_too_long":
@@ -68,7 +85,12 @@ func uploadErrorMessage(err error) (int, string) {
 		if code == "video_transcode_queue_full" || code == "audio_transcode_queue_full" || code == "transform_queue_full" {
 			return http.StatusServiceUnavailable, "Media processing queue is full. Try again later."
 		}
+		if code == "storage_unavailable" || code == "lock_busy" || code == "auth_unavailable" {
+			return http.StatusServiceUnavailable, "Media upload storage is busy. Try again later."
+		}
 		return http.StatusServiceUnavailable, "Media processing is unavailable. Try again later."
+	case 504:
+		return http.StatusGatewayTimeout, "The media service did not finish the upload in time. Refresh to check before retrying."
 	case 507:
 		return http.StatusInsufficientStorage, "Media storage is full."
 	default:
@@ -105,8 +127,12 @@ func (s *Server) handleAdminMediaUpload(w http.ResponseWriter, r *http.Request) 
 		writePlainError(w, http.StatusUnsupportedMediaType, onlyMediaKindsMsg)
 		return
 	}
-	if r.Body == nil {
+	if r.Body == nil || r.ContentLength == 0 {
 		writePlainError(w, http.StatusBadRequest, "missing_body")
+		return
+	}
+	if r.ContentLength < 0 {
+		writePlainError(w, http.StatusLengthRequired, "length_required")
 		return
 	}
 	filename := r.URL.Query().Get("filename")
@@ -123,7 +149,7 @@ func (s *Server) handleAdminMediaUpload(w http.ResponseWriter, r *http.Request) 
 	if err := controller.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		s.Logger.Warn("media upload deadline extension failed", "direction", "write", "err", err)
 	}
-	raw, err := s.Media.UploadMedia(r.Context(), r.Body, filename, contentType, visibility, []string{"image", "video"}, timeout)
+	raw, err := s.Media.UploadMedia(r.Context(), r.Body, r.ContentLength, filename, visibility, "", timeout)
 	if err != nil {
 		status, message := uploadErrorMessage(err)
 		writePlainError(w, status, message)
@@ -178,7 +204,7 @@ func parseUploadCapabilityBody(raw any) (maxBytes *int64, visibility string, kin
 	}
 	if rawTTL, present := record["ttl"]; present {
 		value, isNum := jsonNumber(rawTTL)
-		if !isNum || value < 1 || value != float64(int64(value)) {
+		if !isNum || value < mediaUploadMinTTL || value > mediaUploadMaxTTL || value != float64(int64(value)) {
 			return nil, "", nil, nil, false
 		}
 		parsed := int(value)
@@ -209,8 +235,7 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 		return
 	}
 	maxMB, hasMax := settings.Settings["max_upload_mb"]
-	maxTTLSetting, hasTTL := settings.Settings["upload_grant_max_ttl"]
-	if !hasMax || maxMB < 1 || !hasTTL || maxTTLSetting < mediaUploadMinTTL {
+	if !hasMax || maxMB < 1 {
 		s.Logger.Warn("upload capability settings invalid")
 		writePlainError(w, http.StatusServiceUnavailable, "upload_capability_failed")
 		return
@@ -239,16 +264,6 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 	ttlSeconds := mediaUploadDefaultTTL
 	if ttl != nil {
 		ttlSeconds = *ttl
-	}
-	maxTTL := int(maxTTLSetting)
-	if maxTTL > mediaUploadMaxTTL {
-		maxTTL = mediaUploadMaxTTL
-	}
-	if ttlSeconds > maxTTL {
-		ttlSeconds = maxTTL
-	}
-	if ttlSeconds < mediaUploadMinTTL {
-		ttlSeconds = mediaUploadMinTTL
 	}
 	claims := map[string]any{"max_bytes": maxBytes, "visibility": visibility}
 	if kind != nil {

@@ -393,7 +393,7 @@ func TestUploadCapabilityLimiterCountsOnlyAdmittedRequests(t *testing.T) {
 			t.Fatalf("unexpected upstream call %+v", call)
 		}
 		writeJSONBody(w, http.StatusOK,
-			`{"settings":{"max_upload_mb":10,"upload_grant_max_ttl":900},"definitions":[],"variants":[]}`)
+			`{"settings":{"max_upload_mb":10},"definitions":[],"variants":[]}`)
 	})
 
 	invalid := adminMediaRequest(t, app, http.MethodPost, "/api/admin/media/upload-capability", `{}`)
@@ -434,7 +434,7 @@ func TestUploadCapabilityLimiterFailsClosedWhenStoreUnavailable(t *testing.T) {
 			t.Fatalf("unexpected upstream call %+v", call)
 		}
 		writeJSONBody(w, http.StatusOK,
-			`{"settings":{"max_upload_mb":10,"upload_grant_max_ttl":900},"definitions":[],"variants":[]}`)
+			`{"settings":{"max_upload_mb":10},"definitions":[],"variants":[]}`)
 	})
 	if _, err := app.Store.DB().ExecContext(context.Background(), `DROP TABLE rate_limit_buckets`); err != nil {
 		t.Fatalf("drop limiter table: %v", err)

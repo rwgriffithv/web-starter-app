@@ -27,49 +27,6 @@ export interface MediaSettings {
   variants: VariantConfig[];
 }
 
-export interface MediaDerivativeStats {
-  pending: number;
-  running: number;
-  ready: number;
-  failed: number;
-  bytes: number;
-}
-
-export interface MediaStorageStats {
-  bytes: number;
-  media: number;
-  assets: number;
-  derivatives: MediaDerivativeStats;
-}
-
-export interface MediaCounters {
-  requests: number;
-  rateLimited: number;
-  overloaded: number;
-  uploadsCompleted: number;
-  transforms: number;
-}
-
-export interface MediaMaintenance {
-  lastRunAt: string | null;
-  lastSuccessAt: string | null;
-  lastError?: string;
-  runs: number;
-  failures: number;
-  missingFiles: number;
-}
-
-export interface MediaStats {
-  uptimeSeconds: number;
-  counters: MediaCounters;
-  storage: MediaStorageStats;
-  settings: Record<string, number>;
-  maintenance: MediaMaintenance;
-  pendingFileDeletions: number;
-  references: number;
-  missingFiles: number;
-}
-
 export interface MediaBackgroundRef {
   mediaId: string;
   manifest: MediaManifest;
@@ -83,11 +40,12 @@ export interface MediaPickerPreload<T> {
 
 export interface AdminMediaPageData {
   homeBackground: MediaBackgroundRef | null;
+  adminBackground: MediaBackgroundRef | null;
+  adminDelivery: MediaBackgroundRef | null;
   homePicker: MediaPickerPreload<MediaPickerBrowseResult>;
   adminPicker: MediaPickerPreload<MediaPickerBrowseResult>;
   pickerTags: MediaPickerPreload<MediaPickerTagPage>;
   mediaSettings: MediaSettings | null;
-  stats: MediaStats | null;
   uploadTimeoutMs: number;
 }
 
@@ -160,7 +118,31 @@ export interface UploadCapabilityRequest {
   maxBytes: number;
   visibility: MediaVisibility;
   kind?: MediaManifest["kind"];
-  ttl: number;
+  ttl?: number;
+}
+
+export type MediaUploadState =
+  | "active"
+  | "finishing"
+  | "completed"
+  | "failed"
+  | "aborted"
+  | "expired";
+
+export interface MediaUploadStatus {
+  uploadId: string;
+  state: MediaUploadState;
+  offset: number;
+  length: number;
+  chunkSize: number;
+  expiresAt: string;
+  assetId?: string;
+  error?: string;
+}
+
+export interface MediaUploadResult {
+  uploadId: string;
+  assetId: string;
 }
 
 export interface FinalizeLibraryInput {

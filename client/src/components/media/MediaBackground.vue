@@ -8,7 +8,7 @@ import {
   type MediaUrlScope,
   type VideoDeliveryView,
 } from "@/lib/media-delivery";
-import { useMediaDerivativePoll } from "../composables/useMediaDerivativePoll";
+import { useMediaDerivativePoll } from "@/composables/useMediaDerivativePoll";
 import MediaPicture from "./MediaPicture.vue";
 import MediaVideo from "./MediaVideo.vue";
 

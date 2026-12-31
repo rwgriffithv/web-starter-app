@@ -50,6 +50,12 @@ func TestNewHTTPServerAndNewUseConfiguredTimeoutDefaults(t *testing.T) {
 
 func newMediaTimeoutApp(t *testing.T, cfg config.Config, handler mediaTestHandler) (*Server, *mediaTestUpstream) {
 	t.Helper()
+	app, upstream, _ := newMediaTimeoutAppWithAuth(t, cfg, handler)
+	return app, upstream
+}
+
+func newMediaTimeoutAppWithAuth(t *testing.T, cfg config.Config, handler mediaTestHandler) (*Server, *mediaTestUpstream, *authTestState) {
+	t.Helper()
 	const now = "2026-01-01T00:00:00Z"
 	authState := &authTestState{sessions: map[string]clients.CurrentSession{
 		"admin-token": {User: clients.IdentityUser{Sub: "sub-admin", Username: "admin", Name: "Admin", IsActive: true, CreatedAt: now}},
@@ -68,7 +74,7 @@ func newMediaTimeoutApp(t *testing.T, cfg config.Config, handler mediaTestHandle
 	cfg.MediaServiceURL = fake.URL
 	cfg.MediaAPIToken = "media-token"
 	app := New(cfg, st, nil, clients.NewMediaClient(fake.URL, "media-token"), nil, nil)
-	return app, upstream
+	return app, upstream, authState
 }
 
 func TestAdminMediaPagesExposeUploadTimeoutMs(t *testing.T) {
@@ -144,15 +150,7 @@ func TestUploadExtendsReadAndWriteDeadlinesPastGlobalServerTimeouts(t *testing.T
 		HTTPWriteTimeout:      80 * time.Millisecond,
 		HTTPIdleTimeout:       time.Second,
 		MediaUploadTimeout:    1200 * time.Millisecond,
-	}, func(call mediaTestCall, w http.ResponseWriter, r *http.Request) {
-		if call.Method != http.MethodPost || call.Path != "/media/api/v1/media" {
-			t.Fatalf("unexpected upstream call %+v", call)
-		}
-		if _, err := io.ReadAll(r.Body); err != nil {
-			t.Fatalf("upstream body read: %v", err)
-		}
-		writeJSONBody(w, http.StatusOK, `{"id":"`+assetID+`","kind":"image","mime":"image/png"}`)
-	})
+	}, uploadProtocolTestHandler(assetID, 8))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +164,7 @@ func TestUploadExtendsReadAndWriteDeadlinesPastGlobalServerTimeouts(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.ContentLength = 23
 	req.Host = "app.test"
 	req.Header.Set("Content-Type", "image/png")
 	req.AddCookie(&http.Cookie{Name: appauth.SessionCookie, Value: "admin-token"})
@@ -187,10 +186,12 @@ func TestUploadExtendsReadAndWriteDeadlinesPastGlobalServerTimeouts(t *testing.T
 }
 
 func TestUploadUsesConfiguredTimeoutForMediaClient(t *testing.T) {
-	app, _ := newMediaTimeoutApp(t, config.Config{MediaUploadTimeout: 80 * time.Millisecond}, func(call mediaTestCall, w http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body)
+	app, _ := newMediaTimeoutApp(t, config.Config{MediaUploadTimeout: 80 * time.Millisecond}, func(call mediaTestCall, w http.ResponseWriter, _ *http.Request) {
+		if call.Method != http.MethodPost || call.Path != "/media/uploads" {
+			t.Fatalf("unexpected upstream call %+v", call)
+		}
 		time.Sleep(250 * time.Millisecond)
-		writeJSONBody(w, http.StatusOK, `{"id":"`+strings.Repeat("a", 64)+`","kind":"image","mime":"image/png"}`)
+		writeJSONBody(w, http.StatusCreated, `{"uploadId":"`+strings.Repeat("a", 32)+`","state":"active","offset":0,"length":7,"chunkSize":4,"expiresAt":"2026-12-31T12:00:00.000Z"}`)
 	})
 	req := httptest.NewRequest(http.MethodPost, "http://app.test/api/admin/media/upload?target=home&filename=x.png", strings.NewReader("payload"))
 	req.Host = "app.test"
@@ -219,14 +220,12 @@ func (w *deadlineErrorWriter) Flush()                           {}
 func TestUploadDeadlineExtensionErrorsAreLoggedSafely(t *testing.T) {
 	assetID := strings.Repeat("a", 64)
 	cfg := config.Config{MediaUploadTimeout: time.Second}
-	app, _ := newMediaTimeoutApp(t, cfg, func(call mediaTestCall, w http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body)
-		writeJSONBody(w, http.StatusOK, `{"id":"`+assetID+`","kind":"image","mime":"image/png"}`)
-	})
+	app, _ := newMediaTimeoutApp(t, cfg, uploadProtocolTestHandler(assetID, 100))
 	var logBuf bytes.Buffer
 	app.SetLogger(slog.New(slog.NewJSONHandler(&logBuf, nil)))
 	const marker = "SENSITIVE_UPLOAD_BODY_MARKER"
 	req := httptest.NewRequest(http.MethodPost, "http://app.test/api/admin/media/upload?target=home&filename=x.png", strings.NewReader(marker))
+	req.ContentLength = int64(len(marker))
 	req.Host = "app.test"
 	req.Header.Set("Content-Type", "image/png")
 	req = req.WithContext(context.WithValue(req.Context(), ctxKeyAuthResolution, authResolution{

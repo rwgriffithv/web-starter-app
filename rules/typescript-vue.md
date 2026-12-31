@@ -20,15 +20,31 @@ decisions.
 - `client/src/app/router.ts` owns the route table and route metadata (title, guards);
   `client/src/routes.ts` declares the shared `RouteMeta` types.
 - `client/src/features/<domain>/` owns a domain end to end: `api.ts`, `store.ts`,
-  `types.ts`, `views/`, `components/`, and domain composables/helpers.
-- `client/src/features/<domain>/api.ts` is the domain's only HTTP boundary and calls
+  `types.ts`, `views/`, `components/`, and domain composables/helpers. The public
+  entry points of a feature are exactly `@/features/<domain>/api`,
+  `@/features/<domain>/store`, and `@/features/<domain>/types` (where that
+  module exists). Views, components, composables, admin API companions, and
+  internal helpers are private to the feature.
+- `client/src/features/<domain>/api.ts` is the domain's HTTP boundary and calls
   `client/src/api/client.ts`; no component may call `fetch` or `XMLHttpRequest`
-  directly. The background-upload XHR exception is in §3.
-- `client/src/components/layout/` and `client/src/components/ui/` hold shared presentational
-  components. Shared pure helpers live in `client/src/lib/`.
-- Cross-feature imports go through shared `client/src/lib/` or `client/src/components/`; do
-  not reach into another feature's views or private state.
-- `scripts/check-layout.sh` and Oxlint enforce these paths and boundaries.
+  directly. The media-upload XHR exception is in §3.
+- `client/src/components/layout/`, `client/src/components/ui/`, and
+  `client/src/components/media/` hold shared presentational components
+  (`MediaBackground`, `MediaPicture`, `MediaVideo`). Shared pure helpers live
+  in `client/src/lib/`; shared composables such as
+  `client/src/composables/useMediaDerivativePoll.ts` consume only public
+  feature API entries. Shared components and composables own no domain state
+  and never import another feature's private internals.
+- Features import another feature only through its public entries; same-feature
+  imports may use relative paths. `client/src/app/App.vue` and
+  `client/src/app/router.ts` are the composition root and may load feature
+  route views and the messages layout shell. Shared modules import other shared
+  modules or public feature entries, never private feature files.
+- `.oxlintrc.json` is the single machine allowlist owner for these import
+  boundaries; `scripts/tests/layout_test.sh` exercises alias, relative,
+  type-only, barrel-reexport, and test-file bypass negatives against it.
+  `scripts/check-layout.sh` enforces required paths and rejects legacy
+  framework files.
 
 ## 2. State, Routing, and UI Ownership
 
@@ -37,6 +53,11 @@ by [`vue.md`](../agent-dev-env/rules/vue.md) and
 [`css.md`](../agent-dev-env/rules/css.md). The parent-owned
 application of those rules is:
 
+- Apply the shared Pinia role from `vue.md` §4: Pinia is only for API-backed
+  domain state shared across routes, views, or a persistent layout shell, and
+  each resource has exactly one owning feature store. Shared components and
+  composables never define or own a store; local UI, form, and transient
+  transport state never belongs in Pinia.
 - Cross-route API-backed state lives in feature setup stores:
   `client/src/features/auth/store.ts` (`useAuthStore`),
   `client/src/features/site/store.ts` (`useSiteStore`),
@@ -62,10 +83,13 @@ application of those rules is:
   into `client/src/`.
 - All browser API calls go through `client/src/api/client.ts`, which owns
   `Cache-Control: no-store`, structured envelope parsing, and error
-  normalization. Exception: the streaming media background upload in
-  `client/src/features/media/api.ts` uses `XMLHttpRequest` because `fetch` has no
-  upload-progress events; it stays in the feature API module, and views and
-  components never open transport directly.
+  normalization. Exception: the media upload paths in
+  `client/src/features/media/api.ts` use `XMLHttpRequest` for upload-progress
+  events: the app-route background upload, and the capability chunk uploader's
+  `POST`/`GET`/`PUT`/`POST complete`/`DELETE` requests to the media service's
+  `/media/uploads` routes with `Authorization: Upload <capability>`. Both stay
+  in the feature API module; views and components never open transport
+  directly and never read the capability token.
 - Action-derived routes use the standard `{ success, data?, error? }` envelope.
   Preserved routes keep their documented response shapes; see
   [`api-parity-inventory.md`](../docs/architecture/api-parity-inventory.md).

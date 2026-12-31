@@ -1,6 +1,6 @@
 import { onScopeDispose, toValue, watch, type MaybeRefOrGetter } from "vue";
 import { MAX_MEDIA_MANIFEST_BATCH_IDS, type MediaManifest } from "@/lib/media-manifest";
-import { fetchDerivativeStatus, fetchPublicBackgroundStatus } from "../api";
+import { fetchDerivativeStatus, fetchPublicBackgroundStatus } from "@/features/media/api";
 
 export const DERIVATIVE_POLL_INTERVAL_MS = 2_500;
 /** Maximum video transcode window (30 min) plus grace for bounded polling. */

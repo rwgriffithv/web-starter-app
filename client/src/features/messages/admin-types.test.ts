@@ -12,10 +12,12 @@ import {
   adminErrorMessage,
   parseAdminEmailJob,
   parseAdminEmailJobsList,
+  parseBroadcastActionOutcome,
   parseGcResult,
   parseGcRun,
   parseGcStatus,
   parseMessageStats,
+  parseModerationDirectoryIdentity,
   type AdminEmailJob,
   type GcResult,
   type GcRun,
@@ -302,5 +304,53 @@ describe("admin error mapping", () => {
     expect(adminErrorMessage(new ApiError(503, "unavailable"), "admin")).toBe(
       MESSAGE_UNAVAILABLE_MESSAGE,
     );
+  });
+});
+
+describe("strict broadcast and moderation identity parsing", () => {
+  it("requires server-returned broadcast id and status on success", () => {
+    expect(() =>
+      parseBroadcastActionOutcome({ success: true, continue: false, status: "sent" }),
+    ).toThrow(AdminPayloadError);
+    expect(() =>
+      parseBroadcastActionOutcome({
+        success: true,
+        continue: false,
+        broadcastId: "00000000-0000-1000-8000-000000000001",
+      }),
+    ).toThrow(AdminPayloadError);
+    expect(
+      parseBroadcastActionOutcome({
+        success: true,
+        continue: false,
+        broadcastId: "00000000-0000-1000-8000-000000000001",
+        status: "sent",
+      }),
+    ).toMatchObject({
+      success: true,
+      broadcastId: "00000000-0000-1000-8000-000000000001",
+      status: "sent",
+    });
+  });
+
+  it("requires resolved identities to carry a username and rejects them otherwise", () => {
+    expect(
+      parseModerationDirectoryIdentity({
+        sub: "sub-1",
+        state: "resolved",
+        username: "user",
+        name: "User",
+      }),
+    ).toEqual({ sub: "sub-1", state: "resolved", username: "user", name: "User" });
+    expect(() => parseModerationDirectoryIdentity({ sub: "sub-1", state: "resolved" })).toThrow(
+      AdminPayloadError,
+    );
+    expect(() =>
+      parseModerationDirectoryIdentity({ sub: "sub-1", state: "missing", username: "user" }),
+    ).toThrow(AdminPayloadError);
+    expect(parseModerationDirectoryIdentity({ sub: "sub-1", state: "unavailable" })).toEqual({
+      sub: "sub-1",
+      state: "unavailable",
+    });
   });
 });

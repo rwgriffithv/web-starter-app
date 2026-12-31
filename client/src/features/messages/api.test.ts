@@ -3,6 +3,8 @@ import { ApiError, normalizeOutboxDetailData } from "./api";
 
 function outboxPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    configured: true,
+    catalog: { groups: [], threads: [] },
     groupDeleted: true,
     detail: {
       message: {
@@ -11,6 +13,7 @@ function outboxPayload(overrides: Record<string, unknown> = {}): Record<string, 
         senderPrincipal: "user",
         senderKind: "user",
         contentProtection: "e2ee",
+        idempotencyKey: "idem-msg-1",
         contentEnvelope: "ciphertext",
         createdAt: 1_700_000_000,
         groupId: "group-1",
