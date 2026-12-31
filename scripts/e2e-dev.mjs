@@ -235,6 +235,14 @@ async function main() {
   await waitFor(`http://127.0.0.1:${speechPort}/speech/healthz`, 30_000, "fake speech");
   await createPhraseProfiles();
 
+  for (const key of [
+    "E2E_APP_DATABASE_URL",
+    "E2E_AUTH_DATABASE_URL",
+    "E2E_MEDIA_DATABASE_URL",
+    "E2E_MESSAGE_DATABASE_URL",
+  ]) {
+    if (!process.env[key]) fail(`${key} is not set; run npm run test:e2e`);
+  }
   const appEnv = {
     ...process.env,
     E2E: "1",
@@ -248,15 +256,14 @@ async function main() {
     DEV_BIN_DIR: binDir,
     E2E_SKIP_GO_BUILD: "1",
     PUBLIC_ORIGIN: `http://127.0.0.1:${vitePort}`,
-    DATABASE_URL: `file:${path.join(dataRoot, "app", "sqlite", "e2e.db")}`,
-    AUTH_DATA_DIR: path.join(dataRoot, "auth"),
-    AUTH_DB_PATH: path.join(dataRoot, "auth", "db", "e2e.db"),
-    AUTH_KEY_DIR: path.join(dataRoot, "auth", "keys"),
-    MEDIA_DATA_DIR: path.join(dataRoot, "media"),
-    MEDIA_DB_PATH: path.join(dataRoot, "media", "db", "e2e.db"),
+    DATABASE_URL: process.env.E2E_APP_DATABASE_URL,
+    AUTH_DATABASE_URL: process.env.E2E_AUTH_DATABASE_URL,
+    MEDIA_DATABASE_URL: process.env.E2E_MEDIA_DATABASE_URL,
+    MESSAGE_DATABASE_URL: process.env.E2E_MESSAGE_DATABASE_URL,
+    AUTH_KEY_DIR: path.join(dataRoot, "auth-keys"),
+    MEDIA_DATA_DIR: path.join(dataRoot, "media", "data"),
+    MEDIA_TMP_DIR: path.join(dataRoot, "media", "tmp"),
     MEDIA_TUS_DIR: path.join(dataRoot, "media", "tmp", "tus"),
-    MESSAGE_DATA_DIR: path.join(dataRoot, "message"),
-    MESSAGE_DB_PATH: path.join(dataRoot, "message", "db", "e2e.db"),
     AUTH_SERVICE_URL: `http://127.0.0.1:${authPort}`,
     MEDIA_SERVICE_URL: `http://127.0.0.1:${mediaPort}`,
     SPEECH_SERVICE_URL: `http://127.0.0.1:${speechPort}`,

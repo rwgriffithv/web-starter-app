@@ -82,9 +82,9 @@ onBeforeUnmount(() => {
           A production-ready Vue 3 starter with media, speech, messages, and agentic development.
         </h1>
         <p>
-          Vue 3, Vite 8, TypeScript, a Go app server, SQLite, an admin dashboard, shared Go media,
-          speech, and message services, capability-based auth, and Docker-based deployment — all
-          pre-configured and ready to go.
+          Vue 3, Vite 8, TypeScript, a Go app server, PostgreSQL, an admin dashboard, shared Go
+          media, speech, and message services, capability-based auth, and Docker-based deployment —
+          all pre-configured and ready to go.
         </p>
         <div class="hero-actions">
           <RouterLink to="/features" class="btn btn-primary">Explore Features</RouterLink>

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -27,22 +29,25 @@ const (
 )
 
 type Config struct {
-	DatabaseURL       string
-	AppServerPort     int
-	ListenAddr        string
-	PublicOrigin      string
-	AppName           string
-	AuthServiceURL    string
-	AuthAPIToken      string
-	AuthClientID      string
-	MediaServiceURL   string
-	MediaAPIToken     string
-	SpeechServiceURL  string
-	SpeechAPIToken    string
-	MessageServiceURL string
-	MessageAPIToken   string
-	MessageContentKey string
-	LogLevel          string
+	DatabaseURL          string
+	DatabaseMaxOpenConns int
+	DatabaseMaxIdleConns int
+	DatabaseLockMaxConns int
+	AppServerPort        int
+	ListenAddr           string
+	PublicOrigin         string
+	AppName              string
+	AuthServiceURL       string
+	AuthAPIToken         string
+	AuthClientID         string
+	MediaServiceURL      string
+	MediaAPIToken        string
+	SpeechServiceURL     string
+	SpeechAPIToken       string
+	MessageServiceURL    string
+	MessageAPIToken      string
+	MessageContentKey    string
+	LogLevel             string
 
 	HTTPReadHeaderTimeout time.Duration
 	HTTPReadTimeout       time.Duration
@@ -160,22 +165,50 @@ func Load() (Config, error) {
 		}
 		publicOrigin = canonical
 	}
+	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	if databaseURL == "" {
+		return Config{}, errors.New("DATABASE_URL is required")
+	}
+	if strings.HasPrefix(strings.ToLower(databaseURL), "file:") {
+		return Config{}, errors.New("DATABASE_URL must be a PostgreSQL DSN")
+	}
+	if _, parseErr := pgx.ParseConfig(databaseURL); parseErr != nil {
+		return Config{}, fmt.Errorf("DATABASE_URL: %w", parseErr)
+	}
+	databaseMaxOpen, err := positiveIntStrictEnv("DATABASE_MAX_OPEN_CONNS", 8)
+	if err != nil {
+		return Config{}, err
+	}
+	databaseMaxIdle, err := positiveIntStrictEnv("DATABASE_MAX_IDLE_CONNS", 2)
+	if err != nil {
+		return Config{}, err
+	}
+	if databaseMaxIdle > databaseMaxOpen {
+		return Config{}, errors.New("DATABASE_MAX_IDLE_CONNS must not exceed DATABASE_MAX_OPEN_CONNS")
+	}
+	databaseLockMax, err := positiveIntStrictEnv("DATABASE_LOCK_MAX_CONNS", 8)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
-		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		AppServerPort:     port,
-		PublicOrigin:      publicOrigin,
-		AppName:           envOr("APP_NAME", "WebStarter"),
-		AuthServiceURL:    strings.TrimRight(envOr("AUTH_SERVICE_URL", "http://auth:8082"), "/"),
-		AuthAPIToken:      strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
-		AuthClientID:      envOr("AUTH_CLIENT_ID", "app"),
-		MediaServiceURL:   strings.TrimRight(envOr("MEDIA_SERVICE_URL", "http://media:8081"), "/"),
-		MediaAPIToken:     strings.TrimSpace(os.Getenv("MEDIA_API_TOKEN")),
-		SpeechServiceURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("SPEECH_SERVICE_URL")), "/"),
-		SpeechAPIToken:    strings.TrimSpace(os.Getenv("SPEECH_API_TOKEN")),
-		MessageServiceURL: strings.TrimRight(envOr("MESSAGE_SERVICE_URL", "http://message:8084"), "/"),
-		MessageAPIToken:   strings.TrimSpace(os.Getenv("MESSAGE_API_TOKEN")),
-		MessageContentKey: strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_KEY")),
-		LogLevel:          logLevel,
+		DatabaseURL:          databaseURL,
+		DatabaseMaxOpenConns: databaseMaxOpen,
+		DatabaseMaxIdleConns: databaseMaxIdle,
+		DatabaseLockMaxConns: databaseLockMax,
+		AppServerPort:        port,
+		PublicOrigin:         publicOrigin,
+		AppName:              envOr("APP_NAME", "WebStarter"),
+		AuthServiceURL:       strings.TrimRight(envOr("AUTH_SERVICE_URL", "http://auth:8082"), "/"),
+		AuthAPIToken:         strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
+		AuthClientID:         envOr("AUTH_CLIENT_ID", "app"),
+		MediaServiceURL:      strings.TrimRight(envOr("MEDIA_SERVICE_URL", "http://media:8081"), "/"),
+		MediaAPIToken:        strings.TrimSpace(os.Getenv("MEDIA_API_TOKEN")),
+		SpeechServiceURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("SPEECH_SERVICE_URL")), "/"),
+		SpeechAPIToken:       strings.TrimSpace(os.Getenv("SPEECH_API_TOKEN")),
+		MessageServiceURL:    strings.TrimRight(envOr("MESSAGE_SERVICE_URL", "http://message:8084"), "/"),
+		MessageAPIToken:      strings.TrimSpace(os.Getenv("MESSAGE_API_TOKEN")),
+		MessageContentKey:    strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_KEY")),
+		LogLevel:             logLevel,
 
 		HTTPReadHeaderTimeout:          readHeaderTimeout,
 		HTTPReadTimeout:                readTimeout,
@@ -187,9 +220,6 @@ func Load() (Config, error) {
 		MediaUploadCapabilitiesPerUser: mediaUploadCapabilities,
 		MediaUploadWindowMillis:        mediaUploadWindowMillis,
 		MediaUploadMaxParallel:         mediaUploadMaxParallel,
-	}
-	if cfg.DatabaseURL == "" {
-		cfg.DatabaseURL = "file:data/app/sqlite/dev.db"
 	}
 	cfg.ListenAddr = net.JoinHostPort("0.0.0.0", strconv.Itoa(port))
 	return cfg, nil

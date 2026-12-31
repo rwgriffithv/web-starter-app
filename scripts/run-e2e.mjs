@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { loadEnv } from "./env.mjs";
+import { provisionE2EDatabases } from "./e2e-db.mjs";
 import { ensureChromium } from "./playwright-browsers.mjs";
 import { findBusyPorts, resolveE2EPorts } from "./ports.mjs";
 
@@ -34,6 +35,7 @@ for (const arg of cliArgs) {
 }
 
 const merged = loadEnv([".env", ".env.app", ".env.seed"]);
+const mergedEnv = { ...merged, ...process.env };
 const configuredUsername = merged.ADMIN_USERNAME?.trim() || "";
 const configuredPassword = merged.ADMIN_PASSWORD || "";
 let username;
@@ -68,8 +70,20 @@ const messagePort = ports.E2E_MESSAGE_PORT;
 const smtpPort = ports.E2E_SMTP_PORT;
 const smtpHttpPort = ports.E2E_SMTP_HTTP_PORT;
 
+let e2eDatabases;
+try {
+  e2eDatabases = await provisionE2EDatabases(mergedEnv);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
+
 Object.assign(process.env, {
   E2E: "1",
+  DATABASE_URL: e2eDatabases.E2E_APP_DATABASE_URL,
+  AUTH_DATABASE_URL: e2eDatabases.E2E_AUTH_DATABASE_URL,
+  MEDIA_DATABASE_URL: e2eDatabases.E2E_MEDIA_DATABASE_URL,
+  MESSAGE_DATABASE_URL: e2eDatabases.E2E_MESSAGE_DATABASE_URL,
+  ...e2eDatabases,
   ADMIN_USERNAME: username,
   ADMIN_PASSWORD: password,
   APP_VITE_PORT: vitePort,
@@ -146,19 +160,19 @@ await Promise.all([
   buildGo("app server", "server", "./cmd/app-server", path.join(binDir, "app-server")),
   buildGo(
     "auth server",
-    "web-deploy-env/auth-server",
+    "web-deploy-env/services/auth-server",
     "./cmd/server",
     path.join(binDir, "auth-server"),
   ),
   buildGo(
     "media server",
-    "web-deploy-env/media-server",
+    "web-deploy-env/services/media-server",
     "./cmd/server",
     path.join(binDir, "media-server"),
   ),
   buildGo(
     "message server",
-    "web-deploy-env/message-server",
+    "web-deploy-env/services/message-server",
     "./cmd/server",
     path.join(binDir, "message-server"),
   ),

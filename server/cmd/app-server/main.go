@@ -69,9 +69,19 @@ func serve() int {
 		return 1
 	}
 	logger := newLogger(cfg.LogLevel, os.Stdout)
-	st, err := store.Open(cfg.DatabaseURL)
+	st, err := store.Open(context.Background(), store.Options{
+		DSN:          cfg.DatabaseURL,
+		MaxOpenConns: cfg.DatabaseMaxOpenConns,
+		MaxIdleConns: cfg.DatabaseMaxIdleConns,
+		LockMaxConns: cfg.DatabaseLockMaxConns,
+	})
 	if err != nil {
 		logger.Error("failed to start", "err", err)
+		return 1
+	}
+	if err := st.Startup(context.Background(), nil); err != nil {
+		logger.Error("failed to start", "err", err)
+		_ = st.Close()
 		return 1
 	}
 	closeStore := true

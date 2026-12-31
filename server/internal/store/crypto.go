@@ -52,7 +52,6 @@ type ReservePreparedSendInput struct {
 	ContentProtection string
 	ContentEnvelope   string
 	NotificationPath  *string
-	Now               int64
 	TTLSeconds        int
 }
 

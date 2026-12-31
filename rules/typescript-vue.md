@@ -57,7 +57,7 @@ application of those rules is:
 ## 3. API Boundary
 
 - The Go server in `server/` owns session cookie mediation, CSRF checks, role
-  checks, SQLite app state, service-token calls, capability minting, and
+  checks, PostgreSQL app state, service-token calls, capability minting, and
   message crypto/seed. Never move server secrets or privileged service calls
   into `client/src/`.
 - All browser API calls go through `client/src/api/client.ts`, which owns
@@ -83,9 +83,12 @@ structure:
   domain logic lives in `server/internal/auth`, `media`, `speech`, `messages`,
   `clients`, `config`, `seed`, and `store`, as listed in
   [`project-structure.md`](../docs/architecture/project-structure.md).
-- SQLite access is confined to `server/internal/store/`; the embedded
-  `schema.sql` is applied current-shape at startup with no migration or
-  version-compatibility logic.
+- PostgreSQL access is confined to `server/internal/store/`; the embedded
+  `schema.sql` is applied current-shape under a startup advisory lock with no
+  migration or version-compatibility logic. Database time (`now()`) owns
+  leases, expiry, and limiter windows; `pgx/v5` is the only database driver.
+  Cross-replica admin role/ban transitions use the fenced transition lease and
+  maintenance uses the shared run/claim fencing contract.
 - Service clients live in `server/internal/clients/`; management tokens never
   reach the browser. Validate all external payloads at the boundary.
 - The long-running app server never loads `.env.seed` or seed credentials; the

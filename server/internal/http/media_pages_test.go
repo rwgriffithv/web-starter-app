@@ -79,7 +79,7 @@ func newMediaTestServer(t *testing.T, handler mediaTestHandler) (*Server, *media
 	fake := httptest.NewServer(upstream)
 	t.Cleanup(fake.Close)
 	cfg := config.Config{
-		AppName: "ContractApp", DatabaseURL: "file:" + st.Path(),
+		AppName: "ContractApp", DatabaseURL: "postgres://test/test",
 		AuthServiceURL: auth.URL, AuthAPIToken: "auth-token", AuthClientID: "app",
 		MediaServiceURL: fake.URL, MediaAPIToken: "media-token",
 	}
@@ -422,6 +422,31 @@ func TestUploadCapabilityLimiterCountsOnlyAdmittedRequests(t *testing.T) {
 		if limited.Header().Get(header) != "" {
 			t.Fatalf("legacy rate-limit header %s = %q", header, limited.Header().Get(header))
 		}
+	}
+}
+
+func TestUploadCapabilityLimiterFailsClosedWhenStoreUnavailable(t *testing.T) {
+	app, upstream := newMediaTimeoutApp(t, config.Config{
+		MediaUploadCapabilitiesPerUser: 1,
+		MediaUploadWindowMillis:        60000,
+	}, func(call mediaTestCall, w http.ResponseWriter, _ *http.Request) {
+		if call.Method != http.MethodGet || call.Path != "/media/api/v1/settings" {
+			t.Fatalf("unexpected upstream call %+v", call)
+		}
+		writeJSONBody(w, http.StatusOK,
+			`{"settings":{"max_upload_mb":10,"upload_grant_max_ttl":900},"definitions":[],"variants":[]}`)
+	})
+	if _, err := app.Store.DB().ExecContext(context.Background(), `DROP TABLE rate_limit_buckets`); err != nil {
+		t.Fatalf("drop limiter table: %v", err)
+	}
+	rec := adminMediaRequest(t, app, http.MethodPost, "/api/admin/media/upload-capability", `{"visibility":"public"}`)
+	if rec.Code != http.StatusServiceUnavailable ||
+		decodeBody(t, rec)["error"] != "upload_capability_failed" ||
+		rec.Header().Get("Retry-After") != "" {
+		t.Fatalf("limiter unavailable status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if calls := upstream.take(); len(calls) != 1 {
+		t.Fatalf("limiter unavailable upstream calls = %+v, want settings only", calls)
 	}
 }
 

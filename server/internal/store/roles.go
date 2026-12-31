@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
+	"time"
 )
 
 type Role string
@@ -15,7 +17,7 @@ const (
 
 func (s *Store) UserRole(ctx context.Context, authSub string) (Role, error) {
 	var role string
-	err := s.db.QueryRowContext(ctx, "SELECT role FROM user_roles WHERE auth_sub = ?", authSub).Scan(&role)
+	err := s.db.QueryRowContext(ctx, "SELECT role FROM user_roles WHERE auth_sub = $1", authSub).Scan(&role)
 	if err == sql.ErrNoRows {
 		return RoleGuest, nil
 	}
@@ -26,22 +28,33 @@ func (s *Store) UserRole(ctx context.Context, authSub string) (Role, error) {
 }
 
 func (s *Store) SetUserRole(ctx context.Context, authSub string, role Role) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO user_roles (auth_sub, role) VALUES (?, ?)
-		 ON CONFLICT(auth_sub) DO UPDATE SET role = excluded.role`, authSub, string(role))
-	return err
+	return s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO user_roles (auth_sub, role) VALUES ($1, $2)
+			 ON CONFLICT (auth_sub) DO UPDATE SET role = EXCLUDED.role`, authSub, string(role))
+		return err
+	})
 }
 
 func (s *Store) DeleteUserRole(ctx context.Context, authSub string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM user_roles WHERE auth_sub = ?", authSub)
-	return err
+	return s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM user_roles WHERE auth_sub = $1", authSub)
+		return err
+	})
 }
 
 func placeholders(n int) string {
 	if n <= 0 {
 		return ""
 	}
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		if i > 1 {
+			b.WriteByte(',')
+		}
+		b.WriteString(fmt.Sprintf("$%d", i))
+	}
+	return b.String()
 }
 
 func stringArgs(values []string) []any {
@@ -92,15 +105,19 @@ func (s *Store) AdminRoles(ctx context.Context) (map[string]Role, error) {
 }
 
 func (s *Store) MarkIdentityVerified(ctx context.Context, authSub string) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO verified_identities (auth_sub) VALUES (?)
-		 ON CONFLICT(auth_sub) DO UPDATE SET verified_at = datetime('now')`, authSub)
-	return err
+	return s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO verified_identities (auth_sub) VALUES ($1)
+			 ON CONFLICT (auth_sub) DO UPDATE SET verified_at = now()`, authSub)
+		return err
+	})
 }
 
 func (s *Store) DeleteIdentityVerification(ctx context.Context, authSub string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM verified_identities WHERE auth_sub = ?", authSub)
-	return err
+	return s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM verified_identities WHERE auth_sub = $1", authSub)
+		return err
+	})
 }
 
 func (s *Store) VerifiedIdentities(ctx context.Context, authSubs []string) (map[string]string, error) {
@@ -116,18 +133,19 @@ func (s *Store) VerifiedIdentities(ctx context.Context, authSubs []string) (map[
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sub, at string
+		var sub string
+		var at time.Time
 		if err := rows.Scan(&sub, &at); err != nil {
 			return nil, err
 		}
-		out[sub] = at
+		out[sub] = at.UTC().Format("2006-01-02T15:04:05.000Z")
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) SiteConfig(ctx context.Context, key string) (string, bool, error) {
 	var value string
-	err := s.db.QueryRowContext(ctx, "SELECT value FROM site_config WHERE key = ?", key).Scan(&value)
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM site_config WHERE key = $1", key).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -138,22 +156,32 @@ func (s *Store) SiteConfig(ctx context.Context, key string) (string, bool, error
 }
 
 func (s *Store) SetSiteConfig(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx,
-		"INSERT OR REPLACE INTO site_config (key, value) VALUES (?, ?)", key, value)
-	return err
+	return s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO site_config (key, value) VALUES ($1, $2)
+			 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, key, value)
+		return err
+	})
 }
 
 func (s *Store) InsertSiteConfigIfAbsent(ctx context.Context, key, value string) (bool, error) {
-	result, err := s.db.ExecContext(ctx,
-		"INSERT OR IGNORE INTO site_config (key, value) VALUES (?, ?)", key, value)
-	if err != nil {
-		return false, err
-	}
-	n, _ := result.RowsAffected()
-	return n > 0, nil
+	var inserted bool
+	err := s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx,
+			"INSERT INTO site_config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING", key, value)
+		if err != nil {
+			return err
+		}
+		n, _ := result.RowsAffected()
+		inserted = n > 0
+		return nil
+	})
+	return inserted, err
 }
 
 func (s *Store) DeleteSiteConfig(ctx context.Context, key string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM site_config WHERE key = ?", key)
-	return err
+	return s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM site_config WHERE key = $1", key)
+		return err
+	})
 }

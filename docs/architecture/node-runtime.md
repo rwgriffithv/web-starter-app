@@ -23,8 +23,8 @@ rebuilds them.
 ## Runtime Pins
 
 - `.nvmrc` is the parent host/CI pin; CI reads `node-version-file: .nvmrc`.
-- `web-deploy-env/Dockerfile.ts-base` owns `NODE_VERSION`; `Dockerfile.go-base`
-  and `Dockerfile.dev-base` own the Go/Debian base lineage.
+- `web-deploy-env/docker/Dockerfile.ts-base` owns `NODE_VERSION`; `docker/Dockerfile.go-base`
+  and `docker/Dockerfile.dev-base` own the Go/Debian base lineage.
 - `package.json` `engines.node` matches the `.nvmrc` major and `.npmrc` sets
   `engine-strict=true`, so a wrong-major install fails instead of warns.
 - `@types/node` stays on the Node major; it need not match the patch.
@@ -84,7 +84,8 @@ Node version differs from the toolkit pin.
 
 - [x] `.nvmrc`, `engines.node`, `.npmrc`, `@types/node`, ts-base
       `NODE_VERSION`, and CI agree on the same Node version.
-- [x] `server/go.mod`, `Dockerfile.go-base`, and `Dockerfile.vite-go` agree on
+- [x] `server/go.mod`, `web-deploy-env/docker/Dockerfile.go-base`, and
+      `web-deploy-env/templates/Dockerfile.vite-go` agree on
       the same Go version and Debian base lineage.
 - [x] `npm run check:node` and `npm run check:toolchain` verify the pins.
 - [x] `npm run typecheck`, `npm run typecheck:test`, `npm run typecheck:node`,

@@ -24,7 +24,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env",
     real: ".env",
-    examples: ["web-deploy-env/templates/.env.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.example"],
     required: ["DOMAIN", "TUNNEL_TOKEN"],
     strictUnknown: true,
     requiredFile: true,
@@ -32,7 +32,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env.app",
     real: ".env.app",
-    examples: ["web-deploy-env/templates/.env.app.example", ".env.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.app.example", ".env.example"],
     required: [],
     strictUnknown: false,
     requiredFile: false,
@@ -40,7 +40,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env.seed",
     real: ".env.seed",
-    examples: ["web-deploy-env/templates/.env.seed.example", ".env.seed.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.seed.example", ".env.seed.example"],
     required: ["ADMIN_USERNAME", "ADMIN_PASSWORD"],
     strictUnknown: false,
     requiredFile: true,
@@ -48,7 +48,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env.media",
     real: ".env.media",
-    examples: ["web-deploy-env/templates/.env.media.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.media.example"],
     required: [],
     strictUnknown: true,
     requiredFile: true,
@@ -56,7 +56,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env.auth",
     real: ".env.auth",
-    examples: ["web-deploy-env/templates/.env.auth.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.auth.example"],
     required: [],
     strictUnknown: true,
     requiredFile: true,
@@ -64,7 +64,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env.speech",
     real: ".env.speech",
-    examples: ["web-deploy-env/templates/.env.speech.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.speech.example"],
     required: [],
     strictUnknown: true,
     requiredFile: true,
@@ -72,7 +72,7 @@ const ENV_CONTRACTS = [
   {
     name: ".env.message",
     real: ".env.message",
-    examples: ["web-deploy-env/templates/.env.message.example"],
+    examples: ["web-deploy-env/deploy/compose/.env.message.example"],
     required: [],
     strictUnknown: true,
     requiredFile: true,
@@ -95,9 +95,9 @@ const ENV_CONTRACTS = [
 const COMPOSE_CONTRACTS = [
   {
     name: "primary Compose",
-    file: "web-deploy-env/templates/docker-compose.yml",
-    example: "web-deploy-env/templates/.env.example",
-    allow: ["SPEECH_SERVICE_URL", "SPEECH_AUTH_SERVICE_URL", "SPEECH_DATA_DIR", "SPEECH_DB_PATH"],
+    file: "web-deploy-env/deploy/compose/docker-compose.yml",
+    example: "web-deploy-env/deploy/compose/.env.example",
+    allow: [],
   },
   {
     name: "remote-dev Compose",
@@ -112,64 +112,60 @@ const COMPOSE_CONTRACTS = [
 const SOURCE_CONTRACTS = [
   {
     name: "auth service",
-    file: "web-deploy-env/auth-server/internal/config/config.go",
+    file: "web-deploy-env/services/auth-server/internal/config/config.go",
     examples: [
-      "web-deploy-env/templates/.env.auth.example",
-      "web-deploy-env/templates/.env.example",
+      "web-deploy-env/deploy/compose/.env.auth.example",
+      "web-deploy-env/deploy/compose/.env.example",
     ],
-    // Compose owns the container paths.
-    allow: ["AUTH_DATA_DIR", "AUTH_DB_PATH"],
+    // Compose supplies the container key directory and API token.
+    allow: [],
   },
   {
     name: "media service",
-    file: "web-deploy-env/media-server/internal/config/config.go",
+    file: "web-deploy-env/services/media-server/internal/config/config.go",
     examples: [
-      "web-deploy-env/templates/.env.media.example",
-      "web-deploy-env/templates/.env.example",
+      "web-deploy-env/deploy/compose/.env.media.example",
+      "web-deploy-env/deploy/compose/.env.example",
     ],
     // Compose owns the container paths and the backend auth origin.
-    allow: ["MEDIA_DATA_DIR", "MEDIA_DB_PATH", "MEDIA_TUS_DIR", "AUTH_SERVICE_URL"],
+    allow: ["AUTH_SERVICE_URL"],
   },
   {
     name: "speech service",
-    file: "web-deploy-env/speech-server/internal/config/config.go",
+    file: "web-deploy-env/services/speech-server/internal/config/config.go",
     examples: [
-      "web-deploy-env/templates/.env.speech.example",
-      "web-deploy-env/templates/.env.example",
+      "web-deploy-env/deploy/compose/.env.speech.example",
+      "web-deploy-env/deploy/compose/.env.example",
     ],
-    // Compose owns the container paths, the public origin, and the auth origin.
-    allow: ["SPEECH_DATA_DIR", "SPEECH_DB_PATH", "PUBLIC_ORIGIN", "SPEECH_AUTH_SERVICE_URL"],
+    // Compose owns the public origin and the backend auth origin.
+    allow: ["PUBLIC_ORIGIN", "SPEECH_AUTH_SERVICE_URL"],
   },
   {
     name: "message service",
-    file: "web-deploy-env/message-server/internal/config/config.go",
+    file: "web-deploy-env/services/message-server/internal/config/config.go",
     examples: [
-      "web-deploy-env/templates/.env.message.example",
-      "web-deploy-env/templates/.env.example",
+      "web-deploy-env/deploy/compose/.env.message.example",
+      "web-deploy-env/deploy/compose/.env.example",
     ],
-    // Compose owns the container paths, the shared public origin, and the
-    // backend auth origins.
-    allow: [
-      "MESSAGE_DATA_DIR",
-      "MESSAGE_DB_PATH",
-      "PUBLIC_ORIGIN",
-      "AUTH_SERVICE_URL",
-      "AUTH_JWKS_URL",
-    ],
+    // Compose owns the shared public origin and backend auth base URL.
+    allow: ["PUBLIC_ORIGIN", "AUTH_SERVICE_URL"],
   },
   {
     name: "app server",
     dir: "server",
     examples: [
-      "web-deploy-env/templates/.env.example",
-      "web-deploy-env/templates/.env.app.example",
-      "web-deploy-env/templates/.env.seed.example",
+      "web-deploy-env/deploy/compose/.env.example",
+      "web-deploy-env/deploy/compose/.env.app.example",
+      "web-deploy-env/deploy/compose/.env.seed.example",
       ".env.example",
       ".env.seed.example",
     ],
     // Compose and the local dev runner supply runtime wiring.
     allow: [
       "DATABASE_URL",
+      "DATABASE_MAX_OPEN_CONNS",
+      "DATABASE_MAX_IDLE_CONNS",
+      "DATABASE_LOCK_MAX_CONNS",
       "APP_SERVER_PORT",
       "PUBLIC_ORIGIN",
       "APP_NAME",
@@ -178,6 +174,8 @@ const SOURCE_CONTRACTS = [
       "MEDIA_SERVICE_URL",
       "SPEECH_SERVICE_URL",
       "MESSAGE_SERVICE_URL",
+      // Test-only harness connection; skipped when unset.
+      "TEST_DATABASE_URL",
     ],
   },
   {
@@ -211,19 +209,20 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   // Compose-owned container paths, runtime URLs, and shared public origin,
   // overridden by the dev runner.
   "PUBLIC_ORIGIN",
-  "AUTH_DATA_DIR",
-  "AUTH_DB_PATH",
   "AUTH_SERVICE_URL",
   "MEDIA_DATA_DIR",
-  "MEDIA_DB_PATH",
+  "MEDIA_TMP_DIR",
   "MEDIA_SERVICE_URL",
   "MEDIA_TUS_DIR",
-  // Compose owns the message container paths; scripts/dev.mjs overrides them
-  // with local data/ paths.
-  "MESSAGE_DATA_DIR",
-  "MESSAGE_DB_PATH",
   "MESSAGE_SERVICE_URL",
   "SPEECH_SERVICE_URL",
+  "DATABASE_URL",
+  "DATABASE_MAX_OPEN_CONNS",
+  "DATABASE_MAX_IDLE_CONNS",
+  "DATABASE_LOCK_MAX_CONNS",
+  "AUTH_DATABASE_URL",
+  "MEDIA_DATABASE_URL",
+  "MESSAGE_DATABASE_URL",
 ]);
 
 // Service-only keys that the local dev runner wires to a backend child process
@@ -235,9 +234,12 @@ const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY", "AUTH_JWKS_URL"])
 // Compose interpolation. Keep this list explicit; an unused documented key is
 // otherwise a sign of drift.
 const SCRIPT_ONLY_KEYS = new Set([
+  "AUTH_KEY_ARCHIVE_RECIPIENT",
   "BACKUP_DIR",
   "BACKUP_DRY_RUN",
-  "BACKUP_ROTATION_KEEP",
+  "BACKUP_MAX_BYTES",
+  "BACKUP_PERIOD",
+  "BACKUP_RETENTION_DAYS",
   "REMOTE_DEV_LOG_TAIL",
 ]);
 
@@ -428,7 +430,7 @@ export function checkAppDefaultDrift(root, errors) {
     return;
   }
   const parentExample = readText(path.join(root, ".env.example"));
-  const toolkitExample = readText(path.join(root, "web-deploy-env/templates/.env.example"));
+  const toolkitExample = readText(path.join(root, "web-deploy-env/deploy/compose/.env.example"));
   const durationDefaults = [
     ["APP_HTTP_READ_HEADER_TIMEOUT", "DefaultHTTPReadHeaderTimeout", parentExample, ".env.example"],
     ["APP_HTTP_READ_TIMEOUT", "DefaultHTTPReadTimeout", parentExample, ".env.example"],
@@ -479,7 +481,7 @@ export function checkAppDefaultDrift(root, errors) {
     }
   }
   if (toolkitExample === null) {
-    addIssue(errors, "app defaults: missing web-deploy-env/templates/.env.example");
+    addIssue(errors, "app defaults: missing web-deploy-env/deploy/compose/.env.example");
   } else {
     const expected = parseGoIntConstant(source, "DefaultMessageContentMaxKeys");
     const documented = parseExample(toolkitExample).documented.get("MESSAGE_CONTENT_MAX_KEYS");
@@ -490,7 +492,7 @@ export function checkAppDefaultDrift(root, errors) {
     } else if (actual !== expected) {
       addIssue(
         errors,
-        `app defaults: MESSAGE_CONTENT_MAX_KEYS=${documentedValue} in web-deploy-env/templates/.env.example does not match DefaultMessageContentMaxKeys (${expected})`,
+        `app defaults: MESSAGE_CONTENT_MAX_KEYS=${documentedValue} in web-deploy-env/deploy/compose/.env.example does not match DefaultMessageContentMaxKeys (${expected})`,
       );
     }
   }
@@ -510,19 +512,20 @@ export function checkKeyRingConfiguration(root, errors) {
   const keys = ["MESSAGE_CONTENT_PREVIOUS_KEYS", "MESSAGE_CONTENT_MAX_KEYS"];
   const source = readText(path.join(root, "server/internal/config/config.go")) ?? "";
   const defaultMaxKeys = parseGoIntConstant(source, "DefaultMessageContentMaxKeys");
-  const toolkitExample = readText(path.join(root, "web-deploy-env/templates/.env.example"));
+  const toolkitExample = readText(path.join(root, "web-deploy-env/deploy/compose/.env.example"));
   if (toolkitExample !== null) {
     const documented = parseExample(toolkitExample).documented;
     for (const key of keys) {
       if (!documented.has(key)) {
         addIssue(
           errors,
-          `key ring: ${key} is not documented in web-deploy-env/templates/.env.example`,
+          `key ring: ${key} is not documented in web-deploy-env/deploy/compose/.env.example`,
         );
       }
     }
   }
-  const compose = readText(path.join(root, "web-deploy-env/templates/docker-compose.yml")) ?? "";
+  const compose =
+    readText(path.join(root, "web-deploy-env/deploy/compose/docker-compose.yml")) ?? "";
   for (const key of keys) {
     if (!composeForwardsOnlyToApp(compose, key)) {
       addIssue(
@@ -543,12 +546,12 @@ export function checkKeyRingConfiguration(root, errors) {
     }
   }
   const forbiddenExamples = [
-    "web-deploy-env/templates/.env.app.example",
-    "web-deploy-env/templates/.env.seed.example",
-    "web-deploy-env/templates/.env.media.example",
-    "web-deploy-env/templates/.env.auth.example",
-    "web-deploy-env/templates/.env.speech.example",
-    "web-deploy-env/templates/.env.message.example",
+    "web-deploy-env/deploy/compose/.env.app.example",
+    "web-deploy-env/deploy/compose/.env.seed.example",
+    "web-deploy-env/deploy/compose/.env.media.example",
+    "web-deploy-env/deploy/compose/.env.auth.example",
+    "web-deploy-env/deploy/compose/.env.speech.example",
+    "web-deploy-env/deploy/compose/.env.message.example",
     ".env.seed.example",
   ];
   for (const file of forbiddenExamples) {
@@ -1011,7 +1014,9 @@ export function checkConfiguration(options = {}) {
 
   // Redacted Compose key-isolation check: interpolation appears exactly once,
   // inside the app service block. Never prints Compose contents.
-  const primaryCompose = readText(path.join(root, "web-deploy-env/templates/docker-compose.yml"));
+  const primaryCompose = readText(
+    path.join(root, "web-deploy-env/deploy/compose/docker-compose.yml"),
+  );
   if (primaryCompose !== null) {
     const matches = [
       ...primaryCompose.matchAll(
@@ -1032,9 +1037,9 @@ export function checkConfiguration(options = {}) {
     }
   }
   for (const forbidden of [
-    "web-deploy-env/templates/.env.app.example",
-    "web-deploy-env/templates/.env.seed.example",
-    "web-deploy-env/templates/.env.message.example",
+    "web-deploy-env/deploy/compose/.env.app.example",
+    "web-deploy-env/deploy/compose/.env.seed.example",
+    "web-deploy-env/deploy/compose/.env.message.example",
   ]) {
     const contents = readText(path.join(root, forbidden));
     if (contents !== null && /MESSAGE_CONTENT_KEY/.test(contents)) {
@@ -1051,8 +1056,8 @@ export function checkConfiguration(options = {}) {
   // Stale port names are a breaking configuration change (A8=A): every owner
   // uses APP_SERVER_PORT; reject PORT/APP_PORT assignments outright.
   for (const example of [
-    "web-deploy-env/templates/.env.example",
-    "web-deploy-env/templates/.env.app.example",
+    "web-deploy-env/deploy/compose/.env.example",
+    "web-deploy-env/deploy/compose/.env.app.example",
     ".env.example",
   ]) {
     const contents = readText(path.join(root, example));
@@ -1070,12 +1075,12 @@ export function checkConfiguration(options = {}) {
   } else if (!/\bhandle\s+\/api\/\*/.test(readText(caddyApp) ?? "")) {
     addIssue(errors, "Caddyfile.app must route /api/* through the shared app_proxy snippet");
   }
-  const toolkitCaddy = readText(path.join(root, "web-deploy-env/templates/Caddyfile")) ?? "";
+  const toolkitCaddy = readText(path.join(root, "web-deploy-env/deploy/compose/Caddyfile")) ?? "";
   if (!/import\s+\/etc\/caddy\/Caddyfile\.app/.test(toolkitCaddy)) {
     addIssue(errors, "toolkit Caddyfile must import /etc/caddy/Caddyfile.app");
   }
   const composeText =
-    readText(path.join(root, "web-deploy-env/templates/docker-compose.yml")) ?? "";
+    readText(path.join(root, "web-deploy-env/deploy/compose/docker-compose.yml")) ?? "";
   if (!composeText.includes("./Caddyfile.app:/etc/caddy/Caddyfile.app:ro")) {
     addIssue(errors, "Compose must mount ./Caddyfile.app read-only at /etc/caddy/Caddyfile.app");
   }
@@ -1087,11 +1092,13 @@ export function checkConfiguration(options = {}) {
     checkGoSource(root, contract, errors);
   }
 
-  const appAllowed = new Set();
+  const appAllowed = new Set(
+    SOURCE_CONTRACTS.find((contract) => contract.name === "app server")?.allow ?? [],
+  );
   for (const example of [
-    "web-deploy-env/templates/.env.example",
-    "web-deploy-env/templates/.env.app.example",
-    "web-deploy-env/templates/.env.seed.example",
+    "web-deploy-env/deploy/compose/.env.example",
+    "web-deploy-env/deploy/compose/.env.app.example",
+    "web-deploy-env/deploy/compose/.env.seed.example",
     ".env.example",
     ".env.seed.example",
   ]) {

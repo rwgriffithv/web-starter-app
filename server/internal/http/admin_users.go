@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
@@ -217,66 +216,6 @@ func pathSub(r *http.Request) string {
 	return strings.TrimSpace(r.PathValue("sub"))
 }
 
-func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	sub := pathSub(r)
-	if sub == "" {
-		WriteError(w, r, http.StatusBadRequest, "Missing user.")
-		return
-	}
-	adminRemovalMu.Lock()
-	defer adminRemovalMu.Unlock()
-	ctx := r.Context()
-	targetRole, err := s.Store.UserRole(ctx, sub)
-	if err != nil {
-		WriteError(w, r, http.StatusInternalServerError, "Failed to remove the user.")
-		return
-	}
-	targetUsable := false
-	identityChecked := false
-	if targetRole == store.RoleAdmin {
-		user, getErr := s.Auth.GetUser(ctx, sub)
-		if getErr != nil {
-			if serviceStatus(getErr) == http.StatusNotFound {
-				WriteError(w, r, http.StatusNotFound, "User not found.")
-				return
-			}
-			WriteError(w, r, http.StatusBadGateway, authErrorMessage(getErr, "Failed to remove the user.", nil))
-			return
-		}
-		targetUsable = isUsableIdentity(user, time.Now().Unix())
-		identityChecked = true
-	}
-	adminCount := 0
-	if targetRole == store.RoleAdmin {
-		adminCount = s.countUsableAdmins(ctx)
-	}
-	if ruleErr := removalErrorMessage(actor.Sub, sub, string(targetRole), adminCount, targetUsable); ruleErr != "" {
-		WriteError(w, r, http.StatusBadRequest, ruleErr)
-		return
-	}
-	if !identityChecked {
-		if _, getErr := s.Auth.GetUser(ctx, sub); getErr != nil {
-			if serviceStatus(getErr) == http.StatusNotFound {
-				WriteError(w, r, http.StatusNotFound, "User not found.")
-				return
-			}
-			WriteError(w, r, http.StatusBadGateway, authErrorMessage(getErr, "Failed to remove the user.", nil))
-			return
-		}
-	}
-	if err := s.Auth.DeleteUser(ctx, sub); err != nil {
-		WriteError(w, r, http.StatusBadGateway, authErrorMessage(err, "Failed to remove the user.", nil))
-		return
-	}
-	_ = s.Store.DeleteUserRole(ctx, sub)
-	_ = s.Store.DeleteIdentityVerification(ctx, sub)
-	WriteSuccess(w, http.StatusOK, map[string]any{})
-}
-
 func (s *Server) handleAdminPurgeUser(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
@@ -297,59 +236,6 @@ func (s *Server) handleAdminPurgeUser(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.DeleteUserRole(ctx, sub)
 	_ = s.Store.DeleteIdentityVerification(ctx, sub)
-	WriteSuccess(w, http.StatusOK, map[string]any{})
-}
-
-func (s *Server) handleAdminBanUser(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	sub := pathSub(r)
-	if sub == "" {
-		WriteError(w, r, http.StatusBadRequest, "Missing user.")
-		return
-	}
-	if ruleErr := banErrorMessage(actor.Sub, sub); ruleErr != "" {
-		WriteError(w, r, http.StatusBadRequest, ruleErr)
-		return
-	}
-	raw, ok := readJSONAny(r, 8<<10)
-	if !ok {
-		WriteError(w, r, http.StatusBadRequest, "Invalid ban duration.")
-		return
-	}
-	record, isMap := asJSONMap(raw)
-	if !isMap {
-		WriteError(w, r, http.StatusBadRequest, "Invalid ban duration.")
-		return
-	}
-	duration, validDuration := parseIntegerValue(record["durationSeconds"])
-	if !validDuration || duration <= 0 {
-		WriteError(w, r, http.StatusBadRequest, "Invalid ban duration.")
-		return
-	}
-	reason := ""
-	if rawReason, present := record["reason"]; present {
-		value, isStr := rawReason.(string)
-		if !isStr {
-			WriteError(w, r, http.StatusBadRequest, "Ban reason is too long.")
-			return
-		}
-		reason = strings.TrimSpace(value)
-		if utf8.RuneCountInString(reason) > 256 {
-			WriteError(w, r, http.StatusBadRequest, "Ban reason is too long.")
-			return
-		}
-	}
-	if err := s.Auth.BanUser(r.Context(), sub, duration, reason); err != nil {
-		status := http.StatusBadGateway
-		if serviceStatus(err) == http.StatusNotFound {
-			status = http.StatusNotFound
-		}
-		WriteError(w, r, status, authErrorMessage(err, "Failed to ban the user.", nil))
-		return
-	}
 	WriteSuccess(w, http.StatusOK, map[string]any{})
 }
 

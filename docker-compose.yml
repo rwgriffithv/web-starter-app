@@ -1,1 +1,1 @@
-web-deploy-env/templates/docker-compose.yml
+web-deploy-env/deploy/compose/docker-compose.yml

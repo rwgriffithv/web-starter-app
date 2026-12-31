@@ -6,7 +6,7 @@
 ## Design Decision: Shared Auth Server, App-Owned Roles
 
 Authentication is provided by the **auth service** in
-`web-deploy-env/auth-server/` (see
+`web-deploy-env/services/auth-server/` (see
 [web-deploy-env/docs/auth-server.md](../../web-deploy-env/docs/auth-server.md)).
 This app does not store passwords or sign session cookies.
 
@@ -77,7 +77,7 @@ password minimum displayed in the create-user form.
 
 ### Roles
 
-- `user_roles(auth_sub, role)` in the app SQLite database is the only role
+- `user_roles(auth_sub, role)` in the app PostgreSQL database is the only role
   store. Roles are `admin` and `guest` (default when no row exists).
 - The router guard in `client/src/app/router.ts` checks `/api/auth/me` (using the
   session) before entering `/admin/**`; `/login` redirects admins to `/admin`.
@@ -127,8 +127,11 @@ password minimum displayed in the create-user form.
   remove accounts, ban/unban, and open per-user sessions. Every server mutation
   re-checks admin role; removing yourself or the last **usable** admin is
   refused (the guard resolves local admin rows against live auth identities and
-  ignores deleted/inactive/banned accounts; removals are serialized in-process,
-  though out-of-band auth API deletions can still race). Removal is a soft
+  ignores deleted/inactive/banned accounts; removals and bans are serialized
+  across app replicas with a PostgreSQL advisory-lock + DB-time fencing lease,
+  bounded to a 15 s hold budget with 3 s auth lookup timeouts and post-mutation
+  confirmation, and local role/verification cleanup re-checks the fencing
+  token). Removal is a soft
   delete that revokes sessions and keeps the username reserved;
   `/admin/users/deleted` offers **Delete permanently**. Bans are timed only
   (1 hour/24 hours/7 days/30 days) and revoke sessions immediately.
@@ -216,13 +219,13 @@ is loopback/private, validates it as an IP literal, and never reads
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `server/internal/clients/auth.go`                        | Server-only auth service client (login, session, logout, management, capability minting)   |
 | `server/internal/auth/`                                  | App session-cookie and same-origin/CSRF helpers                                            |
-| `server/internal/store/roles.go`                         | `user_roles` and `verified_identities` queries                                             |
+| `server/internal/store/roles.go`                         | PostgreSQL `user_roles` and `verified_identities` queries                                  |
 | `server/internal/http/core_routes.go`, `admin_routes.go` | Login/logout/session/verify, users/sessions/auth-settings endpoints                        |
 | `server/internal/seed/`                                  | Client registration, admin reconciliation, contract registration, active interrupt profile |
 | `client/src/features/auth/`                              | Login/verify/admin users/sessions/auth views, API module, and auth Pinia store             |
 | `client/src/app/router.ts`                               | Centralized route guard and `/login` admin redirect                                        |
 | `client/src/api/client.ts`                               | Sole browser fetch/envelope boundary                                                       |
-| `web-deploy-env/auth-server/`                            | Accounts, passwords, sessions, keys, tokens (submodule)                                    |
+| `web-deploy-env/services/auth-server/`                   | Accounts, passwords, sessions, keys, tokens (submodule)                                    |
 
 ## Admin Credentials
 

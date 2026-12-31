@@ -62,7 +62,6 @@ func newMediaTimeoutApp(t *testing.T, cfg config.Config, handler mediaTestHandle
 	upstream := &mediaTestUpstream{handler: handler}
 	fake := httptest.NewServer(upstream)
 	t.Cleanup(fake.Close)
-	cfg.DatabaseURL = "file:" + st.Path()
 	cfg.AuthServiceURL = auth.URL
 	cfg.AuthAPIToken = "auth-token"
 	cfg.AuthClientID = "app"

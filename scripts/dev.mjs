@@ -30,9 +30,21 @@ function firstValue(...values) {
 }
 
 const sharedEnv = loadEnv([".env"], {}, {});
+const appFileEnv = loadEnv([".env.app"], {}, {});
 const mediaFileEnv = loadEnv([".env.media"], {}, {});
 const authFileEnv = loadEnv([".env.auth"], {}, {});
 const messageFileEnv = loadEnv([".env.message"], {}, {});
+
+// Local dev/E2E accept explicit PostgreSQL DSNs from the shell or the
+// service's own env file. A fresh local PostgreSQL must have the roles and
+// databases provisioned by web-deploy-env/docker/initdb or the E2E harness.
+const appDatabaseUrl = firstValue(process.env.DATABASE_URL, appFileEnv.DATABASE_URL);
+const mediaDatabaseUrl = firstValue(process.env.MEDIA_DATABASE_URL, mediaFileEnv.DATABASE_URL);
+const authDatabaseUrl = firstValue(process.env.AUTH_DATABASE_URL, authFileEnv.DATABASE_URL);
+const messageDatabaseUrl = firstValue(
+  process.env.MESSAGE_DATABASE_URL,
+  messageFileEnv.DATABASE_URL,
+);
 
 // Local ports are shell-only overrides with dev-runner defaults; production
 // values live in .env and never drive the local dev stack.
@@ -137,6 +149,7 @@ const baseAppEnv = buildScopedEnv({
   files: [".env.app"],
   shellKeys: [...APP_SHELL_KEYS, "SPEECH_SERVICE_URL"],
   explicit: {
+    DATABASE_URL: appDatabaseUrl,
     MEDIA_SERVICE_URL: mediaServiceUrl,
     AUTH_SERVICE_URL: authServiceUrl,
     MESSAGE_SERVICE_URL: messageServiceUrl,
@@ -220,9 +233,13 @@ const mediaEnv = buildScopedEnv({
   explicit: {
     MEDIA_API_TOKEN: mediaToken,
     AUTH_SERVICE_URL: authServiceUrl,
-    MEDIA_DATA_DIR: firstValue(process.env.MEDIA_DATA_DIR, mediaRoot),
-    MEDIA_DB_PATH: firstValue(process.env.MEDIA_DB_PATH, path.join(mediaRoot, "db", "media.db")),
-    MEDIA_TUS_DIR: firstValue(process.env.MEDIA_TUS_DIR, path.join(mediaRoot, "tmp", "tus")),
+    DATABASE_URL: mediaDatabaseUrl,
+    MEDIA_DATA_DIR: firstValue(process.env.MEDIA_DATA_DIR, path.join(mediaRoot, "data")),
+    MEDIA_TMP_DIR: firstValue(process.env.MEDIA_TMP_DIR, path.join(mediaRoot, "tmp")),
+    MEDIA_TUS_DIR: firstValue(
+      process.env.MEDIA_TUS_DIR,
+      path.join(firstValue(process.env.MEDIA_TMP_DIR, path.join(mediaRoot, "tmp")), "tus"),
+    ),
     MEDIA_PORT: mediaPort,
     ...(firstValue(process.env.AUTH_JWKS_URL)
       ? { AUTH_JWKS_URL: firstValue(process.env.AUTH_JWKS_URL) }
@@ -234,7 +251,13 @@ const mediaEnv = buildScopedEnv({
   exclude: mediaShellExcluded,
 });
 
-const authRoot = path.resolve("data", "auth");
+const authKeyDir = path.resolve(
+  firstValue(
+    process.env.AUTH_KEY_DIR,
+    process.env.HOST_AUTH_KEY_DIR,
+    path.join("data", "auth-keys"),
+  ),
+);
 const authEnv = buildScopedEnv({
   files: [".env.auth"],
   defaults: {
@@ -246,12 +269,9 @@ const authEnv = buildScopedEnv({
   shellPrefixes: ["AUTH_"],
   explicit: {
     AUTH_API_TOKEN: authToken,
-    AUTH_DATA_DIR: firstValue(process.env.AUTH_DATA_DIR, authRoot),
-    AUTH_DB_PATH: firstValue(process.env.AUTH_DB_PATH, path.join(authRoot, "db", "auth.db")),
+    AUTH_KEY_DIR: authKeyDir,
+    DATABASE_URL: authDatabaseUrl,
     AUTH_PORT: authPort,
-    ...(firstValue(process.env.AUTH_KEY_DIR)
-      ? { AUTH_KEY_DIR: firstValue(process.env.AUTH_KEY_DIR) }
-      : {}),
   },
   exclude: [
     "AUTH_SERVICE_URL",
@@ -272,7 +292,6 @@ const authEnv = buildScopedEnv({
   ],
 });
 
-const messageRoot = path.resolve("data", "message");
 const messageEnv = buildScopedEnv({
   files: [".env.message"],
   defaults: {
@@ -285,11 +304,7 @@ const messageEnv = buildScopedEnv({
     AUTH_SERVICE_URL: authServiceUrl,
     MESSAGE_API_TOKEN: messageToken,
     MESSAGE_CURSOR_KEY: messageCursorKey,
-    MESSAGE_DATA_DIR: firstValue(process.env.MESSAGE_DATA_DIR, messageRoot),
-    MESSAGE_DB_PATH: firstValue(
-      process.env.MESSAGE_DB_PATH,
-      path.join(messageRoot, "db", "message.db"),
-    ),
+    DATABASE_URL: messageDatabaseUrl,
     MESSAGE_PORT: messagePort,
     PUBLIC_ORIGIN: publicOrigin,
     ...(firstValue(process.env.AUTH_JWKS_URL)
@@ -420,13 +435,39 @@ function buildGoBinary(label, dir, buildTarget, binaryName) {
   return binary;
 }
 
+function requireDatabaseUrl(label, env) {
+  if (!firstValue(env.DATABASE_URL)) {
+    fatal(
+      `${label} requires a PostgreSQL DATABASE_URL; set DATABASE_URL (or the service's *_DATABASE_URL) for local development`,
+    );
+  }
+}
+
+function ensureDevAuthKeys(binary, env) {
+  if (fs.existsSync(path.join(env.AUTH_KEY_DIR, "keys.json"))) return;
+  for (const command of ["provision", "finalize"]) {
+    const result = spawnSync(
+      binary,
+      ["keys", command, "--operation-id", "local-dev-provision", "--kind", "provision"],
+      { env, stdio: "inherit", cwd: path.join("web-deploy-env", "services", "auth-server") },
+    );
+    if (result.error) fatal(`auth key ${command} failed: ${result.error.message}`);
+    if (result.status !== 0) {
+      fatal(`auth key ${command} failed (exit ${result.status ?? "unknown"})`);
+    }
+  }
+}
+
 function startGoService(label, dir, env, binaryName) {
+  requireDatabaseUrl(label, env);
   const binary = buildGoBinary(label, dir, "./cmd/server", binaryName);
   if (!binary) return null;
+  if (label === "auth server") ensureDevAuthKeys(binary, env);
   return start(binary, [], env, dir);
 }
 
 function startAppServer(env) {
+  requireDatabaseUrl("app server", env);
   const binary = buildGoBinary("app server", path.join("server"), "./cmd/app-server", "app-server");
   if (!binary) return null;
   return start(binary, ["serve"], env, process.cwd());
@@ -525,16 +566,21 @@ const startVite = () => {
 if (mode === "media") {
   startGoService(
     "media server",
-    path.join("web-deploy-env", "media-server"),
+    path.join("web-deploy-env", "services", "media-server"),
     mediaEnv,
     "media-server",
   );
 } else if (mode === "auth") {
-  startGoService("auth server", path.join("web-deploy-env", "auth-server"), authEnv, "auth-server");
+  startGoService(
+    "auth server",
+    path.join("web-deploy-env", "services", "auth-server"),
+    authEnv,
+    "auth-server",
+  );
 } else if (mode === "message") {
   startGoService(
     "message server",
-    path.join("web-deploy-env", "message-server"),
+    path.join("web-deploy-env", "services", "message-server"),
     messageEnv,
     "message-server",
   );
@@ -545,7 +591,7 @@ if (mode === "media") {
     if (
       startGoService(
         "media server",
-        path.join("web-deploy-env", "media-server"),
+        path.join("web-deploy-env", "services", "media-server"),
         mediaEnv,
         "media-server",
       )
@@ -555,7 +601,7 @@ if (mode === "media") {
     if (
       startGoService(
         "auth server",
-        path.join("web-deploy-env", "auth-server"),
+        path.join("web-deploy-env", "services", "auth-server"),
         authEnv,
         "auth-server",
       )
@@ -565,7 +611,7 @@ if (mode === "media") {
     if (
       startGoService(
         "message server",
-        path.join("web-deploy-env", "message-server"),
+        path.join("web-deploy-env", "services", "message-server"),
         messageEnv,
         "message-server",
       )

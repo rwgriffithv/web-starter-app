@@ -1,9 +1,6 @@
 package http
 
-import (
-	"sync"
-	"time"
-)
+import "time"
 
 const (
 	adminUsersPageSize     = 20
@@ -12,5 +9,3 @@ const (
 	messageModerationError = "Enter a moderation reason of 1–256 bytes with no control characters."
 	invalidBanDurationText = "Choose a valid messaging-ban duration."
 )
-
-var adminRemovalMu sync.Mutex

@@ -18,11 +18,11 @@ served.
 
 ## Service-owned clients
 
-- The speech browser client is owned by `web-deploy-env/speech-server` and
+- The speech browser client is owned by `web-deploy-env/services/speech-server` and
   served at `/speech/client/v1/`. This app loads that route through the
   same-origin reverse proxy; it does not vendor, fork, or re-bundle the client.
   The client's source, caching, and codec contract live in
-  [`web-deploy-env/speech-server/clientassets/README.md`](../web-deploy-env/speech-server/clientassets/README.md).
+  [`web-deploy-env/services/speech-server/clientassets/README.md`](../web-deploy-env/services/speech-server/clientassets/README.md).
 - Other service-owned browser assets, if any, follow the same rules: the owning
   Go service embeds and serves the asset from its versioned public route, and
   consumers link to that route.

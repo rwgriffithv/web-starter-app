@@ -1,65 +1,87 @@
 # Database Layer
 
-- **Date:** 2026-12-29
-- **Scope:** App-owned SQLite schema, connection management, and query patterns
+- **Date:** 2026-12-31
+- **Scope:** App-owned PostgreSQL schema, connection management, and query patterns
 
 ## Technology
 
-The app server owns a SQLite database in `server/internal/store/` using the
-pure-Go `modernc.org/sqlite` driver through `database/sql`. The database is
-opened once per process and shared by HTTP handlers and the seed command.
+The app server owns one logical PostgreSQL database (`app`, owned by role
+`app_app`) through `server/internal/store/` using the `pgx/v5` standard-library
+driver (`pgx/v5/stdlib`) and `database/sql`. Each shared service owns its own
+logical database (`auth`, `media`, `message`, `speech`) in the same PostgreSQL
+cluster; `web-deploy-env/docker/initdb` is the sole DB/role provisioning owner
+and creates empty roles/databases only. No service owns a database file, and
+there is no SQLite fallback or dual-engine abstraction.
 
 ## Schema Ownership
 
 - `server/internal/store/schema.sql` is the single owner of app table DDL. It
-  is embedded into the server binary and applied verbatim at startup with
-  `CREATE TABLE IF NOT EXISTS`.
-- The current shape contains seven app tables: `user_roles`,
-  `verified_identities`, `site_config`, `message_crypto_identities`,
-  `message_crypto_backups`, `message_crypto_group_wraps`, and
-  `message_prepared_sends`. Deleting an E2EE conversation removes all
-  `message_crypto_group_wraps` rows for that group synchronously after the
-  message service accepts the soft delete; expired prepared sends are removed
-  by the bounded parent maintenance loop. The message service owns its
-  `gc_run_state` single-row current/last run table.
+  is embedded into the server binary and applied current-shape at startup
+  under a PostgreSQL advisory lock with `CREATE TABLE IF NOT EXISTS`.
+- The current shape contains the auth-sub-keyed and app-owned tables
+  `user_roles`, `verified_identities`, `site_config`,
+  `message_crypto_identities`, `message_crypto_backups`,
+  `message_crypto_group_wraps`, and `message_prepared_sends`, plus the compact
+  coordination tables for maintenance runs and the fenced admin-transition
+  lease. Other services own their own schemas; the message service owns its
+  `gc_run_state` and durable lease/job tables.
 - There is no migration, versioning, or compatibility layer. Breaking schema
-  changes update the DDL and all consumers together; existing deployments
-  reset the app data (or restore a current-shape backup) when the shape changes.
+  changes update the DDL and all consumers together; an existing deployment
+  resets the affected current-shape logical database through the guarded
+  `deploy.sh --reset-schemas <list>` / `k3s-deploy.sh --reset-schemas <list>`
+  lifecycle (stopped workloads and explicit confirmation) or restores a
+  current-shape backup.
 
 ## Connection Recipe
 
-`store.Open(databaseURL)` converts `DATABASE_URL` (`file:/path/to.db`) to a
-filesystem path, creates the parent directory with mode `0770`, and opens the
-database with:
+`store.Open(ctx, Options{DSN})` requires a PostgreSQL DSN (`postgres://` or
+`postgresql://`; `file:`/SQLite DSNs are rejected). Configuration owns
+`DATABASE_URL` plus optional pool bounds (`DATABASE_MAX_OPEN_CONNS`,
+`DATABASE_MAX_IDLE_CONNS`, `DATABASE_LOCK_MAX_CONNS`,
+`DATABASE_CONN_MAX_LIFETIME`, `DATABASE_CONN_MAX_IDLE_TIME`,
+`DATABASE_HEALTH_CHECK_PERIOD`); defaults are documented in
+`web-deploy-env/deploy/compose/.env.example`. The store:
 
-- DSN `file:<path>?_txlock=immediate`
-- `db.SetMaxOpenConns(1)`
-- `umask 007` during file creation; DB/WAL/SHM files are kept group-readable
-  only (`0660`)
-- Pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`,
-  `busy_timeout = 5000`
-- Embedded `schema.sql` applied on open
-
-Production uses `DATABASE_URL=file:/app/data/app/sqlite/prod.db`; local defaults
-use `file:data/app/sqlite/dev.db` relative to the app working directory.
+- opens one shared `database/sql` pool;
+- keeps a small separate bounded reserve of dedicated `pgx` connections for
+  session advisory locks (maintenance class reserved so maintenance cannot be
+  starved by request-class locks);
+- verifies connectivity and applies the embedded current-shape schema at
+  startup under an advisory lock;
+- uses PostgreSQL time (`now()`/`clock_timestamp()`) as the authority for
+  leases, expiry, rate/upload windows, and maintenance cutoffs rather than
+  trusting replica wall clocks;
+- propagates `context.Context` through every query and transaction with
+  bounded timeouts.
 
 ## Query Boundaries
 
-- All database access lives in `server/internal/store/` (roles, site config,
-  crypto records, prepared sends, auth-keyed wipe). Other packages receive a
-  `*store.Store` and call typed methods rather than issuing ad-hoc SQL.
-- Queries use parameter placeholders; never concatenate untrusted input.
+- All database access lives in `server/internal/store/` (roles, verified
+  identities, site config, crypto records, prepared sends, upload-capability
+  limiter, maintenance runs, admin-transition lease, auth-keyed wipe). Other
+  packages receive a `*store.Store` and call typed methods rather than issuing
+  ad-hoc SQL.
+- Queries use PostgreSQL parameter placeholders (`$1`, ...); never concatenate
+  untrusted input. Row locks/fencing use `FOR UPDATE`/CAS predicates in the
+  same transaction as the state change they protect.
+- Prepared-send reservation is atomic and single-insert under concurrency; the
+  shared upload-capability limiter is a saturating no-write rejection counter;
+  maintenance runs and admin role/ban transitions use durable fencing tokens
+  and correlated cleanup so stale replicas cannot commit stale state.
 - `Store.WipeAuthKeyedData()` is the explicit current-shape cleanup for the
   auth-keyed tables before an auth contract/data reset (`site_config` survives).
   It is used by tests/E2E helpers and documented reset procedures, not by
   migration logic.
-- Fresh storage is initialized by the service itself at startup; `bootstrap.sh`
-  only creates empty, correctly-owned host directories.
+- Fresh storage is initialized by the service itself at startup; host
+  lifecycle tooling only provisions empty roles/databases and correctly-owned
+  host directories.
 
 ## Backup and Reset
 
 Backups and restores are host lifecycle operations owned by
 [`web-deploy-env/docs/backup-restore.md`](../../web-deploy-env/docs/backup-restore.md).
-For a breaking app schema change, stop the stack, wipe the app data directory
-or restore a same-shape backup, and redeploy; do not add runtime migration
-code.
+Compose uses online per-database `pg_dump` archives with media hold/reconcile
+and auth-key archives; the opt-in K3s path uses PGO + pgBackRest WAL/PITR with
+off-cluster encrypted copies. For a breaking app schema change, stop the stack
+and reset the app logical database through the lifecycle reset owner (or
+restore a same-shape backup), then redeploy; do not add runtime migration code.

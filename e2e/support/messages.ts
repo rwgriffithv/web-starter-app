@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { Pool, type QueryResultRow } from "pg";
 import type { Page } from "@playwright/test";
 import { adminCredentials } from "../credentials";
 import { buildPlaintextEnvelope } from "../../client/src/lib/message-crypto-protocol";
@@ -135,34 +134,44 @@ export function authToken(): string {
   return requiredEnv("AUTH_API_TOKEN");
 }
 
-export function e2eDataRoot(): string {
-  return path.resolve(process.cwd(), ".cache", "e2e", "data");
+let appPool: Pool | null = null;
+let messagePool: Pool | null = null;
+
+function poolFor(urlName: string, current: Pool | null): Pool {
+  if (current) return current;
+  return new Pool({
+    connectionString: requiredEnv(urlName),
+    max: 4,
+    allowExitOnIdle: true,
+  });
 }
 
-export function appDbPath(): string {
-  return path.join(e2eDataRoot(), "app", "sqlite", "e2e.db");
+function appDbPool(): Pool {
+  appPool = poolFor("E2E_APP_DATABASE_URL", appPool);
+  return appPool;
 }
 
-export function messageDbPath(): string {
-  return path.join(e2eDataRoot(), "message", "db", "e2e.db");
+function messageDbPool(): Pool {
+  messagePool = poolFor("E2E_MESSAGE_DATABASE_URL", messagePool);
+  return messagePool;
 }
 
-export function authDbPath(): string {
-  return path.join(e2eDataRoot(), "auth", "db", "e2e.db");
+/** Query the disposable app PostgreSQL database for E2E assertions/seams. */
+export async function queryApp<T extends QueryResultRow>(
+  text: string,
+  values: readonly unknown[] = [],
+): Promise<T[]> {
+  const result = await appDbPool().query<T>(text, [...values]);
+  return result.rows;
 }
 
-/** Open the disposable app SQLite database for E2E assertions/inspection. */
-export function openAppDb(): DatabaseSync {
-  const db = new DatabaseSync(appDbPath());
-  db.exec("PRAGMA busy_timeout = 5000");
-  return db;
-}
-
-/** Open the disposable message SQLite database for assertions/test seams. */
-export function openMessageDb(): DatabaseSync {
-  const db = new DatabaseSync(messageDbPath());
-  db.exec("PRAGMA busy_timeout = 5000");
-  return db;
+/** Query the disposable message PostgreSQL database for E2E assertions/seams. */
+export async function queryMessage<T extends QueryResultRow>(
+  text: string,
+  values: readonly unknown[] = [],
+): Promise<T[]> {
+  const result = await messageDbPool().query<T>(text, [...values]);
+  return result.rows;
 }
 
 export function sleep(ms: number): Promise<void> {

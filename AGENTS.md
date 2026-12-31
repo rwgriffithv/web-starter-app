@@ -6,9 +6,9 @@ setup, command, or deployment details here — they drift. Read the source.
 ## Project Purpose
 
 A production-ready Vue 3 + Vite SPA starter web application with an admin
-dashboard, an app-owned Go HTTP/SQLite server (`server/`), shared Go auth,
+dashboard, an app-owned Go HTTP/PostgreSQL server (`server/`), shared Go auth,
 media, speech, and message services, and Docker-based deployment via Cloudflare
-Tunnel + Caddy.
+Tunnel + Caddy (with an opt-in K3s + Helm fleet path for multiple home hosts).
 
 ## Start Here
 
@@ -34,8 +34,9 @@ the details.
   the Go `server/` app; there is no Node production runtime.
 - **TypeScript strict mode, no `any`.** Validate external payloads and API
   responses at the boundary; keep Vue views thin and shared/domain logic pure.
-- **SQLite is server-only** (`server/internal/store/`, SQLite driver, WAL mode).
-  Never import database code into `client/src/` or ship server secrets to the browser.
+- **PostgreSQL is server-only** (`server/internal/store/`, `pgx/v5`). Each service
+  owns one logical database and current-shape schema; PostgreSQL data, DSNs,
+  and database code never enter `client/src/` or ship server secrets to the browser.
 - **The auth service owns identities and credentials; this app owns roles.**
   Store assignments in `user_roles(auth_sub, role)` and authorize with the
   server-side admin check in `server/internal/http`. Client router guards are
@@ -77,9 +78,11 @@ the details.
 - **No migration, version-safety, or compatibility logic in the app lifecycle.**
   Breaking schema, API, and data changes are normal and encouraged when they
   improve design; record them and update everything to the current shape
-  (`agent-dev-env/rules/migration.md`). Idempotent first-account
-  initialization from env is a one-shot job governed by
-  `agent-dev-env/rules/seeding.md`, not a migration.
+  (`agent-dev-env/rules/migration.md`). Schema resets use the guarded
+  `deploy.sh --reset-schemas <list>` / `k3s-deploy.sh --reset-schemas <list>`
+  owner, never runtime migration code. Idempotent first-account initialization
+  from env is a one-shot job governed by `agent-dev-env/rules/seeding.md`, not a
+  migration.
 
 ## Submodules
 

@@ -252,7 +252,7 @@ check_stack_status() {
     done
   ps_out="$("${compose_cmd[@]}" ps --all --format '{{.Service}}|{{.State}}|{{.Health}}')" || return 1
 
-  for svc in app media auth speech message caddy; do
+  for svc in postgres app media auth speech message caddy; do
     line="$(printf '%s\n' "$ps_out" | awk -F'|' -v s="$svc" '$1 == s { print; exit }')"
     if [[ -z "$line" ]]; then
       warn "Missing service: $svc"
@@ -283,11 +283,16 @@ check_stack_status() {
     warn "Leftover stopped seed container found; deploy.sh should use run --rm"
     ok=1
   fi
+  key_line="$(printf '%s\n' "$ps_out" | awk -F'|' '$1 == "auth-keys" { print; exit }')"
+  if [[ -n "$key_line" ]]; then
+    warn "Leftover stopped auth-keys container found; use run --rm"
+    ok=1
+  fi
 
   while IFS= read -r svc; do
     [[ -z "$svc" || "$svc" == "seed" ]] && continue
     case "$svc" in
-      app|media|auth|speech|message|caddy|tunnel) ;;
+      postgres|app|media|auth|speech|message|caddy|tunnel) ;;
       *)
         warn "Unexpected Compose service container present: $svc"
         ok=1
@@ -303,7 +308,7 @@ run_check "All long-running services are healthy/running" check_stack_status
 check_images() {
   local ok=0 svc image expected_tunnel expected_caddy base cid local_id container_id
   local expected_tunnel_id actual_tunnel_id actual_caddy
-  for svc in app media auth speech message caddy; do
+  for svc in postgres app media auth speech message caddy; do
     image="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-${svc}:latest"
     local_id="$(docker image inspect "$image" --format '{{.Id}}' 2>/dev/null || true)"
     if [[ -z "$local_id" ]]; then
@@ -435,6 +440,13 @@ check_internal_health() {
     ok=1
   fi
 
+  if "${compose_cmd[@]}" exec -T postgres pg_isready -U "$(env_or_default POSTGRES_USER postgres)" -d postgres >/dev/null 2>&1; then
+    info "OK: postgres pg_isready passed"
+  else
+    warn "PostgreSQL did not report ready"
+    ok=1
+  fi
+
   info "Internal service health from caddy:"
   for spec in \
     "app|http://app:${APP_SERVER_PORT_NUM}/api/health" \
@@ -464,10 +476,25 @@ check_credentials() {
   local services=(app media auth speech message caddy tunnel)
 
   for svc in "${services[@]}"; do
+    if ! check_env_presence "$svc" POSTGRES_PASSWORD absent; then ok=1; fi
+    if ! check_env_presence "$svc" AUTH_DB_PASSWORD absent; then ok=1; fi
+    if ! check_env_presence "$svc" MEDIA_DB_PASSWORD absent; then ok=1; fi
+    if ! check_env_presence "$svc" MESSAGE_DB_PASSWORD absent; then ok=1; fi
+    if ! check_env_presence "$svc" SPEECH_DB_PASSWORD absent; then ok=1; fi
+    if ! check_env_presence "$svc" APP_DB_PASSWORD absent; then ok=1; fi
+    if [[ "$svc" == app || "$svc" == media || "$svc" == auth || "$svc" == speech || "$svc" == message ]]; then
+      if ! check_env_presence "$svc" DATABASE_URL present; then ok=1; fi
+    else
+      if ! check_env_presence "$svc" DATABASE_URL absent; then ok=1; fi
+    fi
     if ! check_env_presence "$svc" ADMIN_PASSWORD absent; then ok=1; fi
     if ! check_env_presence "$svc" TUNNEL_TOKEN "$([[ "$svc" == tunnel ]] && printf present || printf absent)"; then ok=1; fi
     if ! check_env_presence "$svc" MESSAGE_CONTENT_KEY "$([[ "$svc" == app ]] && printf present || printf absent)"; then ok=1; fi
     if ! check_env_presence "$svc" MESSAGE_CURSOR_KEY "$([[ "$svc" == message ]] && printf present || printf absent)"; then ok=1; fi
+  done
+
+  for key in POSTGRES_PASSWORD AUTH_DB_PASSWORD MEDIA_DB_PASSWORD MESSAGE_DB_PASSWORD SPEECH_DB_PASSWORD APP_DB_PASSWORD; do
+    if ! check_env_presence postgres "$key" present; then ok=1; fi
   done
 
   for key in MEDIA_API_TOKEN AUTH_API_TOKEN SPEECH_API_TOKEN MESSAGE_API_TOKEN; do
@@ -486,70 +513,23 @@ check_credentials() {
 run_check "Service tokens, seed credentials, and message keys are isolated" check_credentials
 
 check_message_schema() {
-  local raw_dir message_dir message_db result
-  raw_dir="$(env_or_default HOST_MESSAGE_DATA_DIR "./data/message")"
-  message_dir="$(resolve_project_path "$raw_dir")"
-  message_db="$message_dir/db/message.db"
-  if [[ ! -f "$message_db" ]]; then
-    warn "Message database not found: $message_db"
+  local postgres_user result
+  postgres_user="$(env_or_default POSTGRES_USER "postgres")"
+  if ! result="$("${compose_cmd[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 --no-psqlrc \
+    -U "$postgres_user" -d message -tAc \
+    "SELECT CASE WHEN to_regclass('public.groups') IS NULL THEN 'missing-groups-table' WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'groups' AND column_name = 'kind') THEN 'stale-kind-column' ELSE 'current' END" \
+    2>/dev/null | tr -d '[:space:]')"; then
+    warn "Could not query the message PostgreSQL schema"
     return 1
   fi
-
-  if command -v python3 >/dev/null 2>&1; then
-    result="$(python3 - "$message_db" <<'PY'
-import sqlite3
-import sys
-
-db_path = sys.argv[1]
-try:
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    exists = con.execute(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='groups'"
-    ).fetchone()[0]
-    if exists == 0:
-        print("missing-groups-table")
-    else:
-        kind = con.execute(
-            "SELECT COUNT(*) FROM pragma_table_info('groups') WHERE name='kind'"
-        ).fetchone()[0]
-        print("stale-kind-column" if kind else "current")
-    con.close()
-except sqlite3.Error as exc:
-    print(f"error: {exc}")
-PY
-)"
-  elif command -v sqlite3 >/dev/null 2>&1; then
-    if ! sqlite3 "file:${message_db}?mode=ro" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='groups';" >/dev/null 2>&1; then
-      result="error"
-    else
-      exists="$(sqlite3 "file:${message_db}?mode=ro" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='groups';" 2>/dev/null || true)"
-      if [[ "$exists" != "1" ]]; then
-        result="missing-groups-table"
-      else
-        kind="$(sqlite3 "file:${message_db}?mode=ro" "SELECT COUNT(*) FROM pragma_table_info('groups') WHERE name='kind';" 2>/dev/null || true)"
-        if [[ "$kind" == "1" ]]; then
-          result="stale-kind-column"
-        elif [[ "$kind" == "0" ]]; then
-          result="current"
-        else
-          result="error"
-        fi
-      fi
-    fi
-  else
-    warn "Neither python3 nor sqlite3 is available to inspect $message_db"
-    return 1
-  fi
-
-  info "Message schema check: $result"
+  info "Message schema check: ${result:-empty}"
   if [[ "$result" == "current" ]]; then
     return 0
   fi
   if [[ "$result" == "stale-kind-column" ]]; then
-    warn "The message database has the old groups.kind column. Current message-server code cannot write to it."
-    warn "This is an unsupported old schema; use the documented destructive message/auth/app data reset and redeploy."
+    warn "The message database has the unsupported old groups.kind column; use deploy.sh --reset-schemas or restore the current shape."
   else
-    warn "Could not verify the current message schema ($result)"
+    warn "Message database does not have the current schema (${result:-empty}); run deploy.sh --reset-schemas on a fresh supported shape."
   fi
   return 1
 }
@@ -704,6 +684,23 @@ check_hardening() {
   local frontend_net="${DEPLOYMENT_NAME}_frontend"
   local backend_net="${DEPLOYMENT_NAME}_backend"
   local egress_net="${DEPLOYMENT_NAME}_egress"
+  cid="$(service_cid postgres)"
+  if [[ -z "$cid" ]]; then
+    warn "No container found for postgres"
+    ok=1
+  else
+    port_bindings="$(docker inspect "$cid" --format '{{json .HostConfig.PortBindings}}')"
+    networks="$(docker inspect "$cid" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')"
+    info "postgres: portBindings=$port_bindings networks=$networks"
+    if [[ "$port_bindings" != "{}" && "$port_bindings" != "null" ]]; then
+      warn "postgres publishes host ports: $port_bindings"
+      ok=1
+    fi
+    if [[ " $networks " != *" $backend_net "* || " $networks " == *" $frontend_net "* || " $networks " == *" $egress_net "* ]]; then
+      warn "postgres must be on the backend network only"
+      ok=1
+    fi
+  fi
   for svc in app media auth speech message caddy tunnel; do
     cid="$(service_cid "$svc")"
     if [[ -z "$cid" ]]; then
@@ -782,61 +779,53 @@ check_hardening() {
 run_check "Container hardening and network isolation are intact" check_hardening
 
 check_data_dirs() {
-  local ok=0 svc env_key default_path path mode owner seen_paths=" "
-  for svc in app media auth speech message; do
-    case "$svc" in
-      app) env_key="HOST_APP_DATA_DIR" ;;
-      media) env_key="HOST_MEDIA_DATA_DIR" ;;
-      auth) env_key="HOST_AUTH_DATA_DIR" ;;
-      speech) env_key="HOST_SPEECH_DATA_DIR" ;;
-      message) env_key="HOST_MESSAGE_DATA_DIR" ;;
-    esac
-    default_path="./data/$svc"
-    path="$(resolve_project_path "$(env_or_default "$env_key" "$default_path")")"
+  local ok=0 path mode owner
+  local postgres_dir media_dir keys_dir key_mode key_owner
+  postgres_dir="$(resolve_project_path "$(env_or_default HOST_POSTGRES_DATA_DIR "./data/postgres")")"
+  media_dir="$(resolve_project_path "$(env_or_default HOST_MEDIA_DATA_DIR "./data/media")")"
+  keys_dir="$(resolve_project_path "$(env_or_default HOST_AUTH_KEY_DIR "./data/auth-keys")")"
+
+  for spec in "postgres|$postgres_dir|700|999:999" "media|$media_dir|770|1000:1000" "media-data|$media_dir/data|770|1000:1000" "media-tmp|$media_dir/tmp|770|1000:1000" "auth-keys|$keys_dir|700|1000:1000"; do
+    IFS='|' read -r label path want_mode want_owner <<<"$spec"
     if [[ ! -d "$path" ]]; then
-      warn "Missing data directory for $svc: $path"
+      warn "Missing host directory for $label: $path"
       ok=1
       continue
     fi
-    if [[ "$seen_paths" == *" $path "* ]]; then
-      warn "$svc data directory collides with another service: $path"
-      ok=1
-    else
-      seen_paths+="$path "
-    fi
     mode="$(stat -c '%a' "$path")"
     owner="$(stat -c '%u:%g' "$path")"
-    info "$svc data dir: $path mode=$mode owner=$owner"
-    if [[ "$mode" != "770" || "$owner" != "1000:1000" ]]; then
-      warn "$svc data dir should be mode 770 owner 1000:1000"
+    info "$label dir: $path mode=$mode owner=$owner"
+    if [[ "$mode" != "$want_mode" || "$owner" != "$want_owner" ]]; then
+      warn "$label dir should be mode $want_mode owner $want_owner"
       ok=1
     fi
-    if [[ "$svc" == "auth" ]]; then
-      if [[ ! -d "$path/keys" ]]; then
-        warn "Missing auth keys directory: $path/keys"
-        ok=1
-      else
-        local key_mode key_owner
-        key_mode="$(stat -c '%a' "$path/keys")"
-        key_owner="$(stat -c '%u:%g' "$path/keys")"
-        info "auth keys dir: $path/keys mode=$key_mode owner=$key_owner"
-        if [[ "$key_mode" != "700" || "$key_owner" != "1000:1000" ]]; then
-          warn "auth keys dir should be mode 700 owner 1000:1000"
-          ok=1
-        fi
-      fi
-    fi
   done
+  if [[ "$postgres_dir" == "$media_dir" || "$postgres_dir" == "$keys_dir" || "$media_dir" == "$keys_dir" ]]; then
+    warn "Host data/key directories must not collide"
+    ok=1
+  fi
+  if [[ -f "$keys_dir/keys.json" ]]; then
+    key_mode="$(stat -c '%a' "$keys_dir/keys.json")"
+    key_owner="$(stat -c '%u:%g' "$keys_dir/keys.json")"
+    info "auth keys metadata: $keys_dir/keys.json mode=$key_mode owner=$key_owner"
+    if [[ "$key_mode" != "600" || "$key_owner" != "1000:1000" ]]; then
+      warn "auth keys metadata should be mode 600 owner 1000:1000"
+      ok=1
+    fi
+  else
+    warn "Missing provisioned auth key metadata: $keys_dir/keys.json"
+    ok=1
+  fi
   return "$ok"
 }
 run_check "Host data directories have the expected ownership and modes" check_data_dirs
 
 section "Recent container logs"
 info "Collecting last 200 log lines per service into the log file"
-"${compose_cmd[@]}" logs --no-color --tail=200 app media auth speech message caddy tunnel || true
+"${compose_cmd[@]}" logs --no-color --tail=200 postgres app media auth speech message caddy tunnel || true
 
 section "Recent error scan"
-recent_errors="$("${compose_cmd[@]}" logs --no-color --since 30m app media auth speech message caddy tunnel 2>&1 | grep -Ei '"level":"ERROR"|panic|fatal|constraint failed|request failed' || true)"
+recent_errors="$("${compose_cmd[@]}" logs --no-color --since 30m postgres app media auth speech message caddy tunnel 2>&1 | grep -Ei '"level":"ERROR"|panic|fatal|constraint failed|request failed' || true)"
 if [[ -n "$recent_errors" ]]; then
   warn_check "Recent error lines found in container logs"
   printf '%s\n' "$recent_errors"

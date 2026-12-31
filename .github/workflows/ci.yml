@@ -35,9 +35,9 @@ jobs:
           submodules: recursive
       - name: Build the shared bases
         run: |
-          docker build -t local/web-deploy-ts-base:latest -f web-deploy-env/Dockerfile.ts-base web-deploy-env
-          docker build -t local/web-deploy-go-base:latest -f web-deploy-env/Dockerfile.go-base web-deploy-env
-          docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/Dockerfile.dev-base web-deploy-env
+          docker build -t local/web-deploy-ts-base:latest -f web-deploy-env/docker/Dockerfile.ts-base web-deploy-env
+          docker build -t local/web-deploy-go-base:latest -f web-deploy-env/docker/Dockerfile.go-base web-deploy-env
+          docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.dev-base web-deploy-env
       - name: Verify the Node runtime and Debian release
         run: |
           node_version="$(cat .nvmrc)"
@@ -140,6 +140,17 @@ jobs:
           SPEECH_API_TOKEN=ci-speech-token
           MESSAGE_API_TOKEN=ci-message-token
           MEDIA_MAX_UPLOAD_MB=100
+          POSTGRES_PASSWORD=ci-postgres-password
+          AUTH_DB_PASSWORD=ci-auth-db-password
+          MEDIA_DB_PASSWORD=ci-media-db-password
+          MESSAGE_DB_PASSWORD=ci-message-db-password
+          SPEECH_DB_PASSWORD=ci-speech-db-password
+          APP_DB_PASSWORD=ci-app-db-password
+          AUTH_DATABASE_URL=postgres://auth_app:ci-auth-db-password@postgres:5432/auth?sslmode=disable
+          MEDIA_DATABASE_URL=postgres://media_app:ci-media-db-password@postgres:5432/media?sslmode=disable
+          MESSAGE_DATABASE_URL=postgres://message_app:ci-message-db-password@postgres:5432/message?sslmode=disable
+          SPEECH_DATABASE_URL=postgres://speech_app:ci-speech-db-password@postgres:5432/speech?sslmode=disable
+          APP_DATABASE_URL=postgres://app_app:ci-app-db-password@postgres:5432/app?sslmode=disable
           ENV
           # Compose loads every service env_file for `config`; CI has no
           # operator files, so create empty mode-600 stand-ins. The config
@@ -149,7 +160,19 @@ jobs:
           done
           docker compose --env-file /tmp/ci.env -f docker-compose.yml --project-directory . \
             --profile seed config --format json > /tmp/primary-compose.json
-          jq -e '.services | keys | sort == ["app","auth","caddy","media","message","seed","speech","tunnel"]' \
+          jq -e '.services | keys | sort == ["app","auth","caddy","media","message","postgres","seed","speech","tunnel"]' \
+            /tmp/primary-compose.json
+          jq -e '.services.postgres.image == "postgres:17.6-trixie" and
+            .services.postgres.environment.POSTGRES_PASSWORD == "ci-postgres-password" and
+            .services.postgres.environment.AUTH_DB_PASSWORD == "ci-auth-db-password" and
+            (.services.postgres.volumes | map(.target) | index("/docker-entrypoint-initdb.d") != null) and
+            (.services.postgres.ports // [] | length == 0)' \
+            /tmp/primary-compose.json
+          jq -e '.services.app.environment.DATABASE_URL == "postgres://app_app:ci-app-db-password@postgres:5432/app?sslmode=disable" and
+            .services.auth.environment.DATABASE_URL == "postgres://auth_app:ci-auth-db-password@postgres:5432/auth?sslmode=disable" and
+            .services.media.environment.DATABASE_URL == "postgres://media_app:ci-media-db-password@postgres:5432/media?sslmode=disable" and
+            .services.message.environment.DATABASE_URL == "postgres://message_app:ci-message-db-password@postgres:5432/message?sslmode=disable" and
+            .services.speech.environment.DATABASE_URL == "postgres://speech_app:ci-speech-db-password@postgres:5432/speech?sslmode=disable"' \
             /tmp/primary-compose.json
           jq -e '.services.app.command == ["/app/start"] and
             .services.app.build.target == "prod" and
@@ -172,7 +195,7 @@ jobs:
             echo 'Compose must not contain legacy framework build paths.' >&2
             exit 1
           fi
-          if jq -e '.services.app.environment | has("PORT") or has("APP_PORT")' /tmp/primary-compose.json >/dev/null; then
+          if jq -e '.services.app.environment | has("PORT") or has("APP_PORT") or has("POSTGRES_PASSWORD")' /tmp/primary-compose.json >/dev/null; then
             echo 'App environment must use APP_SERVER_PORT, not PORT/APP_PORT.' >&2
             exit 1
           fi
@@ -195,6 +218,7 @@ jobs:
           docker run --rm \
             -v /tmp/caddy-config/Caddyfile:/etc/caddy/Caddyfile:ro \
             -v /tmp/caddy-config/Caddyfile.app:/etc/caddy/Caddyfile.app:ro \
+            -v "$PWD/web-deploy-env/deploy/compose/caddy/services:/etc/caddy/services:ro" \
             -e DOMAIN=example.test \
             -e MEDIA_MAX_UPLOAD_MB=100 \
             caddy:2.11.9-alpine \
@@ -204,10 +228,34 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GOWORK: "off"
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    services:
+      postgres:
+        image: postgres:17.6-trixie
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
+      - name: Provision shared database roles
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGUSER=postgres -e PGPASSWORD=postgres \
+            -e AUTH_DB_PASSWORD=ci-auth-db-password \
+            -e MEDIA_DB_PASSWORD=ci-media-db-password \
+            -e MESSAGE_DB_PASSWORD=ci-message-db-password \
+            -e SPEECH_DB_PASSWORD=ci-speech-db-password \
+            -e APP_DB_PASSWORD=ci-app-db-password \
+            -v "$PWD/web-deploy-env/docker/initdb:/initdb:ro" \
+            postgres:17.6-trixie bash /initdb/01-provision.sh
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
@@ -262,6 +310,25 @@ jobs:
           path: /tmp
       - name: Load the development base
         run: docker load -i /tmp/web-deploy-bases.tar
+      - name: Start disposable PostgreSQL with shared roles
+        run: |
+          docker run -d --name e2e-postgres --network host \
+            -e POSTGRES_PASSWORD=postgres \
+            -e AUTH_DB_PASSWORD=ci-auth-db-password \
+            -e MEDIA_DB_PASSWORD=ci-media-db-password \
+            -e MESSAGE_DB_PASSWORD=ci-message-db-password \
+            -e SPEECH_DB_PASSWORD=ci-speech-db-password \
+            -e APP_DB_PASSWORD=ci-app-db-password \
+            -v "$PWD/web-deploy-env/docker/initdb:/docker-entrypoint-initdb.d:ro" \
+            postgres:17.6-trixie
+          for _ in $(seq 1 30); do
+            if docker exec e2e-postgres pg_isready -U postgres >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs e2e-postgres
+          exit 1
       - name: Run the E2E suite in the development base
         # The image runs as the non-root developer user and CI checks out files
         # as the runner user, so run as root (Chromium already launches with
@@ -269,12 +336,18 @@ jobs:
         # path the devcontainer contract uses.
         run: |
           docker run --rm --init \
+            --network host \
             --user root \
             --workdir /workspaces/web-starter-app \
             --volume "$GITHUB_WORKSPACE:/workspaces/web-starter-app" \
             --env CI=1 \
             --env ADMIN_USERNAME \
             --env ADMIN_PASSWORD \
+            --env E2E_ADMIN_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable \
+            --env APP_DATABASE_URL=postgres://app_app:ci-app-db-password@127.0.0.1:5432/app?sslmode=disable \
+            --env AUTH_DATABASE_URL=postgres://auth_app:ci-auth-db-password@127.0.0.1:5432/auth?sslmode=disable \
+            --env MEDIA_DATABASE_URL=postgres://media_app:ci-media-db-password@127.0.0.1:5432/media?sslmode=disable \
+            --env MESSAGE_DATABASE_URL=postgres://message_app:ci-message-db-password@127.0.0.1:5432/message?sslmode=disable \
             --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
             local/web-deploy-dev-base:latest \
             bash -lc '

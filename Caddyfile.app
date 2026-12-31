@@ -1,7 +1,7 @@
 # Parent-owned application route policy for web-starter-app.
 # Mounted at /etc/caddy/Caddyfile.app and imported by the toolkit Caddyfile.
 # Shared edge policy (internal blocks, media/speech/auth/message routes, and the
-# (app_proxy) header snippet) remains owned by web-deploy-env/templates/Caddyfile.
+# (app_proxy) header snippet) remains owned by web-deploy-env/deploy/compose/Caddyfile.
 
 handle /api/* {
 	import app_proxy

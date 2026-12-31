@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
@@ -21,15 +23,21 @@ type CryptoGroupWrap struct {
 	CreatedAt            int64
 }
 
-func (s *Store) CryptoGroupWrap(ctx context.Context, groupID, authSub string) (*CryptoGroupWrap, error) {
+const cryptoWrapColumns = `group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
+	nonce, wrapped_key, created_by_auth_sub, EXTRACT(EPOCH FROM created_at)::bigint`
+
+func scanCryptoWrap(row interface{ Scan(...any) error }) (CryptoGroupWrap, error) {
 	var v CryptoGroupWrap
-	err := s.db.QueryRowContext(ctx,
-		`SELECT group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
-		        nonce, wrapped_key, created_by_auth_sub, created_at
-		 FROM message_crypto_group_wraps WHERE group_id = ? AND recipient_auth_sub = ?`, groupID, authSub).
-		Scan(&v.GroupID, &v.RecipientAuthSub, &v.Suite, &v.RecipientFingerprint,
-			&v.EphemeralPublicKey, &v.Nonce, &v.WrappedKey, &v.CreatedByAuthSub, &v.CreatedAt)
-	if err == sql.ErrNoRows {
+	err := row.Scan(&v.GroupID, &v.RecipientAuthSub, &v.Suite, &v.RecipientFingerprint,
+		&v.EphemeralPublicKey, &v.Nonce, &v.WrappedKey, &v.CreatedByAuthSub, &v.CreatedAt)
+	return v, err
+}
+
+func (s *Store) CryptoGroupWrap(ctx context.Context, groupID, authSub string) (*CryptoGroupWrap, error) {
+	v, err := scanCryptoWrap(s.db.QueryRowContext(ctx,
+		`SELECT `+cryptoWrapColumns+`
+		 FROM message_crypto_group_wraps WHERE group_id = $1 AND recipient_auth_sub = $2`, groupID, authSub))
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -40,18 +48,16 @@ func (s *Store) CryptoGroupWrap(ctx context.Context, groupID, authSub string) (*
 
 func (s *Store) CryptoGroupWraps(ctx context.Context, groupID string) ([]CryptoGroupWrap, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
-		        nonce, wrapped_key, created_by_auth_sub, created_at
-		 FROM message_crypto_group_wraps WHERE group_id = ? ORDER BY recipient_auth_sub`, groupID)
+		`SELECT `+cryptoWrapColumns+`
+		 FROM message_crypto_group_wraps WHERE group_id = $1 ORDER BY recipient_auth_sub`, groupID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []CryptoGroupWrap
 	for rows.Next() {
-		var v CryptoGroupWrap
-		if err := rows.Scan(&v.GroupID, &v.RecipientAuthSub, &v.Suite, &v.RecipientFingerprint,
-			&v.EphemeralPublicKey, &v.Nonce, &v.WrappedKey, &v.CreatedByAuthSub, &v.CreatedAt); err != nil {
+		v, err := scanCryptoWrap(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -64,10 +70,11 @@ func (s *Store) InsertCryptoGroupWrap(ctx context.Context, v CryptoGroupWrap) (b
 		v.CreatedAt = time.Now().Unix()
 	}
 	result, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO message_crypto_group_wraps
+		`INSERT INTO message_crypto_group_wraps
 		 (group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
 		  nonce, wrapped_key, created_by_auth_sub, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9))
+		 ON CONFLICT (group_id, recipient_auth_sub) DO NOTHING`,
 		v.GroupID, v.RecipientAuthSub, v.Suite, v.RecipientFingerprint, v.EphemeralPublicKey,
 		v.Nonce, v.WrappedKey, v.CreatedByAuthSub, v.CreatedAt)
 	if err != nil {
@@ -138,56 +145,57 @@ func (s *Store) WriteInitialCryptoGroupWraps(ctx context.Context, groupID, calle
 	if err != nil {
 		return InitialWrapsResult{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	ordered := append([]messages.WrapFields(nil), wraps...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].RecipientAuthSub < ordered[j].RecipientAuthSub })
+	var result InitialWrapsResult
+	err = s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		inserted, unchanged := 0, 0
+		for _, wrap := range ordered {
+			var fingerprint string
+			err := tx.QueryRowContext(ctx,
+				`SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = $1 FOR UPDATE`,
+				wrap.RecipientAuthSub).Scan(&fingerprint)
+			if errors.Is(err, sql.ErrNoRows) {
+				return cryptoErr("not_found", "recipient has no registered identity")
+			}
+			if err != nil {
+				return err
+			}
+			if fingerprint != wrap.RecipientFingerprint {
+				return cryptoErr("stale_state", "recipient identity fingerprint changed")
+			}
+			existing, err := scanCryptoWrap(tx.QueryRowContext(ctx,
+				`SELECT `+cryptoWrapColumns+`
+				 FROM message_crypto_group_wraps
+				 WHERE group_id = $1 AND recipient_auth_sub = $2 FOR UPDATE`, groupID, wrap.RecipientAuthSub))
+			if err == nil {
+				if !sameWrap(existing, wrap) {
+					return cryptoErr("write_once", "existing wrap cannot be overwritten")
+				}
+				unchanged++
+				continue
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO message_crypto_group_wraps
+				 (group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
+				  nonce, wrapped_key, created_by_auth_sub, created_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9))`,
+				groupID, wrap.RecipientAuthSub, wrap.Suite, wrap.RecipientFingerprint,
+				wrap.EphemeralPublicKey, wrap.Nonce, wrap.WrappedKey, wrap.CreatedByAuthSub, nowTime); err != nil {
+				return err
+			}
+			inserted++
+		}
+		result = InitialWrapsResult{Inserted: inserted, Unchanged: unchanged}
+		return nil
+	})
 	if err != nil {
 		return InitialWrapsResult{}, err
 	}
-	defer tx.Rollback()
-	inserted, unchanged := 0, 0
-	for _, wrap := range wraps {
-		var fingerprint string
-		err := tx.QueryRowContext(ctx, `SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = ?`, wrap.RecipientAuthSub).Scan(&fingerprint)
-		if err == sql.ErrNoRows {
-			return InitialWrapsResult{}, cryptoErr("not_found", "recipient has no registered identity")
-		}
-		if err != nil {
-			return InitialWrapsResult{}, err
-		}
-		if fingerprint != wrap.RecipientFingerprint {
-			return InitialWrapsResult{}, cryptoErr("stale_state", "recipient identity fingerprint changed")
-		}
-		var existing CryptoGroupWrap
-		err = tx.QueryRowContext(ctx,
-			`SELECT group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
-			        nonce, wrapped_key, created_by_auth_sub, created_at
-			 FROM message_crypto_group_wraps WHERE group_id = ? AND recipient_auth_sub = ?`, groupID, wrap.RecipientAuthSub).
-			Scan(&existing.GroupID, &existing.RecipientAuthSub, &existing.Suite, &existing.RecipientFingerprint,
-				&existing.EphemeralPublicKey, &existing.Nonce, &existing.WrappedKey, &existing.CreatedByAuthSub, &existing.CreatedAt)
-		if err == nil {
-			if !sameWrap(existing, wrap) {
-				return InitialWrapsResult{}, cryptoErr("write_once", "existing wrap cannot be overwritten")
-			}
-			unchanged++
-			continue
-		}
-		if err != sql.ErrNoRows {
-			return InitialWrapsResult{}, err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO message_crypto_group_wraps
-			 (group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
-			  nonce, wrapped_key, created_by_auth_sub, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			groupID, wrap.RecipientAuthSub, wrap.Suite, wrap.RecipientFingerprint,
-			wrap.EphemeralPublicKey, wrap.Nonce, wrap.WrappedKey, wrap.CreatedByAuthSub, nowTime); err != nil {
-			return InitialWrapsResult{}, err
-		}
-		inserted++
-	}
-	if err := tx.Commit(); err != nil {
-		return InitialWrapsResult{}, err
-	}
-	return InitialWrapsResult{Inserted: inserted, Unchanged: unchanged}, nil
+	return result, nil
 }
 
 func (s *Store) CreateCryptoGroupWrapRepair(ctx context.Context, groupID, caller, recipient string, wrap messages.WrapFields, activeRoster []string, callerIsActiveMember bool, groupCreatedAt int64, now int64) (RepairWrapResult, error) {
@@ -223,55 +231,56 @@ func (s *Store) CreateCryptoGroupWrapRepair(ctx context.Context, groupID, caller
 	if err != nil {
 		return RepairWrapResult{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return RepairWrapResult{}, err
-	}
-	defer tx.Rollback()
-	var fingerprint string
-	var identityCreatedAt int64
-	err = tx.QueryRowContext(ctx, `SELECT fingerprint, created_at FROM message_crypto_identities WHERE auth_sub = ?`, recipient).Scan(&fingerprint, &identityCreatedAt)
-	if err == sql.ErrNoRows {
-		return RepairWrapResult{}, cryptoErr("not_found", "recipient has no registered identity")
-	}
-	if err != nil {
-		return RepairWrapResult{}, err
-	}
-	if fingerprint != wrap.RecipientFingerprint {
-		return RepairWrapResult{}, cryptoErr("stale_state", "recipient identity fingerprint changed")
-	}
-	if identityCreatedAt > groupCreatedAt {
-		return RepairWrapResult{}, cryptoErr("stale_state", "cannot repair a wrap into a group predating the recipient's current identity")
-	}
-	var existing CryptoGroupWrap
-	err = tx.QueryRowContext(ctx,
-		`SELECT group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
-		        nonce, wrapped_key, created_by_auth_sub, created_at
-		 FROM message_crypto_group_wraps WHERE group_id = ? AND recipient_auth_sub = ?`, groupID, recipient).
-		Scan(&existing.GroupID, &existing.RecipientAuthSub, &existing.Suite, &existing.RecipientFingerprint,
-			&existing.EphemeralPublicKey, &existing.Nonce, &existing.WrappedKey, &existing.CreatedByAuthSub, &existing.CreatedAt)
-	if err == nil {
-		if !sameWrap(existing, wrap) {
-			return RepairWrapResult{}, cryptoErr("write_once", "existing wrap cannot be overwritten")
+	var result RepairWrapResult
+	err = s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		var fingerprint string
+		var identityCreatedAt int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT fingerprint, EXTRACT(EPOCH FROM created_at)::bigint
+			 FROM message_crypto_identities WHERE auth_sub = $1 FOR UPDATE`, recipient).
+			Scan(&fingerprint, &identityCreatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return cryptoErr("not_found", "recipient has no registered identity")
 		}
-		return RepairWrapResult{Status: "unchanged", Wrap: existing}, nil
-	}
-	if err != sql.ErrNoRows {
+		if err != nil {
+			return err
+		}
+		if fingerprint != wrap.RecipientFingerprint {
+			return cryptoErr("stale_state", "recipient identity fingerprint changed")
+		}
+		if identityCreatedAt > groupCreatedAt {
+			return cryptoErr("stale_state", "cannot repair a wrap into a group predating the recipient's current identity")
+		}
+		existing, err := scanCryptoWrap(tx.QueryRowContext(ctx,
+			`SELECT `+cryptoWrapColumns+`
+			 FROM message_crypto_group_wraps
+			 WHERE group_id = $1 AND recipient_auth_sub = $2 FOR UPDATE`, groupID, recipient))
+		if err == nil {
+			if !sameWrap(existing, wrap) {
+				return cryptoErr("write_once", "existing wrap cannot be overwritten")
+			}
+			result = RepairWrapResult{Status: "unchanged", Wrap: existing}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO message_crypto_group_wraps
+			 (group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
+			  nonce, wrapped_key, created_by_auth_sub, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9))`,
+			wrap.GroupID, wrap.RecipientAuthSub, wrap.Suite, wrap.RecipientFingerprint,
+			wrap.EphemeralPublicKey, wrap.Nonce, wrap.WrappedKey, wrap.CreatedByAuthSub, nowTime); err != nil {
+			return err
+		}
+		result = RepairWrapResult{Status: "created", Wrap: wrapFromFields(wrap, nowTime)}
+		return nil
+	})
+	if err != nil {
 		return RepairWrapResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO message_crypto_group_wraps
-		 (group_id, recipient_auth_sub, suite, recipient_fingerprint, ephemeral_public_key,
-		  nonce, wrapped_key, created_by_auth_sub, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		wrap.GroupID, wrap.RecipientAuthSub, wrap.Suite, wrap.RecipientFingerprint,
-		wrap.EphemeralPublicKey, wrap.Nonce, wrap.WrappedKey, wrap.CreatedByAuthSub, nowTime); err != nil {
-		return RepairWrapResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return RepairWrapResult{}, err
-	}
-	return RepairWrapResult{Status: "created", Wrap: wrapFromFields(wrap, nowTime)}, nil
+	return result, nil
 }
 
 func (s *Store) GetOwnCryptoGroupWrap(ctx context.Context, authSub, groupID string, activeMember bool) (*CryptoGroupWrap, error) {
@@ -291,7 +300,8 @@ func (s *Store) CryptoGroupWrapRecipientSubjects(ctx context.Context, groupID st
 	if err := assertVisibleRef(groupID, "group id"); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = ? ORDER BY recipient_auth_sub", groupID)
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = $1 ORDER BY recipient_auth_sub", groupID)
 	if err != nil {
 		return nil, err
 	}
@@ -313,20 +323,20 @@ func (s *Store) DeleteCryptoGroupWraps(ctx context.Context, groupID string) (int
 	if err := assertVisibleRef(groupID, "group id"); err != nil {
 		return 0, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var deleted int64
+	err := s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx,
+			"DELETE FROM message_crypto_group_wraps WHERE group_id = $1", groupID)
+		if err != nil {
+			return fmt.Errorf("delete crypto group wraps: %w", err)
+		}
+		deleted, err = result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count deleted crypto group wraps: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, "DELETE FROM message_crypto_group_wraps WHERE group_id = ?", groupID)
-	if err != nil {
-		return 0, fmt.Errorf("delete crypto group wraps: %w", err)
-	}
-	deleted, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("count deleted crypto group wraps: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return deleted, nil
@@ -352,8 +362,9 @@ func (s *Store) CryptoGroupWrapCoverage(ctx context.Context, groupID string, act
 	for _, sub := range roster {
 		var wrapFP string
 		wrapErr := s.db.QueryRowContext(ctx,
-			`SELECT recipient_fingerprint FROM message_crypto_group_wraps WHERE group_id = ? AND recipient_auth_sub = ?`, groupID, sub).Scan(&wrapFP)
-		if wrapErr == sql.ErrNoRows {
+			`SELECT recipient_fingerprint FROM message_crypto_group_wraps
+			 WHERE group_id = $1 AND recipient_auth_sub = $2`, groupID, sub).Scan(&wrapFP)
+		if errors.Is(wrapErr, sql.ErrNoRows) {
 			cov.MissingCount++
 			continue
 		}
@@ -361,13 +372,14 @@ func (s *Store) CryptoGroupWrapCoverage(ctx context.Context, groupID string, act
 			return WrapCoverage{}, wrapErr
 		}
 		var identityFP string
-		identityErr := s.db.QueryRowContext(ctx, `SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = ?`, sub).Scan(&identityFP)
-		if identityErr == sql.ErrNoRows || identityFP != wrapFP {
+		identityErr := s.db.QueryRowContext(ctx,
+			`SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = $1`, sub).Scan(&identityFP)
+		if identityErr != nil && !errors.Is(identityErr, sql.ErrNoRows) {
+			return WrapCoverage{}, identityErr
+		}
+		if errors.Is(identityErr, sql.ErrNoRows) || identityFP != wrapFP {
 			cov.StaleCount++
 			continue
-		}
-		if identityErr != nil {
-			return WrapCoverage{}, identityErr
 		}
 		cov.Present++
 	}

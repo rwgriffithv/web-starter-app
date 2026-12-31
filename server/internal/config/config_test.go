@@ -6,9 +6,15 @@ import (
 	"time"
 )
 
+func setValidDatabaseURL(t *testing.T) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", "postgres://app:secret@postgres:5432/app?sslmode=disable")
+}
+
 func TestLoadDefaultsAndOverrides(t *testing.T) {
+	setValidDatabaseURL(t)
 	for _, key := range []string{
-		"DATABASE_URL", "APP_SERVER_PORT", "PUBLIC_ORIGIN", "APP_NAME", "AUTH_SERVICE_URL",
+		"APP_SERVER_PORT", "PUBLIC_ORIGIN", "APP_NAME", "AUTH_SERVICE_URL",
 		"AUTH_API_TOKEN", "AUTH_CLIENT_ID", "MEDIA_SERVICE_URL", "MEDIA_API_TOKEN",
 		"SPEECH_SERVICE_URL", "SPEECH_API_TOKEN", "MESSAGE_SERVICE_URL", "MESSAGE_API_TOKEN",
 		"MESSAGE_CONTENT_KEY", "MEDIA_UPLOAD_CAPABILITIES_PER_USER", "MEDIA_UPLOAD_WINDOW_MS",
@@ -26,7 +32,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if cfg.AppServerPort != 3000 || cfg.ListenAddr != "0.0.0.0:3000" {
 		t.Fatalf("default port/listen = %d %q", cfg.AppServerPort, cfg.ListenAddr)
 	}
-	if cfg.DatabaseURL != "file:data/app/sqlite/dev.db" || cfg.AppName != "WebStarter" {
+	if cfg.DatabaseURL != "postgres://app:secret@postgres:5432/app?sslmode=disable" ||
+		cfg.DatabaseMaxOpenConns != 8 || cfg.DatabaseMaxIdleConns != 2 || cfg.DatabaseLockMaxConns != 8 ||
+		cfg.AppName != "WebStarter" {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if cfg.AuthServiceURL != "http://auth:8082" || cfg.MediaServiceURL != "http://media:8081" ||
@@ -58,6 +66,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("MEDIA_UPLOAD_CAPABILITIES_PER_USER", "3")
 	t.Setenv("MEDIA_UPLOAD_WINDOW_MS", "120000")
 	t.Setenv("MEDIA_UPLOAD_MAX_PARALLEL", "5")
+	t.Setenv("DATABASE_MAX_OPEN_CONNS", "12")
+	t.Setenv("DATABASE_MAX_IDLE_CONNS", "4")
+	t.Setenv("DATABASE_LOCK_MAX_CONNS", "6")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +83,13 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if cfg.MediaUploadCapabilitiesPerUser != 3 || cfg.MediaUploadWindowMillis != 120000 || cfg.MediaUploadMaxParallel != 5 {
 		t.Fatalf("limit overrides = %+v", cfg)
 	}
+	if cfg.DatabaseMaxOpenConns != 12 || cfg.DatabaseMaxIdleConns != 4 || cfg.DatabaseLockMaxConns != 6 {
+		t.Fatalf("database pool overrides = %+v", cfg)
+	}
 }
 
 func TestLoadRejectsInvalidMediaUploadLimits(t *testing.T) {
+	setValidDatabaseURL(t)
 	keys := []string{
 		"MEDIA_UPLOAD_CAPABILITIES_PER_USER", "MEDIA_UPLOAD_WINDOW_MS", "MEDIA_UPLOAD_MAX_PARALLEL",
 	}
@@ -94,6 +109,7 @@ func TestLoadRejectsInvalidMediaUploadLimits(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidPortAndOrigin(t *testing.T) {
+	setValidDatabaseURL(t)
 	for _, raw := range []string{"0", "65536", "abc", "-1"} {
 		t.Setenv("APP_SERVER_PORT", raw)
 		if _, err := Load(); err == nil {
@@ -119,6 +135,7 @@ func TestLoadRejectsInvalidPortAndOrigin(t *testing.T) {
 }
 
 func TestLoadLogLevel(t *testing.T) {
+	setValidDatabaseURL(t)
 	for input, want := range map[string]string{
 		"":        "info",
 		"info":    "info",
@@ -146,6 +163,7 @@ func TestLoadLogLevel(t *testing.T) {
 }
 
 func TestLoadTimeoutAndKeyRingConfiguration(t *testing.T) {
+	setValidDatabaseURL(t)
 	clear := func() {
 		for _, key := range []string{
 			"APP_HTTP_READ_HEADER_TIMEOUT", "APP_HTTP_READ_TIMEOUT", "APP_HTTP_WRITE_TIMEOUT",
@@ -227,6 +245,39 @@ func TestLoadTimeoutAndKeyRingConfiguration(t *testing.T) {
 				t.Fatalf("error = %v", err)
 			}
 		})
+	}
+}
+
+func TestLoadDatabaseURLAndPoolValidation(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("empty DATABASE_URL error = %v", err)
+	}
+	for _, raw := range []string{
+		"file:data/app/sqlite/dev.db",
+		"FILE:data/app/sqlite/dev.db",
+		"not-a-dsn",
+		"postgres://user:pass@host:notaport/db",
+	} {
+		t.Setenv("DATABASE_URL", raw)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+			t.Errorf("DATABASE_URL=%q error = %v", raw, err)
+		}
+	}
+	setValidDatabaseURL(t)
+	for _, key := range []string{"DATABASE_MAX_OPEN_CONNS", "DATABASE_MAX_IDLE_CONNS", "DATABASE_LOCK_MAX_CONNS"} {
+		for _, raw := range []string{"0", "-1", "abc", "1.5"} {
+			t.Setenv(key, raw)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s=%q error = %v", key, raw, err)
+			}
+		}
+		t.Setenv(key, "")
+	}
+	t.Setenv("DATABASE_MAX_OPEN_CONNS", "2")
+	t.Setenv("DATABASE_MAX_IDLE_CONNS", "3")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATABASE_MAX_IDLE_CONNS") {
+		t.Fatalf("idle > open error = %v", err)
 	}
 }
 

@@ -1,49 +1,14 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync"
-	"time"
 	"unicode/utf8"
 )
 
 func (s *Server) messageConfigured() bool {
 	return s.Message != nil && s.Message.ServiceURL != "" && s.Message.APIToken != ""
-}
-
-func (s *Server) countUsableAdmins(ctx context.Context) int {
-	admins, err := s.Store.AdminRoles(ctx)
-	if err != nil || len(admins) == 0 {
-		return 0
-	}
-	subs := make([]string, 0, len(admins))
-	for sub := range admins {
-		subs = append(subs, sub)
-	}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	now := time.Now().Unix()
-	count := 0
-	for _, sub := range subs {
-		wg.Add(1)
-		go func(sub string) {
-			defer wg.Done()
-			user, err := s.Auth.GetUser(ctx, sub)
-			if err != nil {
-				return
-			}
-			if isUsableIdentity(user, now) {
-				mu.Lock()
-				count++
-				mu.Unlock()
-			}
-		}(sub)
-	}
-	wg.Wait()
-	return count
 }
 
 func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
@@ -109,9 +74,14 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	if value, ok := stats.Users["total"]; ok {
 		totalUsers = int(value)
 	}
+	usableAdmins, err := s.countUsableAdmins(ctx)
+	if err != nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "Auth service unavailable.")
+		return
+	}
 	WriteSuccess(w, http.StatusOK, map[string]any{
 		"totalUsers":   totalUsers,
-		"usableAdmins": s.countUsableAdmins(ctx),
+		"usableAdmins": usableAdmins,
 		"recentUsers":  recentUsers,
 		"roles":        roles,
 		"mediaStats":   mediaStats,
@@ -185,8 +155,7 @@ func (s *Server) handleAdminSettingsGet(w http.ResponseWriter, r *http.Request) 
 		siteName = s.Cfg.AppName
 	}
 	WriteSuccess(w, http.StatusOK, map[string]any{
-		"siteName":     siteName,
-		"databasePath": s.Store.Path(),
+		"siteName": siteName,
 	})
 }
 

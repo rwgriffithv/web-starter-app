@@ -11,12 +11,12 @@ web-starter-app/
 ├── .opencode/              # OpenCode agent runtime config and skills
 ├── agent-dev-env/          # Git submodule: agentic development toolkit
 ├── web-deploy-env/         # Git submodule: deployment infrastructure, templates, shared Go services
-├── data/                   # Persistent service data (gitignored)
-│   ├── app/                # App storage: SQLite DB
-│   ├── media/              # Media service storage: originals, derivatives, media.db
-│   ├── auth/               # Auth service storage: auth.db and signing keys
-│   ├── speech/             # Speech service config storage: settings, phrase profiles, speech.db
-│   └── message/            # Message service storage (message.db)
+├── data/                   # Host state (gitignored)
+│   ├── postgres/           # PostgreSQL data volume (HOST_POSTGRES_DATA_DIR)
+│   ├── media/              # Shared media root (HOST_MEDIA_DATA_DIR)
+│   │   ├── data/           # Durable originals/derivatives (backed up)
+│   │   └── tmp/            # Scratch + tmp/tus (never backed up, never wiped on rollout)
+│   └── auth-keys/          # Provisioned signing keys (0700 dir, 0600 files)
 ├── backups/                # Backup archives from backup.sh (gitignored)
 ├── dist/                   # Production Vite build output (gitignored; baked into Caddy image)
 ├── client/                 # Vue 3 + Vite SPA
@@ -47,13 +47,13 @@ web-starter-app/
 │       ├── messages/       # Message crypto (managed/plaintext/E2EE metadata) and domain helpers
 │       ├── seed/           # One-shot client/admin/contract initialization
 │       ├── speech/         # Active-profile parsing and phrase-profile input helpers
-│       └── store/          # SQLite connection, embedded schema.sql, store queries
-├── docs/                   # Architecture and feature documentation
+│       └── store/          # PostgreSQL pool/lock reserve, embedded schema.sql, store queries
+├── docs/                   # Architecture and feature documentation (tmp/ holds plans/reviews)
 ├── rules/                  # Project-specific rules (client assets, Vue/TypeScript boundaries)
 ├── e2e/                    # Playwright end-to-end tests
 │   └── support/            # Shared E2E helpers (fake SMTP/speech, message/auth setup)
-├── scripts/                # Dev runner, E2E wrapper, config/layout/toolchain/version checks
-├── .env                    # Shared deployment values (gitignored; created by bootstrap)
+├── scripts/                # Dev runner, PostgreSQL E2E wrapper/provisioning, config/layout/toolchain/version checks, deployment check
+├── .env                    # Shared deployment values, PostgreSQL passwords/DSNs, backup config (gitignored)
 ├── .env.app                # App runtime values (gitignored; bootstrap + setup.sh)
 ├── .env.seed               # Seed-only first-admin and initial profile values (gitignored)
 ├── .env.media              # Media service values (gitignored; created by bootstrap)
@@ -67,9 +67,9 @@ web-starter-app/
 ├── .oxfmtrc.json           # Oxfmt configuration
 ├── .dockerignore           # Symlink → web-deploy-env/templates/.dockerignore
 ├── Dockerfile              # Symlink → web-deploy-env/templates/Dockerfile.vite-go
-├── Caddyfile               # Symlink → web-deploy-env/templates/Caddyfile
+├── Caddyfile               # Symlink → web-deploy-env/deploy/compose/Caddyfile
 ├── Caddyfile.app           # Parent-owned app route policy (imported by toolkit Caddyfile)
-├── docker-compose.yml      # Symlink → web-deploy-env/templates/docker-compose.yml
+├── docker-compose.yml      # Symlink → web-deploy-env/deploy/compose/docker-compose.yml
 ├── deploy.sh               # Symlink → web-deploy-env/scripts/deploy.sh
 ├── down.sh                 # Symlink → web-deploy-env/scripts/down.sh
 ├── backup.sh               # Symlink → web-deploy-env/scripts/backup.sh
@@ -96,8 +96,9 @@ web-starter-app/
 - Vite emits into the repository-root `dist/` so the toolkit
   `Dockerfile.vite-go` contract (`npm ci`, `npm run build`, copy `/app/dist` to
   `/srv/app`) remains unchanged.
-- The toolkit owns the shared Compose topology, toolkit `Caddyfile`, base
-  images, and deployment scripts. The parent owns `Caddyfile.app`, the
+- The toolkit owns the shared Compose/K3s topology, toolkit `Caddyfile`, base
+  images, shared Go services, PostgreSQL init SQL, and deployment/backup/restore
+  scripts. The parent owns `Caddyfile.app`, the
   `Dockerfile` selection symlink, `client/`, `package.json`, `server/`, and its
   own docs/rules.
 - `web-deploy-env/docs/app-service-contract.md` is the authoritative interface

@@ -29,7 +29,7 @@ The chosen model is layered:
 | `.env.remote-dev`    | Remote-dev Compose interpolation                                                                                                                                                                                                                                       | Primary deployment values                         |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs, and the shared `PUBLIC_ORIGIN`                                                                                                                                             | Application defaults or secrets                   |
 | Service code         | Defaults, validation and error reporting for its configuration, first-boot seeding                                                                                                                                                                                     | Deployment identity or host paths                 |
-| SQLite settings      | Live, structured policy after first boot                                                                                                                                                                                                                               | Initial deployment secrets                        |
+| PostgreSQL settings  | Live, structured policy after first boot                                                                                                                                                                                                                               | Initial deployment secrets                        |
 
 The `.env*.example` files own documented variable names and comments,
 following
@@ -73,7 +73,7 @@ actual configuration surface.
 
 The one structured media value (`MEDIA_VARIANTS`) is already parsed and
 validated (duplicate names/widths and the reserved `poster` name are rejected),
-and auth/media/speech/message policy is structured in SQLite. Fixed code-owned media
+and auth/media/speech/message policy is structured in PostgreSQL. Fixed code-owned media
 presets replace per-env quality values. There is no current need for a
 structured runtime file.
 
@@ -104,7 +104,7 @@ mutation path for interrupt, so changing the active profile does not require an
 env change or a restart. There is no runtime env fallback.
 
 Message policy follows the same split: the message service's runtime settings
-are seeded on first boot from `.env.message`, then the service SQLite database
+are seeded on first boot from `.env.message`, then the service PostgreSQL database
 is authoritative (definitions and schema validation are owned by
 [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)).
 The app owns consumer-side operational policy in `site_config` — the label
@@ -118,9 +118,9 @@ owner/status/revision CAS that reference staged explicit audiences by
 `audienceId` and hold no group or label) — edited through `/admin/messages`
 (structured non-JSON group/thread label rows plus the cap in one atomic form)
 and `/admin/messages/broadcast`. The message service schema is initialized
-with `IF NOT EXISTS` by its owning service; an existing or mutated message
-data directory must be wiped and recreated for a breaking schema change,
-with no backup/restore or compatibility path. Auth purpose definitions are
+with `IF NOT EXISTS` by its owning service; a breaking message schema change requires the guarded database schema reset
+(`./deploy.sh --reset-schemas message` or the K3s equivalent), with no runtime
+migration, automatic backup/restore, or compatibility path. Auth purpose definitions are
 owned by the message contract at revision 3 (`message_box`, `message_send`,
 `message_notifications`, owned-only `message_group_manage`, and
 `message_moderation` with `action` `status`/`acknowledge`); breaking
@@ -178,27 +178,27 @@ still validated by their consuming process.
 
 ## Blueprint
 
-| File                                               | Role                                                                                                                                |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `.env.example`                                     | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`) |
-| `.env.seed.example`                                | Parent seed-only keys (first admin and optional active interrupt profile)                                                           |
-| `web-deploy-env/templates/.env.example`            | Shared deployment and Compose interpolation values, including generated app-only `MESSAGE_CONTENT_KEY` and key-ring comments        |
-| `web-deploy-env/templates/.env.app.example`        | Generic app runtime values                                                                                                          |
-| `web-deploy-env/templates/.env.seed.example`       | Generic seed-only runtime values                                                                                                    |
-| `web-deploy-env/templates/.env.media.example`      | Media runtime and first-boot seeds                                                                                                  |
-| `web-deploy-env/templates/.env.auth.example`       | Auth runtime, signing, first-boot seeds                                                                                             |
-| `web-deploy-env/templates/.env.speech.example`     | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile                                                    |
-| `web-deploy-env/templates/.env.message.example`    | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds   |
-| `agent-dev-env/remote-dev/.env.remote-dev.example` | Remote-dev interpolation values                                                                                                     |
-| `docs/architecture/logging.md`                     | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                               |
-| `web-deploy-env/templates/docker-compose.yml`      | Primary service topology and explicit forwarding                                                                                    |
-| `agent-dev-env/remote-dev/docker-compose.yml`      | Remote-dev topology                                                                                                                 |
-| `scripts/config-check.mjs`                         | Contract checker used locally and in CI                                                                                             |
-| `scripts/env.mjs`                                  | Shared Node env parser used by the dev runner, Playwright, and the checker                                                          |
-| `web-deploy-env/scripts/lib/env.sh`                | Shell env parser and writer helpers                                                                                                 |
-| `web-deploy-env/scripts/deploy.sh`                 | Deploy lifecycle, including the seed stage                                                                                          |
-| `.github/workflows/ci.yml`                         | Config contract and primary Compose validation                                                                                      |
-| `.github/workflows/remote-dev.yml`                 | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                     |
+| File                                                 | Role                                                                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `.env.example`                                       | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`) |
+| `.env.seed.example`                                  | Parent seed-only keys (first admin and optional active interrupt profile)                                                           |
+| `web-deploy-env/deploy/compose/.env.example`         | Shared deployment and Compose interpolation values, including generated app-only `MESSAGE_CONTENT_KEY` and key-ring comments        |
+| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime values                                                                                                          |
+| `web-deploy-env/deploy/compose/.env.seed.example`    | Generic seed-only runtime values                                                                                                    |
+| `web-deploy-env/deploy/compose/.env.media.example`   | Media runtime and first-boot seeds                                                                                                  |
+| `web-deploy-env/deploy/compose/.env.auth.example`    | Auth runtime, signing, first-boot seeds                                                                                             |
+| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile                                                    |
+| `web-deploy-env/deploy/compose/.env.message.example` | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds   |
+| `agent-dev-env/remote-dev/.env.remote-dev.example`   | Remote-dev interpolation values                                                                                                     |
+| `docs/architecture/logging.md`                       | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                               |
+| `web-deploy-env/deploy/compose/docker-compose.yml`   | Primary service topology and explicit forwarding                                                                                    |
+| `agent-dev-env/remote-dev/docker-compose.yml`        | Remote-dev topology                                                                                                                 |
+| `scripts/config-check.mjs`                           | Contract checker used locally and in CI                                                                                             |
+| `scripts/env.mjs`                                    | Shared Node env parser used by the dev runner, Playwright, and the checker                                                          |
+| `web-deploy-env/scripts/lib/env.sh`                  | Shell env parser and writer helpers                                                                                                 |
+| `web-deploy-env/scripts/deploy.sh`                   | Deploy lifecycle (including guarded schema reset), including the seed stage                                                         |
+| `.github/workflows/ci.yml`                           | Config contract and primary Compose validation                                                                                      |
+| `.github/workflows/remote-dev.yml`                   | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                     |
 
 `setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
 parent `.env.seed.example` active keys to `.env.seed` after the toolkit
@@ -224,6 +224,29 @@ Project-specific consequences:
   `REMOTE_DEV_PROJECT_NAME`. Other missing or invalid deployment values are not
   preflighted by lifecycle scripts or Compose; the app, seed, services, and
   cloudflared report their own configuration errors.
+- PostgreSQL is the only deployed and local-development database. Each service
+  receives a `DATABASE_URL` DSN for its own logical database (`app`, `auth`,
+  `media`, `message`, `speech`) and role (`*_app`); Compose generates/forwards
+  those DSNs from the shared `postgres` service, while local dev accepts
+  `DATABASE_URL`/`AUTH_DATABASE_URL`/`MEDIA_DATABASE_URL`/`MESSAGE_DATABASE_URL`
+  from the shell or the service's own env file and requires a local PostgreSQL
+  with roles/databases provisioned by `web-deploy-env/docker/initdb`. The E2E
+  wrapper creates fresh per-run `e2e_*` logical databases with
+  `E2E_ADMIN_DATABASE_URL`. Optional PostgreSQL pool/timing bounds
+  (`DATABASE_MAX_OPEN_CONNS`, `DATABASE_MAX_IDLE_CONNS`,
+  `DATABASE_LOCK_MAX_CONNS`, `DATABASE_CONN_MAX_LIFETIME`,
+  `DATABASE_CONN_MAX_IDLE_TIME`, `DATABASE_HEALTH_CHECK_PERIOD`) are owned by
+  the consuming service. There are no `*_DB_PATH` aliases or SQLite files.
+  Media keeps durable `data/` and scratch `tmp/` (including `tmp/tus`) under
+  the shared media root; `tmp/` is excluded from backups and never wiped on
+  rollout. Auth keys live in the required mode-`0700` `AUTH_KEY_DIR` (host
+  `HOST_AUTH_KEY_DIR`, mounted read-only in containers; provisioned by the
+  auth-keys lifecycle, never self-initialized by a serving replica).
+- Host backup defaults are owned by `web-deploy-env/deploy/compose/.env.example`:
+  `BACKUP_PERIOD` (`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`,
+  and `BACKUP_MAX_BYTES=107374182400`; there is no retention-count key.
+  `BACKUP_DIR`, `BACKUP_DRY_RUN`, and `AUTH_KEY_ARCHIVE_RECIPIENT` configure
+  host backup scripts only.
 - For local development, `scripts/dev.mjs` scopes each child environment:
   system pass-through keys, then that child's owned env file and dev-only
   defaults, then shell overrides for that child's owned keys (including
@@ -242,7 +265,7 @@ Project-specific consequences:
   ports are shell-only overrides around the local defaults owned by
   `scripts/dev-defaults.mjs`; `.env`/`.env.app` values do not change local dev
   ports. Production `APP_SERVER_PORT` interpolation is owned by Compose and its
-  documented default by `web-deploy-env/templates/.env.example`;
+  documented default by `web-deploy-env/deploy/compose/.env.example`;
   `APP_VITE_PORT` is never a deployment variable. The parent `.env.example`
   documents local override behavior without making `.env.app` a port source.
 - `MESSAGE_API_TOKEN`, `MEDIA_API_TOKEN`, and `AUTH_API_TOKEN` resolve from the
@@ -317,9 +340,9 @@ Project-specific consequences:
 - [x] Unknown media keys are reported by `config:check` like any other unknown
       key; current transcode/limit seeds are documented in `.env.media.example` and
       match Go source reads.
-- [x] The media service initializes its current schema itself; schema
-      details are documented in the media service docs, README, and app media
-      docs.
+- [x] Each service initializes its current PostgreSQL schema itself under a
+      startup advisory lock; schema details are in the service docs and media
+      records keep durable `data/` separate from backup-excluded `tmp/`.
 - [x] The message service initializes its current schema with
       `IF NOT EXISTS`; required `MESSAGE_API_TOKEN` and `MESSAGE_CURSOR_KEY`
       startup failure, explicit envelope/protection contract, app-only

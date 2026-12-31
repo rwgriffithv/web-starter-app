@@ -1,1 +1,1 @@
-web-deploy-env/templates/Caddyfile
+web-deploy-env/deploy/compose/Caddyfile

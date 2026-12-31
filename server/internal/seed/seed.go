@@ -27,7 +27,6 @@ var (
 const (
 	defaultAuthServiceURL  = "http://auth:8082"
 	defaultMediaServiceURL = "http://media:8081"
-	defaultDatabaseURL     = "file:data/app/sqlite/dev.db"
 )
 
 // Direct helpers keep environment reads visible to the configuration checker,
@@ -86,7 +85,7 @@ func readEnvConfig() seedEnvConfig {
 		audiences = []string{clientID}
 	}
 	return seedEnvConfig{
-		DatabaseURL:         envOrDefault("DATABASE_URL", defaultDatabaseURL),
+		DatabaseURL:         seedEnv("DATABASE_URL"),
 		AuthServiceURL:      strings.TrimRight(envOrDefault("AUTH_SERVICE_URL", defaultAuthServiceURL), "/"),
 		AuthAPIToken:        seedEnv("AUTH_API_TOKEN"),
 		AuthClientID:        clientID,
@@ -157,11 +156,14 @@ func Run(ctx context.Context, opts Options) error {
 		return failStage("auth health", err)
 	}
 
-	st, err := store.Open(cfg.DatabaseURL)
+	st, err := store.Open(ctx, store.Options{DSN: cfg.DatabaseURL})
 	if err != nil {
 		return failStage("app database", err)
 	}
 	defer st.Close()
+	if err := st.Startup(ctx, nil); err != nil {
+		return failStage("app database", err)
+	}
 
 	// Stage 1: first-party client.
 	if err := ensureFirstPartyClient(ctx, auth, cfg); err != nil {
@@ -465,7 +467,10 @@ func ensureInitialAdminOnce(ctx context.Context, auth *clients.AuthClient, st *s
 	if err != nil {
 		return adminResult{}, false, err
 	}
-	now := time.Now().Unix()
+	now, nowErr := st.Now(ctx)
+	if nowErr != nil {
+		return adminResult{}, false, nowErr
+	}
 	if existing != nil {
 		if existing.BannedUntil != nil && *existing.BannedUntil > now {
 			bannedUntil := time.Unix(*existing.BannedUntil, 0).UTC().Format(time.RFC3339)

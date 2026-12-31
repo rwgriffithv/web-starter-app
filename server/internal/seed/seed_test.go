@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
 	"github.com/rwgriffithv/web-starter-app/server/internal/speech"
 	"github.com/rwgriffithv/web-starter-app/server/internal/store"
+	"github.com/rwgriffithv/web-starter-app/server/internal/testdb"
 )
 
 type fakeSeedState struct {
@@ -335,11 +336,16 @@ func setSeedEnv(t *testing.T, serverURL, databaseURL string) {
 
 func newSeedTestStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "app", "seed.db")
-	databaseURL := "file:" + path
-	st, err := store.Open(databaseURL)
+	databaseURL := testdb.DSN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	st, err := store.Open(ctx, store.Options{DSN: databaseURL})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
+	}
+	if err := st.Startup(ctx, nil); err != nil {
+		_ = st.Close()
+		t.Fatalf("startup store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st, databaseURL
@@ -581,7 +587,7 @@ func TestSeedRunStrictSucceedsWithFakeUpstreams(t *testing.T) {
 		t.Errorf("profile verification calls = %v", state.profileCalls)
 	}
 
-	st, err := store.Open(databaseURL)
+	st, err := store.Open(ctx, store.Options{DSN: databaseURL})
 	if err != nil {
 		t.Fatal(err)
 	}

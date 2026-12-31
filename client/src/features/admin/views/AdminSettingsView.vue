@@ -60,10 +60,7 @@ onBeforeUnmount(() => {
     <div class="runtime-info">
       <div class="info-block">
         <h3>Database</h3>
-        <p>
-          SQLite (WAL mode) &mdash;
-          {{ data.databasePath || "data/app/sqlite/dev.db" }}
-        </p>
+        <p>PostgreSQL with separate logical databases per service; shared across all replicas.</p>
       </div>
       <div class="info-block">
         <h3>Build</h3>

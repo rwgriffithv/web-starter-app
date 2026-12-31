@@ -55,7 +55,9 @@ auth service and roles are written/removed in `user_roles`.
 
 - Removing yourself or the last usable admin is refused (banned, inactive, and
   deleted identities do not count); disabled controls explain why and failures
-  render next to the action.
+  render next to the action. Admin role/ban transitions are serialized across
+  app replicas by the PostgreSQL fenced admin-transition lease (15 s hold
+  budget), and local role/verification cleanup re-checks the fencing token.
 - Removal is a soft delete: the username stays reserved and the account moves
   to `/admin/users/deleted`, where an admin can **Delete permanently** to free
   it.
@@ -140,10 +142,12 @@ the browser. See [speech-demo.md](speech-demo.md).
 `AdminMessagesView.vue` exposes message-service administration; all backend
 calls use the service token server-side only:
 
-- **Statistics:** uptime, request/rate-limit/error and email/fan-out/GC
-  counters, message/delivery state counts, address/preference/tombstone
-  counts, and email-job state counts from the service stats API, bounded by the
-  3 s read timeout. The exact 15-key counter set is validated strictly.
+- **Statistics:** the UI separates per-serving-replica values (uptime,
+  request/rate-limit/error and email/fan-out/GC counters) from shared
+  PostgreSQL database totals (message/delivery state, address/preference/
+  tombstone, and email-job counts). Both come from the service stats API,
+  bounded by the 3 s read timeout; the exact 15-key counter set is validated
+  strictly and labelled with its scope.
 - **Settings:** fields generated from the service settings definitions;
   values are validated server-side against each range and sent as a flat numeric
   PATCH map.
@@ -170,7 +174,8 @@ moderation views live at `/admin/messages/groups` and
 
 `AdminSettingsView.vue` edits the application name stored in
 `site_config.site_name` (falling back to `APP_NAME`) and shows read-only
-database/build stack details.
+database (PostgreSQL/current-shape) and build stack details without exposing a
+filesystem database path.
 
 ## Component Architecture
 

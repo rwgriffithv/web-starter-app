@@ -41,11 +41,13 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@vitejs/plugin-vue": "6.1.2",
     "@vue/test-utils": "2.6.0",
     "jsdom": "31.3.0",
     "oxfmt": "0.85.0",
     "oxlint": "1.100.0",
+    "pg": "^8.23.1",
     "tsrs": "7.1.0",
     "typescript": "npm:typescript-native-bridge@6.0.3-tsgo.7.1.2.bridge.3",
     "vite": "8.4.6",

@@ -9,7 +9,7 @@
 GET /api/health
 ```
 
-A lightweight endpoint that verifies the Go app server and its SQLite store are
+A lightweight endpoint that verifies the Go app server and its PostgreSQL store are
 operational. It is implemented in `server/internal/http/core_routes.go` using
 `Store.Ping(ctx)` (`SELECT 1`).
 
@@ -33,10 +33,10 @@ operational. It is implemented in `server/internal/http/core_routes.go` using
 }
 ```
 
-`SELECT 1` confirms the database file can be opened and the connection accepts
-a trivial query; it does not run a WAL checkpoint or integrity check. Use
-`PRAGMA integrity_check` or `PRAGMA wal_checkpoint` separately when that level
-of verification is needed.
+`SELECT 1` confirms the connection pool can borrow a PostgreSQL connection and
+accept a trivial query. It is a liveness probe only; it does not verify schema
+freshness, replication lag, or backup/WAL state. Use service readiness, host
+backup verification, and PostgreSQL tooling separately for those checks.
 
 ## Usage
 

@@ -65,6 +65,9 @@ onBeforeUnmount(() => {
     <button type="button" class="btn btn-outline" @click="onRetry">Retry</button>
   </div>
   <template v-else-if="data">
+    <p class="scope-note">
+      User and media totals are shared PostgreSQL/backend-service values across replicas.
+    </p>
     <div class="stats">
       <div class="stat-card">
         <div class="value">{{ data.totalUsers }}</div>
@@ -129,6 +132,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.scope-note {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
 .section-heading {
   margin: var(--space-5) 0 var(--space-3);
   font-size: var(--text-base);

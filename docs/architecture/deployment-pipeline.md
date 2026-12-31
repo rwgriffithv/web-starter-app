@@ -64,9 +64,12 @@ compiled into `dist/` because `app-server` owns the seed subcommand.
 
 ### One-shot seed job
 
-`deploy.sh` starts the present backend services and waits for their health
-checks, then runs the Compose `seed` service (`/app/seed` → `/app/server seed`)
-before starting or restarting the stack. The seed follows
+`deploy.sh` starts PostgreSQL and the present backend services, waits for
+health checks, runs the Compose `seed` service (`/app/seed` → `/app/server seed`)
+before starting or restarting the stack, and uses `--reset-schemas <list>` for
+guarded current-shape database resets. The opt-in K3s fleet path (`k3s-*.sh`)
+uses the same ordering with Helm releases, PGO/pgBackRest, and host backup
+timers; see [`web-deploy-env/docs/k3s-fleet.md`](../../web-deploy-env/docs/k3s-fleet.md). The seed follows
 [auth-initialization.md](auth-initialization.md): it registers the first-party
 client and present-service capability contracts, reconciles the configured
 admin account, and seeds the optional active interrupt profile only when
@@ -80,7 +83,7 @@ health waits, while `serve` starts without seed credentials.
 
 ### App health route
 
-`GET /api/health` verifies the Go HTTP server responds and SQLite answers
+`GET /api/health` verifies the Go HTTP server responds and PostgreSQL answers
 `SELECT 1`. Caddy blocks it publicly; Compose probes it inside the app
 container via `/app/healthcheck` on `APP_SERVER_PORT`. See
 [`docs/features/api-health.md`](../features/api-health.md).
@@ -109,14 +112,13 @@ validates the Compose model and service/security settings, validates the
 toolkit `Caddyfile` with the parent `Caddyfile.app`, and runs the isolated E2E
 suite.
 
-After a local dev or seed run, inspect the app database:
-
-```bash
-sqlite3 data/app/sqlite/dev.db ".tables"
-# user_roles verified_identities site_config message_crypto_identities
-# message_crypto_backups message_crypto_group_wraps message_prepared_sends
-# (message-server owns its gc_run_state single-row table)
-```
+After a local dev or seed run, inspect the app database through PostgreSQL
+(for example `psql "$DATABASE_URL" -c '\dt'`). The app database contains
+`user_roles`, `verified_identities`, `site_config`,
+`message_crypto_identities`, `message_crypto_backups`,
+`message_crypto_group_wraps`, `message_prepared_sends`, and the maintenance
+run/admin-transition coordination tables; message-server owns its own logical
+database and tables.
 
 ## Release Checklist
 

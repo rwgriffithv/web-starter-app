@@ -62,7 +62,7 @@ function appRoot() {
   );
   writeFile(
     root,
-    "web-deploy-env/templates/.env.example",
+    "web-deploy-env/deploy/compose/.env.example",
     ["# MESSAGE_CONTENT_PREVIOUS_KEYS=", "# MESSAGE_CONTENT_MAX_KEYS=4"].join("\n"),
   );
   return root;
@@ -77,12 +77,12 @@ function keyRingRoot() {
   );
   writeFile(
     root,
-    "web-deploy-env/templates/.env.example",
+    "web-deploy-env/deploy/compose/.env.example",
     ["# MESSAGE_CONTENT_PREVIOUS_KEYS=", "# MESSAGE_CONTENT_MAX_KEYS=4"].join("\n"),
   );
   writeFile(
     root,
-    "web-deploy-env/templates/docker-compose.yml",
+    "web-deploy-env/deploy/compose/docker-compose.yml",
     [
       "services:",
       "  app:",
@@ -125,7 +125,7 @@ describe("config-check app default drift", () => {
         "# MEDIA_UPLOAD_MAX_PARALLEL=4",
       ].join("\n"),
     );
-    writeFile(root, "web-deploy-env/templates/.env.example", "# MESSAGE_CONTENT_MAX_KEYS=5\n");
+    writeFile(root, "web-deploy-env/deploy/compose/.env.example", "# MESSAGE_CONTENT_MAX_KEYS=5\n");
     const errors = [];
     checkAppDefaultDrift(root, errors);
     expect(errors).toEqual(
@@ -183,10 +183,10 @@ describe("config-check key ring contract", () => {
 
   it("requires key-ring comments in the toolkit example and app-only Compose forwarding", () => {
     const root = keyRingRoot();
-    writeFile(root, "web-deploy-env/templates/.env.example", "# unrelated\n");
+    writeFile(root, "web-deploy-env/deploy/compose/.env.example", "# unrelated\n");
     writeFile(
       root,
-      "web-deploy-env/templates/docker-compose.yml",
+      "web-deploy-env/deploy/compose/docker-compose.yml",
       [
         "services:",
         "  app:",
@@ -215,7 +215,7 @@ describe("config-check key ring contract", () => {
     writeFile(root, ".env.example", "# MESSAGE_CONTENT_MAX_KEYS=4\n");
     writeFile(
       root,
-      "web-deploy-env/templates/.env.seed.example",
+      "web-deploy-env/deploy/compose/.env.seed.example",
       "MESSAGE_CONTENT_PREVIOUS_KEYS=\n",
     );
     writeFile(root, ".env.seed", `MESSAGE_CONTENT_MAX_KEYS=4\n`);

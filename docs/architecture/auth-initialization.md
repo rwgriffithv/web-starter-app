@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-29
 - **Scope:** First-account and resource-contract initialization for this demo
-  web app, including missing-database bootstrap and host-persistent storage.
+  web app, including fresh-database bootstrap and host-persistent storage.
 
 ## Context
 
@@ -21,11 +21,16 @@ and storage documentation; see
 
 ### Four-stage procedure
 
-1. **Provision (host tooling):** create env files and empty, correctly-owned
-   data directories. Never create or write a database file.
-2. **Self-initialize (auth service):** create the current schema, seed missing
-   settings rows from `.env.auth`, and serve health. An empty directory is
-   valid.
+1. **Provision (host tooling):** create env files, empty correctly-owned host
+   directories (PostgreSQL data, shared media `data/`+`tmp/`, mode-`0700`
+   auth-key directory), generated DSNs/secrets, and the empty logical
+   databases/roles through `web-deploy-env/docker/initdb`. Tooling creates no
+   service tables or content.
+2. **Self-initialize (services):** auth, media, message, speech, and the app
+   create their current PostgreSQL schemas under an advisory lock, seed
+   missing settings rows from their owned env file on first boot, and serve
+   health. An empty current-shape database is valid. Auth loads provisioned
+   read-only keys and never self-initializes keys at replica startup.
 3. **Initialize the account and resource contracts (one-shot seed job):** after
    the present backend services are healthy and before the new app release
    serves, create the app's first-party client if it is absent, reconcile only
@@ -35,7 +40,7 @@ and storage documentation; see
    active interrupt-profile selection from `.env.seed` when the app database
    has no selection yet. An existing client or active interrupt-profile
    selection is operator-owned and left untouched. The job never opens the
-   auth SQLite file.
+   auth database directly.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
@@ -169,16 +174,18 @@ passwords or tokens.
 ### Destructive auth data/contract reset and E2EE cleanup
 
 Breaking message and auth contract changes require a one-time **destructive
-auth data reset**: stop services, wipe `HOST_AUTH_DATA_DIR` (users, sessions,
-signing keys, and contract registry), and wipe `HOST_MESSAGE_DATA_DIR`. There
-is no migration, backup/restore, or compatibility path for these binaries.
-Before re-seeding, delete every `auth_sub`-keyed app row — `user_roles`,
-`verified_identities`, `message_crypto_identities`, `message_crypto_backups`,
+auth data reset**: stop services, reset the `auth` and `message` logical
+databases (and the auth key directory via the guarded auth-key lifecycle), and
+retire old auth signing keys. There is no migration, backup/restore, or
+compatibility path for these binaries. Before re-seeding, delete every
+`auth_sub`-keyed app row — `user_roles`, `verified_identities`,
+`message_crypto_identities`, `message_crypto_backups`,
 `message_crypto_group_wraps`, and `message_prepared_sends` — or reset the app
-database; preserve only non-auth-sub-keyed settings such as `site_config`. The
-server store method `Store.WipeAuthKeyedData()` performs exactly that six-table
-delete in one transaction (leaving `site_config` intact) for scripted resets;
-E2E invokes the equivalent against the isolated SQLite file. E2EE identities,
+logical database; preserve only non-auth-sub-keyed settings such as
+`site_config`. The server store method `Store.WipeAuthKeyedData()` performs
+exactly that six-table delete in one transaction (leaving `site_config`
+intact) for scripted resets; E2E invokes the equivalent against its isolated
+per-run app database. E2EE identities,
 backups, and wraps cannot survive an auth wipe because `auth_sub` values
 change, and old E2EE content cannot be decrypted without the old
 identities/wraps.
@@ -206,9 +213,14 @@ for the service-owned reset and lifecycle details.
 
 ### Storage
 
-The app's service data lives under `./data/` (`data/app`, `data/media`,
-`data/auth`, config-only `data/speech`, and `data/message`), owned by the app
-project and backed up by `backup.sh`.
+All five services persist structured state in PostgreSQL logical databases
+(`app`, `auth`, `media`, `message`, `speech`) owned by the shared
+`web-deploy-env` Compose/K3s deployment. Host state is PostgreSQL data
+(`HOST_POSTGRES_DATA_DIR`, default `./data/postgres`), the shared media root
+(`HOST_MEDIA_DATA_DIR`, default `./data/media`, with durable `data/` and
+backup-excluded scratch `tmp/`), and provisioned auth keys
+(`HOST_AUTH_KEY_DIR`, default `./data/auth-keys`, mode `0700`). Host backups
+are owned by the toolkit backup lifecycle.
 
 ### No migration
 
@@ -219,21 +231,21 @@ lifecycle (`agent-dev-env/rules/migration.md`).
 
 ## Blueprint
 
-| Path                                          | Role                                                                                                       |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `server/cmd/app-server/main.go`               | Exposes `serve`, `seed [--best-effort]`, and `healthcheck`.                                                |
-| `server/internal/seed/`                       | One-shot account/client/contract/active-profile initialization.                                            |
-| `server/internal/clients/`                    | Server-only auth/media/speech/message management clients.                                                  |
-| `server/internal/store/`                      | App SQLite roles/site config/crypto state and auth-keyed wipe.                                             |
-| `web-deploy-env/templates/Dockerfile.vite-go` | Builds `/app/seed` wrapping `app-server seed`; app runtime has no Node.                                    |
-| `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service loading `.env.app` + `.env.seed`; app loads only `.env.app`; backend health gates. |
-| `web-deploy-env/scripts/deploy.sh`            | Auth/media/speech/message healthy → seed → app; fails closed.                                              |
-| `scripts/dev.mjs`                             | Starts separate best-effort seed child with `.env.seed` + dev defaults.                                    |
-| `agent-dev-env/rules/seeding.md`              | General initialization rule; service docs own concrete interfaces.                                         |
+| Path                                               | Role                                                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `server/cmd/app-server/main.go`                    | Exposes `serve`, `seed [--best-effort]`, and `healthcheck`.                                                |
+| `server/internal/seed/`                            | One-shot account/client/contract/active-profile initialization.                                            |
+| `server/internal/clients/`                         | Server-only auth/media/speech/message management clients.                                                  |
+| `server/internal/store/`                           | App PostgreSQL roles/site config/crypto state, coordination tables, and auth-keyed wipe.                   |
+| `web-deploy-env/templates/Dockerfile.vite-go`      | Builds `/app/seed` wrapping `app-server seed`; app runtime has no Node.                                    |
+| `web-deploy-env/deploy/compose/docker-compose.yml` | One-shot `seed` service loading `.env.app` + `.env.seed`; app loads only `.env.app`; backend health gates. |
+| `web-deploy-env/scripts/deploy.sh`                 | Auth/media/speech/message healthy → seed → app; fails closed.                                              |
+| `scripts/dev.mjs`                                  | Starts separate best-effort seed child with `.env.seed` + dev defaults.                                    |
+| `agent-dev-env/rules/seeding.md`                   | General initialization rule; service docs own concrete interfaces.                                         |
 
 ## Compliance
 
-- [x] Host tooling creates only directories and env; no database content.
+- [x] Host tooling creates only directories/env and empty logical databases/roles; no service schema or content.
 - [x] Auth service owns schema and settings self-initialization.
 - [x] Seed creates the first-party client when absent and uses the auth
       management API for auth data and the app store for its role; no direct auth
@@ -251,7 +263,7 @@ lifecycle (`agent-dev-env/rules/migration.md`).
       release running.
 - [x] Long-running app loads only `.env.app`; the seed job also loads
       `.env.seed`; local dev uses a separate best-effort seed child.
-- [x] Storage is project-local under `./data`.
+- [x] Host storage is PostgreSQL, shared media `data/`+`tmp/`, and provisioned auth keys; no per-service data directories.
 - [x] No migration, old-data detection, or compatibility shim.
 - [x] General rule and auth-server docs have one owner each; no duplicated
       endpoint lists.

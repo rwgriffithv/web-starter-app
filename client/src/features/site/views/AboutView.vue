@@ -12,20 +12,20 @@ import PageHeader from "@/components/layout/PageHeader.vue";
         <p>
           The app is a Vue 3 single-page application bundled by Vite and served statically by Caddy.
           The browser talks to an app-owned Go server over <code>/api/*</code>; the server owns
-          SQLite, roles, session mediation, capability minting, and orchestration of the shared
-          backend services. Client views stay presentational and keep data access in feature API
-          modules, with centralized router guards for navigation policy.
+          PostgreSQL-backed roles and crypto state, session mediation, capability minting, and
+          orchestration of the shared backend services. Client views stay presentational and keep
+          data access in feature API modules, with centralized router guards for navigation policy.
         </p>
         <p>
           The project is split across three layers. This repository owns the application code and
-          SQLite schema. <strong>agent-dev-env</strong> owns the development environment: the Dev
-          Container, reusable skills, shared rules, and an optional browser-based remote dev shell.
-          <strong>web-deploy-env</strong> owns deployment: seven long-running Docker services (app,
-          media, auth, speech, message, Caddy, and Cloudflare Tunnel) plus a one-shot seed job,
-          across three networks: the backend network is internal-only and a separate message-only
-          egress network provides outbound SMTP. The app is TypeScript and Go; the app server and
-          the provided media, auth, speech, and message services are Go binaries shipped with the
-          deployment toolkit.
+          PostgreSQL schema. <strong>agent-dev-env</strong> owns the development environment: the
+          Dev Container, reusable skills, shared rules, and an optional browser-based remote dev
+          shell. <strong>web-deploy-env</strong> owns deployment: seven long-running Docker services
+          (app, media, auth, speech, message, Caddy, and Cloudflare Tunnel) plus a one-shot seed
+          job, across three networks: the backend network is internal-only and a separate
+          message-only egress network provides outbound SMTP. The app is TypeScript and Go; the app
+          server and the provided media, auth, speech, and message services are Go binaries shipped
+          with the deployment toolkit.
         </p>
         <p>
           Authentication is delegated to the shared auth service, which manages accounts, passwords,
@@ -49,12 +49,15 @@ import PageHeader from "@/components/layout/PageHeader.vue";
         <ul class="stack-list">
           <li><strong>Framework:</strong> Vue 3 + Vite 8 + Vue Router + Pinia</li>
           <li><strong>Language:</strong> TypeScript (strict mode) + Go</li>
-          <li><strong>Database:</strong> SQLite (WAL mode), one database per service</li>
+          <li><strong>Database:</strong> PostgreSQL, one logical database per service</li>
           <li>
             <strong>Services:</strong> Go app server plus Go media, auth, speech, and message
             servers (web-deploy-env)
           </li>
-          <li><strong>Deployment:</strong> Docker Compose + Caddy + Cloudflare Tunnel</li>
+          <li>
+            <strong>Deployment:</strong> Docker Compose by default, optional K3s + Helm fleet, with
+            Caddy + Cloudflare Tunnel
+          </li>
           <li><strong>Testing:</strong> Vitest (unit) + Playwright (E2E)</li>
           <li><strong>AI Development:</strong> OpenCode (Ollama optional)</li>
         </ul>

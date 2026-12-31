@@ -37,7 +37,7 @@ const GC_SUMMARY_FIELDS: ReadonlyArray<{ key: keyof GcResult; label: string }> =
   { key: "moderationEventsPurged", label: "Moderation events purged" },
 ];
 
-const statCards = computed(() => {
+const perReplicaCards = computed(() => {
   const stats = data.value?.stats;
   if (!stats) return [];
   return [
@@ -57,6 +57,13 @@ const statCards = computed(() => {
     { label: "GC completed", value: stats.counters.gcCompleted },
     { label: "GC failed", value: stats.counters.gcFailed },
     { label: "GC interrupted", value: stats.counters.gcInterrupted },
+  ];
+});
+
+const sharedCards = computed(() => {
+  const stats = data.value?.stats;
+  if (!stats) return [];
+  return [
     { label: "Messages", value: stats.storage.messages },
     { label: "Deliveries", value: stats.storage.deliveries },
     { label: "Unread", value: stats.storage.unread },
@@ -162,12 +169,28 @@ onBeforeUnmount(() => {
       <section class="message-section" aria-labelledby="message-stats-heading">
         <h2 id="message-stats-heading">Statistics</h2>
         <p v-if="data.stats === null" class="message-error">{{ data.statsError }}</p>
-        <div v-else class="stats">
-          <div v-for="card in statCards" :key="card.label" class="stat-card">
-            <div class="value">{{ card.value }}</div>
-            <div class="label">{{ card.label }}</div>
+        <template v-else>
+          <h3>Per-serving-replica counters</h3>
+          <p class="stats-scope-note">
+            Uptime and in-memory counters describe only the replica that served this request.
+          </p>
+          <div class="stats">
+            <div v-for="card in perReplicaCards" :key="card.label" class="stat-card">
+              <div class="value">{{ card.value }}</div>
+              <div class="label">{{ card.label }}</div>
+            </div>
           </div>
-        </div>
+          <h3>Shared database totals</h3>
+          <p class="stats-scope-note">
+            Storage and email-job counts are read from PostgreSQL and are shared across replicas.
+          </p>
+          <div class="stats">
+            <div v-for="card in sharedCards" :key="card.label" class="stat-card">
+              <div class="value">{{ card.value }}</div>
+              <div class="label">{{ card.label }}</div>
+            </div>
+          </div>
+        </template>
       </section>
 
       <section class="message-section" aria-labelledby="message-email-jobs-heading">
@@ -258,3 +281,11 @@ onBeforeUnmount(() => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.stats-scope-note {
+  margin: 0.25rem 0 0.75rem;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+</style>

@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { randomBytes } from "node:crypto";
+import pg from "pg";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { buildPlaintextEnvelope } from "../client/src/lib/message-crypto-protocol";
 import {
@@ -21,8 +21,8 @@ import {
   loginAuthUser,
   messageApiRaw,
   mintMessageCapability,
-  openAppDb,
-  openMessageDb,
+  queryApp,
+  queryMessage,
   readCapturedMail,
   runId,
   seedInboxDeliveries,
@@ -302,16 +302,12 @@ async function waitForMessageFanout(
 ): Promise<void> {
   await expect
     .poll(
-      () => {
-        const db = openMessageDb();
-        try {
-          const row = db
-            .prepare("SELECT state FROM fanout_jobs WHERE message_id = ?")
-            .get(messageId) as { state?: string } | undefined;
-          return row?.state;
-        } finally {
-          db.close();
-        }
+      async () => {
+        const [row] = await queryMessage<{ state?: string }>(
+          "SELECT state FROM fanout_jobs WHERE message_id = $1",
+          [messageId],
+        );
+        return row?.state;
       },
       { timeout: 30_000 },
     )
@@ -325,20 +321,14 @@ async function waitForGroupDeliveries(
 ): Promise<void> {
   await expect
     .poll(
-      () => {
-        const db = openMessageDb();
-        try {
-          const row = db
-            .prepare(
-              `SELECT COUNT(*) AS count FROM deliveries d
-               JOIN messages m ON m.id = d.message_id
-               WHERE m.group_id = ? AND d.recipient_auth_sub = ? AND d.deleted_at IS NULL`,
-            )
-            .get(groupId, recipientSub) as { count: number };
-          return row.count;
-        } finally {
-          db.close();
-        }
+      async () => {
+        const [row] = await queryMessage<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM deliveries d
+           JOIN messages m ON m.id = d.message_id
+           WHERE m.group_id = $1 AND d.recipient_auth_sub = $2 AND d.deleted_at IS NULL`,
+          [groupId, recipientSub],
+        );
+        return row?.count;
       },
       { timeout: 20_000 },
     )
@@ -352,42 +342,31 @@ async function waitForThreadDeliveries(
 ): Promise<void> {
   await expect
     .poll(
-      () => {
-        const db = openMessageDb();
-        try {
-          const row = db
-            .prepare(
-              `SELECT COUNT(*) AS count FROM deliveries d
-               JOIN messages m ON m.id = d.message_id
-               WHERE m.thread_id = ? AND d.recipient_auth_sub = ? AND d.deleted_at IS NULL`,
-            )
-            .get(threadId, recipientSub) as { count: number };
-          return row.count;
-        } finally {
-          db.close();
-        }
+      async () => {
+        const [row] = await queryMessage<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM deliveries d
+           JOIN messages m ON m.id = d.message_id
+           WHERE m.thread_id = $1 AND d.recipient_auth_sub = $2 AND d.deleted_at IS NULL`,
+          [threadId, recipientSub],
+        );
+        return row?.count;
       },
       { timeout: 20_000 },
     )
     .toBe(expected);
 }
 
-function markFanoutFailed(messageId: string): void {
-  const db = openMessageDb();
-  try {
-    const now = Math.floor(Date.now() / 1000);
-    const result = db
-      .prepare(
-        `UPDATE fanout_jobs
-         SET state = 'failed', failed_at = ?, next_attempt_at = NULL,
-             leased_until = NULL, claim_token = NULL, last_error = 'e2e_injected_failure'
-         WHERE message_id = ?`,
-      )
-      .run(now, messageId);
-    expect(Number(result.changes)).toBe(1);
-  } finally {
-    db.close();
-  }
+async function markFanoutFailed(messageId: string): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  const rows = await queryMessage<{ id: string }>(
+    `UPDATE fanout_jobs
+     SET state = 'failed', failed_at = $1, next_attempt_at = NULL,
+         leased_until = NULL, claim_token = NULL, last_error = 'e2e_injected_failure'
+     WHERE message_id = $2
+     RETURNING id`,
+    [now, messageId],
+  );
+  expect(rows).toHaveLength(1);
 }
 
 function claimSchemaRecord(value: unknown): Record<string, unknown> {
@@ -413,16 +392,12 @@ function apiErrorCode(body: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-function messageCountInGroup(groupId: string): number {
-  const db = openMessageDb();
-  try {
-    const row = db
-      .prepare("SELECT COUNT(*) AS count FROM messages WHERE group_id = ?")
-      .get(groupId) as { count?: number } | undefined;
-    return row?.count ?? 0;
-  } finally {
-    db.close();
-  }
+async function messageCountInGroup(groupId: string): Promise<number> {
+  const [row] = await queryMessage<{ count: number }>(
+    "SELECT COUNT(*)::int AS count FROM messages WHERE group_id = $1",
+    [groupId],
+  );
+  return row?.count ?? 0;
 }
 
 interface ModerationWarningDbRow {
@@ -432,19 +407,15 @@ interface ModerationWarningDbRow {
   revoked_at: number | null;
 }
 
-function moderationWarningsFor(authSub: string): ModerationWarningDbRow[] {
-  const db = openMessageDb();
-  try {
-    return db
-      .prepare(
-        `SELECT id, reason, issued_by, revoked_at
-         FROM moderation_warnings WHERE auth_sub = ?
-         ORDER BY created_at ASC, id ASC`,
-      )
-      .all(authSub) as unknown as ModerationWarningDbRow[];
-  } finally {
-    db.close();
-  }
+async function moderationWarningsFor(
+  authSub: string,
+): Promise<ModerationWarningDbRow[]> {
+  return queryMessage<ModerationWarningDbRow>(
+    `SELECT id, reason, issued_by, revoked_at
+     FROM moderation_warnings WHERE auth_sub = $1
+     ORDER BY created_at ASC, id ASC`,
+    [authSub],
+  );
 }
 
 function normalizedModerationVariant(term: string): string {
@@ -594,15 +565,11 @@ test("capability contract, signed-out gates, admin read-only surfaces, and old r
   expect(moderationClaimSchema).toContain('"acknowledge"');
 
   const adminSub = await getAdminSub();
-  const appDb = openAppDb();
-  try {
-    const role = appDb
-      .prepare("SELECT role FROM user_roles WHERE auth_sub = ?")
-      .get(adminSub) as { role?: string } | undefined;
-    expect(role?.role).toBe("admin");
-  } finally {
-    appDb.close();
-  }
+  const [role] = await queryApp<{ role?: string }>(
+    "SELECT role FROM user_roles WHERE auth_sub = $1",
+    [adminSub],
+  );
+  expect(role?.role).toBe("admin");
 
   await signInAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
   await page.goto("/admin/messages");
@@ -746,29 +713,23 @@ test("plaintext fresh direct conversations, metadata list, inbox transitions, an
   const conversationCards = page.locator("li.message-card .message-card-link");
   await expect(conversationCards).toHaveCount(2);
 
-  const msgDb = openMessageDb();
-  try {
-    const rows = msgDb
-      .prepare(
-        `SELECT id, content_protection, content_envelope, notification_path, group_id
-         FROM messages WHERE group_id = ? ORDER BY seq ASC`,
-      )
-      .all(firstGroupId) as Array<{
-      id: string;
-      content_protection: string;
-      content_envelope: string;
-      notification_path: string | null;
-      group_id: string;
-    }>;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.content_protection).toBe("plaintext");
-    expect(rows[0]!.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(rows[0]!.content_envelope).not.toContain(firstSubject);
-    expect(rows[0]!.content_envelope).not.toContain(firstBody);
-    expect(rows[0]!.notification_path).toBe(`/messages/${firstGroupId}`);
-  } finally {
-    msgDb.close();
-  }
+  const rows = await queryMessage<{
+    id: string;
+    content_protection: string;
+    content_envelope: string;
+    notification_path: string | null;
+    group_id: string;
+  }>(
+    `SELECT id, content_protection, content_envelope, notification_path, group_id
+     FROM messages WHERE group_id = $1 ORDER BY seq ASC`,
+    [firstGroupId],
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.content_protection).toBe("plaintext");
+  expect(rows[0]!.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
+  expect(rows[0]!.content_envelope).not.toContain(firstSubject);
+  expect(rows[0]!.content_envelope).not.toContain(firstBody);
+  expect(rows[0]!.notification_path).toBe(`/messages/${firstGroupId}`);
 
   const recipientPage = await page
     .context()
@@ -945,15 +906,11 @@ test("simultaneous sends and duplicate requests preserve both messages and dedup
       expect(result).toEqual({ status: 200, success: true, error: null });
     }
     await waitForGroupDeliveries(groupId, recipient.sub, 4);
-    const msgDb = openMessageDb();
-    try {
-      const row = msgDb
-        .prepare("SELECT COUNT(*) AS count FROM messages WHERE group_id = ?")
-        .get(groupId) as { count: number };
-      expect(row.count).toBe(4);
-    } finally {
-      msgDb.close();
-    }
+    const [countRow] = await queryMessage<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM messages WHERE group_id = $1",
+      [groupId],
+    );
+    expect(countRow?.count).toBe(4);
     await page.reload();
     await expect(
       page
@@ -1021,43 +978,34 @@ test("E2EE setup, two-phase group create, decrypt, restore, thread AAD, and unin
       page.locator(".message-body").getByText(rootBody, { exact: true }),
     ).toBeVisible();
 
-    const appDb = openAppDb();
-    try {
-      const wraps = appDb
-        .prepare(
-          "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = ? ORDER BY recipient_auth_sub",
-        )
-        .all(groupId) as Array<{ recipient_auth_sub: string }>;
-      expect(wraps.map((row) => row.recipient_auth_sub).sort()).toEqual(
-        [sender.sub, recipient.sub].sort(),
-      );
-    } finally {
-      appDb.close();
-    }
+    const wraps = await queryApp<{ recipient_auth_sub: string }>(
+      "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = $1 ORDER BY recipient_auth_sub",
+      [groupId],
+    );
+    expect(wraps.map((row) => row.recipient_auth_sub).sort()).toEqual(
+      [sender.sub, recipient.sub].sort(),
+    );
 
-    const msgDb = openMessageDb();
-    try {
-      const row = msgDb
-        .prepare(
-          `SELECT id, content_protection, content_envelope
-           FROM messages WHERE group_id = ? ORDER BY seq ASC LIMIT 1`,
-        )
-        .get(groupId) as
-        | { id: string; content_protection: string; content_envelope: string }
-        | undefined;
-      expect(row?.content_protection).toBe("e2ee");
-      expect(row?.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
-      expect(row!.content_envelope).not.toContain(rootSubject);
-      expect(row!.content_envelope).not.toContain(rootBody);
-      const raw = msgDb
-        .prepare("SELECT * FROM messages WHERE id = ?")
-        .get(row!.id) as Record<string, unknown>;
-      const serialized = JSON.stringify(raw);
-      expect(serialized).not.toContain(rootSubject);
-      expect(serialized).not.toContain(rootBody);
-    } finally {
-      msgDb.close();
-    }
+    const [row] = await queryMessage<{
+      id: string;
+      content_protection: string;
+      content_envelope: string;
+    }>(
+      `SELECT id, content_protection, content_envelope
+       FROM messages WHERE group_id = $1 ORDER BY seq ASC LIMIT 1`,
+      [groupId],
+    );
+    expect(row?.content_protection).toBe("e2ee");
+    expect(row?.content_envelope).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(row!.content_envelope).not.toContain(rootSubject);
+    expect(row!.content_envelope).not.toContain(rootBody);
+    const [raw] = await queryMessage<Record<string, unknown>>(
+      "SELECT * FROM messages WHERE id = $1",
+      [row!.id],
+    );
+    const serialized = JSON.stringify(raw);
+    expect(serialized).not.toContain(rootSubject);
+    expect(serialized).not.toContain(rootBody);
 
     await waitForGroupDeliveries(groupId, recipient.sub, 1);
     await recipientPage.goto(`/messages/${groupId}`);
@@ -1236,19 +1184,13 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
       .getByRole("button", { name: "I have stored it" })
       .click();
 
-    const appDb = openAppDb();
-    try {
-      const wraps = appDb
-        .prepare(
-          "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = ?",
-        )
-        .all(state.groupId) as Array<{ recipient_auth_sub: string }>;
-      expect(wraps.map((row) => row.recipient_auth_sub)).toEqual([
-        state.sender.sub,
-      ]);
-    } finally {
-      appDb.close();
-    }
+    const wraps = await queryApp<{ recipient_auth_sub: string }>(
+      "SELECT recipient_auth_sub FROM message_crypto_group_wraps WHERE group_id = $1",
+      [state.groupId],
+    );
+    expect(wraps.map((row) => row.recipient_auth_sub)).toEqual([
+      state.sender.sub,
+    ]);
 
     await recipientPage.goto(`/messages/${state.groupId}`);
     const missingText = await messageMainText(recipientPage);
@@ -1311,30 +1253,17 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
 
     // Deleting the E2EE conversation removes parent-held wraps and makes the
     // encrypted history permanently unrecoverable.
-    const newMessageDb = openMessageDb();
-    let newMessageId = "";
-    try {
-      const row = newMessageDb
-        .prepare(
-          "SELECT id FROM messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1",
-        )
-        .get(newGroupId) as { id?: string } | undefined;
-      expect(row?.id).toBeTruthy();
-      newMessageId = row!.id!;
-    } finally {
-      newMessageDb.close();
-    }
-    const wrapsBefore = openAppDb();
-    try {
-      const count = wrapsBefore
-        .prepare(
-          "SELECT COUNT(*) AS count FROM message_crypto_group_wraps WHERE group_id = ?",
-        )
-        .get(newGroupId) as { count: number };
-      expect(count.count).toBeGreaterThan(0);
-    } finally {
-      wrapsBefore.close();
-    }
+    const [newMessage] = await queryMessage<{ id: string }>(
+      "SELECT id FROM messages WHERE group_id = $1 ORDER BY seq DESC LIMIT 1",
+      [newGroupId],
+    );
+    expect(newMessage?.id).toBeTruthy();
+    const newMessageId = newMessage!.id;
+    const [wrapsBefore] = await queryApp<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM message_crypto_group_wraps WHERE group_id = $1",
+      [newGroupId],
+    );
+    expect(wrapsBefore?.count).toBeGreaterThan(0);
 
     let e2eeDeletePrompt = "";
     page.once("dialog", async (dialog) => {
@@ -1345,17 +1274,11 @@ test("P21 identity reset removes only caller wraps, keeps others, blocks repair,
     await expect(page).toHaveURL(/\/messages$/);
     expect(e2eeDeletePrompt).toBe(DELETED_E2EE_CONFIRM_MESSAGE);
 
-    const wrapsAfter = openAppDb();
-    try {
-      const count = wrapsAfter
-        .prepare(
-          "SELECT COUNT(*) AS count FROM message_crypto_group_wraps WHERE group_id = ?",
-        )
-        .get(newGroupId) as { count: number };
-      expect(count.count).toBe(0);
-    } finally {
-      wrapsAfter.close();
-    }
+    const [wrapsAfter] = await queryApp<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM message_crypto_group_wraps WHERE group_id = $1",
+      [newGroupId],
+    );
+    expect(wrapsAfter?.count).toBe(0);
 
     const wrapSetup = await page.request.get(
       `${appOrigin()}/api/messages/groups/${newGroupId}/wrap-setup`,
@@ -1462,23 +1385,18 @@ test("managed group admin read-only three-way access and sender-only failed fano
     page.locator(".message-body").getByText(body, { exact: true }),
   ).toBeVisible();
 
-  const msgDb = openMessageDb();
-  let messageId = "";
-  try {
-    const row = msgDb
-      .prepare(
-        "SELECT id, content_protection, content_envelope FROM messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1",
-      )
-      .get(groupId) as
-      | { id: string; content_protection: string; content_envelope: string }
-      | undefined;
-    expect(row?.content_protection).toBe("managed");
-    expect(row?.content_envelope).not.toContain(subject);
-    expect(row?.content_envelope).not.toContain(body);
-    messageId = row!.id;
-  } finally {
-    msgDb.close();
-  }
+  const [managedRow] = await queryMessage<{
+    id: string;
+    content_protection: string;
+    content_envelope: string;
+  }>(
+    "SELECT id, content_protection, content_envelope FROM messages WHERE group_id = $1 ORDER BY seq DESC LIMIT 1",
+    [groupId],
+  );
+  expect(managedRow?.content_protection).toBe("managed");
+  expect(managedRow?.content_envelope).not.toContain(subject);
+  expect(managedRow?.content_envelope).not.toContain(body);
+  const messageId = managedRow!.id;
   await waitForGroupDeliveries(groupId, member.sub, 1);
 
   const memberContext = await browser.newContext();
@@ -1536,7 +1454,7 @@ test("managed group admin read-only three-way access and sender-only failed fano
       adminPage.getByRole("heading", { name: "Message not found" }),
     ).toBeVisible();
 
-    markFanoutFailed(messageId);
+    await markFanoutFailed(messageId);
     await adminPage.goto("/admin/messages/groups");
     await expect(
       adminPage.getByRole("heading", {
@@ -1550,7 +1468,7 @@ test("managed group admin read-only three-way access and sender-only failed fano
     await adminContext.close();
   }
 
-  markFanoutFailed(messageId);
+  await markFanoutFailed(messageId);
   const adminSession = await loginAuthUser(ADMIN_USERNAME, ADMIN_PASSWORD);
   const adminCapability = await mintMessageCapability(
     adminSession.sessionToken,
@@ -1589,16 +1507,12 @@ test("managed group admin read-only three-way access and sender-only failed fano
   await page.getByRole("button", { name: "Retry failed fan-out" }).click();
   await expect
     .poll(
-      () => {
-        const db = openMessageDb();
-        try {
-          const job = db
-            .prepare("SELECT state FROM fanout_jobs WHERE message_id = ?")
-            .get(messageId) as { state?: string } | undefined;
-          return job?.state;
-        } finally {
-          db.close();
-        }
+      async () => {
+        const [job] = await queryMessage<{ state?: string }>(
+          "SELECT state FROM fanout_jobs WHERE message_id = $1",
+          [messageId],
+        );
+        return job?.state;
       },
       { timeout: 15_000 },
     )
@@ -1926,33 +1840,25 @@ test("recipient preferences, address verification preservation, metadata-only SM
     body: "Self body secret",
   });
   const selfGroupId = new URL(page.url()).pathname.split("/").pop() ?? "";
-  const db = openMessageDb();
-  try {
-    const selfMessage = db
-      .prepare(
-        "SELECT id FROM messages WHERE group_id = ? ORDER BY seq DESC LIMIT 1",
-      )
-      .get(selfGroupId) as { id?: string } | undefined;
-    const selfMessageId = selfMessage?.id;
-    expect(typeof selfMessageId).toBe("string");
-    if (selfMessageId === undefined) throw new Error("missing self message id");
-    const selfDeliveries = db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM deliveries WHERE message_id = ? AND recipient_auth_sub = ?",
-      )
-      .get(selfMessageId, recipient.sub) as { count: number };
-    expect(selfDeliveries.count).toBe(0);
-    const jobs = db
-      .prepare(
-        `SELECT COUNT(*) AS count FROM email_jobs e
-         JOIN deliveries d ON d.id = e.delivery_id
-         WHERE d.message_id = ? AND d.recipient_auth_sub = ? AND e.purpose = 'notification'`,
-      )
-      .get(selfMessageId, recipient.sub) as { count: number };
-    expect(jobs.count).toBe(0);
-  } finally {
-    db.close();
-  }
+  const [selfMessage] = await queryMessage<{ id?: string }>(
+    "SELECT id FROM messages WHERE group_id = $1 ORDER BY seq DESC LIMIT 1",
+    [selfGroupId],
+  );
+  const selfMessageId = selfMessage?.id;
+  expect(typeof selfMessageId).toBe("string");
+  if (selfMessageId === undefined) throw new Error("missing self message id");
+  const [selfDeliveries] = await queryMessage<{ count: number }>(
+    "SELECT COUNT(*)::int AS count FROM deliveries WHERE message_id = $1 AND recipient_auth_sub = $2",
+    [selfMessageId, recipient.sub],
+  );
+  expect(selfDeliveries?.count).toBe(0);
+  const [jobs] = await queryMessage<{ count: number }>(
+    `SELECT COUNT(*)::int AS count FROM email_jobs e
+     JOIN deliveries d ON d.id = e.delivery_id
+     WHERE d.message_id = $1 AND d.recipient_auth_sub = $2 AND e.purpose = 'notification'`,
+    [selfMessageId, recipient.sub],
+  );
+  expect(jobs?.count).toBe(0);
 
   // Managed group + thread notifications are metadata-only (group/thread prefs enabled).
   const groupSenderContext = await browser.newContext();
@@ -2004,29 +1910,23 @@ test("recipient preferences, address verification preservation, metadata-only SM
   // A failed email job appears in the admin list without exposing its
   // recipient address or links, and retry clears it from the failed list.
   const failedMarker = `e2e_failed_${runId}`;
-  const emailDb = openMessageDb();
-  try {
-    const job = emailDb
-      .prepare(
-        `SELECT id FROM email_jobs
-         WHERE purpose = 'notification' AND auth_sub = ? AND state = 'sent'
-         ORDER BY created_at DESC LIMIT 1`,
-      )
-      .get(recipient.sub) as { id?: string } | undefined;
-    expect(job?.id).toBeTruthy();
-    const updated = emailDb
-      .prepare(
-        `UPDATE email_jobs
-         SET state = 'failed', attempts = 3, next_attempt_at = NULL,
-             leased_until = NULL, claim_token = NULL, sent_at = NULL,
-             last_error = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(failedMarker, Math.floor(Date.now() / 1000), job!.id!);
-    expect(Number(updated.changes)).toBe(1);
-  } finally {
-    emailDb.close();
-  }
+  const [emailJob] = await queryMessage<{ id: string }>(
+    `SELECT id FROM email_jobs
+     WHERE purpose = 'notification' AND auth_sub = $1 AND state = 'sent'
+     ORDER BY created_at DESC LIMIT 1`,
+    [recipient.sub],
+  );
+  expect(emailJob?.id).toBeTruthy();
+  const updatedEmailJobs = await queryMessage<{ id: string }>(
+    `UPDATE email_jobs
+     SET state = 'failed', attempts = 3, next_attempt_at = NULL,
+         leased_until = NULL, claim_token = NULL, sent_at = NULL,
+         last_error = $1, updated_at = $2
+     WHERE id = $3
+     RETURNING id`,
+    [failedMarker, Math.floor(Date.now() / 1000), emailJob!.id],
+  );
+  expect(updatedEmailJobs).toHaveLength(1);
 
   const adminContext = await browser.newContext();
   try {
@@ -2145,56 +2045,50 @@ test("P19 board-style plaintext group with flat first-reply threads, group-less 
     nestedCard.getByText(`Replying to ${firstReplySubject}`),
   ).toBeVisible();
 
-  const msgDb = openMessageDb();
-  try {
-    const tables = msgDb
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-      )
-      .all() as Array<{ name: string }>;
-    expect(tables).toHaveLength(20);
-    const tableNames = tables.map((row) => row.name);
-    expect(tableNames).toContain("gc_run_state");
-    expect(
-      tableNames.some((name) => /board|conversation|nested/i.test(name)),
-    ).toBe(false);
-    const root = msgDb
-      .prepare(
-        "SELECT id, thread_id FROM messages WHERE group_id = ? AND thread_id IS NULL ORDER BY seq ASC LIMIT 1",
-      )
-      .get(groupId) as { id?: string; thread_id?: string | null } | undefined;
-    expect(root?.id).toBeTruthy();
-    expect(root?.thread_id).toBeNull();
-    const replies = msgDb
-      .prepare(
-        `SELECT id, thread_id, reply_to_message_id FROM messages
-         WHERE group_id = ? AND thread_id IS NOT NULL ORDER BY seq ASC`,
-      )
-      .all(groupId) as Array<{
-      id: string;
-      thread_id: string;
-      reply_to_message_id: string | null;
-    }>;
-    expect(replies).toHaveLength(3);
-    expect(new Set(replies.map((row) => row.thread_id)).size).toBe(1);
-    expect(replies[0]!.thread_id).toBe(threadId);
-    expect(replies[1]!.reply_to_message_id).toBe(root!.id);
-    expect(replies[2]!.reply_to_message_id).toBe(replies[0]!.id);
-    const threadRow = msgDb
-      .prepare("SELECT root_message_id, label FROM threads WHERE id = ?")
-      .get(threadId) as
-      { root_message_id?: string; label?: string | null } | undefined;
-    expect(threadRow?.root_message_id).toBe(root!.id);
-    expect(threadRow?.label).toBe("general");
-    const threadColumns = msgDb
-      .prepare("PRAGMA table_info(threads)")
-      .all() as Array<{ name: string }>;
-    expect(
-      threadColumns.some((column) => column.name === "content_protection"),
-    ).toBe(false);
-  } finally {
-    msgDb.close();
-  }
+  const tables = await queryMessage<{ name: string }>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name",
+  );
+  expect(tables).toHaveLength(20);
+  const tableNames = tables.map((row) => row.name);
+  expect(tableNames).toContain("gc_run_state");
+  expect(
+    tableNames.some((name) => /board|conversation|nested/i.test(name)),
+  ).toBe(false);
+  const [boardRoot] = await queryMessage<{
+    id: string;
+    thread_id: string | null;
+  }>(
+    "SELECT id, thread_id FROM messages WHERE group_id = $1 AND thread_id IS NULL ORDER BY seq ASC LIMIT 1",
+    [groupId],
+  );
+  expect(boardRoot?.id).toBeTruthy();
+  expect(boardRoot?.thread_id).toBeNull();
+  const replies = await queryMessage<{
+    id: string;
+    thread_id: string;
+    reply_to_message_id: string | null;
+  }>(
+    `SELECT id, thread_id, reply_to_message_id FROM messages
+     WHERE group_id = $1 AND thread_id IS NOT NULL ORDER BY seq ASC`,
+    [groupId],
+  );
+  expect(replies).toHaveLength(3);
+  expect(new Set(replies.map((row) => row.thread_id)).size).toBe(1);
+  expect(replies[0]!.thread_id).toBe(threadId);
+  expect(replies[1]!.reply_to_message_id).toBe(boardRoot!.id);
+  expect(replies[2]!.reply_to_message_id).toBe(replies[0]!.id);
+  const [threadRow] = await queryMessage<{
+    root_message_id: string;
+    label: string | null;
+  }>("SELECT root_message_id, label FROM threads WHERE id = $1", [threadId]);
+  expect(threadRow?.root_message_id).toBe(boardRoot!.id);
+  expect(threadRow?.label).toBe("general");
+  const threadColumns = await queryMessage<{ name: string }>(
+    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'threads'",
+  );
+  expect(
+    threadColumns.some((column) => column.name === "content_protection"),
+  ).toBe(false);
   await waitForGroupDeliveries(groupId, memberA.sub, 4);
 
   const memberContext = await browser.newContext();
@@ -2361,39 +2255,28 @@ test("admin broadcast auto-runner sends one plaintext message to all eligible no
   await waitForMessageFanout(messageId, "complete");
 
   const adminSub = await getAdminSub();
-  const db = openMessageDb();
-  let recipientDeliveryId = "";
-  try {
-    const row = db
-      .prepare(
-        "SELECT content_protection, content_envelope, sender_kind FROM messages WHERE id = ?",
-      )
-      .get(messageId) as
-      | {
-          content_protection: string;
-          content_envelope: string;
-          sender_kind: string;
-        }
-      | undefined;
-    expect(row?.content_protection).toBe("plaintext");
-    expect(row?.sender_kind).toBe("user");
-    expect(row?.content_envelope).not.toContain(subject);
-    const selfDelivery = db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM deliveries WHERE message_id = ? AND recipient_auth_sub = ?",
-      )
-      .get(messageId, adminSub) as { count: number };
-    expect(selfDelivery.count).toBe(0);
-    const recipientDelivery = db
-      .prepare(
-        "SELECT d.id FROM deliveries d WHERE d.message_id = ? AND d.recipient_auth_sub = ?",
-      )
-      .get(messageId, recipient.sub) as { id?: string } | undefined;
-    expect(recipientDelivery?.id).toBeTruthy();
-    recipientDeliveryId = recipientDelivery!.id!;
-  } finally {
-    db.close();
-  }
+  const [broadcastRow] = await queryMessage<{
+    content_protection: string;
+    content_envelope: string;
+    sender_kind: string;
+  }>(
+    "SELECT content_protection, content_envelope, sender_kind FROM messages WHERE id = $1",
+    [messageId],
+  );
+  expect(broadcastRow?.content_protection).toBe("plaintext");
+  expect(broadcastRow?.sender_kind).toBe("user");
+  expect(broadcastRow?.content_envelope).not.toContain(subject);
+  const [selfDelivery] = await queryMessage<{ count: number }>(
+    "SELECT COUNT(*)::int AS count FROM deliveries WHERE message_id = $1 AND recipient_auth_sub = $2",
+    [messageId, adminSub],
+  );
+  expect(selfDelivery?.count).toBe(0);
+  const [recipientDelivery] = await queryMessage<{ id?: string }>(
+    "SELECT d.id FROM deliveries d WHERE d.message_id = $1 AND d.recipient_auth_sub = $2",
+    [messageId, recipient.sub],
+  );
+  expect(recipientDelivery?.id).toBeTruthy();
+  const recipientDeliveryId = recipientDelivery!.id!;
 
   const readContext = await browser.newContext();
   try {
@@ -2544,15 +2427,15 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
       const plainGroupId =
         new URL(plainPage.url()).pathname.split("/").pop() ?? "";
       expect(plainGroupId).not.toBe("");
-      expect(messageCountInGroup(plainGroupId)).toBe(1);
+      expect(await messageCountInGroup(plainGroupId)).toBe(1);
 
       await attemptBlockedSend(
         plainPage,
         unique("Plain blocked"),
         `This plaintext mentions ${normalizedModerationVariant(blockTerm)} now.`,
       );
-      expect(messageCountInGroup(plainGroupId)).toBe(1);
-      expect(moderationWarningsFor(plainSender.sub)).toHaveLength(0);
+      expect(await messageCountInGroup(plainGroupId)).toBe(1);
+      expect(await moderationWarningsFor(plainSender.sub)).toHaveLength(0);
 
       // Manual admin warning: advisory banner and dismissal, no automatic source.
       const plainSenderRow = await findAdminUserRow(
@@ -2572,7 +2455,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
           timeout: 20_000,
         },
       );
-      const plainWarnings = moderationWarningsFor(plainSender.sub);
+      const plainWarnings = await moderationWarningsFor(plainSender.sub);
       expect(plainWarnings).toHaveLength(1);
       expect(plainWarnings[0]).toMatchObject({
         reason: plainWarningReason,
@@ -2600,7 +2483,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
       await expect(
         plainPage.getByRole("heading", { name: "Messaging moderation" }),
       ).toHaveCount(0);
-      expect(moderationWarningsFor(plainSender.sub)).toHaveLength(1);
+      expect(await moderationWarningsFor(plainSender.sub)).toHaveLength(1);
     } finally {
       await plainContext.close();
     }
@@ -2629,15 +2512,15 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
           .locator(".message-body")
           .getByText(managedInitialBody, { exact: true }),
       ).toBeVisible();
-      expect(messageCountInGroup(managedGroupId)).toBe(1);
+      expect(await messageCountInGroup(managedGroupId)).toBe(1);
 
       await attemptBlockedSend(
         managedPage,
         unique("Managed blocked"),
         `This managed message mentions ${normalizedModerationVariant(blockTerm)} now.`,
       );
-      expect(messageCountInGroup(managedGroupId)).toBe(1);
-      expect(moderationWarningsFor(managedSender.sub)).toHaveLength(0);
+      expect(await messageCountInGroup(managedGroupId)).toBe(1);
+      expect(await moderationWarningsFor(managedSender.sub)).toHaveLength(0);
 
       await managedPage.reload();
       await sendInConversation(
@@ -2645,8 +2528,8 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
         unique("Managed clean"),
         `This managed message is clean ${runId}.`,
       );
-      expect(messageCountInGroup(managedGroupId)).toBe(2);
-      expect(moderationWarningsFor(managedSender.sub)).toHaveLength(0);
+      expect(await messageCountInGroup(managedGroupId)).toBe(2);
+      expect(await moderationWarningsFor(managedSender.sub)).toHaveLength(0);
       await managedPage.goto("/messages");
       await expect(managedPage.locator(".moderation-banner")).toHaveCount(0);
     } finally {
@@ -2951,7 +2834,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
         unique("Banned target send"),
         "This send must be blocked by the active messaging ban.",
       );
-      expect(messageCountInGroup(targetGroupId)).toBe(1);
+      expect(await messageCountInGroup(targetGroupId)).toBe(1);
 
       // Auth account ban is separate: applying it revokes auth access while
       // leaving the messaging ban stored; lifting it does not lift messaging.
@@ -3011,7 +2894,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
         unique("Still banned target send"),
         "The auth unban must not lift the messaging ban.",
       );
-      expect(messageCountInGroup(targetGroupId)).toBe(1);
+      expect(await messageCountInGroup(targetGroupId)).toBe(1);
 
       const unbanRow = await findAdminUserRow(adminPage, target.username);
       await unbanRow.getByRole("button", { name: "Unban messaging" }).click();
@@ -3038,7 +2921,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
         unique("Target recovered"),
         recoveredBody,
       );
-      expect(messageCountInGroup(targetGroupId)).toBe(2);
+      expect(await messageCountInGroup(targetGroupId)).toBe(2);
       await expect(
         targetPage
           .locator(".message-body")
@@ -3067,8 +2950,8 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
     const e2eeEnvelope = `${e2eeEnvelopeSeed}${e2eePadding}`;
     expect(e2eeEnvelope).toContain(blockTerm);
     const e2eeGroupId = state.groupId;
-    const beforeE2eeMessages = messageCountInGroup(e2eeGroupId);
-    const beforeE2eeWarnings = moderationWarningsFor(state.sender.sub).length;
+    const beforeE2eeMessages = await messageCountInGroup(e2eeGroupId);
+    const beforeE2eeWarnings = (await moderationWarningsFor(state.sender.sub)).length;
     const senderSession = await loginAuthUser(
       state.sender.username,
       state.sender.password,
@@ -3091,24 +2974,20 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
       },
     });
     expect(e2eeAccepted.status, e2eeAccepted.text).toBe(201);
-    expect(messageCountInGroup(e2eeGroupId)).toBe(beforeE2eeMessages + 1);
-    expect(moderationWarningsFor(state.sender.sub)).toHaveLength(
+    expect(await messageCountInGroup(e2eeGroupId)).toBe(beforeE2eeMessages + 1);
+    expect(await moderationWarningsFor(state.sender.sub)).toHaveLength(
       beforeE2eeWarnings,
     );
-    const e2eeDb = openMessageDb();
-    try {
-      const row = e2eeDb
-        .prepare(
-          `SELECT content_protection, content_envelope FROM messages
-           WHERE group_id = ? ORDER BY seq DESC LIMIT 1`,
-        )
-        .get(e2eeGroupId) as
-        { content_protection: string; content_envelope: string } | undefined;
-      expect(row?.content_protection).toBe("e2ee");
-      expect(row?.content_envelope).toBe(e2eeEnvelope);
-    } finally {
-      e2eeDb.close();
-    }
+    const [e2eeRow] = await queryMessage<{
+      content_protection: string;
+      content_envelope: string;
+    }>(
+      `SELECT content_protection, content_envelope FROM messages
+       WHERE group_id = $1 ORDER BY seq DESC LIMIT 1`,
+      [e2eeGroupId],
+    );
+    expect(e2eeRow?.content_protection).toBe("e2ee");
+    expect(e2eeRow?.content_envelope).toBe(e2eeEnvelope);
 
     const e2eeRejected = await messageApiRaw(e2eePath, {
       method: "POST",
@@ -3122,7 +3001,7 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
     });
     expect(e2eeRejected.status).toBe(400);
     expect(apiErrorCode(e2eeRejected.body)).toBe("invalid_request");
-    expect(messageCountInGroup(e2eeGroupId)).toBe(beforeE2eeMessages + 1);
+    expect(await messageCountInGroup(e2eeGroupId)).toBe(beforeE2eeMessages + 1);
   } catch (error) {
     activeError = error;
     throw error;
@@ -3192,114 +3071,82 @@ test("block-word moderation, manual warnings, messaging bans, directory, and E2E
   }
 });
 
-test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site_config", () => {
-  const dir = mkdtempSync(join(tmpdir(), "e2e-auth-wipe-"));
-  const dbPath = join(dir, "app.db");
+test("auth wipe helper deletes all auth-sub-keyed app rows while preserving site_config", async () => {
+  const schema = `e2e_wipe_${randomBytes(6).toString("hex")}`;
   const authSub = "e2e-wipe-admin";
   const fingerprint = "a".repeat(64);
   const base64url22 = "A".repeat(22);
+  const client = new pg.Client({
+    connectionString: process.env.E2E_APP_DATABASE_URL,
+  });
+  await client.connect();
   try {
-    const seed = new DatabaseSync(dbPath);
-    try {
-      seed.exec(DDL);
-      seed
-        .prepare("INSERT INTO user_roles (auth_sub, role) VALUES (?, 'admin')")
-        .run(authSub);
-      seed
-        .prepare("INSERT INTO verified_identities (auth_sub) VALUES (?)")
-        .run(authSub);
-      seed
-        .prepare(
-          "INSERT INTO site_config (key, value) VALUES ('e2e-sentinel', 'preserve-me')",
-        )
-        .run();
-      seed
-        .prepare(
-          `INSERT INTO message_crypto_identities
-           (auth_sub, public_identity_json, fingerprint, suite, created_at)
-           VALUES (?, '{}', ?, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 1)`,
-        )
-        .run(authSub, fingerprint);
-      seed
-        .prepare(
-          `INSERT INTO message_crypto_backups
-           (auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
-            ciphertext, version, updated_at)
-           VALUES (?, ?, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 'PBKDF2-SHA-256',
-            600000, ?, ?, 'A', 1, 1)`,
-        )
-        .run(authSub, fingerprint, base64url22, "A".repeat(16));
-      seed
-        .prepare(
-          `INSERT INTO message_crypto_group_wraps
-           (group_id, recipient_auth_sub, suite, recipient_fingerprint,
-            ephemeral_public_key, nonce, wrapped_key, created_by_auth_sub, created_at)
-           VALUES ('g1', ?, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', ?,
-            ?, ?, ?, ?, 1)`,
-        )
-        .run(
-          authSub,
-          fingerprint,
-          "A".repeat(43),
-          "A".repeat(16),
-          "A".repeat(64),
-          authSub,
-        );
-      seed
-        .prepare(
-          `INSERT INTO message_prepared_sends
-           (auth_sub, route, idempotency_key, request_hash, content_protection,
-            content_envelope, created_at, expires_at)
-           VALUES (?, 'message.group.send', 'wipe-key', ?, 'plaintext', 'AAAA', 1, 2)`,
-        )
-        .run(authSub, fingerprint);
-    } finally {
-      seed.close();
-    }
+    await client.query(`CREATE SCHEMA ${schema}`);
+    await client.query(`SET search_path TO ${schema}`);
+    await client.query(DDL);
+    await client.query("INSERT INTO user_roles (auth_sub, role) VALUES ($1, 'admin')", [authSub]);
+    await client.query("INSERT INTO verified_identities (auth_sub) VALUES ($1)", [authSub]);
+    await client.query("INSERT INTO site_config (key, value) VALUES ('e2e-sentinel', 'preserve-me')");
+    await client.query(
+      `INSERT INTO message_crypto_identities
+       (auth_sub, public_identity_json, fingerprint, suite, created_at)
+       VALUES ($1, '{}', $2, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 1)`,
+      [authSub, fingerprint],
+    );
+    await client.query(
+      `INSERT INTO message_crypto_backups
+       (auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
+        ciphertext, version, updated_at)
+       VALUES ($1, $2, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', 'PBKDF2-SHA-256',
+        600000, $3, $4, 'A', 1, 1)`,
+      [authSub, fingerprint, base64url22, "A".repeat(16)],
+    );
+    await client.query(
+      `INSERT INTO message_crypto_group_wraps
+       (group_id, recipient_auth_sub, suite, recipient_fingerprint,
+        ephemeral_public_key, nonce, wrapped_key, created_by_auth_sub, created_at)
+       VALUES ('g1', $1, 'bcs1-x25519-ed25519-aes256gcm-hkdf-sha256', $2,
+        $3, $4, $5, $1, 1)`,
+      [authSub, fingerprint, "A".repeat(43), "A".repeat(16), "A".repeat(64)],
+    );
+    await client.query(
+      `INSERT INTO message_prepared_sends
+       (auth_sub, route, idempotency_key, request_hash, content_protection,
+        content_envelope, created_at, expires_at)
+       VALUES ($1, 'message.group.send', 'wipe-key', $2, 'plaintext', 'AAAA', 1, 2)`,
+      [authSub, fingerprint],
+    );
 
-    const wipe = new DatabaseSync(dbPath);
-    try {
-      wipe.exec("BEGIN IMMEDIATE");
-      for (const table of [
-        "message_prepared_sends",
-        "message_crypto_group_wraps",
-        "message_crypto_backups",
-        "message_crypto_identities",
-        "verified_identities",
-        "user_roles",
-      ]) {
-        wipe.exec(`DELETE FROM ${table}`);
-      }
-      wipe.exec("COMMIT");
-    } finally {
-      wipe.close();
+    await client.query("BEGIN");
+    for (const table of [
+      "message_prepared_sends",
+      "message_crypto_group_wraps",
+      "message_crypto_backups",
+      "message_crypto_identities",
+      "verified_identities",
+      "user_roles",
+    ]) {
+      await client.query(`DELETE FROM ${table}`);
     }
+    await client.query("COMMIT");
 
-    const after = new DatabaseSync(dbPath);
-    try {
-      for (const table of [
-        "user_roles",
-        "verified_identities",
-        "message_crypto_identities",
-        "message_crypto_backups",
-        "message_crypto_group_wraps",
-        "message_prepared_sends",
-      ]) {
-        const row = after
-          .prepare(`SELECT COUNT(*) AS count FROM ${table}`)
-          .get() as {
-          count: number;
-        };
-        expect(row.count, table).toBe(0);
-      }
-      const preserved = after
-        .prepare("SELECT value FROM site_config WHERE key = 'e2e-sentinel'")
-        .get() as { value?: string } | undefined;
-      expect(preserved?.value).toBe("preserve-me");
-    } finally {
-      after.close();
+    for (const table of [
+      "user_roles",
+      "verified_identities",
+      "message_crypto_identities",
+      "message_crypto_backups",
+      "message_crypto_group_wraps",
+      "message_prepared_sends",
+    ]) {
+      const result = await client.query(`SELECT COUNT(*)::int AS count FROM ${table}`);
+      expect(result.rows[0]?.count, table).toBe(0);
     }
+    const preserved = await client.query(
+      "SELECT value FROM site_config WHERE key = 'e2e-sentinel'",
+    );
+    expect(preserved.rows[0]?.value).toBe("preserve-me");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await client.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE").catch(() => undefined);
+    await client.end();
   }
 });

@@ -53,23 +53,22 @@ type AppUser struct {
 }
 
 type Server struct {
-	Cfg           config.Config
-	Store         *store.Store
-	Auth          *clients.AuthClient
-	Media         *clients.MediaClient
-	Speech        *clients.SpeechClient
-	Message       *clients.MessageClient
-	mux           *http.ServeMux
-	Logger        *slog.Logger
-	uploadLimiter *uploadLimiter
+	Cfg     config.Config
+	Store   *store.Store
+	Auth    *clients.AuthClient
+	Media   *clients.MediaClient
+	Speech  *clients.SpeechClient
+	Message *clients.MessageClient
+	mux     *http.ServeMux
+	Logger  *slog.Logger
 
 	maintenanceMu            sync.Mutex
 	maintenance              *maintenanceHandle
 	maintenanceTickMu        sync.Mutex
 	maintenancePoll          time.Duration
 	maintenanceMaxBatches    int
-	maintenanceNow           func() time.Time
-	maintenancePurge         func(context.Context, int64, int) (int64, error)
+	maintenanceStore         maintenanceStore
+	maintenanceIdentity      func() (owner, runID, claimToken string)
 	maintenanceFailureLogged bool
 }
 
@@ -90,7 +89,7 @@ func New(cfg config.Config, st *store.Store, authClient *clients.AuthClient, med
 	}
 	s := &Server{
 		Cfg: config.ApplyTimeoutDefaults(cfg), Store: st, Auth: authClient, Media: mediaClient, Speech: speechClient, Message: messageClient,
-		mux: http.NewServeMux(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), uploadLimiter: newUploadLimiter(),
+		mux: http.NewServeMux(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	s.registerRoutes()
 	return s

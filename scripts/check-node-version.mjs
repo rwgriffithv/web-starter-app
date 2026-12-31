@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const NODE_DOCKERFILE = path.join(REPO_ROOT, "web-deploy-env", "Dockerfile.ts-base");
+const NODE_DOCKERFILE = path.join(REPO_ROOT, "web-deploy-env", "docker", "Dockerfile.ts-base");
 
 function readText(file) {
   if (!fs.existsSync(file)) {
@@ -69,7 +69,7 @@ function main() {
   if (dockerVersion !== nvmrc) {
     fail(
       errors,
-      `web-deploy-env/Dockerfile.ts-base NODE_VERSION must be ${nvmrc}, found ${JSON.stringify(dockerVersion)}`,
+      `web-deploy-env/docker/Dockerfile.ts-base NODE_VERSION must be ${nvmrc}, found ${JSON.stringify(dockerVersion)}`,
     );
   }
 

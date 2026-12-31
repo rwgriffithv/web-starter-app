@@ -49,8 +49,8 @@ const features: Feature[] = [
     cta: "Open messages →",
   },
   {
-    title: "Isolated Service Data",
-    desc: "Each container mounts only its own data directory; app, media, auth, speech, and message never share a volume.",
+    title: "Shared PostgreSQL + Media Storage",
+    desc: "Each service owns a logical PostgreSQL database; durable media data is shared across replicas while scratch/tmp is excluded from backups.",
   },
   {
     title: "Hardened Containers",
@@ -62,7 +62,7 @@ const features: Feature[] = [
   },
   {
     title: "Verified Backups",
-    desc: "SQLite snapshots with checksum verification and rotation, restorable while services are stopped.",
+    desc: "Online PostgreSQL backups with manifest/checksum verification, media holds, and same-shape restore procedures.",
   },
   {
     title: "Health Checks",

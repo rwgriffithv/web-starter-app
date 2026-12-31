@@ -15,7 +15,7 @@ jobs, recipient preferences, block-word list, manual warnings, messaging bans,
 moderation directory aggregate, and audit history. The app owns identity/display
 resolution, roles, label configuration, UI behavior, E2EE/managed content
 crypto, transient moderation text extraction, bounded auth search/hydration for
-the directory, crypto/prepared-send SQLite tables, and broadcast operation
+the directory, crypto/prepared-send PostgreSQL tables, and broadcast operation
 records. Service schema, settings, moderation matching/bounds, cursor format, GC
 rules, and host verification are owned by
 [`web-deploy-env/docs/message-server.md`](../../web-deploy-env/docs/message-server.md).
@@ -59,7 +59,7 @@ rules, and host verification are owned by
 - **Managed** uses app-only `MESSAGE_CONTENT_KEY` plus the optional bounded
   previous-key ring configured only in `.env` and forwarded only to the app
   container. Variable/default comments and layering are owned by
-  [`web-deploy-env/templates/.env.example`](../../web-deploy-env/templates/.env.example)
+  [`web-deploy-env/deploy/compose/.env.example`](../../web-deploy-env/deploy/compose/.env.example)
   and [`configuration.md`](../architecture/configuration.md); key format, ring
   validation, encrypt/decrypt semantics, and startup failures are owned by
   `server/internal/config` and `server/internal/messages`; config-check
@@ -181,7 +181,7 @@ it when the layout unmounts.
 | `server/internal/http/messages_routes.go`, `admin_routes.go`                                            | Message and admin message HTTP handlers, authorization, same-origin checks, response envelopes                                                |
 | `server/internal/messages/`                                                                             | Message crypto protocol/codec, canonical JSON/AAD/envelope, shared conformance fixture, moderation extraction helpers                         |
 | `server/internal/clients/message.go`                                                                    | Server-only message service client, capability minting, normalized errors, bounded timeouts                                                   |
-| `server/internal/store/`                                                                                | App SQLite crypto identity/backup/group-wrap/prepared-send tables, CAS/cleanup, roles/site config                                             |
+| `server/internal/store/`                                                                                | App PostgreSQL crypto identity/backup/group-wrap/prepared-send tables, CAS/cleanup, roles/site config, maintenance/transition fencing         |
 | `server/internal/media/`, `server/internal/store/`                                                      | Bounded auth/media/manifest helpers used by message views                                                                                     |
 | `client/src/features/messages/`                                                                         | Feature API, types, stores, views, components, browser crypto/protocol helpers, drafts/moderation/sender helpers                              |
 | `client/src/lib/message-crypto-*.ts`, `message-drafts.ts`, `message-moderation.ts`, `message-sender.ts` | Client-safe pure/helper modules (protocol, browser crypto, drafts, moderation extraction, sender normalization)                               |
@@ -197,11 +197,18 @@ Exact GC run/status, admin email list/retry, and closed 15-key stats wire shapes
 are owned by
 [`web-deploy-env/docs/api-response-contracts.md`](../../web-deploy-env/docs/api-response-contracts.md).
 
-The parent BFF mirrors those contracts: `POST /api/admin/messages/gc` returns
-`202 {run}` and `GET /api/admin/messages/gc` returns `{run}` or `{run:null}`.
-The admin UI polls while running, issues one status
-probe after transient trigger failure, guards stale responses/unmounts, emits
-completion once per observed `runId`, and shows failed/interrupted copy.
+Statistics distinguish per-serving-replica counters/uptime/GC values from shared
+PostgreSQL database totals (messages, deliveries, addresses, preferences,
+tombstones, email jobs). The parent BFF mirrors those contracts:
+`POST /api/admin/messages/gc` returns `202 {run}` and
+`GET /api/admin/messages/gc` returns `{run}` or `{run:null}`.
+The admin UI polls while running, issues one status probe after transient eager
+failure, guards stale responses/unmounts, emits completion once per observed
+`runId`, and shows failed/interrupted copy. Parent maintenance leadership is
+serialized through a PostgreSQL advisory lock with a durable `maintenance_runs`
+row and per-batch fencing token, and expired prepared sends are purged in
+bounded DB-time batches; admin label/cap/broadcast writes use transactional
+PostgreSQL locks/CAS.
 Failed email jobs are read through
 `GET /api/admin/messages/email-jobs?state=failed&limit=&cursor=` (`{jobs,nextCursor}`)
 and retried through `POST /api/admin/messages/email-jobs/{id}/retry`
@@ -227,6 +234,7 @@ reaches the browser.
 ## Breaking Changes and Reset
 
 Breaking message/auth contract changes require a destructive auth + message
-data reset and cleanup of all `auth_sub`-keyed app rows; see
+data reset (guarded `--reset-schemas auth,message` / app reset as applicable)
+and cleanup of all `auth_sub`-keyed app rows; see
 [auth-initialization.md](../architecture/auth-initialization.md#destructive-auth-datacontract-reset-and-e2ee-cleanup).
 There is no migration or compatibility path.

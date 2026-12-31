@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/messages"
 )
@@ -30,16 +32,33 @@ type CryptoBackup struct {
 	ExpectedVersion     int
 }
 
+const cryptoIdentityColumns = `auth_sub, public_identity_json, fingerprint, suite,
+	EXTRACT(EPOCH FROM created_at)::bigint`
+
+const cryptoBackupColumns = `auth_sub, identity_fingerprint, suite, kdf, kdf_iterations,
+	salt, nonce, ciphertext, version, EXTRACT(EPOCH FROM updated_at)::bigint`
+
+func scanCryptoIdentity(row interface{ Scan(...any) error }) (CryptoIdentity, error) {
+	var v CryptoIdentity
+	err := row.Scan(&v.AuthSub, &v.PublicIdentityJSON, &v.Fingerprint, &v.Suite, &v.CreatedAt)
+	return v, err
+}
+
+func scanCryptoBackup(row interface{ Scan(...any) error }) (CryptoBackup, error) {
+	var v CryptoBackup
+	err := row.Scan(&v.AuthSub, &v.IdentityFingerprint, &v.Suite, &v.KDF, &v.KDFIterations,
+		&v.Salt, &v.Nonce, &v.Ciphertext, &v.Version, &v.UpdatedAt)
+	return v, err
+}
+
 func (s *Store) CryptoIdentity(ctx context.Context, authSub string) (*CryptoIdentity, error) {
 	if err := assertVisibleRef(authSub, "auth subject"); err != nil {
 		return nil, err
 	}
-	var v CryptoIdentity
-	err := s.db.QueryRowContext(ctx,
-		`SELECT auth_sub, public_identity_json, fingerprint, suite, created_at
-		 FROM message_crypto_identities WHERE auth_sub = ?`, authSub).
-		Scan(&v.AuthSub, &v.PublicIdentityJSON, &v.Fingerprint, &v.Suite, &v.CreatedAt)
-	if err == sql.ErrNoRows {
+	v, err := scanCryptoIdentity(s.db.QueryRowContext(ctx,
+		`SELECT `+cryptoIdentityColumns+`
+		 FROM message_crypto_identities WHERE auth_sub = $1`, authSub))
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -62,50 +81,53 @@ func (s *Store) CreateCryptoIdentity(ctx context.Context, v CryptoIdentity) (Cry
 	if err != nil {
 		return CryptoIdentity{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var created CryptoIdentity
+	conflict := false
+	err = s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		var createdAt int64
+		err := tx.QueryRowContext(ctx,
+			`INSERT INTO message_crypto_identities (auth_sub, public_identity_json, fingerprint, suite, created_at)
+			 VALUES ($1, $2, $3, $4, to_timestamp($5))
+			 ON CONFLICT (auth_sub) DO NOTHING
+			 RETURNING EXTRACT(EPOCH FROM created_at)::bigint`,
+			v.AuthSub, normalized.PublicIdentityJSON, normalized.Fingerprint, normalized.Suite, now).Scan(&createdAt)
+		if err == nil {
+			created = CryptoIdentity{
+				AuthSub: v.AuthSub, PublicIdentityJSON: normalized.PublicIdentityJSON,
+				Fingerprint: normalized.Fingerprint, Suite: normalized.Suite, CreatedAt: createdAt,
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		existing, err := scanCryptoIdentity(tx.QueryRowContext(ctx,
+			`SELECT `+cryptoIdentityColumns+`
+			 FROM message_crypto_identities WHERE auth_sub = $1 FOR UPDATE`, v.AuthSub))
+		if err != nil {
+			return err
+		}
+		created = existing
+		conflict = true
+		return nil
+	})
 	if err != nil {
 		return CryptoIdentity{}, err
 	}
-	defer tx.Rollback()
-	var existing CryptoIdentity
-	err = tx.QueryRowContext(ctx,
-		`SELECT auth_sub, public_identity_json, fingerprint, suite, created_at
-		 FROM message_crypto_identities WHERE auth_sub = ?`, v.AuthSub).
-		Scan(&existing.AuthSub, &existing.PublicIdentityJSON, &existing.Fingerprint, &existing.Suite, &existing.CreatedAt)
-	if err == nil {
-		return existing, ErrConflict
+	if conflict {
+		return created, ErrConflict
 	}
-	if err != sql.ErrNoRows {
-		return CryptoIdentity{}, err
-	}
-	newRow := CryptoIdentity{
-		AuthSub: v.AuthSub, PublicIdentityJSON: normalized.PublicIdentityJSON,
-		Fingerprint: normalized.Fingerprint, Suite: normalized.Suite, CreatedAt: now,
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO message_crypto_identities (auth_sub, public_identity_json, fingerprint, suite, created_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		newRow.AuthSub, newRow.PublicIdentityJSON, newRow.Fingerprint, newRow.Suite, newRow.CreatedAt); err != nil {
-		return CryptoIdentity{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return CryptoIdentity{}, err
-	}
-	return newRow, nil
+	return created, nil
 }
 
 func (s *Store) CryptoBackup(ctx context.Context, authSub string) (*CryptoBackup, error) {
 	if err := assertVisibleRef(authSub, "auth subject"); err != nil {
 		return nil, err
 	}
-	var v CryptoBackup
-	err := s.db.QueryRowContext(ctx,
-		`SELECT auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
-		        ciphertext, version, updated_at
-		 FROM message_crypto_backups WHERE auth_sub = ?`, authSub).
-		Scan(&v.AuthSub, &v.IdentityFingerprint, &v.Suite, &v.KDF, &v.KDFIterations,
-			&v.Salt, &v.Nonce, &v.Ciphertext, &v.Version, &v.UpdatedAt)
-	if err == sql.ErrNoRows {
+	v, err := scanCryptoBackup(s.db.QueryRowContext(ctx,
+		`SELECT `+cryptoBackupColumns+`
+		 FROM message_crypto_backups WHERE auth_sub = $1`, authSub))
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -151,55 +173,61 @@ func (s *Store) CreateInitialCryptoBackup(ctx context.Context, v CryptoBackup) (
 	if err != nil {
 		return CryptoBackup{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var row CryptoBackup
+	conflict := false
+	err = s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		var identityFingerprint string
+		err := tx.QueryRowContext(ctx,
+			`SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = $1 FOR UPDATE`, v.AuthSub).
+			Scan(&identityFingerprint)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrIdentityMissing
+		}
+		if err != nil {
+			return err
+		}
+		if v.IdentityFingerprint != "" && v.IdentityFingerprint != identityFingerprint {
+			return ErrFingerprintMismatch
+		}
+		meta, err := validateBackupMetadata(v.AuthSub, identityFingerprint, v.KDF, v.KDFIterations, v.Salt, v.Nonce, v.Ciphertext, 1)
+		if err != nil {
+			return err
+		}
+		var updatedAt int64
+		err = tx.QueryRowContext(ctx,
+			`INSERT INTO message_crypto_backups
+			 (auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce, ciphertext, version, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, to_timestamp($9))
+			 ON CONFLICT (auth_sub) DO NOTHING
+			 RETURNING EXTRACT(EPOCH FROM updated_at)::bigint`,
+			v.AuthSub, identityFingerprint, meta.Suite, meta.KDF, meta.KDFIterations,
+			meta.Salt, meta.Nonce, meta.Ciphertext, now).Scan(&updatedAt)
+		if err == nil {
+			row = CryptoBackup{
+				AuthSub: v.AuthSub, IdentityFingerprint: identityFingerprint, Suite: meta.Suite, KDF: meta.KDF,
+				KDFIterations: meta.KDFIterations, Salt: meta.Salt, Nonce: meta.Nonce,
+				Ciphertext: meta.Ciphertext, Version: 1, UpdatedAt: updatedAt,
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		existing, err := scanCryptoBackup(tx.QueryRowContext(ctx,
+			`SELECT `+cryptoBackupColumns+`
+			 FROM message_crypto_backups WHERE auth_sub = $1 FOR UPDATE`, v.AuthSub))
+		if err != nil {
+			return err
+		}
+		row = existing
+		conflict = true
+		return nil
+	})
 	if err != nil {
 		return CryptoBackup{}, err
 	}
-	defer tx.Rollback()
-	var identityFingerprint string
-	err = tx.QueryRowContext(ctx, `SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = ?`, v.AuthSub).Scan(&identityFingerprint)
-	if err == sql.ErrNoRows {
-		return CryptoBackup{}, ErrIdentityMissing
-	}
-	if err != nil {
-		return CryptoBackup{}, err
-	}
-	if v.IdentityFingerprint != "" && v.IdentityFingerprint != identityFingerprint {
-		return CryptoBackup{}, ErrFingerprintMismatch
-	}
-	meta, err := validateBackupMetadata(v.AuthSub, identityFingerprint, v.KDF, v.KDFIterations, v.Salt, v.Nonce, v.Ciphertext, 1)
-	if err != nil {
-		return CryptoBackup{}, err
-	}
-	var existing CryptoBackup
-	err = tx.QueryRowContext(ctx,
-		`SELECT auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
-		        ciphertext, version, updated_at
-		 FROM message_crypto_backups WHERE auth_sub = ?`, v.AuthSub).
-		Scan(&existing.AuthSub, &existing.IdentityFingerprint, &existing.Suite, &existing.KDF,
-			&existing.KDFIterations, &existing.Salt, &existing.Nonce, &existing.Ciphertext,
-			&existing.Version, &existing.UpdatedAt)
-	if err == nil {
-		return existing, ErrConflict
-	}
-	if err != sql.ErrNoRows {
-		return CryptoBackup{}, err
-	}
-	row := CryptoBackup{
-		AuthSub: v.AuthSub, IdentityFingerprint: identityFingerprint, Suite: meta.Suite, KDF: meta.KDF,
-		KDFIterations: meta.KDFIterations, Salt: meta.Salt, Nonce: meta.Nonce,
-		Ciphertext: meta.Ciphertext, Version: 1, UpdatedAt: now,
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO message_crypto_backups
-		 (auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce, ciphertext, version, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		row.AuthSub, row.IdentityFingerprint, row.Suite, row.KDF, row.KDFIterations, row.Salt,
-		row.Nonce, row.Ciphertext, row.Version, row.UpdatedAt); err != nil {
-		return CryptoBackup{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return CryptoBackup{}, err
+	if conflict {
+		return row, ErrConflict
 	}
 	return row, nil
 }
@@ -221,46 +249,44 @@ func (s *Store) UpdateCryptoBackup(ctx context.Context, v CryptoBackup) (bool, e
 	if err != nil {
 		return false, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	var identityFingerprint string
-	err = tx.QueryRowContext(ctx, `SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = ?`, v.AuthSub).Scan(&identityFingerprint)
-	if err == sql.ErrNoRows {
-		return false, ErrIdentityMissing
-	}
-	if err != nil {
-		return false, err
-	}
-	if v.IdentityFingerprint != "" && v.IdentityFingerprint != identityFingerprint {
-		return false, ErrFingerprintMismatch
-	}
 	nextVersion := expected + 1
-	meta, err := validateBackupMetadata(v.AuthSub, identityFingerprint, v.KDF, v.KDFIterations, v.Salt, v.Nonce, v.Ciphertext, nextVersion)
+	var updated bool
+	err = s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		var identityFingerprint string
+		err := tx.QueryRowContext(ctx,
+			`SELECT fingerprint FROM message_crypto_identities WHERE auth_sub = $1 FOR UPDATE`, v.AuthSub).
+			Scan(&identityFingerprint)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrIdentityMissing
+		}
+		if err != nil {
+			return err
+		}
+		if v.IdentityFingerprint != "" && v.IdentityFingerprint != identityFingerprint {
+			return ErrFingerprintMismatch
+		}
+		meta, err := validateBackupMetadata(v.AuthSub, identityFingerprint, v.KDF, v.KDFIterations, v.Salt, v.Nonce, v.Ciphertext, nextVersion)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE message_crypto_backups
+			 SET identity_fingerprint = $1, suite = $2, kdf = $3, kdf_iterations = $4,
+			     salt = $5, nonce = $6, ciphertext = $7, version = $8, updated_at = to_timestamp($9)
+			 WHERE auth_sub = $10 AND version = $11`,
+			identityFingerprint, meta.Suite, meta.KDF, meta.KDFIterations, meta.Salt, meta.Nonce,
+			meta.Ciphertext, nextVersion, now, v.AuthSub, expected)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		updated = n > 0
+		return nil
+	})
 	if err != nil {
 		return false, err
 	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE message_crypto_backups
-		 SET identity_fingerprint = ?, suite = ?, kdf = ?, kdf_iterations = ?,
-		     salt = ?, nonce = ?, ciphertext = ?, version = ?, updated_at = ?
-		 WHERE auth_sub = ? AND version = ?`,
-		identityFingerprint, meta.Suite, meta.KDF, meta.KDFIterations, meta.Salt, meta.Nonce,
-		meta.Ciphertext, nextVersion, now, v.AuthSub, expected)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		_ = tx.Rollback()
-		return false, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+	return updated, nil
 }
 
 // ResetCryptoIdentity atomically CAS-replaces identity/backup, deletes only
@@ -288,74 +314,76 @@ func (s *Store) ResetCryptoIdentity(ctx context.Context, input ResetCryptoIdenti
 	if err != nil {
 		return ResetCryptoIdentityResult{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var result ResetCryptoIdentityResult
+	err = s.withTx(ctx, 15*time.Second, func(tx *sql.Tx) error {
+		identity, identityErr := scanCryptoIdentity(tx.QueryRowContext(ctx,
+			`SELECT `+cryptoIdentityColumns+`
+			 FROM message_crypto_identities WHERE auth_sub = $1 FOR UPDATE`, input.AuthSub))
+		identityExists := identityErr == nil
+		if identityErr != nil && !errors.Is(identityErr, sql.ErrNoRows) {
+			return fmt.Errorf("read identity: %w", identityErr)
+		}
+		backup, backupErr := scanCryptoBackup(tx.QueryRowContext(ctx,
+			`SELECT `+cryptoBackupColumns+`
+			 FROM message_crypto_backups WHERE auth_sub = $1 FOR UPDATE`, input.AuthSub))
+		backupExists := backupErr == nil
+		if backupErr != nil && !errors.Is(backupErr, sql.ErrNoRows) {
+			return fmt.Errorf("read backup: %w", backupErr)
+		}
+		if !identityExists || !backupExists || identity.Fingerprint != input.ExpectedFingerprint || backup.Version != input.ExpectedBackupVersion {
+			result = ResetCryptoIdentityResult{Status: "conflict"}
+			if identityExists {
+				fp := identity.Fingerprint
+				result.CurrentFingerprint = &fp
+			}
+			if backupExists {
+				v := backup.Version
+				result.CurrentBackupVersion = &v
+			}
+			return nil
+		}
+		newIdentity := CryptoIdentity{
+			AuthSub: input.AuthSub, PublicIdentityJSON: normalized.PublicIdentityJSON,
+			Fingerprint: normalized.Fingerprint, Suite: normalized.Suite, CreatedAt: now,
+		}
+		newBackup := CryptoBackup{
+			AuthSub: input.AuthSub, IdentityFingerprint: normalized.Fingerprint, Suite: meta.Suite,
+			KDF: meta.KDF, KDFIterations: meta.KDFIterations, Salt: meta.Salt, Nonce: meta.Nonce,
+			Ciphertext: meta.Ciphertext, Version: nextVersion, UpdatedAt: now,
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE message_crypto_identities
+			 SET public_identity_json = $1, fingerprint = $2, suite = $3, created_at = to_timestamp($4)
+			 WHERE auth_sub = $5`,
+			newIdentity.PublicIdentityJSON, newIdentity.Fingerprint, newIdentity.Suite, now, input.AuthSub); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE message_crypto_backups
+			 SET identity_fingerprint = $1, suite = $2, kdf = $3, kdf_iterations = $4,
+			     salt = $5, nonce = $6, ciphertext = $7, version = $8, updated_at = to_timestamp($9)
+			 WHERE auth_sub = $10`,
+			newBackup.IdentityFingerprint, newBackup.Suite, newBackup.KDF, newBackup.KDFIterations,
+			newBackup.Salt, newBackup.Nonce, newBackup.Ciphertext, newBackup.Version, now, input.AuthSub); err != nil {
+			return err
+		}
+		deleted, err := tx.ExecContext(ctx,
+			"DELETE FROM message_crypto_group_wraps WHERE recipient_auth_sub = $1", input.AuthSub)
+		if err != nil {
+			return err
+		}
+		deletedWraps, _ := deleted.RowsAffected()
+		if _, err := tx.ExecContext(ctx,
+			"DELETE FROM message_prepared_sends WHERE auth_sub = $1", input.AuthSub); err != nil {
+			return err
+		}
+		result = ResetCryptoIdentityResult{
+			Status: "reset", Identity: newIdentity, Backup: newBackup, DeletedWraps: deletedWraps,
+		}
+		return nil
+	})
 	if err != nil {
 		return ResetCryptoIdentityResult{}, err
 	}
-	defer tx.Rollback()
-	var identity CryptoIdentity
-	identityErr := tx.QueryRowContext(ctx,
-		`SELECT auth_sub, public_identity_json, fingerprint, suite, created_at
-		 FROM message_crypto_identities WHERE auth_sub = ?`, input.AuthSub).
-		Scan(&identity.AuthSub, &identity.PublicIdentityJSON, &identity.Fingerprint, &identity.Suite, &identity.CreatedAt)
-	var backup CryptoBackup
-	backupErr := tx.QueryRowContext(ctx,
-		`SELECT auth_sub, identity_fingerprint, suite, kdf, kdf_iterations, salt, nonce,
-		        ciphertext, version, updated_at
-		 FROM message_crypto_backups WHERE auth_sub = ?`, input.AuthSub).
-		Scan(&backup.AuthSub, &backup.IdentityFingerprint, &backup.Suite, &backup.KDF,
-			&backup.KDFIterations, &backup.Salt, &backup.Nonce, &backup.Ciphertext,
-			&backup.Version, &backup.UpdatedAt)
-	identityExists := identityErr == nil
-	backupExists := backupErr == nil
-	if (identityErr != nil && identityErr != sql.ErrNoRows) || (backupErr != nil && backupErr != sql.ErrNoRows) {
-		return ResetCryptoIdentityResult{}, fmt.Errorf("read identity/backup: %w", firstErr(identityErr, backupErr))
-	}
-	if !identityExists || !backupExists || identity.Fingerprint != input.ExpectedFingerprint || backup.Version != input.ExpectedBackupVersion {
-		res := ResetCryptoIdentityResult{Status: "conflict"}
-		if identityExists {
-			fp := identity.Fingerprint
-			res.CurrentFingerprint = &fp
-		}
-		if backupExists {
-			v := backup.Version
-			res.CurrentBackupVersion = &v
-		}
-		return res, nil
-	}
-	newIdentity := CryptoIdentity{
-		AuthSub: input.AuthSub, PublicIdentityJSON: normalized.PublicIdentityJSON,
-		Fingerprint: normalized.Fingerprint, Suite: normalized.Suite, CreatedAt: now,
-	}
-	newBackup := CryptoBackup{
-		AuthSub: input.AuthSub, IdentityFingerprint: normalized.Fingerprint, Suite: meta.Suite,
-		KDF: meta.KDF, KDFIterations: meta.KDFIterations, Salt: meta.Salt, Nonce: meta.Nonce,
-		Ciphertext: meta.Ciphertext, Version: nextVersion, UpdatedAt: now,
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE message_crypto_identities SET public_identity_json = ?, fingerprint = ?, suite = ?, created_at = ? WHERE auth_sub = ?`,
-		newIdentity.PublicIdentityJSON, newIdentity.Fingerprint, newIdentity.Suite, newIdentity.CreatedAt, input.AuthSub); err != nil {
-		return ResetCryptoIdentityResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE message_crypto_backups SET identity_fingerprint = ?, suite = ?, kdf = ?, kdf_iterations = ?,
-		 salt = ?, nonce = ?, ciphertext = ?, version = ?, updated_at = ? WHERE auth_sub = ?`,
-		newBackup.IdentityFingerprint, newBackup.Suite, newBackup.KDF, newBackup.KDFIterations,
-		newBackup.Salt, newBackup.Nonce, newBackup.Ciphertext, newBackup.Version, newBackup.UpdatedAt, input.AuthSub); err != nil {
-		return ResetCryptoIdentityResult{}, err
-	}
-	deleted, err := tx.ExecContext(ctx, "DELETE FROM message_crypto_group_wraps WHERE recipient_auth_sub = ?", input.AuthSub)
-	if err != nil {
-		return ResetCryptoIdentityResult{}, err
-	}
-	deletedWraps, _ := deleted.RowsAffected()
-	if _, err := tx.ExecContext(ctx, "DELETE FROM message_prepared_sends WHERE auth_sub = ?", input.AuthSub); err != nil {
-		return ResetCryptoIdentityResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return ResetCryptoIdentityResult{}, err
-	}
-	return ResetCryptoIdentityResult{
-		Status: "reset", Identity: newIdentity, Backup: newBackup, DeletedWraps: deletedWraps,
-	}, nil
+	return result, nil
 }

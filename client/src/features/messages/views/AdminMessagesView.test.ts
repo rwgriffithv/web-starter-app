@@ -152,6 +152,10 @@ describe("AdminMessagesView", () => {
     expect(cards.get("GC completed")).toBe("23");
     expect(cards.get("GC failed")).toBe("24");
     expect(cards.get("GC interrupted")).toBe("25");
+    expect(wrapper.text()).toContain("Per-serving-replica counters");
+    expect(wrapper.text()).toContain("Shared database totals");
+    expect(wrapper.text()).toContain("only the replica that served this request");
+    expect(wrapper.text()).toContain("shared across replicas");
 
     const summary = wrapper.get('[aria-label="Cleanup status summary"]');
     expect(summary.text()).toContain("run-summary");

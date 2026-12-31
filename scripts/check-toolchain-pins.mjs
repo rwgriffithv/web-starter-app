@@ -156,7 +156,7 @@ if (!/^caddy:[0-9]+\.[0-9]+\.[0-9]+-alpine$/.test(templateArgs.CADDY_IMAGE ?? ""
 const goMod = read("server/go.mod");
 const goVersionMatch = goMod.match(/^go\s+(\d+\.\d+\.\d+)$/m);
 const goVersion = goVersionMatch?.[1];
-const devBaseGo = read("web-deploy-env/Dockerfile.dev-base").match(
+const devBaseGo = read("web-deploy-env/docker/Dockerfile.dev-base").match(
   /^ARG\s+GO_VERSION=(\d+\.\d+\.\d+)$/m,
 )?.[1];
 if (!goVersion) fail("server/go.mod must pin a full go X.Y.Z version");
@@ -169,7 +169,7 @@ if (goVersion && templateArgs.GO_IMAGE !== `golang:${goVersion}-trixie`) {
 }
 
 // Compose caddy base arg must agree with the selected template.
-const compose = read("web-deploy-env/templates/docker-compose.yml");
+const compose = read("web-deploy-env/deploy/compose/docker-compose.yml");
 const caddyArg = compose.match(/CADDY_IMAGE=\$\{CADDY_IMAGE:-([^}]+)\}/)?.[1];
 if (!caddyArg || caddyArg !== templateArgs.CADDY_IMAGE) {
   fail(
@@ -179,7 +179,9 @@ if (!caddyArg || caddyArg !== templateArgs.CADDY_IMAGE) {
 
 // Node pin agreement: .nvmrc / engines / toolkit ts-base.
 const nvmrc = read(".nvmrc").trim();
-const nodePin = read("web-deploy-env/Dockerfile.ts-base").match(/^ARG\s+NODE_VERSION=(\S+)$/m)?.[1];
+const nodePin = read("web-deploy-env/docker/Dockerfile.ts-base").match(
+  /^ARG\s+NODE_VERSION=(\S+)$/m,
+)?.[1];
 if (!nodePin) fail("toolkit Dockerfile.ts-base must declare NODE_VERSION");
 if (nvmrc !== nodePin) fail(`.nvmrc ${nvmrc} does not match toolkit NODE_VERSION ${nodePin}`);
 const major = nvmrc.split(".")[0];

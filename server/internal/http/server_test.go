@@ -20,6 +20,7 @@ import (
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
 	"github.com/rwgriffithv/web-starter-app/server/internal/config"
 	"github.com/rwgriffithv/web-starter-app/server/internal/store"
+	"github.com/rwgriffithv/web-starter-app/server/internal/testdb"
 )
 
 type authTestState struct {
@@ -111,9 +112,15 @@ func newAuthTestServer(t *testing.T, state *authTestState) *httptest.Server {
 
 func openHTTPTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:" + filepath.Join(t.TempDir(), "app", "http.db"))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	st, err := store.Open(ctx, store.Options{DSN: testdb.DSN(t)})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
+	}
+	if err := st.Startup(ctx, nil); err != nil {
+		_ = st.Close()
+		t.Fatalf("startup store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st
@@ -128,7 +135,7 @@ func newHTTPTestServer(t *testing.T, authURL string, st *store.Store) *Server {
 		authURL = "http://127.0.0.1:1"
 	}
 	cfg := config.Config{
-		AppName: "ContractApp", DatabaseURL: "file:" + st.Path(),
+		AppName: "ContractApp", DatabaseURL: "postgres://test/test",
 		AuthServiceURL: authURL, AuthAPIToken: "auth-token", AuthClientID: "app",
 		MediaServiceURL: "http://127.0.0.1:1", MessageServiceURL: "", SpeechServiceURL: "",
 	}
@@ -439,7 +446,7 @@ func TestSessionAdminGuardsCookieLogoutAndClearing(t *testing.T) {
 		body = decodeBody(t, rec)
 		if tc.status == http.StatusOK {
 			data := body["data"].(map[string]any)
-			if body["success"] != true || data["siteName"] != "ContractApp" || data["databasePath"] != st.Path() {
+			if body["success"] != true || data["siteName"] != "ContractApp" || data["databasePath"] != nil {
 				t.Fatalf("admin settings body = %+v", body)
 			}
 		} else if body["success"] != false || body["error"] != tc.code {

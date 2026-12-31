@@ -7,14 +7,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	appauth "github.com/rwgriffithv/web-starter-app/server/internal/auth"
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
 	"github.com/rwgriffithv/web-starter-app/server/internal/config"
 	"github.com/rwgriffithv/web-starter-app/server/internal/store"
+	"github.com/rwgriffithv/web-starter-app/server/internal/testdb"
 )
 
 func writeMessagesTestJSON(w http.ResponseWriter, status int, payload any) {
@@ -65,15 +66,21 @@ func newMessagesTestAuthServer(t *testing.T) *httptest.Server {
 func newMessagesTestServer(t *testing.T, messageHandler http.Handler) (*Server, *store.Store) {
 	t.Helper()
 	authServer := newMessagesTestAuthServer(t)
-	st, err := store.Open("file:" + filepath.Join(t.TempDir(), "app", "http.db"))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	st, err := store.Open(ctx, store.Options{DSN: testdb.DSN(t)})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
+	}
+	if err := st.Startup(ctx, nil); err != nil {
+		_ = st.Close()
+		t.Fatalf("startup store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	messageServer := httptest.NewServer(messageHandler)
 	t.Cleanup(messageServer.Close)
 	cfg := config.Config{
-		AppName: "ContractApp", DatabaseURL: "file:" + st.Path(),
+		AppName: "ContractApp", DatabaseURL: "postgres://test/test",
 		AuthServiceURL: authServer.URL, AuthAPIToken: "auth-token", AuthClientID: "app",
 		MediaServiceURL: "http://127.0.0.1:1", SpeechServiceURL: "",
 		MessageServiceURL: messageServer.URL, MessageAPIToken: "message-token",

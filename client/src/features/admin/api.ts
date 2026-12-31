@@ -19,7 +19,6 @@ export interface DashboardData {
 
 export interface AdminSettingsData {
   siteName: string;
-  databasePath: string | null;
 }
 
 function invalidResponse(): never {
@@ -166,14 +165,7 @@ export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardDat
 
 function parseAdminSettings(value: unknown): AdminSettingsData {
   if (!isRecord(value) || !isString(value.siteName)) invalidResponse();
-  const databasePath = isString(value.databasePath)
-    ? value.databasePath
-    : isString(value.database)
-      ? value.database
-      : isString(value.databaseUrl)
-        ? value.databaseUrl.replace(/^file:/, "")
-        : null;
-  return { siteName: value.siteName, databasePath };
+  return { siteName: value.siteName };
 }
 
 export async function fetchAdminSettings(signal?: AbortSignal): Promise<AdminSettingsData> {

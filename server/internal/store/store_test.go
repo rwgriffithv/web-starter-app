@@ -7,7 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/rwgriffithv/web-starter-app/server/internal/testdb"
 )
 
 type cryptoVectorFixture struct {
@@ -38,76 +42,66 @@ func loadCryptoVectors(t *testing.T) cryptoVectorFixture {
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "app", "test.db")
-	st, err := Open("file:" + path)
+	return openTestStoreDSN(t, testdb.DSN(t))
+}
+
+func openTestStoreDSN(t *testing.T, dsn string) *Store {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	st, err := Open(ctx, Options{DSN: dsn})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
+	}
+	if err := st.Startup(ctx, nil); err != nil {
+		_ = st.Close()
+		t.Fatalf("startup store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
 
-func TestOpenAppliesRecipeAndPermissions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", "app.db")
-	st, err := Open("file:" + path + "?mode=rwc")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-
+func TestOpenValidationAndStartupSchema(t *testing.T) {
 	ctx := context.Background()
-	var journal, sync, foreignKeys, busyTimeout string
-	if err := st.DB().QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
-		t.Fatalf("journal_mode: %v", err)
+	if _, err := Open(ctx, Options{}); err == nil {
+		t.Fatal("empty DSN was accepted")
 	}
-	if err := st.DB().QueryRowContext(ctx, "PRAGMA synchronous").Scan(&sync); err != nil {
-		t.Fatalf("synchronous: %v", err)
+	if _, err := Open(ctx, Options{DSN: "file:data/app/sqlite/dev.db"}); err == nil {
+		t.Fatal("SQLite DSN was accepted")
 	}
-	if err := st.DB().QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
-		t.Fatalf("foreign_keys: %v", err)
+	if _, err := Open(ctx, Options{DSN: testdb.DSN(t), MaxOpenConns: 1, MaxIdleConns: 2}); err == nil {
+		t.Fatal("MaxIdleConns > MaxOpenConns was accepted")
 	}
-	if err := st.DB().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
-		t.Fatalf("busy_timeout: %v", err)
-	}
-	if journal != "wal" || sync != "1" || foreignKeys != "1" || busyTimeout != "5000" {
-		t.Fatalf("pragmas = journal=%q synchronous=%q foreign_keys=%q busy_timeout=%q", journal, sync, foreignKeys, busyTimeout)
-	}
-	if info, err := os.Stat(filepath.Dir(path)); err != nil || info.Mode().Perm() != 0o770 {
-		t.Fatalf("database directory mode = %v err=%v", info.Mode().Perm(), err)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o660 {
-		t.Fatalf("database file mode = %v err=%v", info.Mode().Perm(), err)
+	dsn := testdb.DSN(t)
+	st := openTestStoreDSN(t, dsn)
+	// Startup is idempotent and safe to rerun after another instance.
+	second := openTestStoreDSN(t, dsn)
+	if err := second.Startup(ctx, nil); err != nil {
+		t.Fatalf("second startup: %v", err)
 	}
 	for _, table := range []string{
 		"user_roles", "verified_identities", "site_config", "message_crypto_identities",
 		"message_crypto_backups", "message_crypto_group_wraps", "message_prepared_sends",
+		"rate_limit_buckets", "maintenance_status", "admin_removal_lease",
 	} {
-		var name string
-		if err := st.DB().QueryRowContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&name); err != nil {
-			t.Fatalf("missing table %s: %v", table, err)
+		var count int
+		if err := st.DB().QueryRowContext(ctx,
+			`SELECT count(*) FROM information_schema.tables
+			 WHERE table_schema = current_schema() AND table_name = $1`, table).Scan(&count); err != nil {
+			t.Fatalf("check table %s: %v", table, err)
+		}
+		if count != 1 {
+			t.Fatalf("table %s count = %d, want 1", table, count)
 		}
 	}
-}
-
-func TestDatabasePath(t *testing.T) {
-	for _, tc := range []struct {
-		raw  string
-		want string
-		ok   bool
-	}{
-		{"file:/data/app.db", "/data/app.db", true},
-		{"file:/data/app.db?cache=shared", "/data/app.db", true},
-		{"file:relative.db", "relative.db", true},
-		{"", "", false},
-		{"file:", "", false},
-	} {
-		got, err := DatabasePath(tc.raw)
-		if tc.ok && (err != nil || got != tc.want) {
-			t.Errorf("DatabasePath(%q) = %q, %v; want %q", tc.raw, got, err, tc.want)
-		}
-		if !tc.ok && err == nil {
-			t.Errorf("DatabasePath(%q) succeeded; want error", tc.raw)
-		}
+	var schemaVersions int
+	if err := st.DB().QueryRowContext(ctx,
+		`SELECT count(*) FROM information_schema.tables
+		 WHERE table_schema = current_schema() AND table_name = 'schema_version'`).Scan(&schemaVersions); err != nil {
+		t.Fatal(err)
+	}
+	if schemaVersions != 0 {
+		t.Fatal("schema_version table must not exist")
 	}
 }
 
@@ -267,10 +261,11 @@ func TestCryptoIdentityBackupPreparedSendAndWraps(t *testing.T) {
 	reserve := ReservePreparedSendInput{
 		AuthSub: "sub-a", Route: "send", IdempotencyKey: "idem-1",
 		RequestHash: strings.Repeat("a", 64), ContentProtection: "plaintext",
-		ContentEnvelope: envelope, NotificationPath: &path, Now: 1000, TTLSeconds: 60,
+		ContentEnvelope: envelope, NotificationPath: &path, TTLSeconds: 60,
 	}
 	reserved, err := st.ReservePreparedSend(ctx, reserve)
-	if err != nil || reserved.Status != "reserved" || reserved.Prepared.NotificationPath == nil {
+	if err != nil || reserved.Status != "reserved" || reserved.Prepared.NotificationPath == nil ||
+		reserved.Prepared.ExpiresAt <= reserved.Prepared.CreatedAt {
 		t.Fatalf("reserve = %+v err=%v", reserved, err)
 	}
 	reused, err := st.ReservePreparedSend(ctx, reserve)
@@ -282,12 +277,23 @@ func TestCryptoIdentityBackupPreparedSendAndWraps(t *testing.T) {
 	if got, err := st.ReservePreparedSend(ctx, conflict); err != nil || got.Status != "conflict" {
 		t.Fatalf("conflict = %+v err=%v", got, err)
 	}
-	expired := reserve
-	expired.Now = 1060
-	if got, err := st.ReservePreparedSend(ctx, expired); err != nil || got.Status != "expired" {
-		t.Fatalf("expired = %+v err=%v", got, err)
+	if _, err := st.DB().ExecContext(ctx,
+		`UPDATE message_prepared_sends
+		 SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'
+		 WHERE auth_sub = 'sub-a' AND route = 'send' AND idempotency_key = 'idem-1'`); err != nil {
+		t.Fatal(err)
 	}
-	purged, err := st.PurgeExpiredPreparedSends(ctx, 1060+PreparedSendExpiredRetentionSeconds+1)
+	expired, err := st.ReservePreparedSend(ctx, reserve)
+	if err != nil || expired.Status != "expired" {
+		t.Fatalf("expired = %+v err=%v", expired, err)
+	}
+	if _, err := st.DB().ExecContext(ctx,
+		`UPDATE message_prepared_sends
+		 SET created_at = now() - interval '90 days', expires_at = now() - interval '61 days'
+		 WHERE auth_sub = 'sub-a' AND route = 'send' AND idempotency_key = 'idem-1'`); err != nil {
+		t.Fatal(err)
+	}
+	purged, err := st.PurgeExpiredPreparedSends(ctx)
 	if err != nil || purged != 1 {
 		t.Fatalf("purge = %d, %v", purged, err)
 	}
@@ -322,5 +328,146 @@ func TestCryptoIdentityBackupPreparedSendAndWraps(t *testing.T) {
 	coverage, err := st.CryptoGroupWrapCoverage(ctx, "group-1", []string{"sub-a", "sub-b"})
 	if err != nil || coverage.Complete || coverage.Present != 1 || coverage.MissingCount != 1 || coverage.StaleCount != 0 {
 		t.Fatalf("coverage = %+v err=%v", coverage, err)
+	}
+}
+
+func TestPreparedSendConcurrentReserveSingleInsert(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	fixture := loadCryptoVectors(t)
+	input := ReservePreparedSendInput{
+		AuthSub: "sub-a", Route: "send", IdempotencyKey: "concurrent",
+		RequestHash: strings.Repeat("a", 64), ContentProtection: "plaintext",
+		ContentEnvelope: fixture.PlaintextEnvelopes[0].ExpectedEnvelope, TTLSeconds: 60,
+	}
+	var wg sync.WaitGroup
+	statuses := make(chan string, 8)
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, err := st.ReservePreparedSend(ctx, input)
+			if err != nil {
+				errs <- err
+				return
+			}
+			statuses <- result.Status
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	close(errs)
+	for err := range errs {
+		t.Fatalf("reserve error: %v", err)
+	}
+	reserved, reused := 0, 0
+	for status := range statuses {
+		switch status {
+		case "reserved":
+			reserved++
+		case "reused":
+			reused++
+		default:
+			t.Fatalf("unexpected status %q", status)
+		}
+	}
+	if reserved != 1 || reused != 7 {
+		t.Fatalf("reserved=%d reused=%d, want 1/7", reserved, reused)
+	}
+	var rows int
+	if err := st.DB().QueryRowContext(ctx,
+		`SELECT count(*) FROM message_prepared_sends WHERE idempotency_key = 'concurrent'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("rows = %d, want 1", rows)
+	}
+}
+
+func TestUploadCapabilityLimiterSharedNoWriteRejections(t *testing.T) {
+	dsn := testdb.DSN(t)
+	st := openTestStoreDSN(t, dsn)
+	other := openTestStoreDSN(t, dsn)
+	ctx := context.Background()
+	first, err := st.HitUploadCapabilityLimit(ctx, "sub-user", 1, 60000)
+	if err != nil || !first.Allowed || first.RetryAfterSeconds != 0 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	rejected, err := other.HitUploadCapabilityLimit(ctx, "sub-user", 1, 60000)
+	if err != nil || rejected.Allowed || rejected.RetryAfterSeconds < 1 {
+		t.Fatalf("second = %+v, %v", rejected, err)
+	}
+	var count int
+	if err := st.DB().QueryRowContext(ctx,
+		`SELECT count FROM rate_limit_buckets WHERE scope = 'upload_capability' AND key = 'sub-user'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("rejection mutated counter to %d", count)
+	}
+	fresh, err := other.HitUploadCapabilityLimit(ctx, "sub-other", 1, 60000)
+	if err != nil || !fresh.Allowed {
+		t.Fatalf("other user = %+v, %v", fresh, err)
+	}
+}
+
+func TestAdminRemovalLeaseSerializesAndEvictsExpiredHolder(t *testing.T) {
+	dsn := testdb.DSN(t)
+	st := openTestStoreDSN(t, dsn)
+	other := openTestStoreDSN(t, dsn)
+	ctx := context.Background()
+
+	lease, err := st.AcquireAdminRemovalLease(ctx, "owner-a", "token-a")
+	if err != nil {
+		t.Fatalf("acquire lease: %v", err)
+	}
+	if err := st.FencedTransitionCheck(ctx, "token-a"); err != nil {
+		t.Fatalf("fence check: %v", err)
+	}
+	shortCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if _, err := other.AcquireAdminRemovalLease(shortCtx, "owner-b", "token-b"); !errors.Is(err, ErrLockBusy) && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("concurrent acquire err = %v, want busy/deadline", err)
+	}
+	if _, err := st.DB().ExecContext(ctx,
+		`UPDATE admin_removal_lease SET lease_expires_at = now() - interval '1 second' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FencedTransitionCheck(ctx, "token-a"); !errors.Is(err, ErrAdminLeaseLost) {
+		t.Fatalf("expired fence check = %v, want ErrAdminLeaseLost", err)
+	}
+	if err := st.DeleteUserRoleAndVerificationFenced(ctx, "token-a", "sub-a"); !errors.Is(err, ErrAdminLeaseLost) {
+		t.Fatalf("fenced delete = %v, want ErrAdminLeaseLost", err)
+	}
+	evicted, err := other.AcquireAdminRemovalLease(ctx, "owner-b", "token-b")
+	if err != nil {
+		t.Fatalf("acquire after expiry/eviction: %v", err)
+	}
+	defer other.ReleaseAdminRemovalLease(evicted)
+	defer st.ReleaseAdminRemovalLease(lease)
+	if err := st.SetUserRole(ctx, "sub-a", RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.DeleteUserRoleAndVerificationFenced(ctx, "token-b", "sub-a"); err != nil {
+		t.Fatalf("fenced delete with new token: %v", err)
+	}
+	if role, err := st.UserRole(ctx, "sub-a"); err != nil || role != RoleGuest {
+		t.Fatalf("role after fenced delete = %q, %v", role, err)
+	}
+}
+
+func TestLockKeysAreNamespaced(t *testing.T) {
+	if StartupLockKey == GCLeaderLockKey || GCLeaderLockKey == AdminRemovalLockKey || StartupLockKey == AdminRemovalLockKey {
+		t.Fatal("fixed lock class keys collide")
+	}
+	if ObjectLockKey("a", "x") != ObjectLockKey("a", "x") {
+		t.Fatal("object lock key is not deterministic")
+	}
+	if ObjectLockKey("a", "x") == ObjectLockKey("b", "x") || ObjectLockKey("a", "x") == ObjectLockKey("a", "y") {
+		t.Fatal("object lock classes/objects collide")
+	}
+	if len(GlobalRowLockOrder) == 0 {
+		t.Fatal("row lock order is undocumented")
 	}
 }

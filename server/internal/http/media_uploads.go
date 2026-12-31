@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rwgriffithv/web-starter-app/server/internal/clients"
@@ -27,74 +26,6 @@ const (
 	unsupportedType   = "Unsupported media type. Use JPEG, PNG, WebP, or AVIF for images, or MP4, WebM, or MOV for video."
 	onlyMediaKindsMsg = "only images and videos are allowed"
 )
-
-type uploadLimitWindow struct {
-	count   int
-	resetAt int64
-}
-
-type uploadLimiter struct {
-	mu      sync.Mutex
-	windows map[string]uploadLimitWindow
-}
-
-func newUploadLimiter() *uploadLimiter {
-	return &uploadLimiter{windows: make(map[string]uploadLimitWindow)}
-}
-
-type uploadLimitResult struct {
-	allowed           bool
-	retryAfterSeconds int64
-}
-
-func (l *uploadLimiter) check(userSub string, limit int, window time.Duration, now time.Time) uploadLimitResult {
-	if limit < 1 {
-		limit = 1
-	}
-	if window <= 0 {
-		window = time.Minute
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	nowMs := now.UnixMilli()
-	if len(l.windows) >= mediaUploadMaxWindow {
-		for key, entry := range l.windows {
-			if entry.resetAt <= nowMs {
-				delete(l.windows, key)
-			}
-		}
-		for len(l.windows) >= mediaUploadMaxWindow {
-			evicted := false
-			for key := range l.windows {
-				if key == userSub {
-					continue
-				}
-				delete(l.windows, key)
-				evicted = true
-				break
-			}
-			if !evicted {
-				break
-			}
-		}
-	}
-	existing, ok := l.windows[userSub]
-	if !ok || existing.resetAt <= nowMs {
-		l.windows[userSub] = uploadLimitWindow{count: 1, resetAt: nowMs + window.Milliseconds()}
-		return uploadLimitResult{allowed: true}
-	}
-	existing.count++
-	l.windows[userSub] = existing
-	if existing.count <= limit {
-		return uploadLimitResult{allowed: true}
-	}
-	retryMs := existing.resetAt - nowMs
-	retry := (retryMs + 999) / 1000
-	if retry < 1 {
-		retry = 1
-	}
-	return uploadLimitResult{allowed: false, retryAfterSeconds: retry}
-}
 
 func uploadErrorMessage(err error) (int, string) {
 	se, ok := clients.IsServiceError(err)
@@ -289,10 +220,15 @@ func (s *Server) handleAdminMediaUploadCapability(w http.ResponseWriter, r *http
 		writePlainError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	window := time.Duration(s.Cfg.MediaUploadWindowMillis) * time.Millisecond
-	limit := s.uploadLimiter.check(user.Sub, s.Cfg.MediaUploadCapabilitiesPerUser, window, time.Now())
-	if !limit.allowed {
-		w.Header().Set("Retry-After", strconv.FormatInt(limit.retryAfterSeconds, 10))
+	limit, err := s.Store.HitUploadCapabilityLimit(r.Context(), user.Sub,
+		s.Cfg.MediaUploadCapabilitiesPerUser, s.Cfg.MediaUploadWindowMillis)
+	if err != nil {
+		s.Logger.Warn("upload capability limiter unavailable")
+		writePlainError(w, http.StatusServiceUnavailable, "upload_capability_failed")
+		return
+	}
+	if !limit.Allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(limit.RetryAfterSeconds))
 		writePlainError(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
