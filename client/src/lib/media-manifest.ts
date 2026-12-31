@@ -104,15 +104,19 @@ function isPositiveInteger(value: unknown): value is number {
 }
 
 function isMediaDerivativeStatus(value: unknown): value is MediaDerivativeStatus {
-  return isString(value) && DERIVATIVE_STATUSES.includes(value as MediaDerivativeStatus);
+  return DERIVATIVE_STATUSES.some((status) => status === value);
 }
 
 function isMediaVideoVariant(value: unknown): value is MediaVideoVariant {
-  return isString(value) && VIDEO_VARIANTS.includes(value as MediaVideoVariant);
+  return VIDEO_VARIANTS.some((variant) => variant === value);
 }
 
 function isMediaAudioVariant(value: unknown): value is MediaAudioVariant {
-  return isString(value) && AUDIO_VARIANTS.includes(value as MediaAudioVariant);
+  return AUDIO_VARIANTS.some((variant) => variant === value);
+}
+
+export function isMediaKind(value: unknown): value is MediaKind {
+  return MEDIA_KINDS.some((kind) => kind === value);
 }
 
 function isMediaImageFileEntry(value: unknown): value is MediaImageFileEntry {
@@ -160,8 +164,7 @@ function isMediaImageSet(value: unknown, poster: boolean): value is MediaImageSe
     const heights: number[] = [];
     const seenStems = new Set<string>();
     let previousWidth = 0;
-    for (let fileIndex = 0; fileIndex < set.files.length; fileIndex += 1) {
-      const entry = set.files[fileIndex]!;
+    for (const [fileIndex, entry] of set.files.entries()) {
       if (entry.width <= previousWidth) return false;
       previousWidth = entry.width;
       const stem = imageVariantStem(entry.file, format);
@@ -254,8 +257,7 @@ export function isMediaManifest(value: unknown): value is MediaManifest {
     !isString(value.blobId) ||
     !MEDIA_ID_PATTERN.test(value.blobId) ||
     !isString(value.originalName) ||
-    !isString(value.kind) ||
-    !MEDIA_KINDS.includes(value.kind as MediaKind) ||
+    !isMediaKind(value.kind) ||
     !isString(value.mime) ||
     !isString(value.ext) ||
     !MEDIA_EXT_PATTERN.test(value.ext) ||

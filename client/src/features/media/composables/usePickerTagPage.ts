@@ -1,4 +1,4 @@
-import { ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
 import {
   MEDIA_PICKER_TAG_PAGE_SIZE,
   type MediaPickerTagOption,
@@ -28,6 +28,8 @@ export function usePickerTagPage(
   const pending = ref(false);
   const error = ref<string | null>(null);
   const unavailable = ref(Boolean(toValue(initiallyUnavailable)));
+  let controller: AbortController | null = null;
+  let generation = 0;
 
   watch(
     () => [toValue(initial), toValue(initiallyUnavailable)] as const,
@@ -45,15 +47,23 @@ export function usePickerTagPage(
   );
 
   async function load(nextQuery: string, nextOffset: number): Promise<void> {
-    if (pending.value) return;
+    const current = generation + 1;
+    generation = current;
+    controller?.abort();
+    const nextController = new AbortController();
+    controller = nextController;
     pending.value = true;
     error.value = null;
     try {
-      const result = await listPickerTags({
-        offset: nextOffset,
-        limit: page.value.limit,
-        ...(nextQuery === "" ? {} : { q: nextQuery }),
-      });
+      const result = await listPickerTags(
+        {
+          offset: nextOffset,
+          limit: page.value.limit,
+          ...(nextQuery === "" ? {} : { q: nextQuery }),
+        },
+        nextController.signal,
+      );
+      if (current !== generation || nextController.signal.aborted) return;
       page.value = {
         items: result.items,
         total: result.total,
@@ -62,11 +72,21 @@ export function usePickerTagPage(
       };
       unavailable.value = false;
     } catch (caught) {
+      if (current !== generation || nextController.signal.aborted) return;
       error.value = mediaActionErrorText(caught, "Could not load tags. Try again.");
     } finally {
-      pending.value = false;
+      if (current === generation) {
+        pending.value = false;
+        if (controller === nextController) controller = null;
+      }
     }
   }
+
+  onScopeDispose(() => {
+    generation += 1;
+    controller?.abort();
+    controller = null;
+  });
 
   return { page, query, pending, error, unavailable, load };
 }

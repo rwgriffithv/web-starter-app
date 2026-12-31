@@ -82,9 +82,9 @@ onBeforeUnmount(() => {
           A production-ready Vue 3 starter with media, speech, messages, and agentic development.
         </h1>
         <p>
-          Vue 3, Vite 8, TypeScript, a Go app server, PostgreSQL, an admin dashboard, shared Go
-          media, speech, and message services, capability-based auth, and Docker-based deployment —
-          all pre-configured and ready to go.
+          Vue 3, Vite, TypeScript, a Go app server, PostgreSQL, an admin dashboard, shared Go media,
+          speech, and message services, capability-based auth, and Docker-based deployment — all
+          pre-configured and ready to go.
         </p>
         <div class="hero-actions">
           <RouterLink to="/features" class="btn btn-primary">Explore Features</RouterLink>
@@ -94,39 +94,39 @@ onBeforeUnmount(() => {
 
       <section class="cards">
         <div class="card">
-          <h3>Vue 3 Single-Page App</h3>
-          <p>Vue 3 components with Vite 8, Vue Router, Pinia, and strict TypeScript.</p>
+          <h2>Vue 3 Single-Page App</h2>
+          <p>Vue 3 components with Vite, Vue Router, Pinia, and strict TypeScript.</p>
         </div>
         <div class="card">
-          <h3>Capability-Based Auth</h3>
+          <h2>Capability-Based Auth</h2>
           <p>
             Password login, revocable sessions, short-lived access tokens, and scoped capabilities
             for media, speech, and messages.
           </p>
         </div>
         <div class="card">
-          <h3>Content-Addressed Media</h3>
+          <h2>Content-Addressed Media</h2>
           <p>
             Responsive images, video, and audio with durable derivatives and capability-gated
             private reads.
           </p>
         </div>
         <div class="card">
-          <h3>Self-Hosted Speech</h3>
+          <h2>Self-Hosted Speech</h2>
           <p>
             Speech-to-text, phrase detection, voice interrupt, and text to speech from a shared Go
             service.
           </p>
         </div>
         <div class="card">
-          <h3>Hardened Docker Deployment</h3>
+          <h2>Hardened Docker Deployment</h2>
           <p>
             Caddy security gateway and Cloudflare Tunnel with no published host ports and an
             internal backend network.
           </p>
         </div>
         <div class="card">
-          <h3>Agent Development Environment</h3>
+          <h2>Agent Development Environment</h2>
           <p>Dev Container with reusable OpenCode skills and shared rules.</p>
         </div>
       </section>

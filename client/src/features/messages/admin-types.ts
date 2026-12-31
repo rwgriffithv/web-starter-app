@@ -16,7 +16,8 @@ import {
   MESSAGE_MODERATION_MAX_DIRECTORY_MIN_WARNINGS,
 } from "@/lib/message-moderation";
 import { validateGroupDisplayName } from "@/lib/message-sender";
-import { isRecord, isString } from "@/lib/guards";
+import { isRecord } from "@/lib/guards";
+import { formatUtcTimestamp } from "@/lib/format";
 
 export const MESSAGE_UNAVAILABLE_MESSAGE = "The message service is unavailable. Try again shortly.";
 export const MESSAGE_UNAVAILABLE_RETRY_MESSAGE =
@@ -75,25 +76,13 @@ function failPayload(label: string): never {
 /** Convert an API/network failure into one of the reviewed safe messages. */
 export function adminErrorMessage(error: unknown, context: MessageErrorContext = "admin"): string {
   if (error instanceof AdminPayloadError) return MESSAGE_UNAVAILABLE_MESSAGE;
-  const status =
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof (error as { status?: unknown }).status === "number"
-      ? (error as { status: number }).status
-      : null;
-  const code =
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as { code?: unknown }).code === "string"
-      ? (error as { code: string }).code
-      : null;
+  const hasFields = typeof error === "object" && error !== null;
+  const statusValue = hasFields && "status" in error ? error.status : undefined;
+  const status = typeof statusValue === "number" ? statusValue : null;
+  const codeValue = hasFields && "code" in error ? error.code : undefined;
+  const code = typeof codeValue === "string" ? codeValue : null;
   if (code === null) {
-    if (status === 403) return PERMISSION_DENIED_MESSAGE;
-    return error instanceof Error && error.message !== "" && /\s|[A-Z]/.test(error.message)
-      ? error.message
-      : UNRECOGNIZED_MESSAGE;
+    return status === 403 ? PERMISSION_DENIED_MESSAGE : UNRECOGNIZED_MESSAGE;
   }
   if (code === "invalid_lexicon") return INVALID_LEXICON_MESSAGE;
   if (code === "lexicon_conflict") return LEXICON_CONFLICT_MESSAGE;
@@ -143,7 +132,6 @@ export function adminErrorMessage(error: unknown, context: MessageErrorContext =
   ) {
     return MESSAGE_UNAVAILABLE_MESSAGE;
   }
-  if (/\s|[A-Z]/.test(code)) return code;
   return UNRECOGNIZED_MESSAGE;
 }
 
@@ -741,12 +729,18 @@ export function parseMessageSettings(value: unknown): MessageSettings {
   const definitions: MessageSettingDefinition[] = [];
   for (const raw of value.definitions) {
     if (!isRecord(raw)) failPayload("message settings");
+    const defaultValue = raw.default;
+    const minValue = raw.min;
+    const maxValue = raw.max;
     if (
       typeof raw.key !== "string" ||
       typeof raw.label !== "string" ||
-      !Number.isFinite(raw.default) ||
-      !Number.isFinite(raw.min) ||
-      !Number.isFinite(raw.max) ||
+      typeof defaultValue !== "number" ||
+      !Number.isFinite(defaultValue) ||
+      typeof minValue !== "number" ||
+      !Number.isFinite(minValue) ||
+      typeof maxValue !== "number" ||
+      !Number.isFinite(maxValue) ||
       (raw.unit !== undefined && typeof raw.unit !== "string")
     ) {
       failPayload("message settings");
@@ -754,9 +748,9 @@ export function parseMessageSettings(value: unknown): MessageSettings {
     definitions.push({
       key: raw.key,
       label: raw.label,
-      default: raw.default as number,
-      min: raw.min as number,
-      max: raw.max as number,
+      default: defaultValue,
+      min: minValue,
+      max: maxValue,
       ...(typeof raw.unit === "string" ? { unit: raw.unit } : {}),
     });
   }
@@ -805,12 +799,16 @@ const EMAIL_JOB_KEY_SET = new Set<string>([
   "sentAt",
 ]);
 const EMAIL_JOBS_LIST_KEY_SET = new Set<string>(["jobs", "nextCursor"]);
-const EMAIL_JOB_STATE_SET = new Set<string>(EMAIL_JOB_STATES);
+
+function isEmailJobState(value: unknown): value is EmailJobState {
+  return EMAIL_JOB_STATES.some((state) => state === value);
+}
 
 export function parseMessageStats(value: unknown): MessageStats {
   if (!isRecord(value)) failPayload("message stats");
   const { counters, storage, emailJobs, uptimeSeconds } = value;
   if (
+    typeof uptimeSeconds !== "number" ||
     !Number.isFinite(uptimeSeconds) ||
     !isRecord(counters) ||
     !isRecord(storage) ||
@@ -821,20 +819,33 @@ export function parseMessageStats(value: unknown): MessageStats {
   }
   const numberField = (record: Record<string, unknown>, key: string): number => {
     const raw = record[key];
-    if (!Number.isFinite(raw)) failPayload("message stats");
-    return raw as number;
+    if (typeof raw !== "number" || !Number.isFinite(raw)) failPayload("message stats");
+    return raw;
   };
   const counterField = (key: MessageStatsCounterKey): number => {
     const raw = counters[key];
     if (!isNonNegativeInteger(raw)) failPayload("message stats");
     return raw;
   };
-  const parsedCounters = {} as MessageStatsCounters;
-  for (const key of MESSAGE_STATS_COUNTER_KEYS) {
-    parsedCounters[key] = counterField(key);
-  }
+  const parsedCounters: MessageStatsCounters = {
+    requests: counterField("requests"),
+    rateLimited: counterField("rateLimited"),
+    httpServerErrors: counterField("httpServerErrors"),
+    emailSent: counterField("emailSent"),
+    emailRetried: counterField("emailRetried"),
+    emailFailed: counterField("emailFailed"),
+    emailSkipped: counterField("emailSkipped"),
+    emailReclaimed: counterField("emailReclaimed"),
+    fanoutBatches: counterField("fanoutBatches"),
+    fanoutCompleted: counterField("fanoutCompleted"),
+    fanoutFailed: counterField("fanoutFailed"),
+    gcStarted: counterField("gcStarted"),
+    gcCompleted: counterField("gcCompleted"),
+    gcFailed: counterField("gcFailed"),
+    gcInterrupted: counterField("gcInterrupted"),
+  };
   return {
-    uptimeSeconds: uptimeSeconds as number,
+    uptimeSeconds,
     counters: parsedCounters,
     storage: {
       messages: numberField(storage, "messages"),
@@ -864,11 +875,17 @@ export function parseGcResult(value: unknown): GcResult {
     if (!isNonNegativeInteger(raw)) failPayload("message cleanup");
     return raw;
   };
-  const result = {} as GcResult;
-  for (const key of GC_RESULT_KEYS) {
-    result[key] = field(key);
-  }
-  return result;
+  return {
+    deliveriesPurged: field("deliveriesPurged"),
+    messagesPurged: field("messagesPurged"),
+    emailJobsPurged: field("emailJobsPurged"),
+    audiencesPurged: field("audiencesPurged"),
+    tombstonesCreated: field("tombstonesCreated"),
+    tombstonesPurged: field("tombstonesPurged"),
+    verificationHashesCleared: field("verificationHashesCleared"),
+    moderationWarningsPurged: field("moderationWarningsPurged"),
+    moderationEventsPurged: field("moderationEventsPurged"),
+  };
 }
 
 export function parseGcRun(value: unknown): GcRun {
@@ -941,8 +958,7 @@ export function parseAdminEmailJob(value: unknown): AdminEmailJob {
     typeof id !== "string" ||
     id.length === 0 ||
     typeof purpose !== "string" ||
-    !isString(state) ||
-    !EMAIL_JOB_STATE_SET.has(state) ||
+    !isEmailJobState(state) ||
     !isNonNegativeInteger(attempts) ||
     (nextAttemptAt !== null && !isNonNegativeInteger(nextAttemptAt)) ||
     !isNonNegativeInteger(createdAt) ||
@@ -960,7 +976,7 @@ export function parseAdminEmailJob(value: unknown): AdminEmailJob {
   return {
     id,
     purpose,
-    state: state as EmailJobState,
+    state,
     attempts,
     nextAttemptAt,
     createdAt,
@@ -991,12 +1007,7 @@ export function parseAdminEmailJobsList(value: unknown): AdminEmailJobsList {
 /* Formatting and query helpers                                               */
 /* -------------------------------------------------------------------------- */
 
-export function formatUtcTimestamp(unixSeconds: number): string {
-  if (!Number.isFinite(unixSeconds)) return "Unknown time";
-  const date = new Date(unixSeconds * 1000);
-  if (Number.isNaN(date.getTime())) return "Unknown time";
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-}
+export { formatUtcTimestamp } from "@/lib/format";
 
 export function formatUptime(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
@@ -1112,7 +1123,7 @@ export function isBroadcastId(value: string): boolean {
 }
 
 export function isMessageBroadcastStatus(value: unknown): value is MessageBroadcastStatus {
-  return isString(value) && (MESSAGE_BROADCAST_STATUSES as readonly string[]).includes(value);
+  return MESSAGE_BROADCAST_STATUSES.some((status) => status === value);
 }
 
 export function isTerminalBroadcastStatus(status: MessageBroadcastStatus): boolean {
@@ -1668,9 +1679,8 @@ function parseChoice<T extends string>(
   fallback: T,
 ): T {
   const value = singleString(raw);
-  return value !== undefined && (choices as readonly string[]).includes(value)
-    ? (value as T)
-    : fallback;
+  if (value === undefined) return fallback;
+  return choices.find((choice) => choice === value) ?? fallback;
 }
 
 export function parseModerationDirectoryParams(
@@ -1817,15 +1827,19 @@ export function parseModerationLexicon(value: unknown): ModerationLexicon {
     !isInteger(value.revision) ||
     value.revision < 1 ||
     !isInteger(value.updatedAt) ||
-    !Array.isArray(value.terms) ||
-    !value.terms.every((term) => typeof term === "string")
+    !Array.isArray(value.terms)
   ) {
     failPayload("moderation lexicon");
+  }
+  const terms: string[] = [];
+  for (const term of value.terms) {
+    if (typeof term !== "string") failPayload("moderation lexicon");
+    terms.push(term);
   }
   return {
     revision: value.revision,
     updatedAt: value.updatedAt,
-    terms: [...(value.terms as string[])],
+    terms,
   };
 }
 
@@ -1940,12 +1954,15 @@ export function parseModerationDirectoryPage(value: unknown): ModerationDirector
   return { users, total: value.total, limit: value.limit, offset: value.offset };
 }
 
+function isModerationEventKind(value: unknown): value is ModerationEventKind {
+  return MODERATION_EVENT_KINDS.some((kind) => kind === value);
+}
+
 export function parseModerationEvent(value: unknown): ModerationEvent {
   if (
     !isRecord(value) ||
     !isInteger(value.seq) ||
-    !isString(value.kind) ||
-    !(MODERATION_EVENT_KINDS as readonly string[]).includes(value.kind) ||
+    !isModerationEventKind(value.kind) ||
     typeof value.actor !== "string" ||
     !isInteger(value.createdAt)
   ) {
@@ -1955,7 +1972,7 @@ export function parseModerationEvent(value: unknown): ModerationEvent {
   const detail = optionalString(value.detail);
   return {
     seq: value.seq,
-    kind: value.kind as ModerationEventKind,
+    kind: value.kind,
     ...(authSub === undefined ? {} : { authSub }),
     actor: value.actor,
     ...(detail === undefined ? {} : { detail }),

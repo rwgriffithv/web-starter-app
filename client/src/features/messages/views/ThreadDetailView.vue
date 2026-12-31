@@ -311,7 +311,9 @@ onBeforeUnmount(() => {
 <template>
   <main class="page">
     <div class="container message-container">
-      <h1>{{ notFound ? "Thread not found" : "Thread" }}</h1>
+      <h1 v-if="!(data && thread && threadView && auth.user)">
+        {{ notFound ? "Thread not found" : "Thread" }}
+      </h1>
       <template v-if="!auth.user">
         <p>Sign in to view this thread.</p>
         <RouterLink to="/login" class="btn btn-primary">Sign in</RouterLink>

@@ -22,10 +22,12 @@ const props = withDefaults(
   defineProps<{
     visibility?: MediaVisibility;
     maxParallel?: number;
+    uploadTimeoutMs?: number;
   }>(),
   {
     visibility: "private",
     maxParallel: DEFAULT_MAX_PARALLEL,
+    uploadTimeoutMs: 600_000,
   },
 );
 
@@ -74,6 +76,7 @@ let currentBatch: UploadBatch | null = null;
 let alive = true;
 const activeUploaders = new Set<Upload>();
 const controllers = new Set<AbortController>();
+const uploadTimeouts = new Set<ReturnType<typeof setTimeout>>();
 
 function normalizeMaxParallel(value: number): number {
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_PARALLEL;
@@ -82,6 +85,8 @@ const parallelLimit = normalizeMaxParallel(props.maxParallel);
 
 onBeforeUnmount(() => {
   alive = false;
+  for (const timeoutId of uploadTimeouts) clearTimeout(timeoutId);
+  uploadTimeouts.clear();
   for (const controller of controllers) controller.abort();
   controllers.clear();
   for (const uploader of activeUploaders) {
@@ -193,8 +198,22 @@ async function runJob(job: UploadJob): Promise<boolean> {
 
   setRowState(id, { status: "uploading", progress: 0 });
   let uploader: Upload | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const clearUploadTimeout = (): void => {
+    if (timeoutId === null) return;
+    clearTimeout(timeoutId);
+    uploadTimeouts.delete(timeoutId);
+    timeoutId = null;
+  };
   try {
     return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (succeeded: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearUploadTimeout();
+        resolve(succeeded);
+      };
       uploader = new Upload(file, {
         endpoint: capability.uploadUrl,
         headers: { Authorization: `Upload ${capability.token}` },
@@ -213,8 +232,9 @@ async function runJob(job: UploadJob): Promise<boolean> {
           }
         },
         async onSuccess({ lastResponse }) {
+          clearUploadTimeout();
           if (!alive) {
-            resolve(false);
+            finish(false);
             return;
           }
           const assetId = lastResponse.getHeader("x-media-asset-id");
@@ -223,7 +243,7 @@ async function runJob(job: UploadJob): Promise<boolean> {
               status: "error",
               error: "The media service did not return the created asset.",
             });
-            resolve(false);
+            finish(false);
             return;
           }
           setRowState(id, { status: "finalizing" });
@@ -237,15 +257,15 @@ async function runJob(job: UploadJob): Promise<boolean> {
               finalizeController.signal,
             );
             if (!alive) {
-              resolve(false);
+              finish(false);
               return;
             }
             removeRow(id);
             emit("changed");
-            resolve(true);
+            finish(true);
           } catch (error) {
             if (!alive) {
-              resolve(false);
+              finish(false);
               return;
             }
             if (error instanceof ApiError) {
@@ -260,14 +280,15 @@ async function runJob(job: UploadJob): Promise<boolean> {
                 error: "The upload finished but publishing it failed. Try the upload again.",
               });
             }
-            resolve(false);
+            finish(false);
           } finally {
             controllers.delete(finalizeController);
           }
         },
         onError(uploadError) {
+          clearUploadTimeout();
           if (!alive) {
-            resolve(false);
+            finish(false);
             return;
           }
           const code = uploadErrorCode(uploadError);
@@ -275,13 +296,28 @@ async function runJob(job: UploadJob): Promise<boolean> {
             status: "error",
             error: friendlyLibraryUploadError(code, props.visibility),
           });
-          resolve(false);
+          finish(false);
         },
       });
+      timeoutId = setTimeout(() => {
+        if (timeoutId !== null) uploadTimeouts.delete(timeoutId);
+        timeoutId = null;
+        void uploader?.abort(true);
+        if (alive) {
+          setRowState(id, {
+            status: "error",
+            error:
+              "The upload exceeded the server-enforced upload time limit. Refresh to check before retrying.",
+          });
+        }
+        finish(false);
+      }, props.uploadTimeoutMs);
+      uploadTimeouts.add(timeoutId);
       activeUploaders.add(uploader);
       uploader.start();
     });
   } finally {
+    clearUploadTimeout();
     if (uploader) activeUploaders.delete(uploader);
   }
 }
@@ -329,7 +365,8 @@ function selectionRow(entry: SelectionEntry): UploadRow {
 }
 
 async function handleFiles(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement;
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement)) return;
   const files = Array.from(input.files ?? []);
   input.value = "";
   if (files.length === 0 || fileInputLocked.value) return;

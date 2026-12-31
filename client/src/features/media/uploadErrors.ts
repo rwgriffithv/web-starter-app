@@ -203,7 +203,7 @@ export function errorCodeFromBody(body: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(body);
     if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
-      const rawValue = (parsed as { error?: unknown }).error;
+      const rawValue = parsed.error;
       const raw = typeof rawValue === "string" ? rawValue : "";
       const code = raw.trim().split(/[\s:]/, 1)[0];
       if (code && KNOWN_UPLOAD_ERROR_CODES.has(code)) return code;

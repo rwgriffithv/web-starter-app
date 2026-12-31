@@ -2,14 +2,12 @@
 import { ref, watch } from "vue";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
-import { updateSiteName } from "@/features/site/api";
 import { useSiteStore } from "@/features/site/store";
 import { describeAuthError } from "@/features/auth/api";
 
 const SITE_NAME_MAX_LENGTH = 128;
 
 const props = defineProps<{ siteName: string }>();
-const emit = defineEmits<{ saved: [siteName: string] }>();
 
 const site = useSiteStore();
 const input = ref(props.siteName);
@@ -40,10 +38,8 @@ async function save(): Promise<void> {
   pending.value = true;
   state.value = null;
   try {
-    await updateSiteName(name);
-    site.config = { ...site.config, siteName: name };
+    await site.setSiteName(name);
     state.value = { success: true };
-    emit("saved", name);
   } catch (caught) {
     state.value = {
       success: false,
@@ -70,7 +66,7 @@ function onSubmit(): void {
         name="siteName"
         :maxlength="SITE_NAME_MAX_LENGTH"
       />
-      <p class="form-hint">Current name: {{ props.siteName }}</p>
+      <p class="form-hint">Current name: {{ site.config.siteName }}</p>
     </div>
     <div class="form-actions">
       <button type="submit" class="btn btn-primary" :disabled="pending">

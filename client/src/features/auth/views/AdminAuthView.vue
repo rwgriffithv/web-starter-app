@@ -53,7 +53,7 @@ onBeforeUnmount(() => {
     title="Auth Settings"
     description="Runtime auth policy (session/token lifetimes, password minimum, clock skew)."
   />
-  <p v-if="loading" class="admin-note">Loading auth settings…</p>
+  <p v-if="loading" class="admin-note" role="status">Loading auth settings…</p>
   <template v-else-if="authSettings">
     <p class="admin-note">
       Changes apply immediately to new logins and newly minted tokens. Existing sessions keep their
@@ -63,7 +63,7 @@ onBeforeUnmount(() => {
     <AuthSettingsForm :auth-settings="authSettings" @saved="reload" />
   </template>
   <div v-else class="admin-unavailable">
-    <p class="admin-note">{{ error ?? "Auth service unavailable." }}</p>
+    <p class="admin-note" role="alert">{{ error ?? "Auth service unavailable." }}</p>
     <button type="button" class="btn btn-outline" @click="reload">Retry</button>
   </div>
 </template>

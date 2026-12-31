@@ -6,17 +6,44 @@ const isDev = import.meta.env.DEV;
 
 <template>
   <main class="page">
-    <div class="container" style="text-align: center; padding: 4rem 0">
-      <h1 style="font-size: 2rem; font-weight: 700; margin-bottom: 0.5rem">Something went wrong</h1>
-      <p style="color: var(--color-muted); margin-bottom: 2rem">
+    <div class="container error-view">
+      <h1 class="error-title">Something went wrong</h1>
+      <p class="error-copy">
         An unexpected error occurred. Please try again; if it continues, contact the site
         administrator.
       </p>
-      <details v-if="isDev && props.error?.message" style="text-align: left; margin-bottom: 1rem">
-        <summary style="cursor: pointer">Error details (development only)</summary>
-        <pre style="white-space: pre-wrap; font-size: 0.8rem">{{ props.error.message }}</pre>
+      <details v-if="isDev && props.error?.message" class="error-details">
+        <summary>Error details (development only)</summary>
+        <pre>{{ props.error.message }}</pre>
       </details>
       <button type="button" class="btn btn-primary" @click="emit('retry')">Try Again</button>
     </div>
   </main>
 </template>
+
+<style scoped>
+.error-view {
+  text-align: center;
+  padding: var(--space-6) 0;
+}
+.error-title {
+  font-size: 2rem;
+  font-weight: 700;
+  margin-bottom: var(--space-2);
+}
+.error-copy {
+  color: var(--color-muted);
+  margin-bottom: var(--space-6);
+}
+.error-details {
+  text-align: left;
+  margin-bottom: var(--space-4);
+}
+.error-details summary {
+  cursor: pointer;
+}
+.error-details pre {
+  white-space: pre-wrap;
+  font-size: var(--text-xs);
+}
+</style>

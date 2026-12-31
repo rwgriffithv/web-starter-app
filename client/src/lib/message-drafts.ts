@@ -1,3 +1,5 @@
+import { isRecord } from "./guards";
+
 /**
  * Client-only draft storage for the two-phase E2EE start flow. The
  * conversation (and its group id) exists before its group key does, so a
@@ -38,8 +40,8 @@ export function parseE2eeDraft(raw: string | null): E2eeMessageDraft | null {
   if (raw === null) return null;
   try {
     const value: unknown = JSON.parse(raw);
-    if (typeof value !== "object" || value === null) return null;
-    const { subject, body, savedAt } = value as Record<string, unknown>;
+    if (!isRecord(value)) return null;
+    const { subject, body, savedAt } = value;
     if (typeof subject !== "string" || typeof body !== "string" || typeof savedAt !== "number") {
       return null;
     }

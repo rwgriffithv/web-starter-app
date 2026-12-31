@@ -14,7 +14,7 @@ interface Feature {
 const features: Feature[] = [
   {
     title: "Vue 3 Single-Page App",
-    desc: "Vue 3 components with Vite 8, Vue Router, and Pinia; the Go app server owns data access and mutations across typed API routes.",
+    desc: "Vue 3 components with Vite, Vue Router, and Pinia; the Go app server owns data access and mutations across typed API routes.",
   },
   {
     title: "Strict TypeScript",

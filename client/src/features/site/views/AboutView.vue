@@ -47,7 +47,7 @@ import PageHeader from "@/components/layout/PageHeader.vue";
 
         <h2>Stack</h2>
         <ul class="stack-list">
-          <li><strong>Framework:</strong> Vue 3 + Vite 8 + Vue Router + Pinia</li>
+          <li><strong>Framework:</strong> Vue 3 + Vite + Vue Router + Pinia</li>
           <li><strong>Language:</strong> TypeScript (strict mode) + Go</li>
           <li><strong>Database:</strong> PostgreSQL, one logical database per service</li>
           <li>

@@ -1,3 +1,4 @@
+import { formatUtcTimestamp } from "@/lib/format";
 import {
   decodeContentEnvelope,
   type MessageContentProtection,
@@ -48,12 +49,7 @@ export function toDisplayLabelMap(labels: UserLabelMap): DisplayLabelMap {
   return map;
 }
 
-export function formatUtcTimestamp(unixSeconds: number): string {
-  if (!Number.isFinite(unixSeconds)) return "Unknown time";
-  const date = new Date(unixSeconds * 1000);
-  if (Number.isNaN(date.getTime())) return "Unknown time";
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-}
+export { formatUtcTimestamp } from "@/lib/format";
 
 const DELIVERY_STATE_LABELS: Record<DeliveryState, string> = {
   unread: "Unread",
@@ -757,12 +753,20 @@ const AUDIENCE_KIND_LABELS: Record<AudienceKind, string> = {
   explicit: "Explicit audience",
 };
 
+function isFanoutState(value: string): value is FanoutState {
+  return Object.hasOwn(FANOUT_STATE_LABELS, value);
+}
+
+function isAudienceKind(value: string): value is AudienceKind {
+  return Object.hasOwn(AUDIENCE_KIND_LABELS, value);
+}
+
 export function fanoutStateLabel(state: string): string {
-  return FANOUT_STATE_LABELS[state as FanoutState] ?? state;
+  return isFanoutState(state) ? FANOUT_STATE_LABELS[state] : state;
 }
 
 export function audienceKindLabel(kind: string): string {
-  return AUDIENCE_KIND_LABELS[kind as AudienceKind] ?? kind;
+  return isAudienceKind(kind) ? AUDIENCE_KIND_LABELS[kind] : kind;
 }
 
 export interface OutboxFanoutProgressView {

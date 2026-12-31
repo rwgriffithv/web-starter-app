@@ -7,7 +7,6 @@ import {
   mediaFileUrlBuilder,
   type MediaUrlScope,
 } from "@/lib/media-delivery";
-import type { MediaDeliveryView } from "@/lib/media-delivery";
 import type { MediaLibraryCardView } from "../types";
 import { useMediaDerivativePoll } from "../composables/useMediaDerivativePoll";
 import LibraryDeleteForm from "./LibraryDeleteForm.vue";
@@ -64,7 +63,7 @@ useMediaDerivativePoll({
       });
       if (view.kind !== "video" && view.kind !== "audio") return card;
       changed = true;
-      return { ...card, badge: mediaDerivativeBadge(view), view: view as MediaDeliveryView };
+      return { ...card, badge: mediaDerivativeBadge(view), view };
     });
     if (changed) polled.value = nextCards;
   },

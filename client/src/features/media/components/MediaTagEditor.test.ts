@@ -8,7 +8,8 @@ vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   createLibraryTag: vi.fn<(name: string) => Promise<MediaTagView>>(),
   deleteLibraryTag: vi.fn<(tagId: string) => Promise<void>>(),
-  fetchLibraryTagPage: vi.fn<(input?: MediaTagListInput) => Promise<MediaTagPageView>>(),
+  fetchLibraryTagPage:
+    vi.fn<(input?: MediaTagListInput, signal?: AbortSignal) => Promise<MediaTagPageView>>(),
   renameLibraryTag: vi.fn<(tagId: string, name: string) => Promise<MediaTagView>>(),
 }));
 

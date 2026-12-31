@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, onBeforeUnmount, ref, useId } from "vue";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
 import { ApiError } from "../api";
@@ -65,6 +65,26 @@ const props = withDefaults(
 const emit = defineEmits<{ changed: [] }>();
 
 const tab = ref<"upload" | "browse">("upload");
+let disposed = false;
+const activeControllers = new Set<AbortController>();
+let browseController: AbortController | null = null;
+
+function createController(): AbortController {
+  const controller = new AbortController();
+  activeControllers.add(controller);
+  return controller;
+}
+
+function releaseController(controller: AbortController): void {
+  activeControllers.delete(controller);
+}
+
+onBeforeUnmount(() => {
+  disposed = true;
+  for (const controller of activeControllers) controller.abort();
+  activeControllers.clear();
+  browseController = null;
+});
 
 type UploadState = "idle" | "uploading" | "finalizing" | "error" | "done";
 const uploadState = ref<UploadState>("idle");
@@ -125,11 +145,15 @@ const selectionFeedback = computed<ActionState | null>(() => {
 });
 
 async function reconcileUpload(assetId: string, tagIds: string[]): Promise<boolean> {
+  if (disposed) return false;
+  const controller = createController();
   try {
-    await reconcileMediaPickerUpload({ assetId, target: props.target, tagIds });
-    return true;
+    await reconcileMediaPickerUpload({ assetId, target: props.target, tagIds }, controller.signal);
+    return !disposed && !controller.signal.aborted;
   } catch {
     return false;
+  } finally {
+    releaseController(controller);
   }
 }
 
@@ -146,44 +170,43 @@ function markError(message: string): void {
 }
 
 async function finalizeUpload(assetId: string, tagIds: string[]): Promise<void> {
+  if (disposed) return;
   uploadState.value = "finalizing";
   uploadError.value = null;
   uploadNotice.value = null;
   let shouldRefresh = false;
+  const controller = createController();
   try {
-    await finalizePickerUpload(assetId, props.target, tagIds);
+    await finalizePickerUpload(assetId, props.target, tagIds, controller.signal);
+    if (disposed || controller.signal.aborted) return;
     tagDraft.reset([]);
     markDone();
     shouldRefresh = true;
   } catch (caught) {
+    if (disposed || controller.signal.aborted) return;
     const isTimeout =
       caught instanceof ApiError && (caught.status === 504 || caught.code === "finalize_timeout");
     const isNetwork = caught instanceof ApiError && caught.status === 0;
-    if (isTimeout) {
+    if (isTimeout || isNetwork) {
       const confirmed = await reconcileUpload(assetId, tagIds);
+      if (disposed) return;
       if (confirmed) {
         tagDraft.reset([]);
         markDone();
       } else {
         markError(
-          "The upload timed out and could not be confirmed. Refresh to check before retrying.",
+          isTimeout
+            ? "The upload timed out and could not be confirmed. Refresh to check before retrying."
+            : "The upload could not be confirmed. Refresh to check before retrying.",
         );
-      }
-      shouldRefresh = true;
-    } else if (isNetwork) {
-      const confirmed = await reconcileUpload(assetId, tagIds);
-      if (confirmed) {
-        tagDraft.reset([]);
-        markDone();
-      } else {
-        markError("The upload could not be confirmed. Refresh to check before retrying.");
       }
       shouldRefresh = true;
     } else {
       markError(friendlyPickerFinalizeError(caught instanceof ApiError ? caught.code : null));
     }
   } finally {
-    if (shouldRefresh) emit("changed");
+    releaseController(controller);
+    if (shouldRefresh && !disposed) emit("changed");
   }
 }
 
@@ -201,25 +224,29 @@ async function startUpload(file: File): Promise<void> {
   uploadError.value = null;
   uploadNotice.value = null;
   const resolved = await tagDraft.commitInput();
-  if (!resolved || pending.value) return;
+  if (disposed || !resolved || pending.value) return;
   const tagIds = tagDraft.tags.map((tag) => tag.id);
   uploadState.value = "uploading";
   uploadProgress.value = 0;
   uploadError.value = null;
   uploadNotice.value = null;
 
+  const uploadController = createController();
   let assetId: string;
   try {
     const result = await uploadBackgroundFile({
       target: props.target,
       file,
       timeoutMs: props.uploadTimeoutMs,
+      signal: uploadController.signal,
       onProgress(percent) {
-        uploadProgress.value = percent;
+        if (!disposed) uploadProgress.value = percent;
       },
     });
+    if (disposed || uploadController.signal.aborted) return;
     assetId = result.assetId;
   } catch (caught) {
+    if (disposed || uploadController.signal.aborted) return;
     if (caught instanceof BackgroundUploadError) {
       if (caught.kind === "missing_asset") {
         markError("The media service did not return the created asset.");
@@ -234,14 +261,18 @@ async function startUpload(file: File): Promise<void> {
       markError("Upload failed. Try again.");
     }
     return;
+  } finally {
+    releaseController(uploadController);
   }
+  if (disposed) return;
   await finalizeUpload(assetId, tagIds);
 }
 
 function handleFileChange(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  const file = target.files?.[0];
+  target.value = "";
   if (file) void startUpload(file);
 }
 
@@ -254,25 +285,32 @@ interface BrowseParams {
 }
 
 async function loadBrowse(params: BrowseParams): Promise<void> {
-  if (browsePending.value || selectionPending.value) return;
+  if (selectionPending.value) return;
   if (params.kinds.length === 0) {
     browseError.value = "Select at least one media kind.";
     return;
   }
+  browseController?.abort();
+  const controller = createController();
+  browseController = controller;
   browsePending.value = true;
   browseError.value = null;
   selectionError.value = null;
   selectionNotice.value = null;
   try {
-    const result = await browseMediaPicker({
-      target: props.target,
-      kinds: params.kinds,
-      offset: params.offset,
-      limit: MEDIA_PICKER_PAGE_SIZE,
-      ...(props.target === "admin" ? { visibility: params.visibility } : {}),
-      ...(params.q === "" ? {} : { q: params.q }),
-      ...(params.tag === "" ? {} : { tag: params.tag }),
-    });
+    const result = await browseMediaPicker(
+      {
+        target: props.target,
+        kinds: params.kinds,
+        offset: params.offset,
+        limit: MEDIA_PICKER_PAGE_SIZE,
+        ...(props.target === "admin" ? { visibility: params.visibility } : {}),
+        ...(params.q === "" ? {} : { q: params.q }),
+        ...(params.tag === "" ? {} : { tag: params.tag }),
+      },
+      controller.signal,
+    );
+    if (disposed || controller.signal.aborted) return;
     browse.value = result;
     appliedFilters.value = {
       q: params.q,
@@ -281,10 +319,15 @@ async function loadBrowse(params: BrowseParams): Promise<void> {
       visibility: params.visibility,
     };
   } catch (caught) {
+    if (disposed || controller.signal.aborted) return;
     browseError.value = mediaActionErrorText(caught, "Could not load media items.");
     browse.value = null;
   } finally {
-    browsePending.value = false;
+    releaseController(controller);
+    if (browseController === controller) {
+      browseController = null;
+      browsePending.value = false;
+    }
   }
 }
 
@@ -293,14 +336,18 @@ async function selectItem(item: MediaPickerBrowseItem): Promise<void> {
   selectionPending.value = true;
   selectionError.value = null;
   selectionNotice.value = null;
+  const controller = createController();
   try {
-    await selectMediaPicker({ assetId: item.assetId, target: props.target });
+    await selectMediaPicker({ assetId: item.assetId, target: props.target }, controller.signal);
+    if (disposed || controller.signal.aborted) return;
     selectionNotice.value = `Selected ${item.originalName}.`;
     emit("changed");
   } catch (caught) {
+    if (disposed || controller.signal.aborted) return;
     selectionError.value = mediaActionErrorText(caught, "Could not select the media item.");
   } finally {
-    selectionPending.value = false;
+    releaseController(controller);
+    if (!disposed) selectionPending.value = false;
   }
 }
 
@@ -327,7 +374,9 @@ function clearBrowseFilters(): void {
 
 function changeBrowseVisibility(event: Event): void {
   if (pending.value) return;
-  const value = (event.target as HTMLSelectElement).value;
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement)) return;
+  const value = target.value;
   if (value !== "all" && value !== "public" && value !== "private") return;
   browseVisibility.value = value;
   void loadBrowse({

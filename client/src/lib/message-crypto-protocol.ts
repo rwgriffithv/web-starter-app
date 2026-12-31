@@ -196,7 +196,7 @@ export function utf8Encode(value: string): Uint8Array<ArrayBuffer> {
   if (!isWellFormedUnicode(value)) {
     throw new MessageProtocolError("invalid_payload", "text contains an invalid Unicode surrogate");
   }
-  return new TextEncoder().encode(value) as Uint8Array<ArrayBuffer>;
+  return new Uint8Array(new TextEncoder().encode(value));
 }
 
 export function utf8DecodeStrict(bytes: Uint8Array): string {
@@ -213,7 +213,9 @@ export function compareUtf8Bytes(left: string, right: string): number {
   const b = utf8Encode(right);
   const length = Math.min(a.length, b.length);
   for (let index = 0; index < length; index += 1) {
-    if (a[index] !== b[index]) return a[index]! - b[index]!;
+    const aByte = a[index] ?? 0;
+    const bByte = b[index] ?? 0;
+    if (aByte !== bByte) return aByte - bByte;
   }
   return a.length - b.length;
 }
@@ -227,11 +229,23 @@ const BASE64URL_LOOKUP: Record<string, number> = Object.fromEntries(
   Array.from(BASE64URL_ALPHABET).map((char, index) => [char, index]),
 );
 
+function base64UrlDigit(char: string, errorCode: MessageProtocolErrorCode): number {
+  const digit = BASE64URL_LOOKUP[char];
+  if (digit === undefined) {
+    throw new MessageProtocolError(errorCode, "invalid canonical base64url value");
+  }
+  return digit;
+}
+
 export function encodeBase64Url(bytes: Uint8Array): string {
   let out = "";
   let index = 0;
   while (index + 3 <= bytes.length) {
-    const value = (bytes[index]! << 16) | (bytes[index + 1]! << 8) | bytes[index + 2]!;
+    const first = bytes[index];
+    const second = bytes[index + 1];
+    const third = bytes[index + 2];
+    if (first === undefined || second === undefined || third === undefined) break;
+    const value = (first << 16) | (second << 8) | third;
     out += BASE64URL_ALPHABET[(value >> 18) & 63];
     out += BASE64URL_ALPHABET[(value >> 12) & 63];
     out += BASE64URL_ALPHABET[(value >> 6) & 63];
@@ -240,11 +254,16 @@ export function encodeBase64Url(bytes: Uint8Array): string {
   }
   const remaining = bytes.length - index;
   if (remaining === 1) {
-    const value = bytes[index]! << 16;
+    const first = bytes[index];
+    if (first === undefined) return out;
+    const value = first << 16;
     out += BASE64URL_ALPHABET[(value >> 18) & 63];
     out += BASE64URL_ALPHABET[(value >> 12) & 63];
   } else if (remaining === 2) {
-    const value = (bytes[index]! << 16) | (bytes[index + 1]! << 8);
+    const first = bytes[index];
+    const second = bytes[index + 1];
+    if (first === undefined || second === undefined) return out;
+    const value = (first << 16) | (second << 8);
     out += BASE64URL_ALPHABET[(value >> 18) & 63];
     out += BASE64URL_ALPHABET[(value >> 12) & 63];
     out += BASE64URL_ALPHABET[(value >> 6) & 63];
@@ -267,10 +286,10 @@ export function decodeBase64UrlStrict(
   let byteIndex = 0;
   let index = 0;
   while (index + 4 <= value.length) {
-    const a = BASE64URL_LOOKUP[value[index]!]!;
-    const b = BASE64URL_LOOKUP[value[index + 1]!]!;
-    const c = BASE64URL_LOOKUP[value[index + 2]!]!;
-    const d = BASE64URL_LOOKUP[value[index + 3]!]!;
+    const a = base64UrlDigit(value.charAt(index), errorCode);
+    const b = base64UrlDigit(value.charAt(index + 1), errorCode);
+    const c = base64UrlDigit(value.charAt(index + 2), errorCode);
+    const d = base64UrlDigit(value.charAt(index + 3), errorCode);
     const triple = (a << 18) | (b << 12) | (c << 6) | d;
     bytes[byteIndex++] = (triple >> 16) & 255;
     bytes[byteIndex++] = (triple >> 8) & 255;
@@ -279,14 +298,14 @@ export function decodeBase64UrlStrict(
   }
   const remaining = value.length - index;
   if (remaining === 2) {
-    const a = BASE64URL_LOOKUP[value[index]!]!;
-    const b = BASE64URL_LOOKUP[value[index + 1]!]!;
+    const a = base64UrlDigit(value.charAt(index), errorCode);
+    const b = base64UrlDigit(value.charAt(index + 1), errorCode);
     const triple = (a << 18) | (b << 12);
     bytes[byteIndex++] = (triple >> 16) & 255;
   } else if (remaining === 3) {
-    const a = BASE64URL_LOOKUP[value[index]!]!;
-    const b = BASE64URL_LOOKUP[value[index + 1]!]!;
-    const c = BASE64URL_LOOKUP[value[index + 2]!]!;
+    const a = base64UrlDigit(value.charAt(index), errorCode);
+    const b = base64UrlDigit(value.charAt(index + 1), errorCode);
+    const c = base64UrlDigit(value.charAt(index + 2), errorCode);
     const triple = (a << 18) | (b << 12) | (c << 6);
     bytes[byteIndex++] = (triple >> 16) & 255;
     bytes[byteIndex++] = (triple >> 8) & 255;
@@ -319,7 +338,7 @@ function escapeJsonString(value: string): string {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value) as object | null;
+  const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
 
@@ -493,13 +512,34 @@ function validateMessageStructuredPayloadShapeOnly(input: unknown): MessageStruc
   if (typeof input.subject !== "string" || typeof input.body !== "string") {
     throw new MessageProtocolError("invalid_payload", "subject and body are required");
   }
+  let data: Record<string, unknown> | undefined;
+  if (Object.hasOwn(input, "data")) {
+    if (!isPlainObject(input.data)) {
+      throw new MessageProtocolError("invalid_payload", "data must be a JSON object");
+    }
+    data = input.data;
+  }
+  let actionUrl: string | undefined;
+  if (Object.hasOwn(input, "actionUrl")) {
+    if (typeof input.actionUrl !== "string") {
+      throw new MessageProtocolError("invalid_payload", "actionUrl must be a string");
+    }
+    actionUrl = input.actionUrl;
+  }
+  let sourceRef: string | undefined;
+  if (Object.hasOwn(input, "sourceRef")) {
+    if (typeof input.sourceRef !== "string") {
+      throw new MessageProtocolError("invalid_payload", "sourceRef must be a string");
+    }
+    sourceRef = input.sourceRef;
+  }
   return {
     kind: input.kind,
     subject: input.subject,
     body: input.body,
-    ...(Object.hasOwn(input, "data") ? { data: input.data as Record<string, unknown> } : {}),
-    ...(Object.hasOwn(input, "actionUrl") ? { actionUrl: input.actionUrl as string } : {}),
-    ...(Object.hasOwn(input, "sourceRef") ? { sourceRef: input.sourceRef as string } : {}),
+    ...(data === undefined ? {} : { data }),
+    ...(actionUrl === undefined ? {} : { actionUrl }),
+    ...(sourceRef === undefined ? {} : { sourceRef }),
   };
 }
 
@@ -561,9 +601,7 @@ export function writeCanonicalEnvelopeJson(body: MessageEnvelopeBody): string {
 function validateEnvelopeBody(body: unknown): MessageEnvelopeBody {
   const record = assertPlainObject(
     body,
-    body &&
-      typeof body === "object" &&
-      (body as { protection?: unknown }).protection === "plaintext"
+    isPlainObject(body) && body.protection === "plaintext"
       ? new Set(["v", "protection", "payload"])
       : new Set(["v", "protection", "suite", "nonce", "ciphertext"]),
     "envelope",
@@ -711,7 +749,7 @@ export function validatePublicIdentityDocument(input: unknown): MessagePublicIde
   if (typeof record.suite !== "string" || record.suite !== MESSAGE_E2EE_SUITE) {
     throw new MessageProtocolError("invalid_identity", "unsupported identity suite");
   }
-  for (const field of ["agreementPublicKey", "signingPublicKey"] as const) {
+  const readKey = (field: "agreementPublicKey" | "signingPublicKey"): string => {
     const value = record[field];
     if (typeof value !== "string") {
       throw new MessageProtocolError("invalid_identity", `${field} is required`);
@@ -720,7 +758,10 @@ export function validatePublicIdentityDocument(input: unknown): MessagePublicIde
     if (bytes.length !== MESSAGE_IDENTITY_KEY_BYTES) {
       throw new MessageProtocolError("invalid_identity", `${field} must be 32 bytes`);
     }
-  }
+    return value;
+  };
+  const agreementPublicKey = readKey("agreementPublicKey");
+  const signingPublicKey = readKey("signingPublicKey");
   if (typeof record.signature !== "string") {
     throw new MessageProtocolError("invalid_identity", "signature is required");
   }
@@ -731,8 +772,8 @@ export function validatePublicIdentityDocument(input: unknown): MessagePublicIde
   const document: MessagePublicIdentityDocument = {
     v: 1,
     suite: record.suite,
-    agreementPublicKey: record.agreementPublicKey as string,
-    signingPublicKey: record.signingPublicKey as string,
+    agreementPublicKey,
+    signingPublicKey,
     signature: record.signature,
   };
   if (utf8ByteLength(writePublicIdentityJson(document)) > MESSAGE_IDENTITY_MAX_BYTES) {
@@ -863,7 +904,7 @@ export function validateWrapFields(input: unknown): MessageWrapFields {
     "wrap",
     "invalid_wrap",
   );
-  for (const field of ["groupId", "recipientAuthSub", "createdByAuthSub"] as const) {
+  const readVisibleRef = (field: "groupId" | "recipientAuthSub" | "createdByAuthSub"): string => {
     const value = record[field];
     if (
       typeof value !== "string" ||
@@ -872,7 +913,11 @@ export function validateWrapFields(input: unknown): MessageWrapFields {
     ) {
       throw new MessageProtocolError("invalid_wrap", `invalid wrap ${field}`);
     }
-  }
+    return value;
+  };
+  const groupId = readVisibleRef("groupId");
+  const recipientAuthSub = readVisibleRef("recipientAuthSub");
+  const createdByAuthSub = readVisibleRef("createdByAuthSub");
   if (record.suite !== MESSAGE_E2EE_SUITE) {
     throw new MessageProtocolError("invalid_wrap", "invalid wrap suite");
   }
@@ -902,14 +947,14 @@ export function validateWrapFields(input: unknown): MessageWrapFields {
     throw new MessageProtocolError("invalid_wrap", "wrapped key must be 48 bytes");
   }
   return {
-    groupId: record.groupId as string,
-    recipientAuthSub: record.recipientAuthSub as string,
+    groupId,
+    recipientAuthSub,
     suite: record.suite,
     recipientFingerprint: record.recipientFingerprint,
     ephemeralPublicKey: record.ephemeralPublicKey,
     nonce: record.nonce,
     wrappedKey: record.wrappedKey,
-    createdByAuthSub: record.createdByAuthSub as string,
+    createdByAuthSub,
   };
 }
 

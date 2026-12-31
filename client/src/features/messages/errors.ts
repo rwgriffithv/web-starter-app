@@ -105,7 +105,7 @@ interface ErrorLike {
 
 function errorLike(error: unknown): ErrorLike {
   if (typeof error !== "object" || error === null) return {};
-  return error as ErrorLike;
+  return error;
 }
 
 export function errorStatus(error: unknown): number | undefined {

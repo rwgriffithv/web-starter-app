@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import ActionMessage from "@/components/ui/ActionMessage.vue";
 import type { ActionState } from "@/lib/action-state";
@@ -15,8 +15,11 @@ const token = computed(() => {
 const pending = ref(false);
 const verifiedUsername = ref<string | null>(null);
 const state = ref<ActionState | null>(null);
+let generation = 0;
+let disposed = false;
 
 watch(token, () => {
+  generation += 1;
   verifiedUsername.value = null;
   state.value = null;
   pending.value = false;
@@ -24,20 +27,30 @@ watch(token, () => {
 
 async function confirm(): Promise<void> {
   if (pending.value || !token.value) return;
+  const current = generation + 1;
+  generation = current;
+  const submittedToken = token.value;
   pending.value = true;
   state.value = null;
   try {
-    const result = await confirmVerificationRequest(token.value);
+    const result = await confirmVerificationRequest(submittedToken);
+    if (disposed || current !== generation || token.value !== submittedToken) return;
     verifiedUsername.value = result.username;
   } catch (caught) {
+    if (disposed || current !== generation || token.value !== submittedToken) return;
     state.value = {
       success: false,
       error: describeAuthError(caught, "This link is invalid or has expired."),
     };
   } finally {
-    pending.value = false;
+    if (!disposed && current === generation) pending.value = false;
   }
 }
+
+onBeforeUnmount(() => {
+  disposed = true;
+  generation += 1;
+});
 
 function onSubmit(): void {
   void confirm();

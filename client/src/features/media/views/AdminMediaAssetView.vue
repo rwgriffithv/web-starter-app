@@ -18,6 +18,7 @@ import MediaPicture from "../components/MediaPicture.vue";
 import MediaVideo from "../components/MediaVideo.vue";
 import { fetchAdminMediaAsset } from "../api";
 import type { MediaAssetDetailData } from "../types";
+import { formatDuration } from "@/lib/format";
 
 const DETAIL_SIZES = "(max-width: 960px) 100vw, 960px";
 
@@ -34,11 +35,6 @@ const assetId = computed(() => {
   const raw = route.params.id;
   return typeof raw === "string" ? raw : "";
 });
-
-function formatDuration(durationMs: number | null): string {
-  if (durationMs === null) return "—";
-  return `${(durationMs / 1000).toFixed(1)} s`;
-}
 
 async function load(id: string): Promise<void> {
   const currentId = requestId + 1;
@@ -120,8 +116,8 @@ const view = computed<MediaDeliveryView | null>(() => {
     <p class="media-asset-back">
       <RouterLink to="/admin/media/library">← Back to library</RouterLink>
     </p>
-    <p v-if="loading && !detail" class="admin-note">Loading media asset…</p>
-    <p v-else-if="error" class="media-asset-error">{{ error }}</p>
+    <p v-if="loading && !detail" class="admin-note" role="status">Loading media asset…</p>
+    <p v-else-if="error" class="media-asset-error" role="alert">{{ error }}</p>
     <template v-else-if="detail">
       <p v-if="!view" class="media-asset-error">
         {{ visibilityLabel }} media is unavailable. The capability or media service could not be

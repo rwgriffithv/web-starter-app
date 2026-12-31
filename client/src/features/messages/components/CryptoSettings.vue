@@ -10,7 +10,6 @@ import {
   restoreIdentityFromBackup,
   saveLocalIdentity,
   verifyPublicIdentityJson,
-  type GeneratedBrowserIdentity,
   type RestoredBrowserIdentity,
 } from "@/lib/message-crypto-browser";
 import { MESSAGE_E2EE_SUITE } from "@/lib/message-crypto-protocol";
@@ -243,7 +242,7 @@ async function handleRotateBackup(): Promise<void> {
     const encrypted = await createEncryptedBackup({
       authSub: props.viewerAuthSub,
       recoveryCode: code,
-      identity: local as GeneratedBrowserIdentity,
+      identity: local,
     });
     const result = await updateCryptoBackup({
       expectedBackupVersion: props.identity.backup.version,

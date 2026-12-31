@@ -83,7 +83,8 @@ watch(
       const list = next[category];
       const current = selections[category];
       if (!list.some((candidate) => String(candidate.index) === current)) {
-        selections[category] = list.length > 0 ? String(list[0]!.index) : "0";
+        const first = list[0];
+        selections[category] = first === undefined ? "0" : String(first.index);
       }
     }
   },

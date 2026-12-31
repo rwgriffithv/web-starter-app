@@ -14,10 +14,7 @@ const state = ref<ActionState | null>(null);
 
 function isInvalidVerification(caught: unknown): boolean {
   if (typeof caught !== "object" || caught === null) return false;
-  const code =
-    "code" in caught && typeof (caught as { code?: unknown }).code === "string"
-      ? (caught as { code: string }).code
-      : "";
+  const code = "code" in caught && typeof caught.code === "string" ? caught.code : "";
   return code === "invalid_verification" || code === "timeout";
 }
 

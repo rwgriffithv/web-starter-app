@@ -3,6 +3,7 @@
  * AES-256-GCM) and IndexedDB private-key storage. This module never sends
  * plaintext, private keys, group keys, or recovery codes anywhere.
  */
+import { isRecord } from "./guards";
 import {
   MESSAGE_BACKUP_CIPHERTEXT_MAX_BYTES,
   MESSAGE_BACKUP_ITERATIONS_DEFAULT,
@@ -148,40 +149,43 @@ export function parsePrivateIdentity(raw: string): BrowserPrivateIdentity {
   } catch {
     throw new MessageProtocolError("invalid_backup", "private identity is not valid JSON");
   }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    Object.keys(parsed).length !== 6
-  ) {
+  if (!isRecord(parsed) || Object.keys(parsed).length !== 6) {
     throw new MessageProtocolError("invalid_backup", "private identity shape is invalid");
   }
-  const record = parsed as Record<string, unknown>;
+  const record = parsed;
   if (record.v !== 1 || record.suite !== MESSAGE_E2EE_SUITE) {
     throw new MessageProtocolError("invalid_backup", "unsupported private identity");
   }
-  for (const key of ["agreementPrivateKey", "signingPrivateKey"]) {
-    if (typeof record[key] !== "string") {
+  const readPrivateKey = (key: "agreementPrivateKey" | "signingPrivateKey"): string => {
+    const value = record[key];
+    if (typeof value !== "string") {
       throw new MessageProtocolError("invalid_backup", "private identity is missing key material");
     }
-    decodeBase64UrlStrict(record[key], "invalid_backup");
-  }
-  for (const key of ["agreementPublicKey", "signingPublicKey"]) {
-    if (typeof record[key] !== "string") {
+    decodeBase64UrlStrict(value, "invalid_backup");
+    return value;
+  };
+  const readPublicKey = (key: "agreementPublicKey" | "signingPublicKey"): string => {
+    const value = record[key];
+    if (typeof value !== "string") {
       throw new MessageProtocolError("invalid_backup", "private identity is missing public keys");
     }
-    const bytes = decodeBase64UrlStrict(record[key], "invalid_backup");
+    const bytes = decodeBase64UrlStrict(value, "invalid_backup");
     if (bytes.length !== MESSAGE_IDENTITY_KEY_BYTES) {
       throw new MessageProtocolError("invalid_backup", "private identity public key is invalid");
     }
-  }
+    return value;
+  };
+  const agreementPrivateKey = readPrivateKey("agreementPrivateKey");
+  const signingPrivateKey = readPrivateKey("signingPrivateKey");
+  const agreementPublicKey = readPublicKey("agreementPublicKey");
+  const signingPublicKey = readPublicKey("signingPublicKey");
   return {
     v: 1,
     suite: MESSAGE_E2EE_SUITE,
-    agreementPrivateKey: record.agreementPrivateKey as string,
-    agreementPublicKey: record.agreementPublicKey as string,
-    signingPrivateKey: record.signingPrivateKey as string,
-    signingPublicKey: record.signingPublicKey as string,
+    agreementPrivateKey,
+    agreementPublicKey,
+    signingPrivateKey,
+    signingPublicKey,
   };
 }
 
@@ -952,8 +956,8 @@ function openIdentityDb(): Promise<IDBDatabase> {
 }
 
 function isStoredLocalIdentity(value: unknown): value is StoredLocalIdentity {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
+  const record = value;
   if (
     typeof record.authSub !== "string" ||
     typeof record.identityFingerprint !== "string" ||

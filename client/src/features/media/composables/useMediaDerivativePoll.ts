@@ -18,6 +18,8 @@ export interface DerivativePollOptions {
   source: MaybeRefOrGetter<DerivativeStatusSource>;
   /** Receives validated manifest/status payloads; never contains URLs or tokens. */
   onManifests: (manifests: MediaManifest[]) => void;
+  /** Receives a failed status poll; the hook keeps its bounded retry schedule. */
+  onError?: (error: unknown) => void;
 }
 
 function hasPlayingMedia(): boolean {
@@ -34,16 +36,12 @@ function hasPlayingMedia(): boolean {
 async function requestWithTimeout<T>(
   run: (signal: AbortSignal) => Promise<T>,
   onController: (controller: AbortController | null) => void,
-  isDisposed: () => boolean,
-): Promise<T | null> {
-  if (isDisposed()) return null;
+): Promise<T> {
   const controller = new AbortController();
   onController(controller);
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     return await run(controller.signal);
-  } catch {
-    return null;
   } finally {
     window.clearTimeout(timeout);
     onController(null);
@@ -109,19 +107,26 @@ export function useMediaDerivativePoll(options: DerivativePollOptions): void {
           for (const chunk of chunks) {
             if (disposed) break;
             const manifests = await requestWithTimeout(
-              (signal) =>
-                source === "home-background"
-                  ? fetchPublicBackgroundStatus(chunk[0]!, signal)
-                  : fetchDerivativeStatus(chunk, signal),
+              (signal) => {
+                if (source === "home-background") {
+                  const assetId = chunk[0];
+                  return assetId === undefined
+                    ? Promise.resolve([])
+                    : fetchPublicBackgroundStatus(assetId, signal);
+                }
+                return fetchDerivativeStatus(chunk, signal);
+              },
               (controller) => {
                 activeController = controller;
               },
-              () => disposed,
             );
-            if (manifests !== null) {
-              received.push(...manifests);
-              delivered = true;
-            }
+            received.push(...manifests);
+            delivered = true;
+          }
+        } catch (error) {
+          if (!disposed) {
+            if (options.onError) options.onError(error);
+            else console.warn("Media derivative status polling failed.", error);
           }
         } finally {
           activeController = null;

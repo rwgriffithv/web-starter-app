@@ -1,6 +1,7 @@
 export const SPEECH_CLIENT_SRC = "/speech/client/v1/speech-client.js";
 
 const SCRIPT_ATTRIBUTE = "data-speech-client";
+const SCRIPT_LOAD_TIMEOUT_MS = 10_000;
 let pendingLoad: Promise<void> | null = null;
 
 function hasSpeechClient(): boolean {
@@ -35,15 +36,20 @@ export function loadSpeechClientScript(): Promise<void> {
   script.async = true;
   script.setAttribute(SCRIPT_ATTRIBUTE, "true");
 
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
   const cleanup = (): void => {
     script.removeEventListener("load", onLoad);
     script.removeEventListener("error", onError);
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
   };
-  const fail = (): void => {
+  const fail = (code: string): void => {
     cleanup();
     script.remove();
     if (pendingLoad === promise) pendingLoad = null;
-    rejectPromise(new Error("speech_client_load_failed"));
+    rejectPromise(new Error(code));
   };
   const onLoad = (): void => {
     cleanup();
@@ -57,9 +63,10 @@ export function loadSpeechClientScript(): Promise<void> {
     resolvePromise();
   };
   const onError = (): void => {
-    fail();
+    fail("speech_client_load_failed");
   };
 
+  timeoutId = setTimeout(() => fail("speech_client_load_timeout"), SCRIPT_LOAD_TIMEOUT_MS);
   script.addEventListener("load", onLoad);
   script.addEventListener("error", onError);
   document.head.appendChild(script);

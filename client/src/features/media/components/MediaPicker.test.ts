@@ -182,7 +182,7 @@ describe("MediaPicker upload tags", () => {
 
     uploadRequest.resolve({ assetId });
     await vi.waitFor(() => expect(finalizeMock).toHaveBeenCalledTimes(1));
-    expect(finalizeMock).toHaveBeenCalledWith(assetId, "home", [alphaId]);
+    expect(finalizeMock).toHaveBeenCalledWith(assetId, "home", [alphaId], expect.any(AbortSignal));
     expect(editorInput(wrapper).attributes("disabled")).toBeDefined();
 
     finalizeRequest.resolve();
@@ -252,7 +252,7 @@ describe("MediaPicker upload tags", () => {
     await vi.waitFor(() =>
       expect(wrapper.text()).toContain("The selected tags are invalid or no longer available."),
     );
-    expect(finalizeMock).toHaveBeenCalledWith(assetId, "home", [alphaId]);
+    expect(finalizeMock).toHaveBeenCalledWith(assetId, "home", [alphaId], expect.any(AbortSignal));
     expect(chipNames(wrapper)).toEqual(["Alpha"]);
     expect(editorInput(wrapper).attributes("disabled")).toBeUndefined();
     expect(wrapper.emitted("changed")).toBeUndefined();
@@ -275,11 +275,14 @@ describe("MediaPicker upload tags", () => {
 
     await selectFile(wrapper, pngFile("background.png"));
     await vi.waitFor(() => expect(reconcileMock).toHaveBeenCalledTimes(1));
-    expect(reconcileMock).toHaveBeenCalledWith({
-      assetId,
-      target: "admin",
-      tagIds: [alphaId],
-    });
+    expect(reconcileMock).toHaveBeenCalledWith(
+      {
+        assetId,
+        target: "admin",
+        tagIds: [alphaId],
+      },
+      expect.any(AbortSignal),
+    );
     await vi.waitFor(() => expect(wrapper.text()).toContain("Upload complete."));
     expect(chipNames(wrapper)).toEqual([]);
     expect(wrapper.emitted("changed")).toHaveLength(1);
@@ -342,11 +345,14 @@ describe("MediaPicker upload tags", () => {
         "The upload timed out and could not be confirmed. Refresh to check before retrying.",
       ),
     );
-    expect(reconcileMock).toHaveBeenCalledWith({
-      assetId,
-      target: "home",
-      tagIds: [alphaId],
-    });
+    expect(reconcileMock).toHaveBeenCalledWith(
+      {
+        assetId,
+        target: "home",
+        tagIds: [alphaId],
+      },
+      expect.any(AbortSignal),
+    );
     expect(chipNames(wrapper)).toEqual(["Alpha"]);
     expect(editorInput(wrapper).attributes("disabled")).toBeUndefined();
     wrapper.unmount();
@@ -385,14 +391,17 @@ describe("MediaPicker browse visibility", () => {
     await wrapper.get('input[type="search"]').setValue("hero");
     await wrapper.get("form.media-picker-search").trigger("submit");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "all",
-        q: "hero",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "all",
+          q: "hero",
+        },
+        expect.any(AbortSignal),
+      ),
     );
     await vi.waitFor(() => expect(wrapper.findAll(".media-picker-item")).toHaveLength(2));
     const items = wrapper.findAll(".media-picker-item").map((item) => item.text());
@@ -402,14 +411,17 @@ describe("MediaPicker browse visibility", () => {
     browseMock.mockResolvedValueOnce(browsePage([publicItem]));
     await select.setValue("public");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "public",
-        q: "hero",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "public",
+          q: "hero",
+        },
+        expect.any(AbortSignal),
+      ),
     );
     wrapper.unmount();
   });
@@ -446,13 +458,16 @@ describe("MediaPicker browse visibility", () => {
     browseMock.mockResolvedValueOnce(browsePage([publicItem, privateItem]));
     await clearFilters()!.trigger("click");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "all",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "all",
+        },
+        expect.any(AbortSignal),
+      ),
     );
     expect((wrapper.get("select").element as HTMLSelectElement).value).toBe("all");
     await vi.waitFor(() => expect(clearFilters()).toBeUndefined());
@@ -488,41 +503,50 @@ describe("MediaPicker browse visibility", () => {
     browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
     await wrapper.get("select").setValue("public");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "public",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "public",
+        },
+        expect.any(AbortSignal),
+      ),
     );
 
     await wrapper.get('input[type="search"]').setValue("hero");
     browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
     await wrapper.get("form.media-picker-search").trigger("submit");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "public",
-        q: "hero",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "public",
+          q: "hero",
+        },
+        expect.any(AbortSignal),
+      ),
     );
 
     browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
     await wrapper.get(".media-tag-option").trigger("click");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "public",
-        q: "hero",
-        tag: tagId,
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "public",
+          q: "hero",
+          tag: tagId,
+        },
+        expect.any(AbortSignal),
+      ),
     );
     expect(wrapper.get(".media-picker-active-filter").text()).toContain("Hero");
 
@@ -532,14 +556,17 @@ describe("MediaPicker browse visibility", () => {
       .find((button) => button.text() === "Clear tag filter")!
       .trigger("click");
     await vi.waitFor(() => {
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "public",
-        q: "hero",
-      });
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "public",
+          q: "hero",
+        },
+        expect.any(AbortSignal),
+      );
     });
 
     browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 12));
@@ -548,14 +575,17 @@ describe("MediaPicker browse visibility", () => {
       .find((button) => button.text() === "Next")!
       .trigger("click");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 12,
-        limit: 12,
-        visibility: "public",
-        q: "hero",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 12,
+          limit: 12,
+          visibility: "public",
+          q: "hero",
+        },
+        expect.any(AbortSignal),
+      ),
     );
 
     browseMock.mockResolvedValueOnce(browsePage([publicItem], 30, 0));
@@ -564,14 +594,17 @@ describe("MediaPicker browse visibility", () => {
       .find((button) => button.text() === "Previous")!
       .trigger("click");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "public",
-        q: "hero",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "public",
+          q: "hero",
+        },
+        expect.any(AbortSignal),
+      ),
     );
     wrapper.unmount();
   });
@@ -597,13 +630,16 @@ describe("MediaPicker browse visibility", () => {
       .find((button) => button.text() === "Retry loading media")!
       .trigger("click");
     await vi.waitFor(() =>
-      expect(browseMock).toHaveBeenLastCalledWith({
-        target: "admin",
-        kinds: ["image", "video"],
-        offset: 0,
-        limit: 12,
-        visibility: "private",
-      }),
+      expect(browseMock).toHaveBeenLastCalledWith(
+        {
+          target: "admin",
+          kinds: ["image", "video"],
+          offset: 0,
+          limit: 12,
+          visibility: "private",
+        },
+        expect.any(AbortSignal),
+      ),
     );
     admin.unmount();
     browseMock.mockClear();
@@ -645,5 +681,25 @@ describe("MediaPicker browse visibility", () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain("Selected public.png."));
     expect(wrapper.get("select").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
+  });
+
+  it("aborts in-flight browse requests on unmount", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    browseMock.mockImplementation((_input, signal) => {
+      capturedSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      });
+    });
+    const wrapper = mountPicker("home");
+    await wrapper.findAll('button[role="tab"]')[1]!.trigger("click");
+    await wrapper.get('input[type="search"]').setValue("hero");
+    await wrapper.get("form.media-picker-search").trigger("submit");
+    await vi.waitFor(() => expect(browseMock).toHaveBeenCalledTimes(1));
+    expect(capturedSignal?.aborted).toBe(false);
+    wrapper.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
   });
 });

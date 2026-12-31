@@ -49,9 +49,9 @@ onBeforeUnmount(() => {
 
 <template>
   <PageHeader title="General Settings" description="Application name and runtime information." />
-  <p v-if="loading" class="admin-note">Loading settings…</p>
+  <p v-if="loading" class="admin-note" role="status">Loading settings…</p>
   <div v-else-if="error" class="admin-unavailable">
-    <p class="admin-note">{{ error }}</p>
+    <p class="admin-note" role="alert">{{ error }}</p>
     <button type="button" class="btn btn-outline" @click="onRetry">Retry</button>
   </div>
   <div v-else-if="data" class="settings-body">
@@ -59,12 +59,12 @@ onBeforeUnmount(() => {
 
     <div class="runtime-info">
       <div class="info-block">
-        <h3>Database</h3>
+        <h2>Database</h2>
         <p>PostgreSQL with separate logical databases per service; shared across all replicas.</p>
       </div>
       <div class="info-block">
-        <h3>Build</h3>
-        <p>Vue 3 &middot; TypeScript (strict) &middot; Vite 8</p>
+        <h2>Build</h2>
+        <p>Vue 3 &middot; TypeScript (strict) &middot; Vite</p>
       </div>
     </div>
   </div>
@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--color-border);
 }
 
-.info-block h3 {
+.info-block h2 {
   font-size: var(--text-sm);
   font-weight: 600;
   margin-bottom: var(--space-1);

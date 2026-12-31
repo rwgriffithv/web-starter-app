@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import PageHeader from "@/components/layout/PageHeader.vue";
+import { formatBytes, formatLocalDate } from "@/lib/format";
 import { fetchDashboard, type DashboardData } from "../api";
 
 const data = ref<DashboardData | null>(null);
@@ -9,17 +10,6 @@ const error = ref<string | null>(null);
 let controller: AbortController | null = null;
 let disposed = false;
 let requestId = 0;
-
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
-}
 
 async function load(): Promise<void> {
   const id = requestId + 1;
@@ -59,9 +49,9 @@ onBeforeUnmount(() => {
 
 <template>
   <PageHeader title="Dashboard" description="Overview of your application." />
-  <p v-if="loading" class="admin-note">Loading dashboard…</p>
+  <p v-if="loading" class="admin-note" role="status">Loading dashboard…</p>
   <div v-else-if="error" class="admin-unavailable">
-    <p class="admin-note">{{ error }}</p>
+    <p class="admin-note" role="alert">{{ error }}</p>
     <button type="button" class="btn btn-outline" @click="onRetry">Retry</button>
   </div>
   <template v-else-if="data">
@@ -123,7 +113,7 @@ onBeforeUnmount(() => {
             <td data-label="Role">
               <span class="badge" :class="`badge-${user.role}`">{{ user.role }}</span>
             </td>
-            <td data-label="Joined">{{ new Date(user.createdAt).toLocaleDateString() }}</td>
+            <td data-label="Joined">{{ formatLocalDate(user.createdAt) }}</td>
           </tr>
         </tbody>
       </table>

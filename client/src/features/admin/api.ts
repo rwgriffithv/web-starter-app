@@ -30,10 +30,11 @@ function isAppRole(value: unknown): value is AppRole {
 }
 
 function parseRoleMap(value: unknown): Record<string, AppRole> {
+  if (!isRecord(value)) invalidResponse();
   const result: Record<string, AppRole> = {};
-  if (!isRecord(value)) return result;
   for (const [key, role] of Object.entries(value)) {
-    if (isAppRole(role)) result[key] = role;
+    if (!isAppRole(role)) invalidResponse();
+    result[key] = role;
   }
   return result;
 }
@@ -44,123 +45,73 @@ function parseRecentUser(value: unknown): AdminUserRow | null {
     !isString(value.sub) ||
     !isString(value.username) ||
     !isString(value.name) ||
-    !isString(value.createdAt)
+    !isString(value.createdAt) ||
+    !(value.bannedUntil === null || isFiniteNumber(value.bannedUntil)) ||
+    !(value.banReason === null || isString(value.banReason)) ||
+    !isAppRole(value.role)
   ) {
     return null;
   }
-  const role = isAppRole(value.role) ? value.role : "guest";
-  const verifiedAt =
-    value.verifiedAt === null
-      ? null
-      : isString(value.verifiedAt)
-        ? value.verifiedAt
-        : value.verified === true
-          ? "verified"
-          : null;
   return {
     sub: value.sub,
     username: value.username,
     name: value.name,
-    bannedUntil: isFiniteNumber(value.bannedUntil) ? value.bannedUntil : null,
-    banReason: typeof value.banReason === "string" ? value.banReason : null,
+    bannedUntil: value.bannedUntil,
+    banReason: value.banReason,
     createdAt: value.createdAt,
-    role,
-    verifiedAt,
+    role: value.role,
+    verifiedAt: null,
     moderation: null,
   };
 }
 
 function parseMediaStats(value: unknown): DashboardMediaStats | null {
-  if (!isRecord(value)) return null;
-  const storage = isRecord(value.storage) ? value.storage : null;
-  const referencedMedia = isFiniteNumber(value.referencedMedia)
-    ? value.referencedMedia
-    : storage && isFiniteNumber(storage.media)
-      ? storage.media
-      : null;
-  const totalAssets = isFiniteNumber(value.totalAssets)
-    ? value.totalAssets
-    : storage && isFiniteNumber(storage.assets)
-      ? storage.assets
-      : null;
-  const storageBytes = isFiniteNumber(value.storageBytes)
-    ? value.storageBytes
-    : storage && isFiniteNumber(storage.bytes)
-      ? storage.bytes
-      : null;
-  const references = isFiniteNumber(value.references)
-    ? value.references
-    : isRecord(value.storage) && isFiniteNumber(value.storage.references)
-      ? value.storage.references
-      : null;
+  if (value === null) return null;
   if (
-    referencedMedia === null ||
-    totalAssets === null ||
-    storageBytes === null ||
-    references === null
+    !isRecord(value) ||
+    !isFiniteNumber(value.referencedMedia) ||
+    !isFiniteNumber(value.totalAssets) ||
+    !isFiniteNumber(value.storageBytes) ||
+    !isFiniteNumber(value.references)
   ) {
     return null;
   }
-  return { referencedMedia, totalAssets, storageBytes, references };
-}
-
-function extractNumber(...values: unknown[]): number | null {
-  for (const value of values) {
-    if (isFiniteNumber(value)) return value;
-  }
-  return null;
+  return {
+    referencedMedia: value.referencedMedia,
+    totalAssets: value.totalAssets,
+    storageBytes: value.storageBytes,
+    references: value.references,
+  };
 }
 
 function parseDashboard(value: unknown): DashboardData {
-  if (!isRecord(value)) invalidResponse();
-  const stats = isRecord(value.stats) ? value.stats : null;
-  const users = stats && isRecord(stats.users) ? stats.users : null;
-  const totalUsers =
-    extractNumber(
-      value.totalUsers,
-      users ? users.total : undefined,
-      isRecord(value.users) ? value.users.total : undefined,
-    ) ?? 0;
-  const usableAdmins =
-    extractNumber(
-      value.usableAdmins,
-      value.admins,
-      value.adminCount,
-      isRecord(value.admins) ? value.admins.usable : undefined,
-    ) ?? 0;
-
-  let rawRecent: unknown[] | null = null;
-  if (Array.isArray(value.recentUsers)) rawRecent = value.recentUsers;
-  else if (isRecord(value.recentUsers) && Array.isArray(value.recentUsers.items)) {
-    rawRecent = value.recentUsers.items;
+  if (
+    !isRecord(value) ||
+    !isFiniteNumber(value.totalUsers) ||
+    !isFiniteNumber(value.usableAdmins) ||
+    !Array.isArray(value.recentUsers)
+  ) {
+    invalidResponse();
   }
-  if (!rawRecent) rawRecent = [];
-
   const roles = parseRoleMap(value.roles);
   const recentUsers: AdminUserRow[] = [];
-  for (const raw of rawRecent) {
+  for (const raw of value.recentUsers) {
     const user = parseRecentUser(raw);
     if (!user) invalidResponse();
-    const role = isRecord(raw) && isAppRole(raw.role) ? raw.role : (roles[user.sub] ?? user.role);
-    recentUsers.push({
-      ...user,
-      role,
-      verifiedAt: isRecord(raw) && raw.verified === true ? "verified" : user.verifiedAt,
-    });
+    recentUsers.push(user);
   }
-
-  const mediaStatsRaw = value.mediaStats ?? value.media;
+  const mediaStats = value.mediaStats === undefined ? null : parseMediaStats(value.mediaStats);
   return {
-    totalUsers,
-    usableAdmins,
+    totalUsers: value.totalUsers,
+    usableAdmins: value.usableAdmins,
     recentUsers,
     roles,
-    mediaStats: parseMediaStats(mediaStatsRaw),
+    mediaStats,
   };
 }
 
 export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardData> {
-  return parseDashboard(await apiGet<unknown>("/api/admin/dashboard", signal));
+  return parseDashboard(await apiGet("/api/admin/dashboard", signal));
 }
 
 function parseAdminSettings(value: unknown): AdminSettingsData {
@@ -169,5 +120,5 @@ function parseAdminSettings(value: unknown): AdminSettingsData {
 }
 
 export async function fetchAdminSettings(signal?: AbortSignal): Promise<AdminSettingsData> {
-  return parseAdminSettings(await apiGet<unknown>("/api/admin/settings", signal));
+  return parseAdminSettings(await apiGet("/api/admin/settings", signal));
 }

@@ -1,16 +1,12 @@
 <script setup lang="ts">
 import type { MediaManifest } from "@/lib/media-manifest";
 import type { MediaDeliveryView } from "@/lib/media-delivery";
+import { formatDuration } from "@/lib/format";
 
 const props = defineProps<{
   manifest: MediaManifest;
   view: MediaDeliveryView | null;
 }>();
-
-function formatDuration(durationMs: number | null): string {
-  if (durationMs === null) return "—";
-  return `${(durationMs / 1000).toFixed(1)} s`;
-}
 
 function formatSize(size: number | null): string {
   if (size === null) return "not materialized";

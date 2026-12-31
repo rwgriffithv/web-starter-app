@@ -182,7 +182,7 @@
   padding: 1.5rem;
   background: var(--color-surface);
 }
-.card h3 {
+.card h2 {
   margin-bottom: 0.5rem;
 }
 .card p {
@@ -1114,7 +1114,7 @@ footer {
 .media-library-upload {
   margin-top: var(--space-5);
 }
-.media-library-upload h3 {
+.media-library-upload h2 {
   font-size: var(--text-base);
   font-weight: 600;
   margin-bottom: var(--space-1);

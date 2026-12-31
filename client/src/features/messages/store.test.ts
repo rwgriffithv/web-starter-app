@@ -61,9 +61,7 @@ describe("messages layout store", () => {
 
     expect(store.configured).toBe(true);
     expect(store.loaded).toBe(true);
-    expect(store.ready).toBe(true);
     expect(store.moderationStatus).toEqual(moderationStatus);
-    expect(store.layoutError).toBeNull();
   });
 
   it("marks signed-out viewers loaded without fetching protected data", async () => {
@@ -74,7 +72,6 @@ describe("messages layout store", () => {
     expect(fetchLayoutMock).not.toHaveBeenCalled();
     expect(store.configured).toBe(true);
     expect(store.loaded).toBe(true);
-    expect(store.ready).toBe(false);
     expect(store.moderationStatus).toBeNull();
   });
 
@@ -94,7 +91,6 @@ describe("messages layout store", () => {
 
     expect(store.configured).toBe(false);
     expect(store.loaded).toBe(true);
-    expect(store.ready).toBe(false);
     expect(store.moderationStatus).toBeNull();
 
     fetchLayoutMock.mockRejectedValueOnce(
@@ -104,7 +100,6 @@ describe("messages layout store", () => {
 
     expect(store.configured).toBe(true);
     expect(store.loaded).toBe(true);
-    expect(store.ready).toBe(true);
   });
 
   it("ignores an older response after a newer load starts", async () => {
@@ -158,7 +153,6 @@ describe("messages layout store", () => {
     expect(signal?.aborted).toBe(true);
     expect(store.configured).toBe(true);
     expect(store.loaded).toBe(false);
-    expect(store.ready).toBe(false);
     expect(store.moderationStatus).toBeNull();
   });
 });

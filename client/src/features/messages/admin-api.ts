@@ -16,7 +16,6 @@ import {
   type AdminBroadcastRecord,
   type AdminEmailJobsList,
   type AdminModerationPageData,
-  type AdminPayloadError as _AdminPayloadErrorType,
   type BroadcastActionOutcome,
   type BroadcastProgress,
   type BroadcastStartFields,
@@ -112,14 +111,10 @@ function isAbortError(error: unknown): boolean {
 
 function isTransientGcFailure(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
-  const status =
-    "status" in error && typeof (error as { status?: unknown }).status === "number"
-      ? (error as { status: number }).status
-      : null;
-  const code =
-    "code" in error && typeof (error as { code?: unknown }).code === "string"
-      ? (error as { code: string }).code
-      : null;
+  const statusValue = "status" in error ? error.status : undefined;
+  const status = typeof statusValue === "number" ? statusValue : null;
+  const codeValue = "code" in error ? error.code : undefined;
+  const code = typeof codeValue === "string" ? codeValue : null;
   if (status === 0 || status === 408 || (status !== null && status >= 500)) return true;
   if (
     code === "timeout" ||
@@ -315,13 +310,6 @@ function parseModerationDirectoryData(
       ? raw.effectivePage
       : Math.min(requestedPage, totalPages);
   const identities = parseModerationDirectoryIdentities(raw.identities);
-  if (identities.size === 0) {
-    for (const user of page.users) {
-      if (!identities.has(user.authSub)) {
-        identities.set(user.authSub, { sub: user.authSub, state: "unavailable" });
-      }
-    }
-  }
   // Ensure every user in the page has an identity entry so views can fall back.
   for (const user of page.users) {
     if (!identities.has(user.authSub)) {
@@ -478,7 +466,7 @@ async function performAction<T>(
 }
 
 export async function fetchAdminMessagesPage(signal?: AbortSignal): Promise<AdminMessagesPageData> {
-  const data = await apiGet<unknown>("/api/admin/messages", signal);
+  const data = await apiGet("/api/admin/messages", signal);
   return parseAdminMessagesPageData(data);
 }
 
@@ -490,7 +478,7 @@ export async function fetchAdminGroupsPage(
     ["cursor", options.cursor],
     ["fanoutCursor", options.fanoutCursor],
   ]);
-  const data = await apiGet<unknown>(path, signal);
+  const data = await apiGet(path, signal);
   return parseGroupsPageData(data);
 }
 
@@ -509,7 +497,7 @@ export async function fetchAdminModerationPage(
   if (input.cursor !== undefined) entries.push(["cursor", input.cursor]);
   if (input.user !== undefined) entries.push(["user", input.user]);
   const path = queryHref("/api/admin/messages/moderation", entries);
-  const data = await apiGet<unknown>(path, signal);
+  const data = await apiGet(path, signal);
   return parseModerationPageData(data, input.params.page);
 }
 
@@ -518,7 +506,7 @@ export async function fetchAdminBroadcastPage(
   signal?: AbortSignal,
 ): Promise<AdminBroadcastPageData> {
   const path = queryHref("/api/admin/messages/broadcast", [["broadcast", broadcastId]]);
-  const data = await apiGet<unknown>(path, signal);
+  const data = await apiGet(path, signal);
   return parseBroadcastPageData(data);
 }
 
@@ -527,7 +515,7 @@ export async function saveAdminLabelCatalog(
   signal?: AbortSignal,
 ): Promise<LabelCatalogSaveOutcome> {
   const result = await performAction(() =>
-    apiPut<unknown>("/api/admin/messages/label-catalog", { ...fields }, signal),
+    apiPut("/api/admin/messages/label-catalog", { ...fields }, signal),
   );
   if (!result.success) return { success: false, error: result.error };
   try {
@@ -543,14 +531,14 @@ export async function saveAdminMessageSettings(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(() =>
-    apiPatch<unknown>("/api/admin/messages/settings", { ...fields }, signal),
+    apiPatch("/api/admin/messages/settings", { ...fields }, signal),
   );
   return result.success ? { success: true } : { success: false, error: result.error };
 }
 
 export async function runAdminMessageGc(signal?: AbortSignal): Promise<GcOutcome> {
   try {
-    const data = await apiPost<unknown>("/api/admin/messages/gc", {}, signal);
+    const data = await apiPost("/api/admin/messages/gc", {}, signal);
     const status = parseGcStatus(data);
     if (status.run === null) throw new AdminPayloadError();
     return { success: true, run: status.run };
@@ -565,7 +553,7 @@ export async function runAdminMessageGc(signal?: AbortSignal): Promise<GcOutcome
 }
 
 export async function fetchAdminMessageGcStatus(signal?: AbortSignal): Promise<GcRun | null> {
-  const data = await apiGet<unknown>("/api/admin/messages/gc", signal);
+  const data = await apiGet("/api/admin/messages/gc", signal);
   return parseGcStatus(data).run;
 }
 
@@ -584,7 +572,7 @@ export async function fetchAdminEmailJobs(
     ["limit", options.limit === undefined ? undefined : String(options.limit)],
     ["cursor", options.cursor],
   ]);
-  const data = await apiGet<unknown>(path, signal);
+  const data = await apiGet(path, signal);
   return parseAdminEmailJobsList(data);
 }
 
@@ -593,7 +581,7 @@ export async function retryAdminEmailJob(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(async () => {
-    const data = await apiPost<unknown>(
+    const data = await apiPost(
       `/api/admin/messages/email-jobs/${encodeURIComponent(jobId)}/retry`,
       {},
       signal,
@@ -613,7 +601,7 @@ export async function saveAdminModerationBlockWords(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(() =>
-    apiPut<unknown>(
+    apiPut(
       "/api/admin/messages/moderation/block-words",
       { expectedRevision: fields.expectedRevision, terms: fields.terms },
       signal,
@@ -627,7 +615,7 @@ export async function revokeAdminModerationWarning(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(() =>
-    apiPost<unknown>(
+    apiPost(
       "/api/admin/messages/moderation/warnings/revoke",
       { sub: input.sub, warningId: input.warningId },
       signal,
@@ -641,7 +629,7 @@ export async function warnAdminModerationUser(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(() =>
-    apiPost<unknown>(
+    apiPost(
       `/api/admin/users/${encodeURIComponent(input.sub)}/moderation/warnings`,
       { warningReason: input.warningReason },
       signal,
@@ -659,7 +647,7 @@ export async function banAdminModerationUser(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(() =>
-    apiPost<unknown>(
+    apiPost(
       `/api/admin/users/${encodeURIComponent(input.sub)}/moderation/ban`,
       {
         messagingBanDurationSeconds: input.messagingBanDurationSeconds,
@@ -676,11 +664,7 @@ export async function unbanAdminModerationUser(
   signal?: AbortSignal,
 ): Promise<ActionState> {
   const result = await performAction(() =>
-    apiPost<unknown>(
-      `/api/admin/users/${encodeURIComponent(input.sub)}/moderation/unban`,
-      {},
-      signal,
-    ),
+    apiPost(`/api/admin/users/${encodeURIComponent(input.sub)}/moderation/unban`, {}, signal),
   );
   return result.success ? { success: true } : { success: false, error: result.error };
 }
@@ -690,7 +674,7 @@ export async function startAdminBroadcast(
   signal?: AbortSignal,
 ): Promise<BroadcastActionOutcome> {
   const result = await performAction(() =>
-    apiPost<unknown>(
+    apiPost(
       "/api/admin/messages/broadcast/start",
       {
         broadcastId: fields.broadcastId,
@@ -714,7 +698,7 @@ export async function advanceAdminBroadcast(
   signal?: AbortSignal,
 ): Promise<BroadcastActionOutcome> {
   const result = await performAction(() =>
-    apiPost<unknown>("/api/admin/messages/broadcast/advance", { broadcastId }, signal),
+    apiPost("/api/admin/messages/broadcast/advance", { broadcastId }, signal),
   );
   if (!result.success) {
     return { success: false, error: result.error, broadcastId };
@@ -731,7 +715,7 @@ export async function abandonAdminBroadcast(
   signal?: AbortSignal,
 ): Promise<BroadcastActionOutcome> {
   const result = await performAction(() =>
-    apiPost<unknown>("/api/admin/messages/broadcast/abandon", { broadcastId }, signal),
+    apiPost("/api/admin/messages/broadcast/abandon", { broadcastId }, signal),
   );
   if (!result.success) {
     return { success: false, error: result.error, broadcastId };
@@ -750,5 +734,3 @@ export {
   parseModerationAdminWarning,
   type MessageBroadcastStatus,
 };
-
-export type _UnusedGuard = _AdminPayloadErrorType;

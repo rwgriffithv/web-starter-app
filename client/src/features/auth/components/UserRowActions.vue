@@ -12,7 +12,7 @@ import {
   unbanUserFromMessaging,
   warnUserFromMessaging,
 } from "../api";
-import { formatUtcTimestamp } from "../format";
+import { formatInstant, formatUtcTimestamp } from "@/lib/format";
 import type { AdminUserRow } from "../types";
 
 const props = defineProps<{
@@ -235,9 +235,7 @@ function onRemove(): void {
 <template>
   <div class="row-actions">
     <form v-if="isBanned && props.user.bannedUntil !== null" @submit.prevent="onUnban">
-      <span class="ban-until"
-        >Banned until {{ new Date(props.user.bannedUntil * 1000).toLocaleString() }}</span
-      >
+      <span class="ban-until">Banned until {{ formatInstant(props.user.bannedUntil) }}</span>
       <button
         type="submit"
         class="btn btn-outline btn-sm"

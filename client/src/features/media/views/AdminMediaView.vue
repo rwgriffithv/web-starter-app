@@ -79,7 +79,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
   </div>
   <div v-else-if="data" class="media-admin-body">
     <section class="media-admin-section">
-      <h3>Home Page Background</h3>
+      <h2>Home Page Background</h2>
       <p class="media-admin-copy">
         Public media: every visitor sees it. Images use AVIF/WebP/JPEG sources; videos are muted and
         delivered as modern WebM/MP4 derivatives.
@@ -109,7 +109,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
     </section>
 
     <section class="media-admin-section media-admin-section-divider">
-      <h3>Admin Background</h3>
+      <h2>Admin Background</h2>
       <p class="media-admin-copy">
         Choose public or private library media for the admin background. Each admin render requests
         a short-lived <code>media_read_reference</code> capability for this reference, which covers
@@ -142,7 +142,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
     </section>
 
     <section class="media-admin-section media-admin-section-divider">
-      <h3>Media Library</h3>
+      <h2>Media Library</h2>
       <p class="media-admin-copy">
         Browse and manage separate Public and Private library tabs, upload with one bounded
         <code>media_upload</code> capability, and organize references with namespace-scoped tags.
@@ -153,7 +153,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
     </section>
 
     <section class="media-admin-section media-admin-section-divider">
-      <h3>Media Server Limits</h3>
+      <h2>Media Server Limits</h2>
       <p class="media-admin-copy">
         Per-IP rate limits, upload size, storage quota, image transform slots, and bounded
         video/audio transcode workers and queues.
@@ -175,7 +175,7 @@ const homePoll = computed<BackgroundPollTarget | undefined>(() => {
 .media-admin-body {
   max-width: 56rem;
 }
-.media-admin-section h3 {
+.media-admin-section h2 {
   font-size: var(--text-base);
   font-weight: 600;
   margin-bottom: var(--space-1);

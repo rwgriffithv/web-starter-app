@@ -47,9 +47,7 @@ function onSignOut(): void {
         >
           {{ signingOut ? "Signing out..." : "Sign Out" }}
         </button>
-        <RouterLink v-else to="/login" class="btn btn-outline" style="text-decoration: none">
-          Sign In
-        </RouterLink>
+        <RouterLink v-else to="/login" class="btn btn-outline"> Sign In </RouterLink>
       </nav>
     </div>
   </header>

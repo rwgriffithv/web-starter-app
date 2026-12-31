@@ -16,6 +16,7 @@ import {
   revokeUserSession,
 } from "../api";
 import type { SessionSummary } from "../types";
+import { formatInstant, formatLocalDateTime } from "@/lib/format";
 
 const route = useRoute();
 const sub = computed(() => {
@@ -32,7 +33,6 @@ const loading = ref(true);
 const notFound = ref(false);
 const unavailable = ref(false);
 const unavailableMessage = ref("The auth service is unavailable. Try again shortly.");
-const listError = ref(false);
 const revokeAllState = ref<ActionState | null>(null);
 const revokeAllPending = ref(false);
 let controller: AbortController | null = null;
@@ -48,7 +48,6 @@ async function load(): Promise<void> {
   loading.value = true;
   notFound.value = false;
   unavailable.value = false;
-  listError.value = false;
   try {
     const result = await fetchUserSessions(sub.value, requestedPage.value, current.signal);
     if (disposed || id !== requestId) return;
@@ -87,10 +86,6 @@ onBeforeUnmount(() => {
   controller?.abort();
   controller = null;
 });
-
-function formatInstant(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString();
-}
 
 const totalPages = computed(() => pageCount(total.value, limit.value));
 const from = computed(() => (total.value === 0 ? 0 : offsetForPage(page.value, limit.value) + 1));
@@ -160,7 +155,6 @@ function onRetry(): void {
     </form>
 
     <p v-if="loading" class="admin-note">Loading sessions…</p>
-    <p v-else-if="listError" class="admin-note">Sessions could not be listed right now.</p>
     <p v-else-if="!sessions || sessions.length === 0" class="admin-note">No active sessions.</p>
     <div v-else class="table-wrap">
       <table>
@@ -181,8 +175,8 @@ function onRetry(): void {
               <code :title="session.id">{{ session.id.slice(0, 12) }}…</code>
             </td>
             <td data-label="Client">{{ session.clientId }}</td>
-            <td data-label="Created">{{ new Date(session.createdAt).toLocaleString() }}</td>
-            <td data-label="Last seen">{{ new Date(session.lastSeenAt).toLocaleString() }}</td>
+            <td data-label="Created">{{ formatLocalDateTime(session.createdAt) }}</td>
+            <td data-label="Last seen">{{ formatLocalDateTime(session.lastSeenAt) }}</td>
             <td data-label="Expires">
               <div>idle {{ formatInstant(session.idleExpiresAt) }}</div>
               <div>absolute {{ formatInstant(session.absoluteExpiresAt) }}</div>

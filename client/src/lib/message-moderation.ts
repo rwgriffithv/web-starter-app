@@ -1,3 +1,4 @@
+import { isRecord } from "./guards";
 import { utf8ByteLength, type MessageStructuredPayload } from "./message-crypto-protocol";
 
 /**
@@ -28,10 +29,9 @@ function collectDataStrings(value: unknown, parts: string[]): void {
     }
     return;
   }
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>;
-    for (const key of Object.keys(record).sort()) {
-      collectDataStrings(record[key], parts);
+  if (isRecord(value)) {
+    for (const key of Object.keys(value).sort()) {
+      collectDataStrings(value[key], parts);
     }
   }
 }

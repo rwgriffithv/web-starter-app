@@ -116,7 +116,8 @@ function list(value: unknown): unknown[] {
   const record = asRecord(value);
   if (record !== null) {
     for (const key of ["items", "data", "rows", "results"]) {
-      if (Array.isArray(record[key])) return record[key] as unknown[];
+      const value = record[key];
+      if (Array.isArray(value)) return value;
     }
   }
   return [];
@@ -140,7 +141,7 @@ function setOptional<T extends object, K extends string, V>(
   value: V | undefined,
 ): void {
   if (value !== undefined) {
-    (target as Record<string, unknown>)[key] = value;
+    Reflect.set(target, key, value);
   }
 }
 
@@ -1174,7 +1175,7 @@ function withQuery(path: string, params: Array<[string, string | undefined]>): s
 }
 
 export async function fetchMessagesLayout(signal?: AbortSignal): Promise<MessagesLayoutData> {
-  const data = await apiGet<unknown>("/api/messages/layout", signal);
+  const data = await apiGet("/api/messages/layout", signal);
   return normalizeLayoutData(data);
 }
 
@@ -1182,10 +1183,7 @@ export async function fetchMessageGroups(
   params: { cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<GroupsListData> {
-  const data = await apiGet<unknown>(
-    withQuery("/api/messages/groups", [["cursor", params.cursor]]),
-    signal,
-  );
+  const data = await apiGet(withQuery("/api/messages/groups", [["cursor", params.cursor]]), signal);
   return normalizeGroupsListData(data);
 }
 
@@ -1194,7 +1192,7 @@ export async function fetchConversationDetail(
   params: { cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<ConversationDetailData> {
-  const data = await apiGet<unknown>(
+  const data = await apiGet(
     withQuery(`/api/messages/groups/${encodeURIComponent(groupId)}`, [["cursor", params.cursor]]),
     signal,
   );
@@ -1205,7 +1203,7 @@ export async function fetchNewMessageData(
   mode: "direct" | "group",
   signal?: AbortSignal,
 ): Promise<NewMessageData> {
-  const data = await apiGet<unknown>(withQuery("/api/messages/new", [["type", mode]]), signal);
+  const data = await apiGet(withQuery("/api/messages/new", [["type", mode]]), signal);
   return normalizeNewMessageData(data, mode);
 }
 
@@ -1213,7 +1211,7 @@ export async function fetchInboxList(
   params: { state?: "active" | "archived"; cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<InboxListData> {
-  const data = await apiGet<unknown>(
+  const data = await apiGet(
     withQuery("/api/messages/inbox", [
       ["state", params.state === "archived" ? "archived" : undefined],
       ["cursor", params.cursor],
@@ -1224,7 +1222,7 @@ export async function fetchInboxList(
 }
 
 export async function fetchInboxDetail(id: string, signal?: AbortSignal): Promise<InboxDetailData> {
-  const data = await apiGet<unknown>(`/api/messages/inbox/${encodeURIComponent(id)}`, signal);
+  const data = await apiGet(`/api/messages/inbox/${encodeURIComponent(id)}`, signal);
   return normalizeInboxDetailData(data);
 }
 
@@ -1232,10 +1230,7 @@ export async function fetchOutboxList(
   params: { cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<OutboxListData> {
-  const data = await apiGet<unknown>(
-    withQuery("/api/messages/outbox", [["cursor", params.cursor]]),
-    signal,
-  );
+  const data = await apiGet(withQuery("/api/messages/outbox", [["cursor", params.cursor]]), signal);
   return normalizeOutboxListData(data);
 }
 
@@ -1244,7 +1239,7 @@ export async function fetchOutboxDetail(
   params: { deliveriesCursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<OutboxDetailData> {
-  const data = await apiGet<unknown>(
+  const data = await apiGet(
     withQuery(`/api/messages/outbox/${encodeURIComponent(id)}`, [
       ["deliveriesCursor", params.deliveriesCursor],
     ]),
@@ -1258,7 +1253,7 @@ export async function fetchThreadDetail(
   params: { cursor?: string; rootDelivery?: string } = {},
   signal?: AbortSignal,
 ): Promise<ThreadDetailData> {
-  const data = await apiGet<unknown>(
+  const data = await apiGet(
     withQuery(`/api/messages/threads/${encodeURIComponent(id)}`, [
       ["cursor", params.cursor],
       ["rootDelivery", params.rootDelivery],
@@ -1269,7 +1264,7 @@ export async function fetchThreadDetail(
 }
 
 export async function fetchMessageSettings(signal?: AbortSignal): Promise<MessageSettingsData> {
-  const data = await apiGet<unknown>("/api/messages/settings", signal);
+  const data = await apiGet("/api/messages/settings", signal);
   return normalizeSettingsData(data);
 }
 
@@ -1277,7 +1272,7 @@ export async function fetchConfirmAddress(
   token: string,
   signal?: AbortSignal,
 ): Promise<ConfirmAddressData> {
-  const data = await apiGet<unknown>(
+  const data = await apiGet(
     withQuery("/api/messages/settings/confirm", [["token", token]]),
     signal,
   );
@@ -1288,7 +1283,7 @@ export async function fetchWrapSetup(
   groupId: string,
   signal?: AbortSignal,
 ): Promise<WrapSetupContextData> {
-  const data = await apiGet<unknown>(
+  const data = await apiGet(
     `/api/messages/groups/${encodeURIComponent(groupId)}/wrap-setup`,
     signal,
   );
@@ -1311,7 +1306,7 @@ export interface CreateConversationPayload {
 export async function createConversation(
   payload: CreateConversationPayload,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/groups", payload);
+  const data = await apiPost("/api/messages/groups", payload);
   return normalizeActionResult(data);
 }
 
@@ -1329,7 +1324,7 @@ export async function sendConversationMessage(
   groupId: string,
   payload: SendMessagePayload,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>(
+  const data = await apiPost(
     `/api/messages/groups/${encodeURIComponent(groupId)}/messages`,
     payload,
   );
@@ -1346,15 +1341,12 @@ export async function updateConversation(
   groupId: string,
   payload: UpdateConversationPayload,
 ): Promise<ActionResult> {
-  const data = await apiPatch<unknown>(
-    `/api/messages/groups/${encodeURIComponent(groupId)}`,
-    payload,
-  );
+  const data = await apiPatch(`/api/messages/groups/${encodeURIComponent(groupId)}`, payload);
   return normalizeActionResult(data);
 }
 
 export async function deleteConversation(groupId: string): Promise<ActionResult> {
-  const data = await apiDelete<unknown>(`/api/messages/groups/${encodeURIComponent(groupId)}`);
+  const data = await apiDelete(`/api/messages/groups/${encodeURIComponent(groupId)}`);
   return normalizeActionResult(data, "Conversation deleted.");
 }
 
@@ -1362,10 +1354,9 @@ export async function addConversationMembers(
   groupId: string,
   usernames: string,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>(
-    `/api/messages/groups/${encodeURIComponent(groupId)}/members`,
-    { usernames },
-  );
+  const data = await apiPost(`/api/messages/groups/${encodeURIComponent(groupId)}/members`, {
+    usernames,
+  });
   return normalizeActionResult(data);
 }
 
@@ -1373,10 +1364,9 @@ export async function removeConversationMembers(
   groupId: string,
   usernames: string,
 ): Promise<ActionResult> {
-  const data = await apiDelete<unknown>(
-    `/api/messages/groups/${encodeURIComponent(groupId)}/members`,
-    { usernames },
-  );
+  const data = await apiDelete(`/api/messages/groups/${encodeURIComponent(groupId)}/members`, {
+    usernames,
+  });
   return normalizeActionResult(data);
 }
 
@@ -1385,7 +1375,7 @@ export async function setConversationMemberRole(
   sub: string,
   role: GroupRole,
 ): Promise<ActionResult> {
-  const data = await apiPatch<unknown>(
+  const data = await apiPatch(
     `/api/messages/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(sub)}`,
     { role },
   );
@@ -1396,7 +1386,7 @@ export async function submitInitialWraps(
   groupId: string,
   wraps: MessageWrapFields[],
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>(`/api/messages/groups/${encodeURIComponent(groupId)}/wraps`, {
+  const data = await apiPost(`/api/messages/groups/${encodeURIComponent(groupId)}/wraps`, {
     wraps,
   });
   return normalizeActionResult(data);
@@ -1406,15 +1396,14 @@ export async function submitWrapRepairs(
   groupId: string,
   wraps: MessageWrapFields[],
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>(
-    `/api/messages/groups/${encodeURIComponent(groupId)}/wrap-repairs`,
-    { wraps },
-  );
+  const data = await apiPost(`/api/messages/groups/${encodeURIComponent(groupId)}/wrap-repairs`, {
+    wraps,
+  });
   return normalizeActionResult(data);
 }
 
 export async function dismissModerationWarning(warningId: string): Promise<ActionResult> {
-  const data = await apiPost<unknown>(
+  const data = await apiPost(
     `/api/messages/moderation/warnings/${encodeURIComponent(warningId)}/dismiss`,
     {},
   );
@@ -1422,14 +1411,14 @@ export async function dismissModerationWarning(warningId: string): Promise<Actio
 }
 
 export async function setInboxState(id: string, state: DeliveryState): Promise<ActionResult> {
-  const data = await apiPatch<unknown>(`/api/messages/inbox/${encodeURIComponent(id)}`, {
+  const data = await apiPatch(`/api/messages/inbox/${encodeURIComponent(id)}`, {
     state,
   });
   return normalizeActionResult(data);
 }
 
 export async function deleteInbox(id: string): Promise<ActionResult> {
-  const data = await apiDelete<unknown>(`/api/messages/inbox/${encodeURIComponent(id)}`);
+  const data = await apiDelete(`/api/messages/inbox/${encodeURIComponent(id)}`);
   return normalizeActionResult(data);
 }
 
@@ -1444,37 +1433,34 @@ export interface SendDirectPayload {
 }
 
 export async function sendDirectMessage(payload: SendDirectPayload): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/direct", payload);
+  const data = await apiPost("/api/messages/direct", payload);
   return normalizeActionResult(data);
 }
 
 export async function retryFanout(messageId: string): Promise<ActionResult> {
-  const data = await apiPost<unknown>(
-    `/api/messages/outbox/${encodeURIComponent(messageId)}/retry`,
-    {},
-  );
+  const data = await apiPost(`/api/messages/outbox/${encodeURIComponent(messageId)}/retry`, {});
   return normalizeActionResult(data);
 }
 
 export async function saveDisplayName(name: string): Promise<ActionResult> {
-  const data = await apiPatch<unknown>("/api/messages/settings/profile", { name });
+  const data = await apiPatch("/api/messages/settings/profile", { name });
   const result = normalizeActionResult(data);
   if (result.name === undefined) result.name = name;
   return result;
 }
 
 export async function saveAddress(address: string): Promise<ActionResult> {
-  const data = await apiPut<unknown>("/api/messages/settings/address", { address });
+  const data = await apiPut("/api/messages/settings/address", { address });
   return normalizeActionResult(data);
 }
 
 export async function removeAddress(): Promise<ActionResult> {
-  const data = await apiDelete<unknown>("/api/messages/settings/address");
+  const data = await apiDelete("/api/messages/settings/address");
   return normalizeActionResult(data);
 }
 
 export async function confirmAddress(token: string): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/settings/address/confirm", { token });
+  const data = await apiPost("/api/messages/settings/address/confirm", { token });
   return normalizeActionResult(data, "Email address verified.");
 }
 
@@ -1483,7 +1469,7 @@ export async function savePreferences(preferences: {
   group: boolean;
   thread: boolean;
 }): Promise<ActionResult> {
-  const data = await apiPut<unknown>("/api/messages/settings/preferences", {
+  const data = await apiPut("/api/messages/settings/preferences", {
     preferencesPresent: "1",
     direct: preferences.direct,
     group: preferences.group,
@@ -1496,7 +1482,7 @@ export async function addMute(
   category: MuteCategory,
   candidateIndex: number,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/settings/mutes", {
+  const data = await apiPost("/api/messages/settings/mutes", {
     category,
     candidateIndex,
   });
@@ -1504,10 +1490,9 @@ export async function addMute(
 }
 
 export async function removeMute(authSub: string, category: MuteCategory): Promise<ActionResult> {
-  const data = await apiDelete<unknown>(
-    `/api/messages/settings/mutes/${encodeURIComponent(authSub)}`,
-    { category },
-  );
+  const data = await apiDelete(`/api/messages/settings/mutes/${encodeURIComponent(authSub)}`, {
+    category,
+  });
   return normalizeActionResult(data, "Sender unmuted for this category.");
 }
 
@@ -1523,7 +1508,7 @@ export interface CryptoIdentityPayload {
 export async function registerCryptoIdentity(
   payload: CryptoIdentityPayload,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/crypto/identity", payload);
+  const data = await apiPost("/api/messages/crypto/identity", payload);
   return normalizeActionResult(data, "Encryption identity and backup saved.");
 }
 
@@ -1534,7 +1519,7 @@ export interface UpdateCryptoBackupPayload extends CryptoIdentityPayload {
 export async function updateCryptoBackup(
   payload: UpdateCryptoBackupPayload,
 ): Promise<ActionResult> {
-  const data = await apiPut<unknown>("/api/messages/crypto/backup", payload);
+  const data = await apiPut("/api/messages/crypto/backup", payload);
   return normalizeActionResult(data, "Encrypted backup updated.");
 }
 
@@ -1547,7 +1532,7 @@ export interface ResetCryptoIdentityPayload extends CryptoIdentityPayload {
 export async function resetCryptoIdentity(
   payload: ResetCryptoIdentityPayload,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/crypto/identity/reset", payload);
+  const data = await apiPost("/api/messages/crypto/identity/reset", payload);
   return normalizeActionResult(data);
 }
 
@@ -1565,7 +1550,7 @@ export interface CreateThreadPayload {
 }
 
 export async function createThread(payload: CreateThreadPayload): Promise<ActionResult> {
-  const data = await apiPost<unknown>("/api/messages/threads", payload);
+  const data = await apiPost("/api/messages/threads", payload);
   return normalizeActionResult(data);
 }
 
@@ -1582,7 +1567,7 @@ export async function sendThreadReply(
   threadId: string,
   payload: SendThreadReplyPayload,
 ): Promise<ActionResult> {
-  const data = await apiPost<unknown>(
+  const data = await apiPost(
     `/api/messages/threads/${encodeURIComponent(threadId)}/replies`,
     payload,
   );

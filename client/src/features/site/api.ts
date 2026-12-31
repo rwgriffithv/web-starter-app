@@ -104,21 +104,21 @@ function parseSiteSpeech(value: unknown): SiteSpeechData {
 }
 
 export async function fetchSiteConfig(signal?: AbortSignal): Promise<SiteConfig> {
-  return parseSiteConfig(await apiGet<unknown>("/api/site/config", signal));
+  return parseSiteConfig(await apiGet("/api/site/config", signal));
 }
 
 export async function fetchSiteBackgrounds(
   signal?: AbortSignal,
 ): Promise<{ home: SiteBackground | null }> {
-  const payload = await apiGet<unknown>("/api/site/backgrounds", signal);
+  const payload = await apiGet("/api/site/backgrounds", signal);
   if (!isRecord(payload) || !("home" in payload)) invalidResponse();
   return { home: parseSiteBackground(payload.home) };
 }
 
 export async function fetchSiteSpeech(signal?: AbortSignal): Promise<SiteSpeechData> {
-  return parseSiteSpeech(await apiGet<unknown>("/api/site/speech", signal));
+  return parseSiteSpeech(await apiGet("/api/site/speech", signal));
 }
 
 export async function updateSiteName(siteName: string): Promise<void> {
-  await apiPatch<Record<string, never>>("/api/admin/settings", { siteName });
+  await apiPatch("/api/admin/settings", { siteName });
 }

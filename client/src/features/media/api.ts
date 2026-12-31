@@ -10,7 +10,6 @@ import {
   isString,
 } from "@/lib/guards";
 import {
-  MEDIA_PICKER_ALLOWED_KINDS,
   MEDIA_PICKER_PAGE_SIZE,
   MEDIA_PICKER_TAG_PAGE_SIZE,
   MEDIA_TAG_PAGE_SIZE,
@@ -29,10 +28,10 @@ import {
   type MediaTagView,
 } from "@/lib/media-admin-types";
 import {
+  isMediaKind,
   isMediaManifest,
   isMediaManifestBatch,
   MEDIA_ID_PATTERN,
-  MEDIA_KINDS,
   type MediaKind,
   type MediaManifest,
   type MediaVisibility,
@@ -62,7 +61,7 @@ import {
   type MediaDeliveryView,
   type MediaUrlScope,
 } from "@/lib/media-delivery";
-import { errorCodeFromBody, formatUploadTimeout } from "./uploadErrors";
+import { formatUploadTimeout } from "./uploadErrors";
 
 const WINDOW_MEDIA_CONTEXT = "web-starter-app";
 
@@ -75,7 +74,7 @@ function isPositiveInteger(value: unknown): value is number {
 }
 
 function isKind(value: unknown): value is MediaKind {
-  return isString(value) && MEDIA_KINDS.includes(value as MediaKind);
+  return isMediaKind(value);
 }
 
 function toReferenceTag(value: unknown): MediaReferenceTagView | null {
@@ -612,7 +611,7 @@ function parseAdminBackground(value: unknown): MediaBackgroundRef | null {
 export async function fetchAdminBackground(
   signal?: AbortSignal,
 ): Promise<MediaBackgroundRef | null> {
-  const payload = await apiGet<unknown>("/api/admin/backgrounds", signal);
+  const payload = await apiGet("/api/admin/backgrounds", signal);
   if (!isRecord(payload) || !("admin" in payload)) {
     throw new ApiError(200, "invalid_response");
   }
@@ -620,7 +619,7 @@ export async function fetchAdminBackground(
 }
 
 export async function fetchAdminMediaPage(signal?: AbortSignal): Promise<AdminMediaPageData> {
-  const raw = await apiGet<unknown>("/api/admin/media", signal);
+  const raw = await apiGet("/api/admin/media", signal);
   const page = normalizeAdminMediaPage(raw);
   if (page === null) throw new ApiError(200, "invalid_response");
   return page;
@@ -637,7 +636,7 @@ export async function fetchAdminMediaLibrary(
   if (query.tag !== undefined && query.tag !== "") params.set("tag", query.tag);
   const offset = query.offset ?? 0;
   if (offset > 0) params.set("offset", String(offset));
-  const raw = await apiGet<unknown>(appendQuery("/api/admin/media/library", params), signal);
+  const raw = await apiGet(appendQuery("/api/admin/media/library", params), signal);
   const library = normalizeAdminMediaLibrary(raw, query, limit);
   if (library === null) throw new ApiError(200, "invalid_response");
   return library;
@@ -647,10 +646,7 @@ export async function fetchAdminMediaAsset(
   assetId: string,
   signal?: AbortSignal,
 ): Promise<MediaAssetDetailData | null> {
-  const raw = await apiGet<unknown>(
-    `/api/admin/media/asset/${encodeURIComponent(assetId)}`,
-    signal,
-  );
+  const raw = await apiGet(`/api/admin/media/asset/${encodeURIComponent(assetId)}`, signal);
   return normalizeAssetDetail(raw, assetId);
 }
 
@@ -662,74 +658,76 @@ export async function fetchLibraryTagPage(
   if (query.q !== undefined && query.q !== "") params.set("q", query.q);
   params.set("limit", String(query.limit ?? MEDIA_TAG_PAGE_SIZE));
   params.set("offset", String(query.offset ?? 0));
-  const raw = await apiGet<unknown>(appendQuery("/api/admin/media/library/tags", params), signal);
+  const raw = await apiGet(appendQuery("/api/admin/media/library/tags", params), signal);
   return (
     toTagPage(raw) ?? { items: [], total: 0, limit: query.limit ?? MEDIA_TAG_PAGE_SIZE, offset: 0 }
   );
 }
 
 export async function createLibraryTag(name: string): Promise<MediaTagView> {
-  const raw = await apiPost<unknown>("/api/admin/media/library/tags", { name });
+  const raw = await apiPost("/api/admin/media/library/tags", { name });
   const tag = toTagView(raw);
   if (!tag) throw new Error("invalid_tag_response");
   return tag;
 }
 
 export async function renameLibraryTag(tagId: string, name: string): Promise<MediaTagView> {
-  const raw = await apiPatch<unknown>(
-    `/api/admin/media/library/tags/${encodeURIComponent(tagId)}`,
-    { name },
-  );
+  const raw = await apiPatch(`/api/admin/media/library/tags/${encodeURIComponent(tagId)}`, {
+    name,
+  });
   const tag = toTagView(raw);
   if (!tag) throw new Error("invalid_tag_response");
   return tag;
 }
 
 export async function deleteLibraryTag(tagId: string): Promise<void> {
-  await apiDelete<unknown>(`/api/admin/media/library/tags/${encodeURIComponent(tagId)}`);
+  await apiDelete(`/api/admin/media/library/tags/${encodeURIComponent(tagId)}`);
 }
 
 export async function setLibraryItemTags(
   mediaId: string,
   tagIds: string[],
 ): Promise<MediaReferenceTagView[]> {
-  const raw = await apiPut<unknown>(
-    `/api/admin/media/library/items/${encodeURIComponent(mediaId)}/tags`,
-    { tagIds },
-  );
+  const raw = await apiPut(`/api/admin/media/library/items/${encodeURIComponent(mediaId)}/tags`, {
+    tagIds,
+  });
   if (isRecord(raw)) return toReferenceTags(raw.tags);
   return [];
 }
 
 export async function deleteLibraryItem(mediaId: string): Promise<void> {
-  await apiDelete<unknown>(`/api/admin/media/library/items/${encodeURIComponent(mediaId)}`);
+  await apiDelete(`/api/admin/media/library/items/${encodeURIComponent(mediaId)}`);
 }
 
 export async function clearBackgroundTarget(target: "home" | "admin"): Promise<void> {
-  await apiPost<unknown>("/api/admin/media/backgrounds/clear", { target });
+  await apiPost("/api/admin/media/backgrounds/clear", { target });
 }
 
 export async function saveMediaSettings(patch: Record<string, number>): Promise<void> {
-  await apiPatch<unknown>("/api/admin/media/settings", patch);
+  await apiPatch("/api/admin/media/settings", patch);
 }
 
 export async function browseMediaPicker(
   input: MediaPickerBrowseInput,
+  signal?: AbortSignal,
 ): Promise<MediaPickerBrowseResult> {
   const params = new URLSearchParams();
   addPickerBrowseQuery(params, input);
-  const raw = await apiGet<unknown>(appendQuery("/api/admin/media/picker", params));
+  const raw = await apiGet(appendQuery("/api/admin/media/picker", params), signal);
   const result = toPickerBrowseResult(raw);
   if (!result) throw new Error("invalid_picker_response");
   return result;
 }
 
-export async function listPickerTags(input: MediaTagListInput = {}): Promise<MediaPickerTagPage> {
+export async function listPickerTags(
+  input: MediaTagListInput = {},
+  signal?: AbortSignal,
+): Promise<MediaPickerTagPage> {
   const params = new URLSearchParams();
   if (input.q !== undefined && input.q !== "") params.set("q", input.q);
   params.set("limit", String(input.limit ?? MEDIA_PICKER_TAG_PAGE_SIZE));
   params.set("offset", String(input.offset ?? 0));
-  const raw = await apiGet<unknown>(appendQuery("/api/admin/media/picker/tags", params));
+  const raw = await apiGet(appendQuery("/api/admin/media/picker/tags", params), signal);
   const result = toPickerTagPage(raw);
   if (!result) throw new Error("invalid_picker_tag_response");
   return result;
@@ -737,11 +735,13 @@ export async function listPickerTags(input: MediaTagListInput = {}): Promise<Med
 
 export async function selectMediaPicker(
   input: MediaPickerSelectInput,
+  signal?: AbortSignal,
 ): Promise<MediaPickerSelectResult> {
-  const raw = await apiPost<unknown>("/api/admin/media/picker/select", {
-    assetId: input.assetId,
-    target: input.target,
-  });
+  const raw = await apiPost(
+    "/api/admin/media/picker/select",
+    { assetId: input.assetId, target: input.target },
+    signal,
+  );
   if (isRecord(raw) && isString(raw.key) && isString(raw.assetId)) {
     return { key: raw.key, assetId: raw.assetId };
   }
@@ -750,12 +750,13 @@ export async function selectMediaPicker(
 
 export async function reconcileMediaPickerUpload(
   input: MediaPickerReconcileInput,
+  signal?: AbortSignal,
 ): Promise<MediaPickerReconcileResult> {
-  const raw = await apiPost<unknown>("/api/admin/media/picker/reconcile", {
-    assetId: input.assetId,
-    target: input.target,
-    tagIds: input.tagIds,
-  });
+  const raw = await apiPost(
+    "/api/admin/media/picker/reconcile",
+    { assetId: input.assetId, target: input.target, tagIds: input.tagIds },
+    signal,
+  );
   if (
     isRecord(raw) &&
     isString(raw.assetId) &&
@@ -777,7 +778,7 @@ export async function fetchDerivativeStatus(
   assetIds: string[],
   signal?: AbortSignal,
 ): Promise<MediaManifest[]> {
-  const raw = await apiRequest<unknown>("/api/admin/media/derivative-status", {
+  const raw = await apiRequest("/api/admin/media/derivative-status", {
     method: "POST",
     body: { assetIds },
     signal,
@@ -790,7 +791,7 @@ export async function fetchPublicBackgroundStatus(
   assetId: string,
   signal?: AbortSignal,
 ): Promise<MediaManifest[]> {
-  const raw = await apiRequest<unknown>(
+  const raw = await apiRequest(
     `/api/media/background-status?assetId=${encodeURIComponent(assetId)}`,
     { signal },
   );
@@ -819,7 +820,7 @@ export async function requestUploadCapability(
   request: UploadCapabilityRequest,
   signal?: AbortSignal,
 ): Promise<UploadCapability> {
-  const payload = await apiRequest<unknown>("/api/admin/media/upload-capability", {
+  const payload = await apiRequest("/api/admin/media/upload-capability", {
     method: "POST",
     body: request,
     signal,
@@ -845,10 +846,11 @@ export async function finalizeLibraryUpload(
   tagIds: string[],
   signal?: AbortSignal,
 ): Promise<void> {
-  const payload = await apiRequest<unknown>("/api/admin/media/finalize", {
+  const payload = await apiRequest("/api/admin/media/finalize", {
     method: "POST",
     body: { assetId, target: "library", visibility, tagIds },
     signal,
+    timeoutMs: 60_000,
   });
   assertFinalizeSuccess(payload);
 }
@@ -859,10 +861,11 @@ export async function finalizePickerUpload(
   tagIds: string[],
   signal?: AbortSignal,
 ): Promise<void> {
-  const payload = await apiRequest<unknown>("/api/admin/media/finalize", {
+  const payload = await apiRequest("/api/admin/media/finalize", {
     method: "POST",
     body: { assetId, target, tagIds },
     signal,
+    timeoutMs: 60_000,
   });
   assertFinalizeSuccess(payload);
 }
@@ -999,14 +1002,6 @@ export function uploadBackgroundFile(
   });
 }
 
-export function uploadErrorCodeFromTusMessage(message: string): string | undefined {
-  return errorCodeFromBody(message);
-}
-
-export function mediaImageUrl(scope: MediaUrlScope, assetId: string, file: string): string {
-  return mediaFileUrl(scope, assetId, file);
-}
-
 export function buildCardView(
   item: MediaLibraryItem,
   manifest: MediaManifest | null,
@@ -1032,15 +1027,3 @@ export function buildCardView(
     tags: item.tags,
   };
 }
-
-export function isAllowedPickerKind(kind: MediaKind): boolean {
-  return MEDIA_PICKER_ALLOWED_KINDS.includes(kind);
-}
-
-// Keep tree-shakeable guard helpers available to callers without re-exporting
-// server-only types.
-export const mediaApiGuards = {
-  isAllowedPickerKind,
-  isMediaManifest,
-  toReferenceTags,
-};

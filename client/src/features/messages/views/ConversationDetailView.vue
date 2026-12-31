@@ -507,7 +507,9 @@ onBeforeUnmount(() => {
 <template>
   <main class="page">
     <div class="container message-container">
-      <h1>{{ notFound ? "Conversation not found" : "Conversation" }}</h1>
+      <h1 v-if="!(data && group && view && auth.user)">
+        {{ notFound ? "Conversation not found" : "Conversation" }}
+      </h1>
       <template v-if="!auth.user">
         <p>Sign in to view this conversation.</p>
         <RouterLink to="/login" class="btn btn-primary">Sign in</RouterLink>

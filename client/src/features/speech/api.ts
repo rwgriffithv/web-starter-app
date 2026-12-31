@@ -159,7 +159,7 @@ function parseSpeechSiteData(value: unknown): SpeechSiteData {
 }
 
 export async function fetchSpeechSiteData(signal?: AbortSignal): Promise<SpeechSiteData> {
-  return parseSpeechSiteData(await apiGet<unknown>("/api/site/speech", signal));
+  return parseSpeechSiteData(await apiGet("/api/site/speech", signal));
 }
 
 function parseNullableSettings(value: unknown): SpeechSettings | null {
@@ -207,7 +207,7 @@ function parseAdminSpeech(value: unknown): AdminSpeechData {
 }
 
 export async function fetchAdminSpeech(signal?: AbortSignal): Promise<AdminSpeechData> {
-  return parseAdminSpeech(await apiGet<unknown>("/api/admin/speech", signal));
+  return parseAdminSpeech(await apiGet("/api/admin/speech", signal));
 }
 
 function apiStatus(error: unknown): number | null {
@@ -248,11 +248,11 @@ export function mapSpeechError(error: unknown, action: SpeechErrorAction): strin
 }
 
 export async function saveSpeechSettings(patch: Record<string, number>): Promise<void> {
-  await apiPatch<unknown>("/api/admin/speech/settings", patch);
+  await apiPatch("/api/admin/speech/settings", patch);
 }
 
 export async function setActiveSpeechProfile(profileId: string | null): Promise<void> {
-  await apiPut<unknown>("/api/admin/speech/active-profile", {
+  await apiPut("/api/admin/speech/active-profile", {
     profile_id: profileId ?? "",
   });
 }
@@ -261,12 +261,12 @@ export async function saveSpeechProfile(
   id: string,
   input: SpeechPhraseProfileInput,
 ): Promise<void> {
-  await apiPut<unknown>(`/api/admin/speech/profiles/${encodeURIComponent(id)}`, input);
+  await apiPut(`/api/admin/speech/profiles/${encodeURIComponent(id)}`, input);
 }
 
 export async function deleteSpeechProfile(id: string): Promise<void> {
   try {
-    await apiDelete<unknown>(`/api/admin/speech/profiles/${encodeURIComponent(id)}`);
+    await apiDelete(`/api/admin/speech/profiles/${encodeURIComponent(id)}`);
   } catch (error) {
     // Already deleted is success for an idempotent admin action.
     if (error instanceof ApiError && error.status === 404) return;

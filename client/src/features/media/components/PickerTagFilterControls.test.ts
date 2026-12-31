@@ -6,7 +6,8 @@ import PickerTagFilterControls from "./PickerTagFilterControls.vue";
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
-  listPickerTags: vi.fn<(input?: MediaTagListInput) => Promise<MediaPickerTagPage>>(),
+  listPickerTags:
+    vi.fn<(input?: MediaTagListInput, signal?: AbortSignal) => Promise<MediaPickerTagPage>>(),
 }));
 
 const listTagsMock = vi.mocked(listPickerTags);
@@ -36,7 +37,7 @@ describe("PickerTagFilterControls", () => {
 
     expect(wrapper.text()).toContain("Deleted");
     await flushPromises();
-    expect(listTagsMock).toHaveBeenCalledWith({ offset: 0, limit: 20 });
+    expect(listTagsMock).toHaveBeenCalledWith({ offset: 0, limit: 20 }, expect.any(AbortSignal));
     expect(wrapper.text()).not.toContain("Deleted");
     expect(wrapper.text()).toContain("No tags available.");
     wrapper.unmount();

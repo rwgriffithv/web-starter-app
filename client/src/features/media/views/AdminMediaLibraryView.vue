@@ -59,12 +59,9 @@ function queryKey(value: ReturnType<typeof parseLibraryUrlState>): string {
   return `${value.visibility}|${value.q}|${value.tag}|${value.offset}`;
 }
 
-async function loadFallbackTags(id: number): Promise<void> {
+async function loadFallbackTags(id: number, signal: AbortSignal): Promise<void> {
   try {
-    const page = await fetchLibraryTagPage({
-      limit: MEDIA_TAG_PAGE_SIZE,
-      offset: 0,
-    });
+    const page = await fetchLibraryTagPage({ limit: MEDIA_TAG_PAGE_SIZE, offset: 0 }, signal);
     if (disposed || id !== requestId) return;
     fallbackTagPage.value = page;
     fallbackTagsUnavailable.value = false;
@@ -81,7 +78,8 @@ async function loadLibrary(): Promise<void> {
   const id = requestId + 1;
   requestId = id;
   controller?.abort();
-  controller = new AbortController();
+  const currentController = new AbortController();
+  controller = currentController;
   if (loadedKey !== key) {
     loadedKey = key;
     data.value = null;
@@ -99,7 +97,7 @@ async function loadLibrary(): Promise<void> {
         ...(current.q === "" ? {} : { q: current.q }),
         ...(current.tag === "" ? {} : { tag: current.tag }),
       },
-      controller.signal,
+      currentController.signal,
     );
     if (disposed || id !== requestId) return;
     data.value = result;
@@ -109,7 +107,7 @@ async function loadLibrary(): Promise<void> {
       fallbackTagPage.value = null;
       fallbackTagsUnavailable.value = false;
     } else {
-      await loadFallbackTags(id);
+      await loadFallbackTags(id, currentController.signal);
     }
   } catch (caught) {
     if (disposed || id !== requestId) return;
@@ -126,7 +124,7 @@ async function loadLibrary(): Promise<void> {
       listError.value = "The media library is unavailable right now. Try again shortly.";
       tagFilterUnavailable.value = false;
     }
-    await loadFallbackTags(id);
+    await loadFallbackTags(id, currentController.signal);
   } finally {
     if (!disposed && id === requestId) loading.value = false;
   }
@@ -291,7 +289,7 @@ const selectedTagReferenceLabel = computed(() => {
   />
 
   <section class="media-library-upload" aria-labelledby="media-library-upload-heading">
-    <h3 id="media-library-upload-heading">Upload to {{ visibilityLabel }} library</h3>
+    <h2 id="media-library-upload-heading">Upload to {{ visibilityLabel }} library</h2>
     <p class="media-tag-help">
       Uploads mint a <code>media_upload</code> capability for this tab's visibility only; finalize
       verifies the immutable asset visibility and allowed library kinds.
@@ -299,11 +297,12 @@ const selectedTagReferenceLabel = computed(() => {
     <LibraryUploader
       :visibility="state.visibility"
       :max-parallel="data?.uploadMaxParallel ?? 3"
+      :upload-timeout-ms="data?.uploadTimeoutMs ?? 600_000"
       @changed="reload"
     />
   </section>
 
-  <p v-if="loading && data === null" class="admin-note">Loading library media…</p>
+  <p v-if="loading && data === null" class="admin-note" role="status">Loading library media…</p>
 
   <template v-if="!tagFilterUnavailable">
     <div v-if="listError" class="media-library-unavailable" role="alert">

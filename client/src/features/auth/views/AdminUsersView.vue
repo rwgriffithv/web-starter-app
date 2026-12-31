@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
 import PaginationNav from "@/components/ui/PaginationNav.vue";
 import { clampPage, offsetForPage, pageCount, parsePageParam } from "@/lib/pagination";
+import { formatLocalDate } from "@/lib/format";
 import CreateUserForm from "../components/CreateUserForm.vue";
 import UserRowActions from "../components/UserRowActions.vue";
 import { describeAuthError, fetchAdminUsers } from "../api";
@@ -146,9 +147,9 @@ function onRetry(): void {
     {{ data.moderationError }}
   </p>
 
-  <p v-if="loading" class="admin-note">Loading users…</p>
+  <p v-if="loading" class="admin-note" role="status">Loading users…</p>
   <div v-else-if="error" class="admin-unavailable">
-    <p class="admin-note">{{ error }}</p>
+    <p class="admin-note" role="alert">{{ error }}</p>
     <button type="button" class="btn btn-outline" @click="onRetry">Retry</button>
   </div>
   <template v-else-if="data">
@@ -194,7 +195,7 @@ function onRetry(): void {
             <td data-label="Role">
               <span class="badge" :class="`badge-${user.role}`">{{ user.role }}</span>
             </td>
-            <td data-label="Joined">{{ new Date(user.createdAt).toLocaleDateString() }}</td>
+            <td data-label="Joined">{{ formatLocalDate(user.createdAt) }}</td>
             <td data-label="Actions">
               <div class="actions-column">
                 <RouterLink

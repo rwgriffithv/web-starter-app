@@ -10,6 +10,7 @@ import RevokeButton from "../components/RevokeButton.vue";
 import SessionProbe from "../components/SessionProbe.vue";
 import { describeAuthError, fetchAdminSessions, revokeOtherSessions, revokeSession } from "../api";
 import type { SessionSummary } from "../types";
+import { formatInstant, formatLocalDateTime } from "@/lib/format";
 
 const route = useRoute();
 const requestedPage = computed(() => parsePageParam(route.query.page ?? undefined));
@@ -65,10 +66,6 @@ onBeforeUnmount(() => {
   controller?.abort();
   controller = null;
 });
-
-function formatInstant(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString();
-}
 
 const totalPages = computed(() => pageCount(total.value, limit.value));
 const from = computed(() => (total.value === 0 ? 0 : offsetForPage(page.value, limit.value) + 1));
@@ -132,9 +129,9 @@ function onReload(): void {
     />
   </form>
 
-  <p v-if="loading" class="admin-note">Loading sessions…</p>
+  <p v-if="loading" class="admin-note" role="status">Loading sessions…</p>
   <div v-else-if="error" class="admin-unavailable">
-    <p class="admin-note">{{ error }}</p>
+    <p class="admin-note" role="alert">{{ error }}</p>
     <button type="button" class="btn btn-outline" @click="onReload">Retry</button>
   </div>
   <p v-else-if="!sessions || sessions.length === 0" class="admin-note">No active sessions.</p>
@@ -157,8 +154,8 @@ function onReload(): void {
             <span v-if="session.current" class="badge current-badge">current</span>
           </td>
           <td data-label="Client">{{ session.clientId }}</td>
-          <td data-label="Created">{{ new Date(session.createdAt).toLocaleString() }}</td>
-          <td data-label="Last seen">{{ new Date(session.lastSeenAt).toLocaleString() }}</td>
+          <td data-label="Created">{{ formatLocalDateTime(session.createdAt) }}</td>
+          <td data-label="Last seen">{{ formatLocalDateTime(session.lastSeenAt) }}</td>
           <td data-label="Expires">
             <div>idle {{ formatInstant(session.idleExpiresAt) }}</div>
             <div>absolute {{ formatInstant(session.absoluteExpiresAt) }}</div>

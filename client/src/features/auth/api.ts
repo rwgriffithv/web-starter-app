@@ -136,7 +136,7 @@ function parseSessionList(value: unknown): SessionList | null {
 }
 
 export async function fetchMe(signal?: AbortSignal): Promise<AppUser | null> {
-  const payload = await apiGet<unknown>("/api/auth/me", signal);
+  const payload = await apiGet("/api/auth/me", signal);
   if (!isRecord(payload) || !("user" in payload)) invalidResponse();
   if (payload.user === null) return null;
   const user = parseAppUser(payload.user);
@@ -148,7 +148,7 @@ export async function loginRequest(
   username: string,
   password: string,
 ): Promise<{ redirect: string }> {
-  const payload = await apiPost<unknown>("/api/auth/login", {
+  const payload = await apiPost("/api/auth/login", {
     username,
     password,
   });
@@ -157,17 +157,17 @@ export async function loginRequest(
 }
 
 export async function logoutRequest(): Promise<void> {
-  await apiPost<unknown>("/api/auth/logout", {});
+  await apiPost("/api/auth/logout", {});
 }
 
 export async function confirmVerificationRequest(token: string): Promise<{ username: string }> {
-  const payload = await apiPost<unknown>("/api/auth/verify", { token });
+  const payload = await apiPost("/api/auth/verify", { token });
   if (!isRecord(payload) || !isString(payload.username)) invalidResponse();
   return { username: payload.username };
 }
 
 export async function readSessionProbe(): Promise<SessionProbe> {
-  const payload = await apiRequest<unknown>("/api/auth/session");
+  const payload = await apiRequest("/api/auth/session");
   if (!isRecord(payload) || typeof payload.authenticated !== "boolean") invalidResponse();
   return {
     authenticated: payload.authenticated,
@@ -292,11 +292,11 @@ function parseAuthSettings(value: unknown): AuthSettings {
 }
 
 export async function fetchAuthSettings(signal?: AbortSignal): Promise<AuthSettings> {
-  return parseAuthSettings(await apiGet<unknown>("/api/admin/auth/settings", signal));
+  return parseAuthSettings(await apiGet("/api/admin/auth/settings", signal));
 }
 
 export async function saveAuthSettings(patch: Record<string, number>): Promise<void> {
-  await apiPatch<unknown>("/api/admin/auth/settings", patch);
+  await apiPatch("/api/admin/auth/settings", patch);
 }
 
 // --- Admin: users ---------------------------------------------------------
@@ -328,38 +328,34 @@ function parseModerationSummary(value: unknown): ModerationSummary | null {
 }
 
 function parseRoleMap(value: unknown): Record<string, AppRole> {
+  if (!isRecord(value)) invalidResponse();
   const result: Record<string, AppRole> = {};
-  if (!isRecord(value)) return result;
   for (const [key, role] of Object.entries(value)) {
-    if (isAppRole(role)) result[key] = role;
+    if (!isAppRole(role)) invalidResponse();
+    result[key] = role;
   }
   return result;
 }
 
 function parseVerifiedMap(value: unknown): Record<string, string | null> {
+  if (!isRecord(value)) invalidResponse();
   const result: Record<string, string | null> = {};
-  if (!isRecord(value)) return result;
   for (const [key, verified] of Object.entries(value)) {
-    if (verified === true) result[key] = "";
-    else if (isString(verified)) result[key] = verified;
-    else if (verified === null) result[key] = null;
+    if (!(verified === null || isString(verified))) invalidResponse();
+    result[key] = verified;
   }
   return result;
 }
 
 function moderationMapFrom(value: unknown): Map<string, ModerationSummary> {
   const map = new Map<string, ModerationSummary>();
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (!isRecord(item) || !isString(item.authSub)) continue;
-      const summary = parseModerationSummary(item);
-      if (summary) map.set(item.authSub, summary);
-    }
-  } else if (isRecord(value)) {
-    for (const [sub, item] of Object.entries(value)) {
-      const summary = parseModerationSummary(item);
-      if (summary) map.set(sub, summary);
-    }
+  if (value === null) return map;
+  if (!Array.isArray(value)) invalidResponse();
+  for (const item of value) {
+    if (!isRecord(item) || !isString(item.authSub)) invalidResponse();
+    const summary = parseModerationSummary(item);
+    if (!summary) invalidResponse();
+    map.set(item.authSub, summary);
   }
   return map;
 }
@@ -368,63 +364,49 @@ function extractIdentityItems(data: Record<string, unknown>): {
   rawItems: unknown[];
   total: number;
   limit: number;
-} | null {
-  const container = data.users ?? data.items;
-  if (Array.isArray(container)) {
-    return {
-      rawItems: container,
-      total: isFiniteNumber(data.total) ? data.total : container.length,
-      limit: isFiniteNumber(data.limit)
-        ? data.limit
-        : isFiniteNumber(data.pageSize)
-          ? data.pageSize
-          : DEFAULT_PAGE_SIZE,
-    };
+} {
+  const container = data.items;
+  if (!Array.isArray(container) || !isFiniteNumber(data.total) || !isFiniteNumber(data.limit)) {
+    invalidResponse();
   }
-  if (isRecord(container)) {
-    if (!Array.isArray(container.items)) return null;
-    const rawItems = container.items;
-    return {
-      rawItems,
-      total: isFiniteNumber(container.total) ? container.total : rawItems.length,
-      limit: isFiniteNumber(container.limit)
-        ? container.limit
-        : isFiniteNumber(data.limit)
-          ? data.limit
-          : DEFAULT_PAGE_SIZE,
-    };
-  }
-  return null;
+  return { rawItems: container, total: data.total, limit: data.limit };
 }
 
-function parseAdminUsersPage(value: unknown, requestedPage: number): AdminUsersPageData {
+function parseAdminUsersPage(value: unknown): AdminUsersPageData {
   if (!isRecord(value)) invalidResponse();
   const extracted = extractIdentityItems(value);
-  if (!extracted) invalidResponse();
-
   const roles = parseRoleMap(value.roles);
-  const verified = parseVerifiedMap(value.verified ?? value.verifiedIdentities);
-  const moderation =
-    moderationMapFrom(value.moderation) ??
-    moderationMapFrom(value.moderationBySub) ??
-    moderationMapFrom(value.moderationSummaries);
+  const verified = parseVerifiedMap(value.verified);
+  const moderation = moderationMapFrom(value.moderation);
 
   const items: AdminUserRow[] = [];
   for (const raw of extracted.rawItems) {
     const identity = parseIdentityUser(raw);
     if (!identity || !isRecord(raw)) invalidResponse();
     const role = isAppRole(raw.role) ? raw.role : (roles[identity.sub] ?? "guest");
-    const rowVerified =
-      raw.verifiedAt === null || isString(raw.verifiedAt)
-        ? (raw.verifiedAt as string | null)
-        : raw.verified === true
-          ? ""
-          : (verified[identity.sub] ?? null);
-    const rowModerationRaw = raw.moderation;
-    const rowModeration =
-      rowModerationRaw === null || rowModerationRaw === undefined
-        ? (moderation.get(identity.sub) ?? null)
-        : parseModerationSummary(rowModerationRaw);
+    const rawVerifiedAt = raw.verifiedAt;
+    if (rawVerifiedAt !== undefined && !(rawVerifiedAt === null || isString(rawVerifiedAt))) {
+      invalidResponse();
+    }
+    const rowVerifiedAt =
+      rawVerifiedAt !== undefined ? rawVerifiedAt : (verified[identity.sub] ?? null);
+    const rawModeration = raw.moderation;
+    if (rawModeration !== undefined && rawModeration !== null) {
+      const parsedModeration = parseModerationSummary(rawModeration);
+      if (!parsedModeration) invalidResponse();
+      items.push({
+        sub: identity.sub,
+        username: identity.username,
+        name: identity.name,
+        bannedUntil: identity.bannedUntil,
+        banReason: identity.banReason,
+        createdAt: identity.createdAt,
+        role,
+        verifiedAt: rowVerifiedAt,
+        moderation: parsedModeration,
+      });
+      continue;
+    }
     items.push({
       sub: identity.sub,
       username: identity.username,
@@ -433,23 +415,24 @@ function parseAdminUsersPage(value: unknown, requestedPage: number): AdminUsersP
       banReason: identity.banReason,
       createdAt: identity.createdAt,
       role,
-      verifiedAt: rowVerified === "" ? "verified" : rowVerified,
-      moderation: rowModeration,
+      verifiedAt: rowVerifiedAt,
+      moderation: rawModeration === null ? null : (moderation.get(identity.sub) ?? null),
     });
   }
 
-  const passwordMinLengthRaw =
-    value.passwordMinLength ??
-    (isRecord(value.authConfig) ? value.authConfig.passwordMinLength : undefined);
+  const passwordMinLength = value.passwordMinLength;
+  if (!(passwordMinLength === null || isFiniteNumber(passwordMinLength))) invalidResponse();
+  if (typeof value.messageConfigured !== "boolean") invalidResponse();
+  if (!(value.moderationError === null || isString(value.moderationError))) invalidResponse();
+  if (!isFiniteNumber(value.page)) invalidResponse();
   return {
     items,
     total: extracted.total,
-    page: isFiniteNumber(value.page) ? value.page : requestedPage,
+    page: value.page,
     pageSize: extracted.limit,
-    passwordMinLength: isFiniteNumber(passwordMinLengthRaw) ? passwordMinLengthRaw : null,
-    messageConfigured:
-      typeof value.messageConfigured === "boolean" ? value.messageConfigured : true,
-    moderationError: isString(value.moderationError) ? value.moderationError : null,
+    passwordMinLength,
+    messageConfigured: value.messageConfigured,
+    moderationError: value.moderationError,
   };
 }
 
@@ -461,15 +444,15 @@ export async function fetchAdminUsers(
   params.set("page", String(options.page));
   const query = options.q?.trim();
   if (query) params.set("q", query);
-  const payload = await apiGet<unknown>(`/api/admin/users?${params.toString()}`, signal);
-  return parseAdminUsersPage(payload, options.page);
+  const payload = await apiGet(`/api/admin/users?${params.toString()}`, signal);
+  return parseAdminUsersPage(payload);
 }
 
 export async function fetchDeletedUsers(
   page: number,
   signal?: AbortSignal,
 ): Promise<DeletedUsersPageData> {
-  const payload = await apiGet<unknown>(
+  const payload = await apiGet(
     `/api/admin/users/deleted?page=${encodeURIComponent(String(page))}`,
     signal,
   );
@@ -513,7 +496,7 @@ export async function fetchUserSessions(
   page: number,
   signal?: AbortSignal,
 ): Promise<UserSessionsPageData> {
-  const payload = await apiGet<unknown>(
+  const payload = await apiGet(
     `/api/admin/users/${encodeURIComponent(sub)}/sessions?page=${encodeURIComponent(String(page))}`,
     signal,
   );
@@ -535,15 +518,15 @@ export async function fetchUserSessions(
 }
 
 export async function createUser(input: CreateUserInput): Promise<void> {
-  await apiPost<unknown>("/api/admin/users", input);
+  await apiPost("/api/admin/users", input);
 }
 
 export async function deleteUser(sub: string): Promise<void> {
-  await apiDelete<unknown>(`/api/admin/users/${encodeURIComponent(sub)}`);
+  await apiDelete(`/api/admin/users/${encodeURIComponent(sub)}`);
 }
 
 export async function purgeUser(sub: string): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/purge`, {});
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/purge`, {});
 }
 
 export async function banUser(
@@ -551,18 +534,18 @@ export async function banUser(
   durationSeconds: number,
   reason?: string,
 ): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/ban`, {
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/ban`, {
     durationSeconds,
     ...(reason ? { reason } : {}),
   });
 }
 
 export async function unbanUser(sub: string): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/unban`, {});
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/unban`, {});
 }
 
 export async function createVerificationLink(sub: string): Promise<string> {
-  const payload = await apiPost<unknown>(
+  const payload = await apiPost(
     `/api/admin/users/${encodeURIComponent(sub)}/verification-link`,
     {},
   );
@@ -572,7 +555,7 @@ export async function createVerificationLink(sub: string): Promise<string> {
 }
 
 export async function warnUserFromMessaging(sub: string, warningReason: string): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/moderation/warnings`, {
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/moderation/warnings`, {
     warningReason,
   });
 }
@@ -582,14 +565,14 @@ export async function banUserFromMessaging(
   messagingBanDurationSeconds: number,
   messagingBanReason?: string,
 ): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/moderation/ban`, {
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/moderation/ban`, {
     messagingBanDurationSeconds,
     ...(messagingBanReason ? { messagingBanReason } : {}),
   });
 }
 
 export async function unbanUserFromMessaging(sub: string): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/moderation/unban`, {});
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/moderation/unban`, {});
 }
 
 // --- Admin: sessions ------------------------------------------------------
@@ -598,7 +581,7 @@ export async function fetchAdminSessions(
   page: number,
   signal?: AbortSignal,
 ): Promise<SessionList & { page: number }> {
-  const payload = await apiGet<unknown>(
+  const payload = await apiGet(
     `/api/admin/sessions?page=${encodeURIComponent(String(page))}`,
     signal,
   );
@@ -609,21 +592,21 @@ export async function fetchAdminSessions(
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {
-  await apiDelete<unknown>(`/api/admin/sessions/${encodeURIComponent(sessionId)}`);
+  await apiDelete(`/api/admin/sessions/${encodeURIComponent(sessionId)}`);
 }
 
 export async function revokeOtherSessions(): Promise<void> {
-  await apiPost<unknown>("/api/admin/sessions/revoke-others", {});
+  await apiPost("/api/admin/sessions/revoke-others", {});
 }
 
 export async function revokeUserSession(sub: string, sessionId: string): Promise<void> {
-  await apiDelete<unknown>(
+  await apiDelete(
     `/api/admin/users/${encodeURIComponent(sub)}/sessions/${encodeURIComponent(sessionId)}`,
   );
 }
 
 export async function revokeAllUserSessions(sub: string): Promise<void> {
-  await apiPost<unknown>(`/api/admin/users/${encodeURIComponent(sub)}/sessions/revoke-all`, {});
+  await apiPost(`/api/admin/users/${encodeURIComponent(sub)}/sessions/revoke-all`, {});
 }
 
 // Re-exported for views that render identity session helpers without reaching

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatLocalDateTime } from "@/lib/format";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import PageHeader from "@/components/layout/PageHeader.vue";
@@ -112,9 +113,9 @@ function onRetry(): void {
   />
   <p class="back-link"><RouterLink to="/admin/users">← Back to users</RouterLink></p>
 
-  <p v-if="loading" class="admin-note">Loading deleted accounts…</p>
+  <p v-if="loading" class="admin-note" role="status">Loading deleted accounts…</p>
   <div v-else-if="error" class="admin-unavailable">
-    <p class="admin-note">{{ error }}</p>
+    <p class="admin-note" role="alert">{{ error }}</p>
     <button type="button" class="btn btn-outline" @click="onRetry">Retry</button>
   </div>
   <template v-else-if="data">
@@ -139,7 +140,7 @@ function onRetry(): void {
             </td>
             <td data-label="Name">{{ user.name }}</td>
             <td data-label="Deleted">
-              {{ user.deletedAt ? new Date(user.deletedAt).toLocaleString() : "—" }}
+              {{ user.deletedAt ? formatLocalDateTime(user.deletedAt) : "—" }}
             </td>
             <td data-label="Actions">
               <form @submit.prevent="onPurge(user)">

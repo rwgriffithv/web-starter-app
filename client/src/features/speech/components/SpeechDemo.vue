@@ -45,7 +45,7 @@ let speakPoll: number | null = null;
 
 function speechErrorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null || !("code" in error)) return null;
-  const code = (error as { code?: unknown }).code;
+  const code = error.code;
   return typeof code === "string" ? code : null;
 }
 
@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
       <span
         v-for="flag in statusFlags"
         :key="flag.label"
-        class="btn btn-outline status-flag"
+        class="status-flag"
         :class="{ inactive: !flag.active }"
       >
         {{ flag.label }}: {{ flag.active ? "on" : "off" }}
@@ -519,9 +519,15 @@ h2 {
 }
 
 .status-flag {
-  font-size: 0.75rem;
+  display: inline-flex;
+  align-items: center;
   padding: 0.2rem 0.5rem;
-  text-decoration: none;
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  line-height: 1.2;
 }
 
 .status-flag.inactive {

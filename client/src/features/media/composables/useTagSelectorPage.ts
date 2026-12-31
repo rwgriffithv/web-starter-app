@@ -1,4 +1,4 @@
-import { computed, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
 import type { MediaTagPageView, MediaTagView } from "@/lib/media-admin-types";
 import { fetchLibraryTagPage } from "../api";
 import { mediaActionErrorText } from "../errors";
@@ -20,6 +20,8 @@ export function useTagSelectorPage(options: TagSelectorPageOptions) {
   const queryInput = ref("");
   const pending = ref(false);
   const listUnavailable = ref(Boolean(toValue(options.unavailable)));
+  let controller: AbortController | null = null;
+  let generation = 0;
 
   const initialSnapshot = computed(() => ({
     tags: toValue(options.initialTags),
@@ -37,26 +39,44 @@ export function useTagSelectorPage(options: TagSelectorPageOptions) {
   });
 
   async function load(query: string, nextOffset: number): Promise<void> {
-    if (pending.value) return;
+    const current = generation + 1;
+    generation = current;
+    controller?.abort();
+    const nextController = new AbortController();
+    controller = nextController;
     pending.value = true;
     options.onPageError(null);
     try {
-      const page = await fetchLibraryTagPage({
-        offset: nextOffset,
-        limit: limit.value,
-        ...(query === "" ? {} : { q: query }),
-      });
+      const page = await fetchLibraryTagPage(
+        {
+          offset: nextOffset,
+          limit: limit.value,
+          ...(query === "" ? {} : { q: query }),
+        },
+        nextController.signal,
+      );
+      if (current !== generation || nextController.signal.aborted) return;
       tags.value = page.items;
       total.value = page.total;
       offset.value = page.offset;
       listUnavailable.value = false;
       options.onTagsLoaded?.(page);
     } catch (error) {
+      if (current !== generation || nextController.signal.aborted) return;
       options.onPageError(mediaActionErrorText(error, "Could not load tags."));
     } finally {
-      pending.value = false;
+      if (current === generation) {
+        pending.value = false;
+        if (controller === nextController) controller = null;
+      }
     }
   }
+
+  onScopeDispose(() => {
+    generation += 1;
+    controller?.abort();
+    controller = null;
+  });
 
   return {
     tags,
