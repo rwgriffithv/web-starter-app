@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, apiGet, apiRequest } from "@/api/client";
+import { ApiError, DEFAULT_API_TIMEOUT_MS, apiGet, apiRequest } from "@/api/client";
 import { fetchMe, logoutRequest, readSessionProbe } from "@/features/auth/api";
 import {
   fetchMessagesLayout,
@@ -64,6 +64,7 @@ function mockFetch(body: unknown, status = 200): ReturnType<typeof vi.fn> {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("shared route contract fixtures", () => {
@@ -177,5 +178,69 @@ describe("shared route contract fixtures", () => {
     await expect(apiGet("/api/example")).rejects.toSatisfy((error: unknown) => {
       return error instanceof ApiError && error.status === 200 && error.code === "invalid_request";
     });
+  });
+
+  it("rejects malformed success envelopes at the shared boundary", async () => {
+    mockFetch({ success: true });
+    await expect(apiGet("/api/example")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 200,
+      code: "invalid_response",
+    });
+    mockFetch(["not", "an", "object"]);
+    await expect(apiGet("/api/example")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 200,
+      code: "invalid_response",
+    });
+  });
+
+  it("times out hung requests with a bounded default budget", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) return;
+        if (signal.aborted) {
+          reject(new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const outcome = apiRequest("/api/hung").then(
+      (value) => ({ status: "resolved" as const, value }),
+      (error: unknown) => ({ status: "rejected" as const, error }),
+    );
+    await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS);
+    const result = await outcome;
+    expect(result.status).toBe("rejected");
+    if (result.status !== "rejected") throw new Error("expected a timeout rejection");
+    expect(result.error).toMatchObject({
+      name: "ApiError",
+      status: 0,
+      code: "timeout",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates caller cancellation", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const request = apiRequest("/api/abort", { signal: controller.signal });
+    controller.abort();
+    await expect(request).rejects.toMatchObject({ name: "AbortError" });
   });
 });

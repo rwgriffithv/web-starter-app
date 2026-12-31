@@ -53,16 +53,18 @@ Browser feature APIs throw `ApiError` from `client/src/api/client.ts`:
 - action-derived endpoints return `{ success: false, error: "..." }` with HTTP
   200 in the structured-envelope style, and `apiEnvelope` converts that into an
   `ApiError(200, code)`;
-- network failures map to `ApiError(0, "network_error")`; aborted requests keep
-  the `AbortError`;
+- network failures map to `ApiError(0, "network_error")`, finite per-call
+  timeout budgets map to `ApiError(0, "timeout")`, and caller aborts keep the
+  `AbortError`;
 - `403 forbidden` maps to permission denied, distinct from `401`/expired
   credentials; `503 auth_unavailable` marks the auth store unavailable (keeping
   any known user) and triggers the degraded session notice;
-- preserved endpoints keep their documented payload/status shapes and views
-  normalize them locally.
+- feature API modules validate and map the documented payload shapes once;
+  views and stores consume the mapped domain types and do not open raw
+  transport calls.
 
-Views display action/API errors inline near the triggering form or action and
-use the shared `errorMessage` helper for consistent fallbacks. Server-side
+Views display action/API errors inline near the triggering form or action
+using typed error codes and feature-owned user-safe messages. Server-side
 authorization and validation are authoritative; client checks are UX only.
 
 ## Error Handling Strategy

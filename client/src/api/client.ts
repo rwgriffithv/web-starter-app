@@ -15,11 +15,14 @@ export class ApiError extends Error {
   }
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 15_000;
+
 export interface ApiRequestOptions {
   method?: string;
   body?: unknown;
   signal?: AbortSignal | undefined;
   headers?: Record<string, string>;
+  timeoutMs?: number;
 }
 
 export type AuthUnavailableHandler = () => void;
@@ -47,7 +50,17 @@ function notifyAuthUnavailable(): void {
   }
 }
 
-export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readErrorCode(payload: unknown): string | undefined {
+  if (!isRecord(payload)) return undefined;
+  const code = payload.error;
+  return typeof code === "string" && code.length > 0 ? code : undefined;
+}
+
+export async function apiRequest(path: string, options: ApiRequestOptions = {}): Promise<unknown> {
   const headers: Record<string, string> = { accept: "application/json", ...options.headers };
   let body: BodyInit | undefined;
   if (options.body !== undefined) {
@@ -62,22 +75,42 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       body = JSON.stringify(options.body);
     }
   }
+  const callerSignal = options.signal;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
+  const onCallerAbort = (): void => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
   let response: Response;
+  let text: string;
   try {
-    response = await fetch(path, {
-      method: options.method ?? "GET",
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      credentials: "same-origin",
-      cache: "no-store",
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new ApiError(0, "network_error");
+    try {
+      response = await fetch(path, {
+        method: options.method ?? "GET",
+        headers,
+        ...(body !== undefined ? { body } : {}),
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      text = await response.text();
+    } catch (error) {
+      if (timedOut) throw new ApiError(0, "timeout");
+      if (callerSignal?.aborted) throw error;
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      throw new ApiError(0, "network_error");
+    }
+  } finally {
+    clearTimeout(timeoutId);
+    if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
   }
   let payload: unknown = null;
-  const text = await response.text();
   if (text.length > 0) {
     try {
       payload = JSON.parse(text);
@@ -86,57 +119,69 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     }
   }
   if (!response.ok) {
-    const code =
-      typeof payload === "object" &&
-      payload !== null &&
-      "error" in payload &&
-      typeof (payload as { error?: unknown }).error === "string"
-        ? (payload as { error: string }).error
-        : `request_failed_${response.status}`;
+    const code = readErrorCode(payload) ?? `request_failed_${response.status}`;
     if (response.status === 503 && code === "auth_unavailable") {
       notifyAuthUnavailable();
     }
     throw new ApiError(response.status, code);
   }
-  return payload as T;
+  return payload;
 }
 
-interface Envelope<T> {
-  success: boolean;
-  data?: T;
-  error?: string;
-}
-
-export async function apiEnvelope<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const payload = await apiRequest<Envelope<T>>(path, options);
-  if (payload && typeof payload === "object" && payload.success === true) {
-    return payload.data as T;
+export async function apiEnvelope(path: string, options: ApiRequestOptions = {}): Promise<unknown> {
+  const payload = await apiRequest(path, options);
+  if (!isRecord(payload)) throw new ApiError(200, "invalid_response");
+  if (payload.success !== true) {
+    throw new ApiError(200, readErrorCode(payload) ?? "request_failed");
   }
-  const code =
-    payload && typeof payload === "object" && typeof payload.error === "string"
-      ? payload.error
-      : "request_failed";
-  throw new ApiError(200, code);
+  if (!("data" in payload)) throw new ApiError(200, "invalid_response");
+  return payload.data;
 }
 
-export function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return apiEnvelope<T>(path, { signal });
-}
-export function apiPost<T>(path: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
-  return apiEnvelope<T>(path, { method: "POST", body, signal });
-}
-export function apiPut<T>(path: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
-  return apiEnvelope<T>(path, { method: "PUT", body, signal });
-}
-export function apiPatch<T>(path: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
-  return apiEnvelope<T>(path, { method: "PATCH", body, signal });
-}
-export function apiDelete<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  return apiEnvelope<T>(path, { method: "DELETE", body, signal });
+function requestOptions(
+  options: ApiRequestOptions,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): ApiRequestOptions {
+  return {
+    ...options,
+    ...(signal === undefined ? {} : { signal }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  };
 }
 
-export function errorMessage(error: unknown, fallback = "Something went wrong."): string {
-  if (error instanceof ApiError) return error.code || fallback;
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
+export function apiGet(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<unknown> {
+  return apiEnvelope(path, requestOptions({}, signal, timeoutMs));
+}
+export function apiPost(
+  path: string,
+  body: unknown = {},
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<unknown> {
+  return apiEnvelope(path, requestOptions({ method: "POST", body }, signal, timeoutMs));
+}
+export function apiPut(
+  path: string,
+  body: unknown = {},
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<unknown> {
+  return apiEnvelope(path, requestOptions({ method: "PUT", body }, signal, timeoutMs));
+}
+export function apiPatch(
+  path: string,
+  body: unknown = {},
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<unknown> {
+  return apiEnvelope(path, requestOptions({ method: "PATCH", body }, signal, timeoutMs));
+}
+export function apiDelete(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<unknown> {
+  return apiEnvelope(path, requestOptions({ method: "DELETE", body }, signal, timeoutMs));
 }
