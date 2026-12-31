@@ -215,7 +215,7 @@ project and backed up by `backup.sh`.
 **No migration. Old databases and configs are wiped.** The current schema is
 created fresh; there is no upgrade path, compatibility shim, old-data detection,
 or import. Migration remains temporary operator tooling outside the application
-lifecycle (`agent-dev-env/rules/migration-standards.md`).
+lifecycle (`agent-dev-env/rules/migration.md`).
 
 ## Blueprint
 
@@ -229,7 +229,7 @@ lifecycle (`agent-dev-env/rules/migration-standards.md`).
 | `web-deploy-env/templates/docker-compose.yml` | One-shot `seed` service loading `.env.app` + `.env.seed`; app loads only `.env.app`; backend health gates. |
 | `web-deploy-env/scripts/deploy.sh`            | Auth/media/speech/message healthy → seed → app; fails closed.                                              |
 | `scripts/dev.mjs`                             | Starts separate best-effort seed child with `.env.seed` + dev defaults.                                    |
-| `agent-dev-env/rules/seeding-standards.md`    | General initialization rule; service docs own concrete interfaces.                                         |
+| `agent-dev-env/rules/seeding.md`             | General initialization rule; service docs own concrete interfaces.                                         |
 
 ## Compliance
 

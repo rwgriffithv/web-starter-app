@@ -4,7 +4,7 @@
 - **Scope:** How `web-starter-app`, `web-deploy-env`, and
   `agent-dev-env/remote-dev` split configuration across env files, Compose,
   service code, and database settings.
-- **Normative standard:** [`agent-dev-env/rules/config-standards.md`](../../agent-dev-env/rules/config-standards.md).
+- **Normative standard:** [`agent-dev-env/rules/config.md`](../../agent-dev-env/rules/config.md).
   This document applies that standard to this project; it does not replace it.
 
 ## Context
@@ -33,7 +33,7 @@ The chosen model is layered:
 
 The `.env*.example` files own documented variable names and comments,
 following
-[`documentation-standards.md`](../../agent-dev-env/rules/documentation-standards.md)
+[`documentation.md`](../../agent-dev-env/rules/documentation.md)
 §1; runtime defaults and validation are owned by the consuming service code
 (for app-server timeouts and the key-ring maximum, `server/internal/config` owns
 the defaults and `scripts/config-check.mjs` verifies the examples agree). This
@@ -48,17 +48,17 @@ It does not duplicate key lists or service-specific setting behavior.
 Validation ownership follows the layered rules rather than being duplicated in
 lifecycle scripts. The consuming process owns its required-value, format, range,
 semantic, and secret checks and reports its own error
-([`config-standards.md` §7.1](../../agent-dev-env/rules/config-standards.md#71-validation-ownership)).
+([`config.md` §7.1](../../agent-dev-env/rules/config.md#71-validation-ownership)).
 Lifecycle scripts pass consumer-owned configuration through and retain only
 script-logic, host-safety, and deployment/project identity or path guards
-([`scripting-standards.md` §9.2](../../agent-dev-env/rules/scripting-standards.md#92-consumer-configuration-pass-through));
+([`scripting.md` §9.2](../../agent-dev-env/rules/scripting.md#92-consumer-configuration-pass-through));
 `deploy.sh` requires only a non-empty `DOMAIN` to derive `DEPLOYMENT_NAME`, and
 `remote-dev.sh up` requires only a non-empty `REMOTE_DEV_DOMAIN` to derive
 `REMOTE_DEV_PROJECT_NAME`. Required template values ship empty
-([`env-standards.md` §4](../../agent-dev-env/rules/env-standards.md#4-required-optional-generated-and-first-boot)),
+([`env.md` §4](../../agent-dev-env/rules/env.md#4-required-optional-generated-and-first-boot)),
 and Compose forwards consumer values empty while reserving `:?` for
 script-owned invariants
-([`container-standards.md` §4](../../agent-dev-env/rules/container-standards.md#4-environment-variables)).
+([`container.md` §4](../../agent-dev-env/rules/container.md#4-environment-variables)).
 
 ## Design Decisions
 
@@ -167,7 +167,7 @@ owns the service-side behavior.
 ### The config checker validates the contract
 
 `npm run config:check` applies the deployment contract in
-[`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §7 without
+[`config.md`](../../agent-dev-env/rules/config.md) §7 without
 changing runtime behavior. The checker script and its tests own the check
 inventory; it verifies templates/real files, key placement, Compose forwarding,
 app-only key isolation, configured/source default drift, and parser agreement.
@@ -210,15 +210,15 @@ service loads only `.env.app`; the one-shot seed job loads `.env.app` then
 ## Precedence
 
 The resolution order is owned by
-[`config-standards.md`](../../agent-dev-env/rules/config-standards.md) §6 and
+[`config.md`](../../agent-dev-env/rules/config.md) §6 and
 applied to env files by
-[`env-standards.md`](../../agent-dev-env/rules/env-standards.md) §6.
+[`env.md`](../../agent-dev-env/rules/env.md) §6.
 Project-specific consequences:
 
 - `deploy.sh` and `remote-dev.sh` persist generated values in the owning env
   file. A shell export is a per-invocation override, never persisted or
   rejected for differing from the file; lifecycle scripts pass the effective
-  value through and consumers validate it (`env-standards.md` §7).
+  value through and consumers validate it (`env.md` §7).
 - `deploy.sh` requires a non-empty `DOMAIN` only to derive `DEPLOYMENT_NAME`;
   `remote-dev.sh up` requires a non-empty `REMOTE_DEV_DOMAIN` only to derive
   `REMOTE_DEV_PROJECT_NAME`. Other missing or invalid deployment values are not
@@ -237,7 +237,7 @@ Project-specific consequences:
   owned shell overrides, and explicit loopback/port/data wiring, with app-only
   content keys and seed credentials stripped. The dev runner does not start
   speech, whose deployment env loads from `.env.speech` when that service runs.
-  Empty values are unset (`env-standards.md` §4).
+  Empty values are unset (`env.md` §4).
 - Local Vite (`APP_VITE_PORT`), app-server (`APP_SERVER_PORT`), and service
   ports are shell-only overrides around the local defaults owned by
   `scripts/dev-defaults.mjs`; `.env`/`.env.app` values do not change local dev

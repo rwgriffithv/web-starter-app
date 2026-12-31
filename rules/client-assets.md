@@ -1,7 +1,7 @@
 # Client Assets: Parent Application Boundaries
 
 The general ownership, security, and serving rules for browser client assets
-are owned by [`go-standards.md`](../agent-dev-env/rules/go-standards.md) §6 and
+are owned by [`go.md`](../agent-dev-env/rules/go.md) §6 and
 applied per service in
 [`web-deploy-env/docs/client-assets.md`](../web-deploy-env/docs/client-assets.md).
 This file records only where this project's assets live and how they are

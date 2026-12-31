@@ -2,10 +2,10 @@
 
 This project is a Vue 3 + Vite single-page application backed by an app-owned
 Go HTTP server in `server/`. Shared conventions are owned by
-[`typescript-standards.md`](../agent-dev-env/rules/typescript-standards.md),
-[`vue-standards.md`](../agent-dev-env/rules/vue-standards.md),
-[`css-standards.md`](../agent-dev-env/rules/css-standards.md), and
-[`go-standards.md`](../agent-dev-env/rules/go-standards.md); this file records
+[`typescript.md`](../agent-dev-env/rules/typescript.md),
+[`vue.md`](../agent-dev-env/rules/vue.md),
+[`css.md`](../agent-dev-env/rules/css.md), and
+[`go.md`](../agent-dev-env/rules/go.md); this file records
 only the parent application's layout, boundaries, and concrete ownership
 decisions.
 
@@ -33,8 +33,8 @@ decisions.
 ## 2. State, Routing, and UI Ownership
 
 Shared component, state, routing, accessibility, and lifecycle rules are owned
-by [`vue-standards.md`](../agent-dev-env/rules/vue-standards.md) and
-[`css-standards.md`](../agent-dev-env/rules/css-standards.md). The parent-owned
+by [`vue.md`](../agent-dev-env/rules/vue.md) and
+[`css.md`](../agent-dev-env/rules/css.md). The parent-owned
 application of those rules is:
 
 - Cross-route API-backed state lives in feature setup stores:
@@ -76,7 +76,7 @@ application of those rules is:
 ## 4. Server Conventions
 
 Server language, package, handler, concurrency, and error rules are owned by
-[`go-standards.md`](../agent-dev-env/rules/go-standards.md). Parent-specific
+[`go.md`](../agent-dev-env/rules/go.md). Parent-specific
 structure:
 
 - `server/internal/http/` holds the HTTP handlers, middleware, and route table;
@@ -95,9 +95,9 @@ structure:
 ## 5. Testing
 
 Shared unit, component, and store testing requirements are owned by
-[`typescript-standards.md`](../agent-dev-env/rules/typescript-standards.md),
-[`vue-standards.md`](../agent-dev-env/rules/vue-standards.md), and
-[`go-standards.md`](../agent-dev-env/rules/go-standards.md). Parent test
+[`typescript.md`](../agent-dev-env/rules/typescript.md),
+[`vue.md`](../agent-dev-env/rules/vue.md), and
+[`go.md`](../agent-dev-env/rules/go.md). Parent test
 locations and runners:
 
 - Vue/TypeScript unit and component tests use Vitest + Vue Test Utils and live

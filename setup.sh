@@ -13,7 +13,7 @@ set -euo pipefail
 # Logging
 #
 # Orchestrator exception to the shared logger: setup.sh runs before submodule
-# libraries are guaranteed to exist (scripting-standards.md §8.1).
+# libraries are guaranteed to exist (scripting.md §8.1).
 ########################################
 
 GREEN="\033[0;32m"
@@ -238,7 +238,7 @@ done
 ########################################
 
 # Toolkit bootstrap is copy-on-create and never rewrites a real env file. This
-# parent-owned step is the additive-only exception defined by env-standards.md
+# parent-owned step is the additive-only exception defined by env.md
 # §4.2: add missing active keys from the parent examples. App runtime and
 # seed-only values live in separate files, so the long-running app never loads
 # first-admin credentials.

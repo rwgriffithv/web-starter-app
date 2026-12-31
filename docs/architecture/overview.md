@@ -39,7 +39,7 @@ Public, capability-gated, and backend-only API boundaries are owned by
 the app is the edge-facing BFF, while auth, media, speech, and the backend-only
 message service are classified there. Configuration layering is recorded in
 [configuration.md](configuration.md) and follows the shared
-[configuration standards](../../agent-dev-env/rules/config-standards.md).
+[configuration standards](../../agent-dev-env/rules/config.md).
 The exact BFF route table lives in
 [api-parity-inventory.md](api-parity-inventory.md).
 
@@ -58,7 +58,7 @@ The exact BFF route table lives in
 ## Browser State Ownership
 
 Browser state follows the
-[Vue state-management rules](../../agent-dev-env/rules/vue-standards.md#4-state-management).
+[Vue state-management rules](../../agent-dev-env/rules/vue.md#4-state-management).
 Feature Pinia setup stores own API-backed cross-route state: `useAuthStore`,
 `useSiteStore`, `useAdminBackgroundStore`, and `useMessagesLayoutStore`. Route
 page data, forms, uploads and progress, media derivative polling, speech

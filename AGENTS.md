@@ -77,9 +77,9 @@ the details.
 - **No migration, version-safety, or compatibility logic in the app lifecycle.**
   Breaking schema, API, and data changes are normal and encouraged when they
   improve design; record them and update everything to the current shape
-  (`agent-dev-env/rules/migration-standards.md`). Idempotent first-account
+  (`agent-dev-env/rules/migration.md`). Idempotent first-account
   initialization from env is a one-shot job governed by
-  `agent-dev-env/rules/seeding-standards.md`, not a migration.
+  `agent-dev-env/rules/seeding.md`, not a migration.
 
 ## Submodules
 

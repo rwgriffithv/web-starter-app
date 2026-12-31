@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-29
 - **Scope:** The parent-owned Go `app-server` logging contract.
-- **Normative standard:** [`agent-dev-env/rules/logging-standards.md`](../../agent-dev-env/rules/logging-standards.md).
+- **Normative standard:** [`agent-dev-env/rules/logging.md`](../../agent-dev-env/rules/logging.md).
   This document applies that standard to `server/` and records concrete event
   names and field conventions. Toolkit and remote-dev service events are owned by
   [`web-deploy-env/docs/service-logging.md`](../../web-deploy-env/docs/service-logging.md).
