@@ -119,7 +119,11 @@ or the service's own env file) against a PostgreSQL instance whose empty roles
 and logical databases were provisioned by `web-deploy-env/docker/initdb`;
 `npm run test:e2e` additionally needs `E2E_ADMIN_DATABASE_URL` pointing at an
 admin connection to drop stale `e2e_*` databases and create fresh per-run
-logical databases owned by the provisioned `*_app` roles.
+logical databases owned by the provisioned `*_app` roles. The shared
+development base included by the devcontainer provides PostgreSQL client tools
+(`psql`, `pg_dump`, `pg_restore`) but no PostgreSQL server, Docker, or
+deployment/cluster tooling; run PostgreSQL outside the container and point
+these DSNs at it.
 
 `npm run dev` builds and starts the Go `app-server` and the shared media, auth,
 and message servers when their `go.mod` files are present (the Go toolchain
