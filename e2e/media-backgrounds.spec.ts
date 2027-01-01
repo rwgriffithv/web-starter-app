@@ -13,7 +13,9 @@ import {
 // MEDIA_SERVICE_URL/MEDIA_API_TOKEN in the environment) and a seeded admin.
 const { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } = mediaAdminCredentials();
 const HOME_IMAGE = path.resolve("test-assets/home-background.png");
-const SAMPLE_VIDEO = path.resolve("test-assets/sample-video.mp4");
+// Slow enough that the private background upload reliably exercises the
+// pending poster -> ready video transition instead of racing a fast encode.
+const SAMPLE_VIDEO = path.resolve("test-assets/sample-video-pending.mp4");
 
 async function login(page: Page): Promise<void> {
   await page.goto("/login");
