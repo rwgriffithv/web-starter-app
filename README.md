@@ -76,9 +76,13 @@ npm run dev
 files), `--deploy-only` (skip `agent-dev-env` initialization and setup on
 Compose deployment-only hosts), `--k3s [--values FILE] [--stage
 setup-host|bootstrap|all]` (deploy-only K3s fleet stages; skips `agent-dev-env`
-entirely), and `--check` (verify every selected stage script is present and
-executable without changing state). Lifecycle ownership, including the
-`--deploy-only`/`--k3s` stage contract, is in
+entirely), `--k3s --fleet <fleet args...>` (thin delegation to the WDE fleet
+commander; dry-run/local validation by default, `--execute` required to act;
+requires the `web-deploy-env` checkout to already be present and executable,
+does not initialize submodules or run the parent env append, and rejects
+`--check`/`--deploy-only`), and `--check` (verify every selected stage script
+is present and executable without changing state). Lifecycle ownership,
+including the `--deploy-only`/`--k3s` stage contract, is in
 [`web-deploy-env/docs/lifecycle-scripts.md`](web-deploy-env/docs/lifecycle-scripts.md).
 
 <details>
@@ -232,7 +236,10 @@ scratch, excluded from backups and cleared on schema/protocol cutover or restore
 (mode `0700`, read-only in containers). Host backups use `BACKUP_PERIOD`
 (`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`, and
 `BACKUP_MAX_BYTES=107374182400` (no retention-count key).
-The `.env*.example` files are the authoritative key lists;
+The `.env*.example` files are the authoritative key lists (required active
+values ship empty; optional/generated secrets and DSNs ship commented with
+explicit generation commands; service-only runtime bounds live in each service
+template);
 [Configuration Architecture](docs/architecture/configuration.md) owns the
 ownership model, precedence, and the media upload-cap behavior. Production and
 Compose use `APP_SERVER_PORT`; local dev uses `APP_VITE_PORT` and
@@ -341,7 +348,25 @@ framework-hosted OCI registry, and pinned auth-key helper Jobs; see
 [K3s fleet](web-deploy-env/docs/k3s-fleet.md). K3s hosts are deploy-only:
 `./setup.sh --k3s --values FILE --stage setup-host` runs per host and
 `--stage bootstrap`/`all` after nodes join, without initializing
-`agent-dev-env`. Single-server Docker Compose remains the primary default.
+`agent-dev-env`. The optional full-lifecycle fleet commander runs the same
+host-local stages from one commander host over strict SSH or explicit local
+transport:
+
+```bash
+cp web-deploy-env/deploy/k3s/.env.k3s-fleet.example .env.k3s-fleet
+chmod 600 .env.k3s-fleet   # fill profile; gitignored
+./setup.sh --k3s --fleet --values FILE --stage all          # local-validation dry-run plan
+./setup.sh --k3s --fleet --values FILE --stage all --execute
+```
+
+It covers `all`, `setup-host`, `bootstrap`, `auth-keys-provision|rotate|prune|emergency-rotate`,
+`deploy`, `schema-reset`, `backup`, `down`, and `restore`; dry-run is the
+default and makes no SSH/token/stage/lock changes. The published commander
+usage, safety guards, bounded idempotency contract, and breaking-change notes
+are in [`web-deploy-env/docs/k3s-fleet.md`](web-deploy-env/docs/k3s-fleet.md);
+the tracked profile template is
+[`web-deploy-env/deploy/k3s/.env.k3s-fleet.example`](web-deploy-env/deploy/k3s/.env.k3s-fleet.example).
+Single-server Docker Compose remains the primary default.
 
 ### Remote Dev Shell (Optional)
 

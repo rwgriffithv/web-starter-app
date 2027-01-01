@@ -59,6 +59,16 @@ script-logic, host-safety, and deployment/project identity or path guards
 and Compose forwards consumer values empty while reserving `:?` for
 script-owned invariants
 ([`container.md` §4](../../agent-dev-env/rules/container.md#4-environment-variables)).
+Optional values and bootstrap-generated secrets/database passwords/DSNs stay
+commented with explicit generation comments (for example
+`# KEY=<openssl rand -hex 32>`); bootstrap fills missing generated values in
+place without overwriting existing values. Optional operator-supplied secrets
+carry a commented generation command but are not auto-generated. Required
+values that cannot be generated (such as `AUTH_KEY_ARCHIVE_RECIPIENT`) stay
+active and empty with generation guidance; bootstrap warns rather than
+pretending a placeholder is valid. Service-only runtime values, including
+generic PostgreSQL pool/timing bounds and media upload protocol bounds, live in
+the owning `.env.<service>` template and are read from that file.
 
 ## Design Decisions
 
@@ -182,13 +192,14 @@ still validated by their consuming process.
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `.env.example`                                       | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`) |
 | `.env.seed.example`                                  | Parent seed-only keys (first admin and optional active interrupt profile)                                                           |
-| `web-deploy-env/deploy/compose/.env.example`         | Shared deployment and Compose interpolation values, including generated app-only `MESSAGE_CONTENT_KEY` and key-ring comments        |
-| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime values                                                                                                          |
+| `web-deploy-env/deploy/compose/.env.example`         | Shared deployment and Compose interpolation values, required active-empty values (including `AUTH_KEY_ARCHIVE_RECIPIENT`), generated DB passwords/DSNs/tokens, app-only `MESSAGE_CONTENT_KEY`, and key-ring comments |
+| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime values, including generic PostgreSQL pool bounds                                                                |
 | `web-deploy-env/deploy/compose/.env.seed.example`    | Generic seed-only runtime values                                                                                                    |
-| `web-deploy-env/deploy/compose/.env.media.example`   | Media runtime and first-boot seeds                                                                                                  |
-| `web-deploy-env/deploy/compose/.env.auth.example`    | Auth runtime, signing, first-boot seeds                                                                                             |
-| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, first-boot seeds and initial phrase profile                                                    |
-| `web-deploy-env/deploy/compose/.env.message.example` | Message runtime, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds   |
+| `web-deploy-env/deploy/compose/.env.media.example`   | Media runtime and first-boot seeds, generic PostgreSQL pool/timing bounds, and `MEDIA_UPLOAD_*` protocol bounds                     |
+| `web-deploy-env/deploy/compose/.env.auth.example`    | Auth runtime, signing, first-boot seeds, and generic PostgreSQL pool bounds                                                         |
+| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, generic PostgreSQL pool/timing bounds, first-boot seeds and initial phrase profile             |
+| `web-deploy-env/deploy/compose/.env.message.example` | Message runtime, generic PostgreSQL pool/timing bounds, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds |
+| `web-deploy-env/deploy/k3s/.env.k3s-fleet.example`   | Authoritative fleet commander connection/profile keys (all optional/commented); real `.env.k3s-fleet` is gitignored mode 600       |
 | `agent-dev-env/remote-dev/.env.remote-dev.example`   | Remote-dev interpolation values                                                                                                     |
 | `docs/architecture/logging.md`                       | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                               |
 | `web-deploy-env/deploy/compose/docker-compose.yml`   | Primary service topology and explicit forwarding                                                                                    |
@@ -236,7 +247,9 @@ Project-specific consequences:
   (`DATABASE_MAX_OPEN_CONNS`, `DATABASE_MAX_IDLE_CONNS`,
   `DATABASE_LOCK_MAX_CONNS`, `DATABASE_CONN_MAX_LIFETIME`,
   `DATABASE_CONN_MAX_IDLE_TIME`, `DATABASE_HEALTH_CHECK_PERIOD`) are owned by
-  the consuming service. There are no `*_DB_PATH` aliases or SQLite files.
+  the consuming service and live in its `.env.<service>` template (Compose does
+  not forward them from `.env`; K3s charts inject values/chart defaults). There
+  are no `*_DB_PATH` aliases or SQLite files.
   Media keeps durable `data/` and scratch `tmp/` under the shared media root;
   `tmp/` is excluded from backups and cleared on schema/protocol cutover or
   restore, not on rollout. Auth keys live in the required mode-`0700` `AUTH_KEY_DIR` (host
@@ -325,7 +338,12 @@ Project-specific consequences:
 
 - [x] Secrets stay out of images, Compose, templates, and version control.
 - [x] Real env files are mode `600` and gitignored.
-- [x] Required values ship empty; optional/generated values are commented.
+- [x] Required values ship empty (required live in `.env`: `DOMAIN`,
+  `TUNNEL_TOKEN`, `AUTH_KEY_ARCHIVE_RECIPIENT`); optional, generated, and
+  operator-supplied secret values ship commented with explicit generation
+  commands/markers; bootstrap generates commented secrets/passwords/DSNs in
+  place without overwriting existing values; service-only runtime bounds live
+  in the owning `.env.<service>` template.
 - [x] Lifecycle scripts and Compose pass consumer-owned configuration through;
       scripts keep only script-owned identity/path guards, each consuming process
       owns validation and its error, and `config:check` remains a CI contract check

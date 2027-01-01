@@ -39,8 +39,11 @@ there is no SQLite fallback or dual-engine abstraction.
 `DATABASE_URL` plus optional pool bounds (`DATABASE_MAX_OPEN_CONNS`,
 `DATABASE_MAX_IDLE_CONNS`, `DATABASE_LOCK_MAX_CONNS`,
 `DATABASE_CONN_MAX_LIFETIME`, `DATABASE_CONN_MAX_IDLE_TIME`,
-`DATABASE_HEALTH_CHECK_PERIOD`); defaults are documented in
-`web-deploy-env/deploy/compose/.env.example`. The store:
+`DATABASE_HEALTH_CHECK_PERIOD`); defaults are documented in each consuming
+service's `web-deploy-env/deploy/compose/.env.<service>.example` template and
+read from that service's `.env.<service>` file (Compose does not forward these
+pool/timing keys from `.env`; K3s charts inject values/chart defaults). The
+store:
 
 - opens one shared `database/sql` pool;
 - keeps a small separate bounded reserve of dedicated `pgx` connections for
