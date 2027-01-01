@@ -64,7 +64,7 @@ commented with explicit generation comments (for example
 `# KEY=<openssl rand -hex 32>`); bootstrap fills missing generated values in
 place without overwriting existing values. Optional operator-supplied secrets
 carry a commented generation command but are not auto-generated. Required
-values that cannot be generated (such as `AUTH_KEY_ARCHIVE_RECIPIENT`) stay
+values that cannot be generated (such as `DOMAIN` and `TUNNEL_TOKEN`) stay
 active and empty with generation guidance; bootstrap warns rather than
 pretending a placeholder is valid. Service-only runtime values, including
 generic PostgreSQL pool/timing bounds and media upload protocol bounds, live in
@@ -188,28 +188,28 @@ still validated by their consuming process.
 
 ## Blueprint
 
-| File                                                 | Role                                                                                                                                |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `.env.example`                                       | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`) |
-| `.env.seed.example`                                  | Parent seed-only keys (first admin and optional active interrupt profile)                                                           |
-| `web-deploy-env/deploy/compose/.env.example`         | Shared deployment and Compose interpolation values, required active-empty values (including `AUTH_KEY_ARCHIVE_RECIPIENT`), generated DB passwords/DSNs/tokens, app-only `MESSAGE_CONTENT_KEY`, and key-ring comments |
-| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime values, including generic PostgreSQL pool bounds                                                                |
-| `web-deploy-env/deploy/compose/.env.seed.example`    | Generic seed-only runtime values                                                                                                    |
-| `web-deploy-env/deploy/compose/.env.media.example`   | Media runtime and first-boot seeds, generic PostgreSQL pool/timing bounds, and `MEDIA_UPLOAD_*` protocol bounds                     |
-| `web-deploy-env/deploy/compose/.env.auth.example`    | Auth runtime, signing, first-boot seeds, and generic PostgreSQL pool bounds                                                         |
-| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, generic PostgreSQL pool/timing bounds, first-boot seeds and initial phrase profile             |
-| `web-deploy-env/deploy/compose/.env.message.example` | Message runtime, generic PostgreSQL pool/timing bounds, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds |
-| `web-deploy-env/deploy/k3s/.env.k3s-fleet.example`   | Authoritative fleet commander connection/profile keys (all optional/commented); real `.env.k3s-fleet` is gitignored mode 600       |
-| `agent-dev-env/remote-dev/.env.remote-dev.example`   | Remote-dev interpolation values                                                                                                     |
-| `docs/architecture/logging.md`                       | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                               |
-| `web-deploy-env/deploy/compose/docker-compose.yml`   | Primary service topology and explicit forwarding                                                                                    |
-| `agent-dev-env/remote-dev/docker-compose.yml`        | Remote-dev topology                                                                                                                 |
-| `scripts/config-check.mjs`                           | Contract checker used locally and in CI                                                                                             |
-| `scripts/env.mjs`                                    | Shared Node env parser used by the dev runner, Playwright, and the checker                                                          |
-| `web-deploy-env/scripts/lib/env.sh`                  | Shell env parser and writer helpers                                                                                                 |
-| `web-deploy-env/scripts/deploy.sh`                   | Deploy lifecycle (including guarded schema reset), including the seed stage                                                         |
-| `.github/workflows/ci.yml`                           | Config contract and primary Compose validation                                                                                      |
-| `.github/workflows/remote-dev.yml`                   | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                     |
+| File                                                 | Role                                                                                                                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `.env.example`                                       | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`)                                                                    |
+| `.env.seed.example`                                  | Parent seed-only keys (first admin and optional active interrupt profile)                                                                                                                              |
+| `web-deploy-env/deploy/compose/.env.example`         | Shared deployment and Compose interpolation values, required active-empty values (`DOMAIN`, `TUNNEL_TOKEN`), generated DB passwords/DSNs/tokens, app-only `MESSAGE_CONTENT_KEY`, and key-ring comments |
+| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime values, including generic PostgreSQL pool bounds                                                                                                                                   |
+| `web-deploy-env/deploy/compose/.env.seed.example`    | Generic seed-only runtime values                                                                                                                                                                       |
+| `web-deploy-env/deploy/compose/.env.media.example`   | Media runtime and first-boot seeds, generic PostgreSQL pool/timing bounds, and `MEDIA_UPLOAD_*` protocol bounds                                                                                        |
+| `web-deploy-env/deploy/compose/.env.auth.example`    | Auth runtime, signing, first-boot seeds, and generic PostgreSQL pool bounds                                                                                                                            |
+| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, generic PostgreSQL pool/timing bounds, first-boot seeds and initial phrase profile                                                                                |
+| `web-deploy-env/deploy/compose/.env.message.example` | Message runtime, generic PostgreSQL pool/timing bounds, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds                               |
+| `web-deploy-env/deploy/k3s/.env.k3s-fleet.example`   | Authoritative fleet commander connection/profile keys (all optional/commented); real `.env.k3s-fleet` is gitignored mode 600                                                                           |
+| `agent-dev-env/remote-dev/.env.remote-dev.example`   | Remote-dev interpolation values                                                                                                                                                                        |
+| `docs/architecture/logging.md`                       | Parent app-server logging events, `LOG_LEVEL`, and redaction contract                                                                                                                                  |
+| `web-deploy-env/deploy/compose/docker-compose.yml`   | Primary service topology and explicit forwarding                                                                                                                                                       |
+| `agent-dev-env/remote-dev/docker-compose.yml`        | Remote-dev topology                                                                                                                                                                                    |
+| `scripts/config-check.mjs`                           | Contract checker used locally and in CI                                                                                                                                                                |
+| `scripts/env.mjs`                                    | Shared Node env parser used by the dev runner, Playwright, and the checker                                                                                                                             |
+| `web-deploy-env/scripts/lib/env.sh`                  | Shell env parser and writer helpers                                                                                                                                                                    |
+| `web-deploy-env/scripts/deploy.sh`                   | Deploy lifecycle (including guarded schema reset), including the seed stage                                                                                                                            |
+| `.github/workflows/ci.yml`                           | Config contract and primary Compose validation                                                                                                                                                         |
+| `.github/workflows/remote-dev.yml`                   | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                                                                                        |
 
 `setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
 parent `.env.seed.example` active keys to `.env.seed` after the toolkit
@@ -258,8 +258,11 @@ Project-specific consequences:
 - Host backup defaults are owned by `web-deploy-env/deploy/compose/.env.example`:
   `BACKUP_PERIOD` (`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`,
   and `BACKUP_MAX_BYTES=107374182400`; there is no retention-count key.
-  `BACKUP_DIR`, `BACKUP_DRY_RUN`, and `AUTH_KEY_ARCHIVE_RECIPIENT` configure
-  host backup scripts only.
+  `BACKUP_DIR` and `BACKUP_DRY_RUN` configure host backup scripts only. Auth
+  signing-key archives are plaintext sensitive backup data protected by
+  backup-repository permissions and encrypted off-site copies; backup
+  repository access is accepted as equivalent to signing-key access, and old
+  `.tar.gz.age` archives are unsupported.
 - For local development, `scripts/dev.mjs` scopes each child environment:
   system pass-through keys, then that child's owned env file and dev-only
   defaults, then shell overrides for that child's owned keys (including
@@ -339,11 +342,11 @@ Project-specific consequences:
 - [x] Secrets stay out of images, Compose, templates, and version control.
 - [x] Real env files are mode `600` and gitignored.
 - [x] Required values ship empty (required live in `.env`: `DOMAIN`,
-  `TUNNEL_TOKEN`, `AUTH_KEY_ARCHIVE_RECIPIENT`); optional, generated, and
-  operator-supplied secret values ship commented with explicit generation
-  commands/markers; bootstrap generates commented secrets/passwords/DSNs in
-  place without overwriting existing values; service-only runtime bounds live
-  in the owning `.env.<service>` template.
+      `TUNNEL_TOKEN`); optional, generated, and
+      operator-supplied secret values ship commented with explicit generation
+      commands/markers; bootstrap generates commented secrets/passwords/DSNs in
+      place without overwriting existing values; service-only runtime bounds live
+      in the owning `.env.<service>` template.
 - [x] Lifecycle scripts and Compose pass consumer-owned configuration through;
       scripts keep only script-owned identity/path guards, each consuming process
       owns validation and its error, and `config:check` remains a CI contract check

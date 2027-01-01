@@ -25,7 +25,7 @@ const ENV_CONTRACTS = [
     name: ".env",
     real: ".env",
     examples: ["web-deploy-env/deploy/compose/.env.example"],
-    required: ["DOMAIN", "TUNNEL_TOKEN", "AUTH_KEY_ARCHIVE_RECIPIENT"],
+    required: ["DOMAIN", "TUNNEL_TOKEN"],
     strictUnknown: true,
     requiredFile: true,
   },
@@ -245,7 +245,6 @@ const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY", "AUTH_JWKS_URL"])
 // Compose interpolation. Keep this list explicit; an unused documented key is
 // otherwise a sign of drift.
 const SCRIPT_ONLY_KEYS = new Set([
-  "AUTH_KEY_ARCHIVE_RECIPIENT",
   "BACKUP_DIR",
   "BACKUP_DRY_RUN",
   "BACKUP_MAX_BYTES",
