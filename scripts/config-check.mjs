@@ -25,7 +25,7 @@ const ENV_CONTRACTS = [
     name: ".env",
     real: ".env",
     examples: ["web-deploy-env/deploy/compose/.env.example"],
-    required: ["DOMAIN", "TUNNEL_TOKEN"],
+    required: ["DOMAIN", "TUNNEL_TOKEN", "AUTH_KEY_ARCHIVE_RECIPIENT"],
     strictUnknown: true,
     requiredFile: true,
   },
