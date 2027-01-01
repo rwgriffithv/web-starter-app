@@ -168,10 +168,8 @@ async function createPhraseProfiles() {
   if (!token) throw new Error("SPEECH_API_TOKEN is not set; run npm run test:e2e");
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const base = `http://127.0.0.1:${speechPort}/speech/api/v1/phrase-profiles`;
-  const fixtures = [
-    { id: "interrupt", label: "Interrupt", phrases: ["stop"] },
-    { id: "commands", label: "Commands", phrases: ["next step", "go back"] },
-  ];
+  // The strict app seed creates and selects the default `interrupt` profile.
+  const fixtures = [{ id: "commands", label: "Commands", phrases: ["next step", "go back"] }];
   for (const { id, label, phrases } of fixtures) {
     const put = await fetch(`${base}/${id}`, {
       method: "PUT",

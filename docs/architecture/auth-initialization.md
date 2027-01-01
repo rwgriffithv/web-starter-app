@@ -36,11 +36,12 @@ and storage documentation; see
    serves, create the app's first-party client if it is absent, reconcile only
    the env-configured account through the auth management API, then register
    the present services' capability contracts and add this app as a minter.
-   The seed also writes its app-owned `admin` role and seeds the optional
-   active interrupt-profile selection from `.env.seed` when the app database
-   has no selection yet. An existing client or active interrupt-profile
-   selection is operator-owned and left untouched. The job never opens the
-   auth database directly.
+   The seed also writes its app-owned `admin` role, ensures the default
+   `interrupt` profile when needed, and seeds the active interrupt-profile
+   selection when the app database has no selection yet. An existing client,
+   existing speech profile, or active interrupt-profile selection is
+   operator-owned and left untouched. The job never opens the auth database
+   directly.
 4. **Serve:** start the long-running app without the seed password in its
    process environment.
 
@@ -61,12 +62,25 @@ The seed stages are independent on purpose:
    purposes, and union in this app plus any configured session/service minters.
 4. Fetch the speech contract, fail closed on speech-owned drift, create absent
    purposes (including `speech_phrases` on the release image), and union in this
-   app. No phrases profile is seeded or selected; the existing
-   `speech_interrupt_profile` key remains interrupt-only.
-5. When speech is configured, seed `site_config.speech_interrupt_profile` from
-   `SPEECH_INTERRUPT_PROFILE` only if the key is absent. Verify the named
-   profile first; invalid, missing, or disabled values fail the seed and write
-   nothing. An existing selection is never read from the env or rewritten.
+   app. Profile work is interrupt-only; no phrases profile is seeded or
+   selected, and the existing `speech_interrupt_profile` key remains
+   interrupt-only.
+5. When speech is configured and `site_config.speech_interrupt_profile` is
+   absent, ensure the first-boot interrupt profile and selection:
+   - An unset or empty `SPEECH_INTERRUPT_PROFILE` (or explicit `interrupt`)
+     targets the default `interrupt` profile: label `Interrupt`, enabled,
+     phrases `stop` and `cancel`. If that profile is missing, the seed creates
+     it through the speech management API; if it already exists, its label,
+     phrases, and enabled state are left untouched. A disabled default profile
+     fails the seed.
+   - An explicit different `SPEECH_INTERRUPT_PROFILE` must name a valid,
+     already-existing, enabled profile. The seed verifies it and fails closed
+     for an invalid, missing, or disabled value without creating or editing
+     that profile.
+   - The seed verifies the target profile is enabled before writing the
+     absent-only selection. An existing selection, including an admin's
+     explicit **None** (empty value), is never read from the env, overwritten,
+     or followed by profile creation.
 6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
    fetch the message contract, require `message_box`, `message_send`,
    `message_notifications`, `message_group_manage`, and `message_moderation`,
@@ -78,8 +92,8 @@ binary with `app-server seed --best-effort` as a separate child of
 `scripts/dev.mjs` with `.env.seed` plus dev defaults, logging independent
 warnings for client/admin/media/speech/message stages and continuing on
 failure. The long-running server never seeds. The one-shot seed is idempotent:
-a second run leaves existing client, contracts, and interrupt selection intact
-and enforces the configured account.
+a second run leaves existing clients, contracts, speech profiles, and the
+interrupt selection intact and enforces the configured account.
 
 ### Credential separation
 

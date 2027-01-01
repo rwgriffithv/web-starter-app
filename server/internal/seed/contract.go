@@ -575,6 +575,11 @@ func registerContractOnce(ctx context.Context, opts contractRegistration) (contr
 	return contractRegistrationResult{created: created, existing: existing}, nil
 }
 
+const (
+	defaultInterruptProfileID    = "interrupt"
+	defaultInterruptProfileLabel = "Interrupt"
+)
+
 type activeProfileResult struct {
 	status  string
 	profile string
@@ -587,6 +592,24 @@ func storedActiveProfile(raw string, found bool) string {
 	return speech.ParseActiveProfile(raw).ID
 }
 
+func defaultInterruptProfileInput() clients.SpeechPhraseProfileInput {
+	return clients.SpeechPhraseProfileInput{
+		Label:   defaultInterruptProfileLabel,
+		Enabled: true,
+		Phrases: []string{"stop", "cancel"},
+	}
+}
+
+func ensureDefaultInterruptProfile(ctx context.Context, speechClient *clients.SpeechClient) error {
+	if _, err := speechClient.GetPhraseProfile(ctx, defaultInterruptProfileID); err == nil {
+		return nil
+	} else if se, ok := clients.IsServiceError(err); !ok || se.Status != http.StatusNotFound {
+		return err
+	}
+	_, err := speechClient.PutPhraseProfile(ctx, defaultInterruptProfileID, defaultInterruptProfileInput())
+	return err
+}
+
 func seedActiveInterruptProfile(ctx context.Context, st *store.Store, speechClient *clients.SpeechClient, envValue string) (activeProfileResult, error) {
 	stored, found, err := st.SiteConfig(ctx, speech.ActiveInterruptProfileKey)
 	if err != nil {
@@ -597,10 +620,15 @@ func seedActiveInterruptProfile(ctx context.Context, st *store.Store, speechClie
 	}
 	value := strings.TrimSpace(envValue)
 	if value == "" {
-		return activeProfileResult{status: "skipped"}, nil
+		value = defaultInterruptProfileID
 	}
 	if !clients.IsSpeechProfileID(value) {
 		return activeProfileResult{}, errors.New("invalid SPEECH_INTERRUPT_PROFILE value")
+	}
+	if value == defaultInterruptProfileID {
+		if err := ensureDefaultInterruptProfile(ctx, speechClient); err != nil {
+			return activeProfileResult{}, err
+		}
 	}
 	if err := speechClient.VerifyPhraseProfile(ctx, value); err != nil {
 		return activeProfileResult{}, err

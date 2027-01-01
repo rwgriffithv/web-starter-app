@@ -28,22 +28,24 @@ type fakeSeedState struct {
 	createCalls    int
 	clientPutCalls int
 	purposes       map[string]clients.CapabilityPurpose
-	profileEnabled map[string]bool
+	profiles       map[string]clients.SpeechPhraseProfile
+	profileInputs  map[string]clients.SpeechPhraseProfileInput
 	profileCalls   []string
 	contracts      map[string]string
 }
 
 func newFakeSeedState() *fakeSeedState {
 	return &fakeSeedState{
-		healthy:        true,
-		clients:        map[string]clients.AuthClientInfo{},
-		clientInputs:   map[string]clients.UpsertClientInput{},
-		users:          map[string]*clients.IdentityUser{},
-		passwords:      map[string]string{},
-		deleted:        map[string]clients.IdentityUser{},
-		purposes:       map[string]clients.CapabilityPurpose{},
-		profileEnabled: map[string]bool{},
-		contracts:      map[string]string{},
+		healthy:       true,
+		clients:       map[string]clients.AuthClientInfo{},
+		clientInputs:  map[string]clients.UpsertClientInput{},
+		users:         map[string]*clients.IdentityUser{},
+		passwords:     map[string]string{},
+		deleted:       map[string]clients.IdentityUser{},
+		purposes:      map[string]clients.CapabilityPurpose{},
+		profiles:      map[string]clients.SpeechPhraseProfile{},
+		profileInputs: map[string]clients.SpeechPhraseProfileInput{},
+		contracts:     map[string]string{},
 	}
 }
 
@@ -108,17 +110,32 @@ func newFakeSeedUpstream(t *testing.T, state *fakeSeedState) *httptest.Server {
 			}
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/speech/api/v1/phrase-profiles/") && r.Method == http.MethodGet {
+		if strings.HasPrefix(r.URL.Path, "/speech/api/v1/phrase-profiles/") {
 			id := strings.TrimPrefix(r.URL.Path, "/speech/api/v1/phrase-profiles/")
-			state.profileCalls = append(state.profileCalls, id)
-			enabled := true
-			if value, present := state.profileEnabled[id]; present {
-				enabled = value
+			switch r.Method {
+			case http.MethodGet:
+				state.profileCalls = append(state.profileCalls, id)
+				profile, ok := state.profiles[id]
+				if !ok {
+					writeErr(w, http.StatusNotFound, "not_found")
+					return
+				}
+				writeJSON(w, http.StatusOK, profile)
+				return
+			case http.MethodPut:
+				var input clients.SpeechPhraseProfileInput
+				_ = json.NewDecoder(r.Body).Decode(&input)
+				state.profileInputs[id] = input
+				profile := clients.SpeechPhraseProfile{
+					ID: id, Label: input.Label, Enabled: input.Enabled, Phrases: input.Phrases,
+				}
+				state.profiles[id] = profile
+				writeJSON(w, http.StatusOK, profile)
+				return
+			default:
+				writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed")
+				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"id": id, "label": "Test profile", "enabled": enabled, "phrases": []string{"stop"},
-			})
-			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/auth/api/v1/admin/clients/") {
 			id := strings.TrimPrefix(r.URL.Path, "/auth/api/v1/admin/clients/")
@@ -325,7 +342,7 @@ func setSeedEnv(t *testing.T, serverURL, databaseURL string) {
 		"AUTH_VERIFIER_CLIENT_SECRET":      "verifier-secret",
 		"SPEECH_SERVICE_URL":               serverURL,
 		"SPEECH_API_TOKEN":                 "speech-token",
-		"SPEECH_INTERRUPT_PROFILE":         "interrupt",
+		"SPEECH_INTERRUPT_PROFILE":         "",
 		"MESSAGE_SERVICE_URL":              serverURL,
 		"MESSAGE_API_TOKEN":                "message-token",
 	}
@@ -437,41 +454,178 @@ func TestClientDrift(t *testing.T) {
 	}
 }
 
-func TestSeedActiveInterruptProfileStates(t *testing.T) {
+func newSeedProfileFixture(t *testing.T) (*fakeSeedState, *clients.SpeechClient, *store.Store) {
+	t.Helper()
 	state := newFakeSeedState()
 	server := newFakeSeedUpstream(t, state)
 	st, _ := newSeedTestStore(t)
-	ctx := context.Background()
-	speechClient := clients.NewSpeechClient(server.URL, "speech-token")
+	return state, clients.NewSpeechClient(server.URL, "speech-token"), st
+}
 
-	result, err := seedActiveInterruptProfile(ctx, st, speechClient, "")
-	if err != nil || result.status != "skipped" {
-		t.Fatalf("empty profile = %+v, %v", result, err)
+func storedInterruptProfile(t *testing.T, st *store.Store) (string, bool) {
+	t.Helper()
+	value, present, err := st.SiteConfig(context.Background(), speech.ActiveInterruptProfileKey)
+	if err != nil {
+		t.Fatalf("read stored active profile: %v", err)
 	}
-	if _, err := seedActiveInterruptProfile(ctx, st, speechClient, "Bad ID"); err == nil {
-		t.Fatal("invalid profile id accepted")
-	}
-	state.profileEnabled["disabled"] = false
-	if _, err := seedActiveInterruptProfile(ctx, st, speechClient, "disabled"); err == nil ||
-		!strings.Contains(err.Error(), "disabled") {
-		t.Fatalf("disabled profile error = %v", err)
-	}
+	return value, present
+}
 
-	result, err = seedActiveInterruptProfile(ctx, st, speechClient, "interrupt")
-	if err != nil || result.status != "seeded" || result.profile != "interrupt" {
-		t.Fatalf("seeded profile = %+v, %v", result, err)
+func TestSeedActiveInterruptProfileDefaultUsesExistingProfile(t *testing.T) {
+	state, speechClient, st := newSeedProfileFixture(t)
+	state.profiles[defaultInterruptProfileID] = clients.SpeechPhraseProfile{
+		ID: defaultInterruptProfileID, Label: "Admin edited", Enabled: true, Phrases: []string{"halt"},
 	}
-	result, err = seedActiveInterruptProfile(ctx, st, speechClient, "different")
-	if err != nil || result.status != "existing" || result.profile != "interrupt" {
-		t.Fatalf("existing profile = %+v, %v", result, err)
+	result, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "")
+	if err != nil || result.status != "seeded" || result.profile != defaultInterruptProfileID {
+		t.Fatalf("seeded default with existing profile = %+v, %v", result, err)
 	}
-	if err := st.SetSiteConfig(ctx, speech.ActiveInterruptProfileKey, "invalid stored"); err != nil {
-		t.Fatal(err)
+	if len(state.profileInputs) != 0 {
+		t.Fatalf("existing default profile was rewritten: %+v", state.profileInputs)
 	}
-	result, err = seedActiveInterruptProfile(ctx, st, speechClient, "interrupt")
-	if err != nil || result.status != "existing" || result.profile != "" {
-		t.Fatalf("invalid stored profile = %+v, %v", result, err)
+	profile := state.profiles[defaultInterruptProfileID]
+	if profile.Label != "Admin edited" || !profile.Enabled || strings.Join(profile.Phrases, ",") != "halt" {
+		t.Fatalf("existing default profile changed: %+v", profile)
 	}
+	if value, present := storedInterruptProfile(t, st); !present || value != defaultInterruptProfileID {
+		t.Fatalf("stored active profile = %q present=%v", value, present)
+	}
+}
+
+func TestSeedActiveInterruptProfileDefaultCreatesOnlyWhenMissing(t *testing.T) {
+	for _, envValue := range []string{"", "  ", defaultInterruptProfileID} {
+		t.Run("env="+envValue, func(t *testing.T) {
+			state, speechClient, st := newSeedProfileFixture(t)
+			result, err := seedActiveInterruptProfile(context.Background(), st, speechClient, envValue)
+			if err != nil || result.status != "seeded" || result.profile != defaultInterruptProfileID {
+				t.Fatalf("created default = %+v, %v", result, err)
+			}
+			input, ok := state.profileInputs[defaultInterruptProfileID]
+			if !ok || input.Label != defaultInterruptProfileLabel || !input.Enabled ||
+				strings.Join(input.Phrases, ",") != "stop,cancel" {
+				t.Fatalf("created default input = %+v ok=%v", input, ok)
+			}
+			if value, present := storedInterruptProfile(t, st); !present || value != defaultInterruptProfileID {
+				t.Fatalf("stored active profile = %q present=%v", value, present)
+			}
+		})
+	}
+}
+
+func TestSeedActiveInterruptProfileDefaultFailures(t *testing.T) {
+	t.Run("disabled profile", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		state.profiles[defaultInterruptProfileID] = clients.SpeechPhraseProfile{
+			ID: defaultInterruptProfileID, Label: "Interrupt", Enabled: false, Phrases: []string{"stop"},
+		}
+		if _, err := seedActiveInterruptProfile(context.Background(), st, speechClient, ""); err == nil ||
+			!strings.Contains(err.Error(), "disabled") {
+			t.Fatalf("disabled default profile error = %v", err)
+		}
+		if len(state.profileInputs) != 0 {
+			t.Fatalf("disabled profile was rewritten: %+v", state.profileInputs)
+		}
+		if value, present := storedInterruptProfile(t, st); present {
+			t.Fatalf("disabled default wrote selection %q", value)
+		}
+	})
+
+	t.Run("invalid explicit id", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		if _, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "Bad ID"); err == nil ||
+			!strings.Contains(err.Error(), "invalid SPEECH_INTERRUPT_PROFILE") {
+			t.Fatalf("invalid profile id error = %v", err)
+		}
+		if len(state.profileCalls) != 0 || len(state.profileInputs) != 0 {
+			t.Fatalf("invalid id reached speech service: gets=%v puts=%v", state.profileCalls, state.profileInputs)
+		}
+		if value, present := storedInterruptProfile(t, st); present {
+			t.Fatalf("invalid id wrote selection %q", value)
+		}
+	})
+}
+
+func TestSeedActiveInterruptProfileExplicitCustomProfile(t *testing.T) {
+	t.Run("existing enabled", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		state.profiles["custom_1"] = clients.SpeechPhraseProfile{
+			ID: "custom_1", Label: "Custom", Enabled: true, Phrases: []string{"stop now"},
+		}
+		result, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "custom_1")
+		if err != nil || result.status != "seeded" || result.profile != "custom_1" {
+			t.Fatalf("custom profile = %+v, %v", result, err)
+		}
+		if len(state.profileInputs) != 0 {
+			t.Fatalf("explicit custom profile was created or rewritten: %+v", state.profileInputs)
+		}
+		if len(state.profileCalls) != 1 || state.profileCalls[0] != "custom_1" {
+			t.Fatalf("profile calls = %v", state.profileCalls)
+		}
+		if value, present := storedInterruptProfile(t, st); !present || value != "custom_1" {
+			t.Fatalf("stored active profile = %q present=%v", value, present)
+		}
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		if _, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "custom_1"); err == nil ||
+			!strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("missing custom profile error = %v", err)
+		}
+		if len(state.profileInputs) != 0 {
+			t.Fatalf("missing custom profile was created: %+v", state.profileInputs)
+		}
+		if value, present := storedInterruptProfile(t, st); present {
+			t.Fatalf("missing custom profile wrote selection %q", value)
+		}
+	})
+}
+
+func TestSeedActiveInterruptProfilePreservesExistingSelection(t *testing.T) {
+	t.Run("selected profile", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		if err := st.SetSiteConfig(context.Background(), speech.ActiveInterruptProfileKey, "interrupt"); err != nil {
+			t.Fatal(err)
+		}
+		result, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "custom_1")
+		if err != nil || result.status != "existing" || result.profile != "interrupt" {
+			t.Fatalf("existing selection = %+v, %v", result, err)
+		}
+		if len(state.profileCalls) != 0 || len(state.profileInputs) != 0 {
+			t.Fatalf("existing selection reached speech service: gets=%v puts=%v", state.profileCalls, state.profileInputs)
+		}
+	})
+
+	t.Run("explicit None", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		if err := st.SetSiteConfig(context.Background(), speech.ActiveInterruptProfileKey, ""); err != nil {
+			t.Fatal(err)
+		}
+		result, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "")
+		if err != nil || result.status != "existing" || result.profile != "" {
+			t.Fatalf("explicit None selection = %+v, %v", result, err)
+		}
+		if len(state.profileCalls) != 0 || len(state.profileInputs) != 0 {
+			t.Fatalf("explicit None reached speech service: gets=%v puts=%v", state.profileCalls, state.profileInputs)
+		}
+		if value, present := storedInterruptProfile(t, st); !present || value != "" {
+			t.Fatalf("explicit None changed to %q present=%v", value, present)
+		}
+	})
+
+	t.Run("invalid stored value", func(t *testing.T) {
+		state, speechClient, st := newSeedProfileFixture(t)
+		if err := st.SetSiteConfig(context.Background(), speech.ActiveInterruptProfileKey, "invalid stored"); err != nil {
+			t.Fatal(err)
+		}
+		result, err := seedActiveInterruptProfile(context.Background(), st, speechClient, "interrupt")
+		if err != nil || result.status != "existing" || result.profile != "" {
+			t.Fatalf("invalid stored profile = %+v, %v", result, err)
+		}
+		if len(state.profileCalls) != 0 || len(state.profileInputs) != 0 {
+			t.Fatalf("invalid stored selection reached speech service: gets=%v puts=%v", state.profileCalls, state.profileInputs)
+		}
+	})
 }
 
 func TestEnsureInitialAdminReconcilesExistingAndRejectsBannedOrTombstone(t *testing.T) {
@@ -583,7 +737,14 @@ func TestSeedRunStrictSucceedsWithFakeUpstreams(t *testing.T) {
 			}
 		}
 	}
-	if len(state.profileCalls) != 1 || state.profileCalls[0] != "interrupt" {
+	profileInput, ok := state.profileInputs[defaultInterruptProfileID]
+	if !ok || profileInput.Label != defaultInterruptProfileLabel || !profileInput.Enabled ||
+		strings.Join(profileInput.Phrases, ",") != "stop,cancel" {
+		t.Errorf("created default profile = %+v, ok=%v", profileInput, ok)
+	}
+	if len(state.profileCalls) != 2 ||
+		state.profileCalls[0] != defaultInterruptProfileID ||
+		state.profileCalls[1] != defaultInterruptProfileID {
 		t.Errorf("profile verification calls = %v", state.profileCalls)
 	}
 

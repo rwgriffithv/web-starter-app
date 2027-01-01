@@ -54,10 +54,15 @@ worklet.
   latest matched phrase and a notice when the requested profile is unavailable.
   There is no app-wide phrases profile, default, or fallback to the interrupt
   profile; profile selection is per request and does not authorize app
-  actions.
+  actions. Selecting a profile in the demo does not enable voice interrupt.
 - **Voice interrupt** is enabled only when the app has an active interrupt
-  profile that the BFF could verify. The admin selects it in `/admin/speech`;
-  the selection is stored in the app database and read per capability request.
+  profile that the BFF could verify. On a fresh app database the one-shot seed
+  ensures a default enabled `interrupt` profile (label `Interrupt`, phrases
+  `stop` and `cancel`), creating it through the speech management API only if
+  missing, and selects it when the app database has no selection yet. Existing
+  profiles are never rewritten; admins edit profiles and select the active
+  interrupt profile (or **None**) in `/admin/speech`. The selection is stored in
+  the app database and read per capability request.
   While TTS is speaking, a configured phrase from the active profile stops
   playback through the client's ASR-only path. Interrupt and phrases profiles
   may differ on one connection. There is no keyword spotting, v2 protocol, PCM
@@ -184,11 +189,11 @@ page. The Vue view is `client/src/features/speech/views/AdminSpeechView.vue`.
 
 ## Configuration
 
-| Owner | Variable                   | Effect                                                                                                                                                                                                                                              |
-| ----- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App   | `SPEECH_SERVICE_URL`       | Enables speech on the demo/BFF; unset returns a disabled state.                                                                                                                                                                                     |
-| App   | `SPEECH_API_TOKEN`         | Server-only management credential for profile checks and admin reads/writes.                                                                                                                                                                        |
-| Seed  | `SPEECH_INTERRUPT_PROFILE` | Optional first-boot active **interrupt** profile in `.env.seed`. It is written only when `site_config.speech_interrupt_profile` is absent; existing selections, including an admin **None**, are never rewritten. The app runtime does not read it. |
+| Owner | Variable                   | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| App   | `SPEECH_SERVICE_URL`       | Enables speech on the demo/BFF; unset returns a disabled state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| App   | `SPEECH_API_TOKEN`         | Server-only management credential for profile checks and admin reads/writes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Seed  | `SPEECH_INTERRUPT_PROFILE` | Optional first-boot active **interrupt** profile override in `.env.seed`. When unset or empty (or `interrupt`), the seed targets the default `interrupt` profile (label `Interrupt`, enabled, phrases `stop` and `cancel`), creating it through the speech management API only if missing and without rewriting an existing profile. An explicit different ID must name an already-existing, enabled profile; invalid, missing, or disabled targets fail the seed and write nothing. The selection is written only when `site_config.speech_interrupt_profile` is absent; existing selections, including an admin **None**, stop profile creation and are never rewritten. The app runtime does not read it. |
 
 An empty `speech_interrupt_profile` value is the admin's explicit **None** for
 interrupt: it disables interrupt for new sessions and prevents a later seed
@@ -211,8 +216,9 @@ WebSocket dev proxy.
 server, auth, media, message, Vite, and a test-only speech fixture. The fixture
 serves the management contract/settings/phrase-profile routes plus a scripted
 recognition WebSocket for protocol-level tests; it deliberately does not serve
-the browser client or synthesis. It seeds enabled `interrupt` and `commands`
-profiles. The suite covers:
+the browser client or synthesis. It pre-creates an enabled `commands` profile;
+the strict app seed creates and selects the default `interrupt` profile. The
+suite covers:
 
 - signed-out demo/admin gates and unauthenticated `401` with `no-store`;
 - signed-in capability success with no request body omitting `phrases`,
@@ -244,9 +250,13 @@ playback, Caddy, or the real speech models. Operator host verification runs
 the checklist below on the current stack.
 
 1. Build and deploy with `./deploy.sh` (auth/media/speech/message healthy →
-   seed → app); reload any open tabs. Confirm or create at least two enabled
-   phrase profiles (for example `interrupt` = `stop,cancel` and `commands` =
-   `next step`) and the interrupt active profile is `interrupt`.
+   seed → app); reload any open tabs. On a fresh deployment confirm the seed
+   created and selected the default enabled `interrupt` profile (`Interrupt`,
+   `stop`, `cancel`) in `/admin/speech`, and that voice interrupt is active
+   without manual profile setup. Create/verify another enabled phrase profile
+   (for example `commands` = `next step`) for the request-scoped phrases demo;
+   confirm profile edits, deletion, active-profile changes, and **None** persist
+   across redeploy without seed rewrite or resurrection.
 2. Sign in and open `/features/speech`. Confirm the profile selector lists enabled
    profiles (IDs/labels only) and request logs show no management token or
    phrase arrays in the browser.

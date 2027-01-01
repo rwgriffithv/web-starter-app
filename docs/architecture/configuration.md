@@ -21,10 +21,10 @@ The chosen model is layered:
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `.env`               | Compose interpolation, deployment identity, host paths, shared service tokens, and the app-only managed content keys/key ring (`MESSAGE_CONTENT_*`)                                                                                                                    | Service-only tuning or another service's secrets  |
 | `.env.app`           | App runtime values, including app-server timeout controls                                                                                                                                                                                                              | Seed-only credentials or shared deployment values |
-| `.env.seed`          | First-admin and optional first-boot active interrupt-profile seed; loaded only by the one-shot seed job                                                                                                                                                                | App runtime values or shared deployment values    |
+| `.env.seed`          | First-admin and first-boot active interrupt-profile default/override seed; loaded only by the one-shot seed job                                                                                                                                                        | App runtime values or shared deployment values    |
 | `.env.media`         | Media runtime and first-boot settings seeds                                                                                                                                                                                                                            | App, auth, speech, or message values              |
 | `.env.auth`          | Auth runtime, signing, and first-boot settings seeds                                                                                                                                                                                                                   | App, media, speech, or message values             |
-| `.env.speech`        | Speech runtime, model paths, tuning, first-boot settings seeds and initial phrase profile                                                                                                                                                                              | App, auth, media, or message values               |
+| `.env.speech`        | Speech runtime, model paths, tuning, first-boot settings seeds, and optional phrase-profile seed (no profile by default)                                                                                                                                               | App, auth, media, or message values               |
 | `.env.message`       | Message runtime, service-only cursor key, optional SMTP for verification/notification email, and first-boot settings seeds (definitions owned by [`message-server.md`](../../web-deploy-env/docs/message-server.md#settings-and-retention)); never the app content key | App, auth, or other service values                |
 | `.env.remote-dev`    | Remote-dev Compose interpolation                                                                                                                                                                                                                                       | Primary deployment values                         |
 | `docker-compose.yml` | Services, networks, volumes, healthchecks, security, container paths, derived service URLs, and the shared `PUBLIC_ORIGIN`                                                                                                                                             | Application defaults or secrets                   |
@@ -106,12 +106,19 @@ links above.
 
 The app-owned active profile follows the same absent-only rule in a
 consumer-owned store. `SPEECH_INTERRUPT_PROFILE` is seed-only in `.env.seed` and
-is interrupt-only. The seed writes `site_config.speech_interrupt_profile` only
-when that key is absent and the env names a valid, enabled profile; an existing
+is interrupt-only. When `site_config.speech_interrupt_profile` is absent, an
+unset/empty value (or `interrupt`) targets the default `interrupt` profile
+(label `Interrupt`, enabled, phrases `stop` and `cancel`): the seed creates it
+through the speech management API only if it is missing and never rewrites an
+existing profile. An explicit different profile ID must already exist and be
+enabled; an invalid ID or missing/disabled target fails the seed and writes
+nothing. The seed writes the selection only when the key is absent; an existing
 row, including an empty value written by the admin's explicit **None**, is never
-rewritten. The app runtime reads only the database. `/admin/speech` is the live
-mutation path for interrupt, so changing the active profile does not require an
-env change or a restart. There is no runtime env fallback.
+rewritten and prevents profile creation. The app runtime reads only the
+database. `/admin/speech` is the live mutation path for interrupt, so changing
+the active profile does not require an env change or a restart. There is no
+runtime env fallback, and the shared speech service still has no implicit
+default profile seed.
 
 Message policy follows the same split: the message service's runtime settings
 are seeded on first boot from `.env.message`, then the service PostgreSQL database
@@ -190,14 +197,14 @@ still validated by their consuming process.
 
 | File                                                 | Role                                                                                                                                                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.env.example`                                       | Parent app runtime keys (including timeout controls and `LOG_LEVEL`) and pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`)                                                                    |
-| `.env.seed.example`                                  | Parent seed-only keys (first admin and optional active interrupt profile)                                                                                                                              |
+| `.env.example`                                       | Parent app runtime guidance (including timeout controls and `LOG_LEVEL`) appended to a new `.env.app`, plus pointer for app-only `MESSAGE_CONTENT_*` (owned by `.env`)                                 |
+| `.env.seed.example`                                  | Parent seed-only template (first admin and active interrupt-profile default/override) copied verbatim to a new `.env.seed`                                                                             |
 | `web-deploy-env/deploy/compose/.env.example`         | Shared deployment and Compose interpolation values, required active-empty values (`DOMAIN`, `TUNNEL_TOKEN`), generated DB passwords/DSNs/tokens, app-only `MESSAGE_CONTENT_KEY`, and key-ring comments |
-| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime values, including generic PostgreSQL pool bounds                                                                                                                                   |
-| `web-deploy-env/deploy/compose/.env.seed.example`    | Generic seed-only runtime values                                                                                                                                                                       |
+| `web-deploy-env/deploy/compose/.env.app.example`     | Generic app runtime template (including generic PostgreSQL pool bounds) prepended to a new `.env.app`                                                                                                  |
+| `web-deploy-env/deploy/compose/.env.seed.example`    | Generic seed-only fallback template when no parent `.env.seed.example` exists                                                                                                                          |
 | `web-deploy-env/deploy/compose/.env.media.example`   | Media runtime and first-boot seeds, generic PostgreSQL pool/timing bounds, and `MEDIA_UPLOAD_*` protocol bounds                                                                                        |
 | `web-deploy-env/deploy/compose/.env.auth.example`    | Auth runtime, signing, first-boot seeds, and generic PostgreSQL pool bounds                                                                                                                            |
-| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, generic PostgreSQL pool/timing bounds, first-boot seeds and initial phrase profile                                                                                |
+| `web-deploy-env/deploy/compose/.env.speech.example`  | Speech runtime, model paths, tuning, generic PostgreSQL pool/timing bounds, first-boot seeds and optional phrase-profile seed                                                                          |
 | `web-deploy-env/deploy/compose/.env.message.example` | Message runtime, generic PostgreSQL pool/timing bounds, generated `MESSAGE_CURSOR_KEY`, optional SMTP for verification/notification email, and first-boot settings seeds                               |
 | `web-deploy-env/deploy/k3s/.env.k3s-fleet.example`   | Authoritative fleet commander connection/profile keys (all optional/commented); real `.env.k3s-fleet` is gitignored mode 600                                                                           |
 | `agent-dev-env/remote-dev/.env.remote-dev.example`   | Remote-dev interpolation values                                                                                                                                                                        |
@@ -211,12 +218,15 @@ still validated by their consuming process.
 | `.github/workflows/ci.yml`                           | Config contract and primary Compose validation                                                                                                                                                         |
 | `.github/workflows/remote-dev.yml`                   | Remote-dev shell regression, verbatim env copy/validate, and Compose validation                                                                                                                        |
 
-`setup.sh` appends the parent `.env.example` active keys to `.env.app` and the
-parent `.env.seed.example` active keys to `.env.seed` after the toolkit
-bootstrap. `ADMIN_USERNAME` and `ADMIN_PASSWORD` are empty on creation and
-hard-required by `config:check` once the deployment is configured. The app
-service loads only `.env.app`; the one-shot seed job loads `.env.app` then
-`.env.seed`. No key may appear in both files.
+A new `.env.app` is created from the toolkit `.env.app.example` plus the
+parent `.env.example` guidance verbatim; a new `.env.seed` is copied verbatim
+from the parent `.env.seed.example` (the toolkit template is the fallback when
+no parent example exists). Existing files are never overwritten;
+`setup.sh` only appends missing active parent keys additively to an existing
+`.env.app`/`.env.seed`. `ADMIN_USERNAME` and `ADMIN_PASSWORD` are empty on
+creation and hard-required by `config:check` once the deployment is configured.
+The app service loads only `.env.app`; the one-shot seed job loads `.env.app`
+then `.env.seed`. No key may appear in both files.
 
 ## Precedence
 
@@ -249,8 +259,11 @@ Project-specific consequences:
   `DATABASE_CONN_MAX_IDLE_TIME`, `DATABASE_HEALTH_CHECK_PERIOD`) are owned by
   the consuming service and live in its `.env.<service>` template (Compose does
   not forward them from `.env`; K3s charts inject values/chart defaults). There
-  are no `*_DB_PATH` aliases or SQLite files.
-  Media keeps durable `data/` and scratch `tmp/` under the shared media root;
+  are no `*_DB_PATH` aliases or SQLite files. PostgreSQL host data lives under
+  `HOST_POSTGRES_DATA_DIR` (default `./data/postgres`, host-user-owned mode
+  `0700`; Compose runs the official image as `1000:1000` so the bind mount
+  remains removable without sudo). Media keeps durable `data/` and scratch
+  `tmp/` under the shared media root;
   `tmp/` is excluded from backups and cleared on schema/protocol cutover or
   restore, not on rollout. Auth keys live in the required mode-`0700` `AUTH_KEY_DIR` (host
   `HOST_AUTH_KEY_DIR`, mounted read-only in containers; provisioned by the
@@ -351,9 +364,10 @@ Project-specific consequences:
       scripts keep only script-owned identity/path guards, each consuming process
       owns validation and its error, and `config:check` remains a CI contract check
       rather than a deploy preflight.
-- [x] `setup.sh` appends the parent's active `.env.example` keys to `.env.app`
-      and `.env.seed.example` keys to `.env.seed`; the toolkit bootstrap remains
-      copy-on-create.
+- [x] New `.env.app`/`.env.seed` files include the parent `.env.example`/
+      `.env.seed.example` guidance; existing files are never overwritten and
+      `setup.sh` only appends missing active parent keys; the toolkit bootstrap
+      remains copy-on-create.
 - [x] `ADMIN_USERNAME`/`ADMIN_PASSWORD` are hard-required once configured; the
       app service never loads `.env.seed`, and the checker rejects a key defined in
       both `.env.app` and `.env.seed`.

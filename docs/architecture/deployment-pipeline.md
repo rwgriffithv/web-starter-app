@@ -76,9 +76,10 @@ uses the same ordering with Helm releases, PGO/pgBackRest, and host backup
 timers; see [`web-deploy-env/docs/k3s-fleet.md`](../../web-deploy-env/docs/k3s-fleet.md). The seed follows
 [auth-initialization.md](auth-initialization.md): it registers the first-party
 client and present-service capability contracts, reconciles the configured
-admin account, and seeds the optional active interrupt profile only when
-absent. A seed failure stops the new release; a previously running release
-keeps serving.
+admin account, and seeds the active interrupt profile and selection only when
+absent (creating the default `interrupt` profile through the speech management
+API only if missing). A seed failure stops the new release; a previously
+running release keeps serving.
 
 The long-running app service loads only `.env.app` and never receives
 `ADMIN_PASSWORD` or `.env.seed`. Local `npm run dev` runs the seed as a
