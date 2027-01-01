@@ -38,6 +38,7 @@ jobs:
           ./setup.sh --k3s --check --stage bootstrap
           bash scripts/tests/setup_modes_test.sh
           bash scripts/tests/layout_test.sh
+          bash scripts/tests/deployment_check_test.sh
       - name: Run toolkit lifecycle contract tests
         run: |
           bash web-deploy-env/scripts/tests/health_test.sh

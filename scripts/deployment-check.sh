@@ -308,7 +308,8 @@ run_check "All long-running services are healthy/running" check_stack_status
 check_images() {
   local ok=0 svc image expected_tunnel expected_caddy expected_postgres base cid local_id container_id
   local expected_tunnel_id actual_tunnel_id actual_caddy actual_postgres
-  local expected_postgres_id actual_postgres_id
+  local expected_postgres_id actual_postgres_id compose_images
+  compose_images="$("${compose_cmd[@]}" config --images 2>/dev/null || true)"
   for svc in app media auth speech message caddy; do
     image="${IMAGE_REGISTRY}/${DEPLOYMENT_NAME}-${svc}:latest"
     local_id="$(docker image inspect "$image" --format '{{.Id}}' 2>/dev/null || true)"
@@ -337,13 +338,16 @@ check_images() {
     fi
   done
 
-  expected_postgres="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*\).*/\1/p' "$PROJECT_DIR/docker-compose.yml" | head -n1)"
+  expected_postgres="$(printf '%s\n' "$compose_images" | awk '!found && /(^|\/)postgres(:|@)/ { print; found = 1 }')"
   cid="$(service_cid postgres)"
   actual_postgres="$(docker inspect "$cid" --format '{{.Config.Image}}' 2>/dev/null || true)"
   expected_postgres_id="$(docker image inspect "$expected_postgres" --format '{{.Id}}' 2>/dev/null || true)"
   actual_postgres_id="$(docker inspect "$cid" --format '{{.Image}}' 2>/dev/null || true)"
   info "PostgreSQL image: ${actual_postgres:-unknown} (expected ${expected_postgres:-unknown})"
-  if [[ -z "$expected_postgres" || "$actual_postgres" != "$expected_postgres" ||
+  if [[ -z "$expected_postgres" ]]; then
+    warn "Could not resolve the expected PostgreSQL image from rendered Compose configuration"
+    ok=1
+  elif [[ "$actual_postgres" != "$expected_postgres" ||
     -z "$expected_postgres_id" || "$actual_postgres_id" != "$expected_postgres_id" ]]; then
     warn "PostgreSQL container is not using the current compose-pinned image"
     ok=1
@@ -351,13 +355,16 @@ check_images() {
     info "OK: postgres container uses current $expected_postgres"
   fi
 
-  expected_tunnel="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(cloudflare\/cloudflared:[^[:space:]]*\).*/\1/p' "$PROJECT_DIR/docker-compose.yml" | head -n1)"
+  expected_tunnel="$(printf '%s\n' "$compose_images" | awk '!found && /(^|\/)cloudflare\/cloudflared(:|@)/ { print; found = 1 }')"
   cid="$(service_cid tunnel)"
   actual_tunnel="$(docker inspect "$cid" --format '{{.Config.Image}}' 2>/dev/null || true)"
   expected_tunnel_id="$(docker image inspect "$expected_tunnel" --format '{{.Id}}' 2>/dev/null || true)"
   actual_tunnel_id="$(docker inspect "$cid" --format '{{.Image}}' 2>/dev/null || true)"
   info "Tunnel image: ${actual_tunnel:-unknown} (expected ${expected_tunnel:-unknown})"
-  if [[ -z "$expected_tunnel" || "$actual_tunnel" != "$expected_tunnel" ||
+  if [[ -z "$expected_tunnel" ]]; then
+    warn "Could not resolve the expected Tunnel image from rendered Compose configuration"
+    ok=1
+  elif [[ "$actual_tunnel" != "$expected_tunnel" ||
     -z "$expected_tunnel_id" || "$actual_tunnel_id" != "$expected_tunnel_id" ]]; then
     warn "Tunnel container is not using the current compose-pinned image"
     ok=1
@@ -798,13 +805,13 @@ check_hardening() {
 run_check "Container hardening and network isolation are intact" check_hardening
 
 check_data_dirs() {
-  local ok=0 path mode owner
+  local ok=0 path mode owner label spec want_mode want_owner
   local postgres_dir media_dir keys_dir key_mode key_owner
   postgres_dir="$(resolve_project_path "$(env_or_default HOST_POSTGRES_DATA_DIR "./data/postgres")")"
   media_dir="$(resolve_project_path "$(env_or_default HOST_MEDIA_DATA_DIR "./data/media")")"
   keys_dir="$(resolve_project_path "$(env_or_default HOST_AUTH_KEY_DIR "./data/auth-keys")")"
 
-  for spec in "postgres|$postgres_dir|700|999:999" "media|$media_dir|770|1000:1000" "media-data|$media_dir/data|770|1000:1000" "media-tmp|$media_dir/tmp|770|1000:1000" "auth-keys|$keys_dir|700|1000:1000"; do
+  for spec in "postgres|$postgres_dir|700|1000:1000" "media|$media_dir|770|1000:1000" "media-data|$media_dir/data|770|1000:1000" "media-tmp|$media_dir/tmp|770|1000:1000" "auth-keys|$keys_dir|700|1000:1000"; do
     IFS='|' read -r label path want_mode want_owner <<<"$spec"
     if [[ ! -d "$path" ]]; then
       warn "Missing host directory for $label: $path"
