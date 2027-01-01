@@ -5,10 +5,54 @@
 # One-shot convenience script to initialize all toolkit submodules and run
 # their setup-host and bootstrap scripts in dependency order.
 #
-# Usage: ./setup.sh [--force] [--deploy-only] [--k3s] [--values FILE]
+# Usage: ./setup.sh [--force] [--deploy-only] [--k3s] [--fleet] [--values FILE]
 #                   [--stage setup-host|bootstrap|all] [--check]
 #
 set -euo pipefail
+
+########################################
+# Fleet delegation pre-scan
+#
+# Exact raw --k3s and --fleet tokens select the thin WDE fleet commander
+# delegation before any parent parsing, submodule initialization, or env
+# append. All exact occurrences of both tokens are removed; every other
+# argument is forwarded unchanged. This path never touches the network or
+# initializes submodules, so fleet dry-run remains read-only.
+########################################
+
+fleet_k3s=false
+fleet_flag=false
+for raw_arg in "$@"; do
+    [[ "$raw_arg" == "--k3s" ]] && fleet_k3s=true
+    [[ "$raw_arg" == "--fleet" ]] && fleet_flag=true
+done
+if [[ "$fleet_k3s" == true && "$fleet_flag" == true ]]; then
+    fleet_project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+    fleet_args=()
+    for raw_arg in "$@"; do
+        case "$raw_arg" in
+            --k3s|--fleet) ;;
+            --check|--deploy-only)
+                printf '✗ %s is not supported with --k3s --fleet; run parent setup.sh --check separately or pass fleet commander options.\n' "$raw_arg" >&2
+                exit 1
+                ;;
+            *)
+                fleet_args+=("$raw_arg")
+                ;;
+        esac
+    done
+    fleet_script="${fleet_project_root}/web-deploy-env/scripts/k3s-fleet.sh"
+    if [[ ! -f "$fleet_script" || ! -x "$fleet_script" ]]; then
+        printf '✗ K3s fleet commander is not available at %s.\n' "$fleet_script" >&2
+        printf '  The web-deploy-env checkout must already be present and executable; initialize submodules separately (for example git submodule update --init web-deploy-env) before using --k3s --fleet. No submodule network/init was attempted.\n' >&2
+        exit 1
+    fi
+    if (( ${#fleet_args[@]} > 0 )); then
+        exec "$fleet_script" "${fleet_args[@]}"
+    else
+        exec "$fleet_script"
+    fi
+fi
 
 ########################################
 # Logging
@@ -88,6 +132,12 @@ Options:
                   agent-dev-env initialization and setup)
   --k3s           Use the deploy-only K3s lifecycle (k3s-setup-host.sh and
                   k3s-bootstrap.sh in web-deploy-env; skips agent-dev-env)
+  --fleet         With --k3s: exec web-deploy-env/scripts/k3s-fleet.sh with
+                  all remaining arguments unchanged (dry-run/local validation
+                  only by default; pass --execute to run). Requires an already
+                  present executable web-deploy-env checkout: does not
+                  initialize submodules or run the parent env append step.
+                  Rejects --check and --deploy-only in fleet args.
   --values FILE   K3s values file passed to --k3s stages (default is the
                   toolkit starter-values.yaml)
   --stage STAGE   With --k3s: setup-host, bootstrap, or all (default all).

@@ -47,6 +47,8 @@ jobs:
           bash web-deploy-env/scripts/tests/lifecycle_test.sh
           bash web-deploy-env/scripts/tests/k3s_config_test.sh
           bash web-deploy-env/scripts/tests/k3s_runtime_test.sh
+          bash web-deploy-env/scripts/tests/k3s_idempotency_test.sh
+          bash web-deploy-env/scripts/tests/k3s_fleet_setup_test.sh
           bash web-deploy-env/scripts/tests/template_test.sh
           bash web-deploy-env/scripts/tests/image_lineage_test.sh
           bash web-deploy-env/scripts/check-image-lineage.sh
