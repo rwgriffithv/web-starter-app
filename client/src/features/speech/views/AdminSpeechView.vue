@@ -142,10 +142,12 @@ onBeforeUnmount(() => {
         <p class="section-note">
           Each row is one phrase. Multi-word phrases match as a consecutive whole-word sequence.
           Detection is OR; the first configured match wins, so put longer or more specific phrases
-          first. The service owns the phrase grammar and normalizes hyphens to spaces. Disabled
-          profiles may be saved as drafts; enabling validates on the next write. Phrase edits apply
-          to new sessions; existing sessions keep their pinned profile snapshots. Saves are
-          last-write-wins; reload before saving if another admin may have changed the same profile.
+          first. Phrase profiles do not enable voice interrupt; select the active interrupt profile
+          in the section above. The service owns the phrase grammar and normalizes hyphens to
+          spaces. Disabled profiles may be saved as drafts; enabling validates on the next write.
+          Phrase edits apply to new sessions; existing sessions keep their pinned profile snapshots.
+          Saves are last-write-wins; reload before saving if another admin may have changed the same
+          profile.
         </p>
         <p v-if="data.profiles === null" class="section-note">
           Phrase profiles are unavailable. Check that the speech service is healthy.

@@ -340,9 +340,10 @@ onBeforeUnmount(() => {
         No profile selected. Phrase detection is disabled for the next speech session.
       </p>
       <p v-else class="muted-note">
-        Finalized speech is matched against the selected profile without changing the transcript
-        text. This selection applies when you start a speech session; changing it stops and
-        recreates the speech controller.
+        Phrase detection only: finalized speech is matched against the selected profile without
+        changing the transcript text. This selection applies when you start a speech session;
+        changing it stops and recreates the speech controller. Voice interrupt uses the active
+        interrupt profile selected in Admin → Speech, not this selector.
       </p>
       <p v-if="phrasesUnavailable" role="status" class="error-note">
         Phrase matching unavailable: the selected profile is missing, disabled, or could not be
@@ -432,12 +433,14 @@ onBeforeUnmount(() => {
       <p v-if="props.activeProfile === null" class="muted-note">
         {{
           props.activeProfileRaw === null
-            ? "Interrupt disabled: no active profile is selected."
-            : "Interrupt disabled: the stored active profile ID is invalid."
+            ? "Interrupt disabled: no active profile is selected. An admin can choose one in Admin → Speech."
+            : "Interrupt disabled: the stored active profile ID is invalid. An admin can fix it in Admin → Speech."
         }}
       </p>
       <p v-else class="muted-note">
-        While text is speaking, say a configured phrase from the active profile.
+        While text is speaking, say a configured phrase from the active profile "{{
+          props.activeProfile
+        }}". This is separate from the Phrase profile selector above.
       </p>
       <p v-if="interruptUnavailable" class="error-note">
         Interrupt unavailable: the active profile is missing, disabled, or could not be verified.
