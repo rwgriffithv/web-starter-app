@@ -52,6 +52,7 @@ node_modules/
 # Runtime service data (created by bootstrap/deploy); never tracked.
 data/
 /backups/
+/.state/
 
 # =========================
 # Build/Tool Cache
