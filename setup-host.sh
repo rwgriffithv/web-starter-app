@@ -1,1 +1,0 @@
-web-deploy-env/scripts/setup-host.sh

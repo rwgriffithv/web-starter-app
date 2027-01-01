@@ -73,9 +73,12 @@ npm run dev
 ```
 
 `./setup.sh` accepts `--force` (reapply configs without overwriting env
-files), `--deploy-only` (skip `agent-dev-env` setup on deployment-only hosts),
-and `--check` (verify every selected stage script is present and executable
-without changing state). Lifecycle ownership and script contracts are in
+files), `--deploy-only` (skip `agent-dev-env` initialization and setup on
+Compose deployment-only hosts), `--k3s [--values FILE] [--stage
+setup-host|bootstrap|all]` (deploy-only K3s fleet stages; skips `agent-dev-env`
+entirely), and `--check` (verify every selected stage script is present and
+executable without changing state). Lifecycle ownership, including the
+`--deploy-only`/`--k3s` stage contract, is in
 [`web-deploy-env/docs/lifecycle-scripts.md`](web-deploy-env/docs/lifecycle-scripts.md).
 
 <details>
@@ -88,6 +91,10 @@ without changing state). Lifecycle ownership and script contracts are in
 ./agent-dev-env/scripts/setup-host.sh
 ./agent-dev-env/scripts/bootstrap.sh
 ```
+
+`setup-host.sh` runs directly from each toolkit path because bootstrap has not
+created the project-root utility links yet; `deploy.sh`, `down.sh`, `backup.sh`,
+`restore.sh`, and optional `remote-dev.sh` are linked into the project root.
 
 </details>
 
@@ -331,8 +338,10 @@ For an opt-in multi-host home fleet (N >= 3 Linux servers), the toolkit adds a
 K3s + Helm lifecycle (`k3s-setup-host.sh` through `k3s-restore.sh`) with
 PostgreSQL PGO/pgBackRest, host NFS backup and media exports, a pinned
 framework-hosted OCI registry, and pinned auth-key helper Jobs; see
-[K3s fleet](web-deploy-env/docs/k3s-fleet.md). Single-server Docker Compose
-remains the primary default.
+[K3s fleet](web-deploy-env/docs/k3s-fleet.md). K3s hosts are deploy-only:
+`./setup.sh --k3s --values FILE --stage setup-host` runs per host and
+`--stage bootstrap`/`all` after nodes join, without initializing
+`agent-dev-env`. Single-server Docker Compose remains the primary default.
 
 ### Remote Dev Shell (Optional)
 

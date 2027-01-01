@@ -75,7 +75,7 @@ web-starter-app/
 ├── backup.sh               # Symlink → web-deploy-env/scripts/backup.sh
 ├── restore.sh              # Symlink → web-deploy-env/scripts/restore.sh
 ├── remote-dev.sh           # Symlink → agent-dev-env/scripts/remote-dev.sh (optional remote shell)
-├── setup.sh                # Submodule initialization orchestrator
+├── setup.sh                # Submodule initialization and setup/bootstrap orchestrator (Compose, --deploy-only, --k3s)
 ├── playwright.config.ts    # Playwright configuration (cross-stack E2E)
 ├── package.json            # Dependencies, cross-cutting scripts, and toolchain pins
 ├── AGENTS.md               # Project agent instructions
@@ -103,3 +103,8 @@ web-starter-app/
   own docs/rules.
 - `web-deploy-env/docs/app-service-contract.md` is the authoritative interface
   between the parent build and the toolkit deployment.
+- Root `deploy.sh`, `down.sh`, `backup.sh`, `restore.sh`, and optional
+  `remote-dev.sh` are toolkit-owned symlinks; `setup-host.sh` is invoked from its
+  toolkit path (`./web-deploy-env/scripts/setup-host.sh` or
+  `./agent-dev-env/scripts/setup-host.sh`) and is not linked into the root.
+  `setup.sh --deploy-only` and `--k3s` skip `agent-dev-env` for deployment hosts.

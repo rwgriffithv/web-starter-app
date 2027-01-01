@@ -22,7 +22,11 @@ The toolkit is the source of truth for everything outside the application:
 The parent owns the application code (`client/` SPA and `server/` Go module),
 root `Dockerfile` selection symlink, `Caddyfile.app` route policy, root
 toolchain manifest/config, and seed entrypoint. It does not maintain a second
-copy of the toolkit's setup or deploy instructions.
+copy of the toolkit's setup or deploy instructions. Parent `setup.sh` is an
+ordered orchestrator over the toolkit stage scripts: `--deploy-only` skips
+`agent-dev-env` for Compose deployment hosts, and `--k3s [--values FILE]
+[--stage setup-host|bootstrap|all]` runs the deploy-only K3s stages without
+requiring `agent-dev-env`.
 
 ## What the Parent Contributes
 

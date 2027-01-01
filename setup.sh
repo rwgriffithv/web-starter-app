@@ -5,7 +5,8 @@
 # One-shot convenience script to initialize all toolkit submodules and run
 # their setup-host and bootstrap scripts in dependency order.
 #
-# Usage: ./setup.sh [--force] [--deploy-only] [--check]
+# Usage: ./setup.sh [--force] [--deploy-only] [--k3s] [--values FILE]
+#                   [--stage setup-host|bootstrap|all] [--check]
 #
 set -euo pipefail
 
@@ -41,7 +42,10 @@ section() { echo -e "\n${CYAN}━━━ $* ━━━${NC}"; }
 
 FORCE=false
 DEPLOY_ONLY=false
+K3S=false
 CHECK=false
+K3S_STAGE="all"
+VALUES_FILE=""
 force_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -53,6 +57,20 @@ while [[ $# -gt 0 ]]; do
         --deploy-only)
             DEPLOY_ONLY=true
             shift
+            ;;
+        --k3s)
+            K3S=true
+            shift
+            ;;
+        --values)
+            [[ $# -ge 2 ]] || fail "--values requires a file path."
+            VALUES_FILE="$2"
+            shift 2
+            ;;
+        --stage)
+            [[ $# -ge 2 ]] || fail "--stage requires setup-host, bootstrap, or all."
+            K3S_STAGE="$2"
+            shift 2
             ;;
         --check)
             CHECK=true
@@ -66,7 +84,15 @@ Options:
   --force         Pass --force to all submodule scripts, overwriting existing
                   templates/configs and rebuilding base and agent images
                   (never env files)
-  --deploy-only   Only set up host and bootstrap for deployment (skip agent/dev setup)
+  --deploy-only   Only set up host and bootstrap for Compose deployment (skip
+                  agent-dev-env initialization and setup)
+  --k3s           Use the deploy-only K3s lifecycle (k3s-setup-host.sh and
+                  k3s-bootstrap.sh in web-deploy-env; skips agent-dev-env)
+  --values FILE   K3s values file passed to --k3s stages (default is the
+                  toolkit starter-values.yaml)
+  --stage STAGE   With --k3s: setup-host, bootstrap, or all (default all).
+                  Use setup-host on each fleet host and bootstrap on an admin
+                  host after all declared nodes have joined.
   --check         Verify the toolkit contract (stage scripts exist and are executable)
                   without running anything or touching state
   --help          Show this help message
@@ -79,10 +105,22 @@ EOF
     esac
 done
 
+if [[ "$K3S" == false && ( -n "$VALUES_FILE" || "$K3S_STAGE" != "all" ) ]]; then
+    fail "--values and --stage are only valid with --k3s."
+fi
+case "$K3S_STAGE" in
+    setup-host|bootstrap|all) ;;
+    *) fail "Invalid --stage '${K3S_STAGE}': expected setup-host, bootstrap, or all." ;;
+esac
+if [[ -n "$VALUES_FILE" && ! -f "$VALUES_FILE" ]]; then
+    fail "K3s values file not found: ${VALUES_FILE}"
+fi
 if [[ "$FORCE" == true ]]; then
     info "Force mode enabled — will overwrite existing configurations."
 fi
-if [[ "$DEPLOY_ONLY" == true ]]; then
+if [[ "$K3S" == true ]]; then
+    info "K3s deploy-only lifecycle (stage: ${K3S_STAGE}) — skipping agent/dev setup."
+elif [[ "$DEPLOY_ONLY" == true ]]; then
     info "Deploy-only mode — skipping agent/dev environment setup."
 fi
 
@@ -110,12 +148,22 @@ if [[ "$CHECK" == true ]]; then
     for entry in "${SUBMODULES[@]}"; do
         IFS="|" read -r path label <<< "$entry"
 
-        if [[ "$DEPLOY_ONLY" == true ]] && [[ "$path" == *"agent-dev-env"* ]]; then
+        if [[ "$path" == *"agent-dev-env"* ]] && { [[ "$DEPLOY_ONLY" == true || "$K3S" == true ]]; }; then
             info "Skipping $label ($path) — deploy-only mode."
             continue
         fi
 
-        for stage in setup-host.sh bootstrap.sh; do
+        if [[ "$K3S" == true && "$path" == "web-deploy-env" ]]; then
+            stages=(k3s-setup-host.sh k3s-bootstrap.sh)
+            if [[ "$K3S_STAGE" == "setup-host" ]]; then
+                stages=(k3s-setup-host.sh)
+            elif [[ "$K3S_STAGE" == "bootstrap" ]]; then
+                stages=(k3s-bootstrap.sh)
+            fi
+        else
+            stages=(setup-host.sh bootstrap.sh)
+        fi
+        for stage in "${stages[@]}"; do
             script="$path/scripts/$stage"
             if [[ -f "$script" && -x "$script" ]]; then
                 success "$label: $script"
@@ -147,20 +195,6 @@ if [[ "$CHECK" == true ]]; then
         success "Parent: Dockerfile is a parent-owned file"
     else
         warn "Parent: missing Dockerfile (select a toolkit template or own the file)"
-        failures=$((failures + 1))
-    fi
-    if [[ -L "$PWD/setup-host.sh" ]]; then
-        setup_host_target="$(readlink "$PWD/setup-host.sh")"
-        if [[ -f "$PWD/setup-host.sh" && -x "$PWD/setup-host.sh" ]]; then
-            success "Parent: setup-host.sh symlink resolves to $setup_host_target"
-        else
-            warn "Parent: setup-host.sh symlink target is missing or not executable: $setup_host_target"
-            failures=$((failures + 1))
-        fi
-    elif [[ -f "$PWD/setup-host.sh" && -x "$PWD/setup-host.sh" ]]; then
-        success "Parent: setup-host.sh is a parent-owned executable file"
-    else
-        warn "Parent: missing or non-executable setup-host.sh"
         failures=$((failures + 1))
     fi
 
@@ -195,6 +229,11 @@ section "Step 1: Git Submodules"
 for entry in "${SUBMODULES[@]}"; do
     IFS="|" read -r path label <<< "$entry"
 
+    if [[ "$path" == *"agent-dev-env"* ]] && { [[ "$DEPLOY_ONLY" == true || "$K3S" == true ]]; }; then
+        info "Skipping $label ($path) — deploy-only mode."
+        continue
+    fi
+
     if submodule_ready "$path"; then
         success "$label already initialized in $path."
         continue
@@ -227,8 +266,8 @@ processed=0
 for entry in "${SUBMODULES[@]}"; do
     IFS="|" read -r path label <<< "$entry"
 
-    # In deploy-only mode, skip agent-dev-env
-    if [[ "$DEPLOY_ONLY" == true ]] && [[ "$path" == *"agent-dev-env"* ]]; then
+    # In deploy-only/K3s mode, skip agent-dev-env
+    if [[ "$path" == *"agent-dev-env"* ]] && { [[ "$DEPLOY_ONLY" == true || "$K3S" == true ]]; }; then
         info "Skipping $label ($path) — deploy-only mode."
         continue
     fi
@@ -236,15 +275,32 @@ for entry in "${SUBMODULES[@]}"; do
     processed=$((processed + 1))
     echo -e "\n${CYAN}--- $label ($path) ---${NC}"
 
-    # The toolkit contract: both stage scripts exist at these exact paths and
-    # are executable. A selected toolkit that breaks the contract fails the run
-    # instead of being skipped silently.
-    for stage in setup-host.sh bootstrap.sh; do
-        script="$path/scripts/$stage"
-        [[ -f "$script" && -x "$script" ]] || fail "$label: missing or non-executable $script. The toolkit contract requires executable scripts/setup-host.sh and scripts/bootstrap.sh."
-        info "Running $stage..."
-        bash "$script" "${force_args[@]}"
-    done
+    if [[ "$K3S" == true && "$path" == "web-deploy-env" ]]; then
+        stages=()
+        case "$K3S_STAGE" in
+            setup-host) stages=(k3s-setup-host.sh) ;;
+            bootstrap) stages=(k3s-bootstrap.sh) ;;
+            all) stages=(k3s-setup-host.sh k3s-bootstrap.sh) ;;
+        esac
+        values_args=()
+        [[ -z "$VALUES_FILE" ]] || values_args=(--values "$VALUES_FILE")
+        for stage in "${stages[@]}"; do
+            script="$path/scripts/$stage"
+            [[ -f "$script" && -x "$script" ]] || fail "$label: missing or non-executable $script. The K3s stage contract requires executable scripts/k3s-setup-host.sh and scripts/k3s-bootstrap.sh."
+            info "Running $stage..."
+            bash "$script" "${force_args[@]}" "${values_args[@]}"
+        done
+    else
+        # The toolkit contract: both stage scripts exist at these exact paths
+        # and are executable. A selected toolkit that breaks the contract fails
+        # the run instead of being skipped silently.
+        for stage in setup-host.sh bootstrap.sh; do
+            script="$path/scripts/$stage"
+            [[ -f "$script" && -x "$script" ]] || fail "$label: missing or non-executable $script. The toolkit contract requires executable scripts/setup-host.sh and scripts/bootstrap.sh."
+            info "Running $stage..."
+            bash "$script" "${force_args[@]}"
+        done
+    fi
 done
 
 ########################################
@@ -256,6 +312,9 @@ done
 # §4.2: add missing active keys from the parent examples. App runtime and
 # seed-only values live in separate files, so the long-running app never loads
 # first-admin credentials.
+if [[ "$K3S" == true && "$K3S_STAGE" == "setup-host" ]]; then
+    info "Skipping parent env-key setup after K3s setup-host stage (run bootstrap to create env files)."
+else
 section "Step 3: Parent Environment"
 
 APP_ENV_FILE="$PWD/.env.app"
@@ -292,6 +351,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         fail "Key ${ENV_KEY} is defined in both .env.app and .env.seed. Keep seed-only keys out of .env.app."
     fi
 done <"$SEED_ENV_FILE"
+fi
 
 # No data seeding here: bootstrap.sh creates the service directories and
 # auth/media self-initialize schemas/settings at startup. Production creates
@@ -306,8 +366,13 @@ done <"$SEED_ENV_FILE"
 DURATION=$(( $(date +%s) - START_TIME ))
 
 section "Complete"
-success "All submodules initialized and bootstrapped in ${DURATION}s."
+success "Selected lifecycle stages completed in ${DURATION}s."
 printf "  %-20s %s\n" "Submodules:" "$processed processed"
 printf "  %-20s %s\n" "Force mode:" "$FORCE"
 printf "  %-20s %s\n" "Deploy-only:" "$DEPLOY_ONLY"
+if [[ "$K3S" == true ]]; then
+    printf "  %-20s %s\n" "K3s:" "true (stage: ${K3S_STAGE})"
+else
+    printf "  %-20s %s\n" "K3s:" "false"
+fi
 echo ""

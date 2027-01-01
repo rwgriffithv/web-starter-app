@@ -53,6 +53,23 @@ require_dir() {
     fi
 }
 
+require_symlink_target() {
+    local path="$1" expected="$2" actual
+    if [[ ! -L "$path" ]]; then
+        echo "Layout violation: expected root symlink: $path -> $expected" >&2
+        FAILURES=$((FAILURES + 1))
+        return
+    fi
+    actual="$(readlink "$path")"
+    if [[ "$actual" != "$expected" ]]; then
+        echo "Layout violation: root symlink $path points to $actual (expected $expected)" >&2
+        FAILURES=$((FAILURES + 1))
+    elif [[ ! -e "$path" ]]; then
+        echo "Layout violation: root symlink $path target does not exist: $expected" >&2
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
 for path in \
     server/go.mod \
     server/go.sum \
@@ -68,6 +85,25 @@ for path in \
     .dockerignore; do
     require_file "$path"
 done
+
+for pair in \
+    ".dockerignore:web-deploy-env/templates/.dockerignore" \
+    "Caddyfile:web-deploy-env/deploy/compose/Caddyfile" \
+    "docker-compose.yml:web-deploy-env/deploy/compose/docker-compose.yml" \
+    "deploy.sh:web-deploy-env/scripts/deploy.sh" \
+    "down.sh:web-deploy-env/scripts/down.sh" \
+    "backup.sh:web-deploy-env/scripts/backup.sh" \
+    "restore.sh:web-deploy-env/scripts/restore.sh" \
+    "remote-dev.sh:agent-dev-env/scripts/remote-dev.sh"; do
+    require_symlink_target "${pair%%:*}" "${pair#*:}"
+done
+if [[ -L Dockerfile ]]; then
+    require_symlink_target Dockerfile web-deploy-env/templates/Dockerfile.vite-go
+fi
+if [[ -e setup-host.sh || -L setup-host.sh ]]; then
+    echo "Layout violation: root setup-host.sh must not exist; invoke the toolkit path instead" >&2
+    FAILURES=$((FAILURES + 1))
+fi
 
 for path in \
     server/internal/auth \

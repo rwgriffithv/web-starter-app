@@ -34,7 +34,20 @@ make_valid_root() {
     : > "$root/package.json"
     : > "$root/Dockerfile"
     : > "$root/Caddyfile.app"
-    : > "$root/.dockerignore"
+    mkdir -p "$root/web-deploy-env/templates" "$root/web-deploy-env/deploy/compose" \
+        "$root/web-deploy-env/scripts" "$root/agent-dev-env/scripts"
+    : > "$root/web-deploy-env/templates/.dockerignore"
+    : > "$root/web-deploy-env/deploy/compose/Caddyfile"
+    : > "$root/web-deploy-env/deploy/compose/docker-compose.yml"
+    for script in deploy down backup restore; do
+        : > "$root/web-deploy-env/scripts/${script}.sh"
+        ln -s "web-deploy-env/scripts/${script}.sh" "$root/${script}.sh"
+    done
+    : > "$root/agent-dev-env/scripts/remote-dev.sh"
+    ln -s "agent-dev-env/scripts/remote-dev.sh" "$root/remote-dev.sh"
+    ln -s "web-deploy-env/templates/.dockerignore" "$root/.dockerignore"
+    ln -s "web-deploy-env/deploy/compose/Caddyfile" "$root/Caddyfile"
+    ln -s "web-deploy-env/deploy/compose/docker-compose.yml" "$root/docker-compose.yml"
 }
 
 expect_pass() {
@@ -77,6 +90,24 @@ ROOT="$TMP_ROOT/missing-client-config"
 make_valid_root "$ROOT"
 rm "$ROOT/client/vite.config.ts"
 expect_fail "missing client/vite.config.ts" "$ROOT"
+
+# 2b. Root symlink targets must match.
+ROOT="$TMP_ROOT/bad-symlink"
+make_valid_root "$ROOT"
+rm "$ROOT/Caddyfile"
+ln -s "web-deploy-env/templates/.dockerignore" "$ROOT/Caddyfile"
+expect_fail "mispointed Caddyfile symlink" "$ROOT"
+
+ROOT="$TMP_ROOT/missing-symlink"
+make_valid_root "$ROOT"
+rm "$ROOT/deploy.sh"
+: > "$ROOT/deploy.sh"
+expect_fail "non-symlink utility script" "$ROOT"
+
+ROOT="$TMP_ROOT/root-setup-host"
+make_valid_root "$ROOT"
+ln -s "web-deploy-env/scripts/setup-host.sh" "$ROOT/setup-host.sh"
+expect_fail "root setup-host.sh symlink" "$ROOT"
 
 # 3. Root legacy configs fail.
 for file in next.config.mjs next-env.d.ts eslint.config.mjs .eslintrc.json tsconfig.seed.json; do

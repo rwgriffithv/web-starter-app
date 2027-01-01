@@ -129,8 +129,10 @@ configures the host, and bootstraps both toolkits:
 ```
 
 The orchestrator delegates to each submodule's lifecycle scripts in dependency
-order. The scripts, their guards, and the copy-vs-symlink contract are owned by
-the toolkits; see [Deployment Pipeline](deployment-pipeline.md).
+order. Deployment-only hosts skip `agent-dev-env` with `./setup.sh
+--deploy-only` (Compose) or `./setup.sh --k3s ...` (K3s fleet). The scripts,
+their guards, and the copy-vs-symlink contract are owned by the toolkits; see
+[Deployment Pipeline](deployment-pipeline.md).
 
 ### 2. Local Development
 

@@ -12,16 +12,26 @@ Tunnel + Caddy (with an opt-in K3s + Helm fleet path for multiple home hosts).
 
 ## Start Here
 
-| Need                                                                       | Read                                                                                                                                                                  |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Setup, commands, testing, deployment, customization                        | [`README.md`](README.md)                                                                                                                                              |
-| Node runtime pins, Debian bases, and the TypeScript/Oxc toolchain boundary | [`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md)                                                                                              |
-| First-account initialization and seed-job procedure                        | [`docs/architecture/auth-initialization.md`](docs/architecture/auth-initialization.md)                                                                                |
-| Vue/Go application structure and API boundary                              | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/api-parity-inventory.md`](docs/architecture/api-parity-inventory.md)            |
-| App server logging contract and `LOG_LEVEL`                                | [`docs/architecture/logging.md`](docs/architecture/logging.md)                                                                                                        |
-| Project-specific rules (architecture, framework conventions)               | [`rules/`](rules/) — shared-rule loading policy in [`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md)                                                     |
-| Deployment infrastructure authority                                        | [`web-deploy-env/README.md`](web-deploy-env/README.md), [`web-deploy-env/docs/app-service-contract.md`](web-deploy-env/docs/app-service-contract.md), and its `docs/` |
-| Agent tooling and shared engineering rules                                 | [`agent-dev-env/README.md`](agent-dev-env/README.md)                                                                                                                  |
+| Need                                                                       | Read                                                                                                                                                                                            |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Setup, commands, testing, deployment, customization                        | [`README.md`](README.md)                                                                                                                                                                        |
+| Node runtime pins, Debian bases, and the TypeScript/Oxc toolchain boundary | [`docs/architecture/node-runtime.md`](docs/architecture/node-runtime.md)                                                                                                                        |
+| First-account initialization and seed-job procedure                        | [`docs/architecture/auth-initialization.md`](docs/architecture/auth-initialization.md)                                                                                                          |
+| Vue/Go application structure and API boundary                              | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/api-parity-inventory.md`](docs/architecture/api-parity-inventory.md)                                      |
+| App server logging contract and `LOG_LEVEL`                                | [`docs/architecture/logging.md`](docs/architecture/logging.md)                                                                                                                                  |
+| Project-specific rules (architecture, framework conventions)               | [`rules/client-assets.md`](rules/client-assets.md), [`rules/typescript-vue.md`](rules/typescript-vue.md); shared-rule loading in [`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md) |
+| Deployment infrastructure authority                                        | [`web-deploy-env/README.md`](web-deploy-env/README.md), [`web-deploy-env/docs/app-service-contract.md`](web-deploy-env/docs/app-service-contract.md), and its `docs/`                           |
+| Agent tooling and shared engineering rules                                 | [`agent-dev-env/README.md`](agent-dev-env/README.md)                                                                                                                                            |
+
+## Project Rules
+
+| Rule                                         | Scope                                                                                                       |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [client-assets.md](rules/client-assets.md)   | Parent SPA and service-owned browser asset ownership, serving, and add-asset boundary                       |
+| [typescript-vue.md](rules/typescript-vue.md) | Parent Vue/Vite layout, feature/import boundaries, state/routing, API boundary, server and test conventions |
+
+Shared engineering rules and the loading policy are owned by
+[`agent-dev-env/rules/rules.md`](agent-dev-env/rules/rules.md).
 
 ## Architecture Invariants
 
