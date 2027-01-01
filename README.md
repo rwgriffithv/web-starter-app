@@ -52,16 +52,19 @@ git submodule update --init --recursive
 #    submodules, runs each toolkit's setup-host.sh + bootstrap.sh in dependency
 #    order (web-deploy-env first), and creates .env, .env.app, .env.seed,
 #    .env.media, .env.auth, .env.speech, and .env.message from the toolkit
-#    templates with required values left empty.
+#    templates plus the parent example guidance for .env.app/.env.seed, with
+#    required values left empty and optional values commented.
 ./setup.sh
 
 # 3. Configure the deployment and app env values:
 #    - set DOMAIN and TUNNEL_TOKEN in .env; bootstrap generates the app-only
 #      MESSAGE_CONTENT_KEY (64 lowercase hex) there exactly once
-#    - set ADMIN_USERNAME and ADMIN_PASSWORD in .env.seed (setup.sh adds them
-#      empty and config:check requires them once configured)
-#    - append optional app values from .env.example manually if used
-#      (do not copy over .env.app; never copy MESSAGE_CONTENT_KEY there)
+#    - set ADMIN_USERNAME and ADMIN_PASSWORD in .env.seed (new files include the
+#      parent .env.seed.example guidance and empty required keys; existing env
+#      files are never overwritten)
+#    - optional app values from .env.example are included in a new .env.app;
+#      for an existing .env.app append any needed optional value manually (do
+#      not copy over it; never copy MESSAGE_CONTENT_KEY there)
 $EDITOR .env .env.seed
 
 # 4. Open in VS Code → Reopen in Dev Container
@@ -231,9 +234,10 @@ Configuration is split by ownership across `.env`, `.env.app`, `.env.seed`,
 `.env.media`, `.env.auth`, `.env.speech`, `.env.message`, and `.env.remote-dev`.
 PostgreSQL passwords/DSNs are generated and owned by toolkit bootstrap in
 `.env`; services consume `DATABASE_URL` plus optional pool/timing bounds.
-Host state lives in `data/postgres`, `data/media` (`data/` durable, `tmp/`
-scratch, excluded from backups and cleared on schema/protocol cutover or restore), and `data/auth-keys`
-(mode `0700`, read-only in containers). Host backups use `BACKUP_PERIOD`
+Host state lives in `data/postgres` (host-owned mode `0700`), `data/media`
+(`data/` durable, `tmp/` scratch, excluded from backups and cleared on
+schema/protocol cutover or restore), and `data/auth-keys` (mode `0700`,
+read-only in containers). Host backups use `BACKUP_PERIOD`
 (`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`, and
 `BACKUP_MAX_BYTES=107374182400` (no retention-count key).
 The `.env*.example` files are the authoritative key lists (required active
@@ -247,8 +251,10 @@ Compose use `APP_SERVER_PORT`; local dev uses `APP_VITE_PORT` and
 `APP_VITE_PORT=3100 APP_SERVER_PORT=3101 ... npm run dev`).
 App-server logging is documented in
 [App Server Logging](docs/architecture/logging.md).
-After toolkit bootstrap, `setup.sh` appends the parent’s active `.env.example`
-keys to `.env.app` and `.env.seed.example` keys to `.env.seed` additively.
+New `.env.app` and `.env.seed` files include the parent example guidance from
+`.env.example` and `.env.seed.example`; existing env files are never
+overwritten. `setup.sh` only appends missing active parent keys additively to
+existing `.env.app`/`.env.seed` files.
 Lifecycle scripts and Compose do not preflight consumer-owned configuration;
 each consuming process validates its own values, while `deploy.sh` checks only
 that `DOMAIN` is non-empty to derive deployment identity.
