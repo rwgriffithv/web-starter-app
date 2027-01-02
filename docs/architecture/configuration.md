@@ -249,13 +249,21 @@ Project-specific consequences:
   cloudflared report their own configuration errors.
 - PostgreSQL is the only deployed and local-development database. Each service
   receives a `DATABASE_URL` DSN for its own logical database (`app`, `auth`,
-  `media`, `message`, `speech`) and role (`*_app`); Compose generates/forwards
-  those DSNs from the shared `postgres` service, while local dev accepts
-  `DATABASE_URL`/`AUTH_DATABASE_URL`/`MEDIA_DATABASE_URL`/`MESSAGE_DATABASE_URL`
-  from the shell or the service's own env file and requires a local PostgreSQL
-  with roles/databases provisioned by `web-deploy-env/docker/initdb`. The E2E
-  wrapper creates fresh per-run `e2e_*` logical databases with
-  `E2E_ADMIN_DATABASE_URL`. Optional PostgreSQL pool/timing bounds
+  `media`, `message`, `speech`) and role (`*_app`). Compose generates/forwards
+  those DSNs from the shared `postgres` service. Local development and E2E use
+  the parent-owned rootless local PostgreSQL helper (`scripts/local-postgres.mjs`)
+  in a dedicated `dev` or `e2e` profile to start PostgreSQL 17 as the non-root
+  user on loopback with a private Unix socket and `.cache/` data (mode `0700`),
+  render active roles through `compose_state.py emit-initdb`, and provision
+  them through `web-deploy-env/docker/initdb/01-provision.sh`. The `dev` profile
+  reuses persistent `.cache/local-postgres` data with local-only deterministic
+  credentials independent of operator `.env` secrets and injects local DSNs
+  into its children; explicit DSNs remain meaningful only for manually running
+  an individual service outside the dev runner. The `e2e` profile creates a
+  disposable cluster under `.cache/e2e/postgres` on `E2E_POSTGRES_PORT` with
+  per-run random role credentials and fresh per-run `e2e_*` logical databases,
+  and cleans it on exit/signals. There is no external host-database admin URL
+  contract. Optional PostgreSQL pool/timing bounds
   (`DATABASE_MAX_OPEN_CONNS`, `DATABASE_MAX_IDLE_CONNS`,
   `DATABASE_LOCK_MAX_CONNS`, `DATABASE_CONN_MAX_LIFETIME`,
   `DATABASE_CONN_MAX_IDLE_TIME`, `DATABASE_HEALTH_CHECK_PERIOD`) are owned by
@@ -282,20 +290,21 @@ Project-specific consequences:
   backup data protected by backup-repository permissions and encrypted off-site
   copies; backup repository access is accepted as equivalent to signing-key
   access, and old `.tar.gz.age` archives are unsupported.
-- For local development, `scripts/dev.mjs` scopes each child environment:
-  system pass-through keys, then that child's owned env file and dev-only
-  defaults, then shell overrides for that child's owned keys (including
-  `.env.app` timeout keys), then explicit local wiring. The shared `.env` is
-  read only to resolve shared service tokens and app-only managed content keys
-  (`MESSAGE_CONTENT_KEY`, `MESSAGE_CONTENT_PREVIOUS_KEYS`,
+- The shared local stack runner (`scripts/local-stack.mjs`, invoked by thin
+  `scripts/dev.mjs` and `scripts/e2e-dev.mjs` entrypoints) scopes each child
+  environment for both profiles: system pass-through keys, then that child's
+  owned env file and profile defaults, then shell overrides for that child's
+  owned keys (including `.env.app` timeout keys), then explicit local wiring.
+  The shared `.env` is read only to resolve shared service tokens and app-only
+  managed content keys (`MESSAGE_CONTENT_KEY`, `MESSAGE_CONTENT_PREVIOUS_KEYS`,
   `MESSAGE_CONTENT_MAX_KEYS`); it is never injected wholesale. The
   app-server/Vite children receive curated app settings and loopback URLs; the
   seed child receives that app wiring plus `.env.seed` and seed-only shell
   overrides; media, auth, and message children receive their own env files,
   owned shell overrides, and explicit loopback/port/data wiring, with app-only
-  content keys and seed credentials stripped. The dev runner does not start
-  speech, whose deployment env loads from `.env.speech` when that service runs.
-  Empty values are unset (`env.md` §4).
+  content keys and seed credentials stripped. The dev profile does not start
+  speech or fake fixtures, whose deployment env loads from `.env.speech` when
+  speech runs separately. Empty values are unset (`env.md` §4).
 - Local Vite (`APP_VITE_PORT`), app-server (`APP_SERVER_PORT`), and service
   ports are shell-only overrides around the local defaults owned by
   `scripts/dev-defaults.mjs`; `.env`/`.env.app` values do not change local dev
@@ -338,23 +347,25 @@ Project-specific consequences:
   Speech also requires it at startup for browser `Origin` checks. Media does
   not read `PUBLIC_ORIGIN`; it serves relative routes and constructs no public
   URLs.
-- `npm run test:e2e` loads `.env` + `.env.app` + `.env.seed` for its own
-  credential/port preparation and adds test-only values after that merge:
-  `E2E=1`, the
+- `npm run test:e2e` loads `.env` + `.env.app` + `.env.seed` in
+  `scripts/run-e2e.mjs` for its own credential preparation, then generates a
+  disposable local PostgreSQL cluster and per-run `e2e_*` logical databases
+  with local-only credentials and the
   `E2E_PORT`/`E2E_SERVER_PORT`/`E2E_MEDIA_PORT`/`E2E_AUTH_PORT`/
-  `E2E_SPEECH_PORT`/`E2E_MESSAGE_PORT`/`E2E_SMTP_PORT`/`E2E_SMTP_HTTP_PORT`
-  loopback ports (owned by `scripts/ports.mjs`),
-  `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}`, `DEV_BIN_DIR`,
-  `E2E_SKIP_GO_BUILD`, generated `SPEECH_API_TOKEN`, `MESSAGE_API_TOKEN`,
-  `MESSAGE_CURSOR_KEY`, and app-only `MESSAGE_CONTENT_KEY` values, and fresh
-  message database first-boot seeds (rate limits, resend cooldown, GC
-  interval, email backoff).
-  The disposable dev runner also pins `AUTH_HOST`/`MEDIA_HOST`/`MESSAGE_HOST` to
-  loopback and deletes SMTP credentials from the E2E message env. These are not
-  deployment configuration and use `APP_SERVER_PORT` (with Vite on
-  `E2E_PORT`); the E2E stack is disposable under `.cache/e2e`. The E2E dev
-  runner still scopes child environments through the same ownership rules, so
-  the app server does not receive seed credentials or service-only keys.
+  `E2E_SPEECH_PORT`/`E2E_MESSAGE_PORT`/`E2E_SMTP_PORT`/`E2E_SMTP_HTTP_PORT`/
+  `E2E_POSTGRES_PORT` loopback ports (owned by `scripts/ports.mjs`). It also
+  generates per-run `AUTH_API_TOKEN`, `MEDIA_API_TOKEN`, `SPEECH_API_TOKEN`,
+  `MESSAGE_API_TOKEN`, `MESSAGE_CURSOR_KEY`, and app-only
+  `MESSAGE_CONTENT_KEY` values. The shared stack's explicit `e2e` profile (no
+  hidden `E2E` switch) pins `PUBLIC_ORIGIN`/`AUTH_ISSUER` to
+  `http://127.0.0.1:${E2E_PORT}`, starts fake SMTP and fake speech fixtures,
+  sets `AUTH_HOST`/`MEDIA_HOST`/`MESSAGE_HOST` to loopback, deletes SMTP
+  credentials from the E2E message env, and applies fresh message database
+  first-boot seeds (rate limits, resend cooldown, GC interval, email backoff).
+  These are not deployment configuration and use `APP_SERVER_PORT` (with Vite
+  on `E2E_PORT`); all disposable state stays under `.cache/e2e`. Both profiles
+  scope child environments through the same ownership rules, so the app server
+  does not receive seed credentials or service-only keys.
 
 ## Compliance Checklist
 

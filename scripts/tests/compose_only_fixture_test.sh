@@ -27,7 +27,7 @@ skip_or_fail() {
 [[ -f "${WDE_ROOT}/scripts/checks/deploy-contract.sh" ]] ||
     fail_test "missing web-deploy-env checks/deploy-contract.sh"
 command -v docker >/dev/null 2>&1 || skip_or_fail "Docker unavailable"
-docker info >/dev/null 2>&1 || skip_or_fail "Docker daemon unavailable"
+docker compose version >/dev/null 2>&1 || skip_or_fail "Docker Compose plugin unavailable"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

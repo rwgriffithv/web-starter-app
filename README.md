@@ -126,76 +126,91 @@ npm run test:e2e   # Playwright headless E2E tests (isolated .cache/e2e stack)
 
 Local development and browser E2E run as native processes inside the
 devcontainer and do not require host Docker; host setup, deployment, backup,
-and restore remain host-only commands. Both `npm run dev` and `npm run test:e2e`
-require PostgreSQL. Local dev uses explicit `DATABASE_URL` /
-`AUTH_DATABASE_URL` / `MEDIA_DATABASE_URL` / `MESSAGE_DATABASE_URL` DSNs (shell
-or the service's own env file) against a PostgreSQL instance whose empty roles
-and logical databases were provisioned by `web-deploy-env/docker/initdb`;
-`npm run test:e2e` additionally needs `E2E_ADMIN_DATABASE_URL` pointing at an
-admin connection to drop stale `e2e_*` databases and create fresh per-run
-logical databases owned by the provisioned `*_app` roles. The shared
-development base included by the devcontainer provides PostgreSQL client tools
-(`psql`, `pg_dump`, `pg_restore`) but no PostgreSQL server, Docker, or
-deployment/cluster tooling; run PostgreSQL outside the container and point
-these DSNs at it.
+and restore remain host-only commands. The shared development base included by
+the devcontainer provides Node, Go, native build/runtime libraries, PostgreSQL
+17 server and client tools, and pinned Helm, `yq`, Docker CLI, and Compose
+plugin tools. It has no Docker daemon or host socket: image builds, deployment
+lifecycle scripts, and daemon-required checks remain host/CI-only.
+
+Both `npm run dev` and `npm run test:e2e` run through the same rootless local
+PostgreSQL helper (`scripts/local-postgres.mjs`) and shared stack runner
+(`scripts/local-stack.mjs`) with separate `dev` and `e2e` profiles:
+
+- `npm run dev` starts or reuses a persistent local PostgreSQL 17 cluster under
+  `.cache/local-postgres` (loopback-only, private Unix socket, mode `0700`) and
+  injects local-only DSNs for the active services. Roles and logical databases
+  are provisioned through the shared `compose_state.py emit-initdb` +
+  `web-deploy-env/docker/initdb/01-provision.sh` owners; local credentials are
+  independent of Compose/operator `.env` secrets. Explicit DSNs remain
+  available only for manually running an individual service outside the dev
+  runner.
+- `npm run test:e2e` starts a disposable local PostgreSQL 17 cluster under
+  `.cache/e2e/postgres` on the dedicated `E2E_POSTGRES_PORT`, provisions
+  per-run random credentials and fresh `e2e_*` logical databases, stops and
+  removes the cluster on exit/signals, and never reuses operator `.env`
+  database credentials. There is no external host-database admin URL contract.
 
 `npm run dev` builds and starts the Go `app-server` and the shared media, auth,
 and message servers when their `go.mod` files are present (the Go toolchain
 must be on `PATH`; `npm run media:dev`, `npm run auth:dev`, and
 `npm run message:dev` start only that service, and `npm run dev:app` starts the
 app server + Vite only). Local port defaults are owned by
-`scripts/dev-defaults.mjs`. In `all` mode the backends start and are
-health-waited before the app server and Vite; after the app health check, a
-separate `app-server seed --best-effort` child loads `.env.seed` plus dev
-defaults and logs per-stage warnings without blocking startup. `app-server
-serve` receives only `.env.app` values, app-owned shell overrides, and explicit
-local wiring; it never receives seed credentials or another service's env.
-Local media state targets `data/media/data` (durable) and `data/media/tmp`
-(scratch), and local auth keys live in `data/auth-keys` and are
-provisioned once through the auth `keys provision`/`finalize` CLI when
-`keys.json` is absent. Local dev defaults `PUBLIC_ORIGIN` to
-`http://localhost:<APP_VITE_PORT>` on loopback, resolves the app-only
-`MESSAGE_CONTENT_KEY` from the shell or `.env`
-(stripped from media/auth/message/seed/Vite children; when absent it is omitted
-so managed/plaintext server operations fail closed), and runs message with SMTP
+`scripts/dev-defaults.mjs`; the local PostgreSQL port is reserved separately
+from E2E. In `all` mode the backends start and are health-waited before the
+app server and Vite; after the app health check, a separate `app-server seed
+--best-effort` child loads `.env.seed` plus dev defaults and logs per-stage
+warnings without blocking startup. `app-server serve` receives only `.env.app`
+values, app-owned shell overrides, and explicit local wiring; it never receives
+seed credentials or another service's env. Local media state targets
+`data/media/data` (durable) and `data/media/tmp` (scratch), and local auth keys
+live in `data/auth-keys` and are provisioned once through the auth `keys
+provision`/`finalize` CLI when `keys.json` is absent. Local dev defaults
+`PUBLIC_ORIGIN` to `http://localhost:<APP_VITE_PORT>` on loopback, resolves the
+app-only `MESSAGE_CONTENT_KEY` from the shell or `.env` (stripped from
+media/auth/message/seed/Vite children; when absent it is omitted so
+managed/plaintext server operations fail closed), and runs message with SMTP
 disabled unless `.env.message` configures it. Speech is not started or proxied
-in local dev.
+in local dev, and the `dev` profile starts no fake fixtures.
 
 A second dev checkout (clone or `git worktree`) runs alongside this one by
 setting loopback ports in its own shell (each directory has its own `.env*`,
-`data/`, and `node_modules`):
+`data/`, `.cache/local-postgres`, and `node_modules`):
 
 ```bash
 APP_VITE_PORT=3100 APP_SERVER_PORT=3101 MEDIA_PORT=8181 AUTH_PORT=8182 MESSAGE_PORT=8184 npm run dev
 ```
 
-`npm run test:e2e` starts its own disposable stack instead of attaching to the
-developer server: it provisions fresh per-run `e2e_*` PostgreSQL databases,
-builds the Go app server and shared Go services into `.cache/e2e/bin`, starts
-fake SMTP and fake speech fixtures, provisions isolated auth keys/data under
+`scripts/dev.mjs` and `scripts/e2e-dev.mjs` are thin entrypoints around the
+shared runner; `scripts/run-e2e.mjs` remains the Playwright wrapper owning
+pre-Playwright preparation and cleanup. `npm run test:e2e` starts its own
+disposable stack instead of attaching to the developer server: it prepares a
+disposable local PostgreSQL cluster and fresh per-run `e2e_*` databases, builds
+the Go app server and shared Go services into `.cache/e2e/bin`, starts fake
+SMTP and fake speech fixtures, provisions isolated auth keys/data under
 `.cache/e2e`, runs strict `app-server seed`, starts the app server on
 `E2E_SERVER_PORT`, and starts Vite on `E2E_PORT` with `/api` proxying to the
 app server and `/media` proxying to the E2E media service. All file state
-(data/media, auth keys, Vite cache, binaries) stays under `.cache/e2e`; it
-never reads or deletes `data/`. Stale `e2e_*` PostgreSQL databases are dropped
-by the E2E wrapper using `E2E_ADMIN_DATABASE_URL`.
+(PostgreSQL, data/media, auth keys, Vite cache, binaries) stays under
+`.cache/e2e`; it never reads or deletes `data/`. Stale disposable state is
+cleaned on start, exit, and signals.
 
 `npm run test:e2e` uses fixed non-default ports owned by `scripts/ports.mjs`
 (`E2E_PORT`, `E2E_SERVER_PORT`, `E2E_MEDIA_PORT`, `E2E_AUTH_PORT`,
 `E2E_SPEECH_PORT`, `E2E_MESSAGE_PORT`, `E2E_SMTP_PORT`,
-`E2E_SMTP_HTTP_PORT`), refuses developer default ports, and refuses to start
-when one is occupied. Two E2E runs in one workspace are also blocked by a PID
-lock; set the `E2E_*` port variables in a second checkout only when the other
-run has finished.
+`E2E_SMTP_HTTP_PORT`, `E2E_POSTGRES_PORT`), refuses developer default ports
+and PostgreSQL's system default port, and refuses to start when one is
+occupied. Two E2E runs in one workspace are also blocked by a PID lock; set the
+`E2E_*` port variables in a second checkout only when the other run has
+finished.
 
 The E2E wrapper loads `.env` + `.env.app` + `.env.seed` with shell precedence,
 including `ADMIN_USERNAME`/`ADMIN_PASSWORD`. It uses the documented dev defaults
 (`admin`/`admin-password`) only when both are absent; a partial pair fails with
-an actionable message. The wrapper generates per-run `SPEECH_API_TOKEN`,
-`MESSAGE_API_TOKEN`, `MESSAGE_CURSOR_KEY`, and app-only `MESSAGE_CONTENT_KEY`
-values, provisions fresh per-run E2E PostgreSQL logical databases with
-`E2E_ADMIN_DATABASE_URL`, and runs message with
-`PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}` and SMTP pointed at the fake sink.
+an actionable message. The wrapper generates per-run `AUTH_API_TOKEN`,
+`MEDIA_API_TOKEN`, `SPEECH_API_TOKEN`, `MESSAGE_API_TOKEN`,
+`MESSAGE_CURSOR_KEY`, and app-only `MESSAGE_CONTENT_KEY` values, and the E2E
+profile runs message with `PUBLIC_ORIGIN=http://127.0.0.1:${E2E_PORT}` and
+SMTP pointed at the fake sink.
 The serial message suite covers signed-out and route-gate checks, plaintext and
 managed flows, E2EE identity/recovery/group setup/two-phase
 send/decrypt/restore, P21 reset, admin read-only three-way visibility and
@@ -207,10 +222,11 @@ recovery, and the auth wipe helper. Chromium is cached under
 `.cache/ms-playwright`; `npm run e2e:install` warms it without running the
 suite.
 
-To exercise the production seed path locally, start auth, media, and message
-first (for example `npm run auth:dev`, `npm run media:dev`, and
-`npm run message:dev`), load the same env with `AUTH_SERVICE_URL`,
-`MEDIA_SERVICE_URL`, and `MESSAGE_SERVICE_URL` pointed at loopback, then run:
+`npm run dev` already invokes the same seed binary in best-effort mode as its
+separate seed child. To exercise an explicit strict seed path against an
+operator-provided local PostgreSQL database, start auth, media, and message
+first, load the same env, set an explicit `DATABASE_URL`/service URLs pointed
+at loopback, then run:
 
 ```bash
 set -a; . ./.env; . ./.env.app; . ./.env.seed; set +a
@@ -364,9 +380,9 @@ symlinks `web-deploy-env/deploy/k3s/values/starter-values.yaml`) and the toolkit
 adds a K3s + Helm lifecycle (`web-deploy-env/scripts/k3s/{setup-host,bootstrap,deploy,down,backup,restore}.sh`)
 with PostgreSQL PGO/pgBackRest, host NFS backup and media exports, a pinned
 framework-hosted OCI registry, per-deployment host backup timers, and pinned
-auth-key helper Jobs. K3s lifecycle requires the mandatory pinned `yq`
-prerequisite owned by `web-deploy-env/docker/Dockerfile.dev-base`; Compose-only
-projects never need Helm or `yq`. See
+auth-key helper Jobs. K3s lifecycle requires the mandatory `yq` prerequisite
+whose version is owned by `web-deploy-env/docker/Dockerfile.dev-base`;
+Compose-only projects never need Helm or `yq`. See
 [K3s fleet](web-deploy-env/docs/k3s-fleet.md) and the split checks
 `scripts/checks/{compose-deploy,k3s-parity,deploy-contract}.sh`. K3s hosts are deploy-only:
 `./setup.sh --k3s --values FILE --stage setup-host` runs per host and
@@ -437,14 +453,14 @@ multi-repository commit/push order, and report-only treatment of external data
 artifacts. This section records parent-specific cadence, owners, and verification
 commands; version values stay in the owning files.
 
-| Pin class                   | Authoritative owner(s)                                                                                                                                                        | Mirrors / references                                                                                                                               |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                                           | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners                        |
-| Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/docker/Dockerfile.ts-base`                                             | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                                         |
-| Go app/server pins          | `web-deploy-env/docker/Dockerfile.go-toolchain` (`GO_VERSION`); derived `server/go.mod`, toolkit Dockerfile templates/build args (`GO_TOOLCHAIN_IMAGE`), and CI Go setup      | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/checks/image-lineage.sh` for lineage and derived-declaration checks        |
-| Caddy and base images       | `web-deploy-env/docker/Dockerfile.ts-base` (Node), `Dockerfile.go-base` (Debian runtime), and `web-deploy-env/deploy/service-catalog.json` (external service/base image refs) | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/checks/image-lineage.sh`; derived template/Compose refs are checked copies |
-| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml`                                                                                                                | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in workflow files                                           |
-| Submodule gitlinks          | `agent-dev-env`, `web-deploy-env`                                                                                                                                             | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run                     |
+| Pin class                   | Authoritative owner(s)                                                                                                                                                             | Mirrors / references                                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                                                | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners                        |
+| Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/docker/Dockerfile.ts-base`                                                  | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                                         |
+| Go app/server pins          | `web-deploy-env/docker/Dockerfile.go-build` (`GO_VERSION`); derived `server/go.mod`, toolkit Dockerfile templates/build args (`GO_BUILD_IMAGE`, `TS_BUILD_IMAGE`), and CI Go setup | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/checks/image-lineage.sh` for lineage and derived-declaration checks        |
+| Caddy and base images       | `web-deploy-env/docker/Dockerfile.ts-base` (Node), `Dockerfile.go-base` (Debian runtime), and `web-deploy-env/deploy/service-catalog.json` (external service/base image refs)      | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/checks/image-lineage.sh`; derived template/Compose refs are checked copies |
+| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml`                                                                                                                     | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in workflow files                                           |
+| Submodule gitlinks          | `agent-dev-env`, `web-deploy-env`                                                                                                                                                  | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run                     |
 
 Project-specific cadence: apply security advisories immediately; refresh
 patch/minor updates monthly; evaluate majors quarterly or when required by a

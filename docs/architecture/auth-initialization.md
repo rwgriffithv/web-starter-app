@@ -96,8 +96,9 @@ The seed stages are independent on purpose:
    message registration skips and logs.
 
 Any stage failure fails the production seed. Local development runs the same
-binary with `app-server seed --best-effort` as a separate child of
-`scripts/dev.mjs` with `.env.seed` plus dev defaults, logging independent
+binary with `app-server seed --best-effort` as a separate child of the shared
+local stack runner (`scripts/local-stack.mjs`, invoked by `scripts/dev.mjs`)
+with `.env.seed` plus dev defaults, logging independent
 warnings for client/admin/media/speech/message stages and continuing on
 failure. The long-running server never seeds. The one-shot seed is idempotent:
 a second run leaves existing clients, contracts, speech profiles, and the
@@ -265,7 +266,7 @@ lifecycle (`agent-dev-env/rules/migration.md`).
 | `web-deploy-env/templates/Dockerfile.vite-go`      | Builds `/app/seed` wrapping `app-server seed`; app runtime has no Node.                                    |
 | `web-deploy-env/deploy/compose/docker-compose.yml` | One-shot `seed` service loading `.env.app` + `.env.seed`; app loads only `.env.app`; backend health gates. |
 | `web-deploy-env/scripts/deploy.sh`                 | Active backends healthy (selected optional services only) → always seed → app; fails closed.               |
-| `scripts/dev.mjs`                                  | Starts separate best-effort seed child with `.env.seed` + dev defaults.                                    |
+| `scripts/local-stack.mjs` (via `scripts/dev.mjs`)  | Starts separate best-effort seed child with `.env.seed` + dev defaults.                                    |
 | `agent-dev-env/rules/seeding.md`                   | General initialization rule; service docs own concrete interfaces.                                         |
 
 ## Compliance

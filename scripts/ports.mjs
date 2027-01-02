@@ -5,15 +5,19 @@ import net from "node:net";
 import { LOCAL_DEV_PORTS } from "./dev-defaults.mjs";
 
 const E2E_PORT_SETTINGS = [
-  { envName: "E2E_PORT", fallback: "3100", developerDefault: LOCAL_DEV_PORTS.vite },
-  { envName: "E2E_SERVER_PORT", fallback: "3187", developerDefault: LOCAL_DEV_PORTS.appServer },
-  { envName: "E2E_MEDIA_PORT", fallback: "3181", developerDefault: LOCAL_DEV_PORTS.media },
-  { envName: "E2E_AUTH_PORT", fallback: "3182", developerDefault: LOCAL_DEV_PORTS.auth },
-  { envName: "E2E_SPEECH_PORT", fallback: "3183", developerDefault: null },
-  { envName: "E2E_MESSAGE_PORT", fallback: "3184", developerDefault: LOCAL_DEV_PORTS.message },
-  { envName: "E2E_SMTP_PORT", fallback: "3185", developerDefault: null },
-  { envName: "E2E_SMTP_HTTP_PORT", fallback: "3186", developerDefault: null },
+  { envName: "E2E_PORT", fallback: "3100" },
+  { envName: "E2E_SERVER_PORT", fallback: "3187" },
+  { envName: "E2E_MEDIA_PORT", fallback: "3181" },
+  { envName: "E2E_AUTH_PORT", fallback: "3182" },
+  { envName: "E2E_SPEECH_PORT", fallback: "3183" },
+  { envName: "E2E_MESSAGE_PORT", fallback: "3184" },
+  { envName: "E2E_SMTP_PORT", fallback: "3185" },
+  { envName: "E2E_SMTP_HTTP_PORT", fallback: "3186" },
+  { envName: "E2E_POSTGRES_PORT", fallback: "55433" },
 ];
+
+const LOCAL_DEV_PORT_VALUES = new Set(Object.values(LOCAL_DEV_PORTS));
+const RESERVED_SYSTEM_PORTS = new Set([5432]);
 
 function connectOnce(host, port) {
   return new Promise((resolve) => {
@@ -41,9 +45,9 @@ export async function portInUse(port) {
 }
 
 /**
- * Resolve and validate the eight disposable E2E ports. Empty values are unset.
- * Refuse invalid ports, developer defaults, and duplicate ports before any
- * process starts.
+ * Resolve and validate the nine disposable E2E ports. Empty values are unset.
+ * Refuse invalid ports, developer defaults, PostgreSQL's default port, and
+ * duplicate ports before any process starts.
  */
 export function resolveE2EPorts(env = process.env) {
   const resolved = {};
@@ -57,10 +61,15 @@ export function resolveE2EPorts(env = process.env) {
     if (!/^\d+$/.test(text) || !Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error(`${setting.envName} must be a port between 1 and 65535 (got "${raw}").`);
     }
-    if (setting.developerDefault !== null && port === setting.developerDefault) {
+    if (LOCAL_DEV_PORT_VALUES.has(port)) {
       throw new Error(
-        `${setting.envName}=${port} collides with the developer default port; ` +
+        `${setting.envName}=${port} collides with a developer default port; ` +
           "choose a non-default port.",
+      );
+    }
+    if (RESERVED_SYSTEM_PORTS.has(port)) {
+      throw new Error(
+        `${setting.envName}=${port} uses a reserved system port; choose a non-default port.`,
       );
     }
     const duplicate = seen.get(port);
@@ -88,8 +97,8 @@ export async function findBusyPorts(checks) {
 }
 
 /**
- * Log every busy port and exit. Used by `scripts/dev.mjs`, where a clear
- * preflight is preferable to a rejected top-level await.
+ * Log every busy port and exit. Used by `scripts/local-stack.mjs` for the dev
+ * profile, where a clear preflight is preferable to a rejected top-level await.
  */
 export async function assertPortsFree(checks) {
   const busy = await findBusyPorts(checks);

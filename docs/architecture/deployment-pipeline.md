@@ -34,7 +34,7 @@ requiring `agent-dev-env`.
 
 - Root `Dockerfile` is a tracked symlink to
   `web-deploy-env/templates/Dockerfile.vite-go`. It defines:
-  - `web-build`: Node/ts-base stage running root `npm ci` and `npm run build`
+  - `web-build`: Node/ts-build stage running root `npm ci` and `npm run build`
     to produce the mapped repository-root `dist/` from `client/` source;
   - `caddy`: Caddy base with `dist/` baked at `/srv/app`;
   - `server-build`: Go builder stage producing the static `app-server` binary;

@@ -52,7 +52,7 @@ web-starter-app/
 ├── rules/                  # Project-specific rules (client assets, Vue/TypeScript boundaries)
 ├── e2e/                    # Playwright end-to-end tests
 │   └── support/            # Shared E2E helpers (fake SMTP/speech, message/auth setup)
-├── scripts/                # Dev runner, PostgreSQL E2E wrapper/provisioning, config/layout/toolchain/version checks, deployment check
+├── scripts/                # Shared local stack/dev/E2E runners, rootless local PostgreSQL helper, config/layout/toolchain/version checks, deployment check
 ├── .env                    # Shared deployment values, PostgreSQL passwords/DSNs, backup config (gitignored)
 ├── .env.app                # App runtime values (gitignored; bootstrap + setup.sh)
 ├── .env.seed               # Seed-only first-admin and initial profile values (gitignored)

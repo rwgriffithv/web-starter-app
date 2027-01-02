@@ -24,12 +24,14 @@ rebuilds them.
 
 - `.nvmrc` is the parent host/CI pin; CI reads `node-version-file: .nvmrc`.
 - `web-deploy-env/docker/Dockerfile.ts-base` owns `NODE_VERSION` and builds
-  `web-deploy-ts-base:latest`.
-- `web-deploy-env/docker/Dockerfile.go-toolchain` owns `GO_VERSION` and builds
-  `web-deploy-go-toolchain:latest`; `docker/Dockerfile.go-base` owns the pinned
-  Debian runtime base; `docker/Dockerfile.dev-base` inherits the ts-base and
-  copies `/usr/local/go` from the Go toolchain image instead of declaring a
-  second Go version.
+  the production Node runtime `web-deploy-ts-base:latest`;
+  `Dockerfile.ts-build` layers build-only dependencies on that runtime and
+  `Dockerfile.dev-base` copies Node/npm from the build image.
+- `web-deploy-env/docker/Dockerfile.go-build` owns `GO_VERSION` and builds the
+  production Go build image `web-deploy-go-build:latest` on top of the
+  toolchain-free Debian runtime owned by `docker/Dockerfile.go-base` (the
+  `golang` stage is internal to `Dockerfile.go-build`); `docker/Dockerfile.dev-base`
+  inherits that build image instead of declaring a second Go version.
 - `web-deploy-env/deploy/service-catalog.json` owns external deployed image
   refs (PostgreSQL, cloudflared, Caddy base); toolkit templates/Compose/Helm
   and remote-dev carry checked derived literals.
@@ -37,8 +39,9 @@ rebuilds them.
   `engine-strict=true`, so a wrong-major install fails instead of warns.
 - `@types/node` stays on the Node major; it need not match the patch.
 - `server/go.mod` and CI Go setup are checked derived copies of the toolkit
-  Go toolchain owner; the root Dockerfile selects a template that consumes
-  registry-relative `GO_TOOLCHAIN_IMAGE` and `APP_*_BASE_IMAGE` names.
+  Go build owner; the root Dockerfile selects a template that consumes
+  registry-relative `TS_BUILD_IMAGE`, `GO_BUILD_IMAGE`, and `APP_*_BASE_IMAGE`
+  names.
 - `npm run check:node` verifies `.nvmrc`, `engines`, `.npmrc`, `@types/node`,
   the ts-base Dockerfile pin, and the running Node version.
 - `npm run check:toolchain` verifies package/lock pins and the root Dockerfile
@@ -73,11 +76,13 @@ rebuilds them.
 ## Latest-Only Local Bases
 
 Local toolkit images use `:latest` only. There are no image version tags and no
-release process. The web-deploy bootstrap builds the TypeScript, Go toolchain, Go runtime,
-and dev bases in that order; the agent bootstrap builds the agent image. Both build missing images and
-skip existing ones unless `--force` is passed. Pulling toolkit updates is a
-manual operation: review the changes and run `./setup.sh --force` so every
-image is rebuilt from current Dockerfiles.
+release process. The web-deploy bootstrap builds the production lineage
+(`web-deploy-ts-base`, `web-deploy-go-base`, `web-deploy-ts-build`,
+`web-deploy-go-build`) and then the development-only `web-deploy-dev-base` in
+that dependency order; the agent bootstrap builds the agent image on top of
+dev-base. Both build missing images and skip existing ones unless `--force` is
+passed. Pulling toolkit updates is a manual operation: review the changes and
+run `./setup.sh --force` so every image is rebuilt from current Dockerfiles.
 
 ## Devcontainer Boundary
 

@@ -4,4 +4,5 @@ export const LOCAL_DEV_PORTS: Readonly<{
   media: number;
   auth: number;
   message: number;
+  localPostgres: number;
 }>;

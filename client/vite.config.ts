@@ -12,10 +12,7 @@ export default defineConfig(() => {
   const serverPort = process.env.APP_SERVER_PORT?.trim() || String(LOCAL_DEV_PORTS.appServer);
   const mediaServiceUrl = process.env.MEDIA_SERVICE_URL?.trim();
   const cacheDir =
-    process.env.VITE_CACHE_DIR?.trim() ||
-    (process.env.E2E === "1"
-      ? path.join(projectRoot, ".cache/e2e/vite")
-      : path.join(projectRoot, "node_modules/.vite"));
+    process.env.VITE_CACHE_DIR?.trim() || path.join(projectRoot, "node_modules/.vite");
 
   const proxy: Record<string, string | { target: string; changeOrigin: boolean; ws?: boolean }> = {
     "/api": {

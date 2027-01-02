@@ -115,24 +115,49 @@ jobs:
       - name: Build the shared bases
         run: |
           docker build -t local/web-deploy-ts-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.ts-base web-deploy-env
-          docker build -t local/web-deploy-go-toolchain:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.go-toolchain web-deploy-env
           docker build -t local/web-deploy-go-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.go-base web-deploy-env
+          docker build -t local/web-deploy-ts-build:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.ts-build web-deploy-env
+          docker build -t local/web-deploy-go-build:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.go-build web-deploy-env
           docker build -t local/web-deploy-dev-base:latest --build-arg IMAGE_REGISTRY=local -f web-deploy-env/docker/Dockerfile.dev-base web-deploy-env
       - name: Verify the Node runtime and Debian release
         run: |
           node_version="$(cat .nvmrc)"
-          for image in local/web-deploy-ts-base:latest local/web-deploy-dev-base:latest; do
+          for image in local/web-deploy-ts-base:latest local/web-deploy-ts-build:latest local/web-deploy-dev-base:latest; do
             test "$(docker run --rm --entrypoint node "$image" --version)" = "v${node_version}"
             test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
           done
-          test "$(docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
-          test "$(docker run --rm --entrypoint go local/web-deploy-go-toolchain:latest version | awk '{print $3}')" = "go$(sed -n 's/^go \([0-9.]*\)$/\1/p' server/go.mod)"
-          if docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c 'command -v node >/dev/null 2>&1'; then
-            echo 'Go runtime base must not contain Node.' >&2
+          for image in local/web-deploy-go-base:latest local/web-deploy-go-build:latest; do
+            test "$(docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
+          done
+          go_version="$(sed -n 's/^go \([0-9.]*\)$/\1/p' server/go.mod)"
+          for image in local/web-deploy-go-build:latest local/web-deploy-dev-base:latest; do
+            test "$(docker run --rm --entrypoint go "$image" version | awk '{print $3}')" = "go${go_version}"
+          done
+          if docker run --rm --entrypoint sh local/web-deploy-go-base:latest -c 'command -v node >/dev/null 2>&1 || command -v go >/dev/null 2>&1'; then
+            echo 'Go runtime base must not contain Node or the Go toolchain.' >&2
             exit 1
           fi
+          if docker run --rm --entrypoint sh local/web-deploy-go-build:latest -c 'command -v node >/dev/null 2>&1'; then
+            echo 'Go build base must not contain Node.' >&2
+            exit 1
+          fi
+      - name: Verify development base tooling and login-shell PATH
+        run: |
+          docker run --rm --entrypoint bash local/web-deploy-dev-base:latest -lc '
+            set -eu
+            command -v node npm go gofmt yq helm docker psql
+            node --version
+            npm --version
+            go version
+            yq --version
+            helm version
+            docker --version
+            docker compose version
+            test -x /usr/lib/postgresql/17/bin/postgres
+            psql --version
+          '
       - name: Export the bases
-        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-go-toolchain:latest local/web-deploy-go-base:latest local/web-deploy-dev-base:latest
+        run: docker save -o /tmp/web-deploy-bases.tar local/web-deploy-ts-base:latest local/web-deploy-go-base:latest local/web-deploy-ts-build:latest local/web-deploy-go-build:latest local/web-deploy-dev-base:latest
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: web-deploy-bases
@@ -162,7 +187,8 @@ jobs:
             --target prod \
             --build-arg IMAGE_REGISTRY=local \
             --build-arg APP_PROD_BASE_IMAGE=web-deploy-go-base:latest \
-            --build-arg GO_TOOLCHAIN_IMAGE=web-deploy-go-toolchain:latest \
+            --build-arg TS_BUILD_IMAGE=web-deploy-ts-build:latest \
+            --build-arg GO_BUILD_IMAGE=web-deploy-go-build:latest \
             .
       - name: Build the caddy image
         run: |
@@ -198,11 +224,23 @@ jobs:
             set -eu
             test -f /srv/app/index.html
           '
-      - name: Verify the agent image Node runtime and Debian release
+      - name: Verify the agent image Node runtime, tooling, and Debian release
         run: |
           node_version="$(cat .nvmrc)"
           test "$(docker run --rm --entrypoint node local/agent-dev-env:latest --version)" = "v${node_version}"
           test "$(docker run --rm --entrypoint sh local/agent-dev-env:latest -c '. /etc/os-release; printf %s "$VERSION_ID"')" = "13"
+          docker run --rm --entrypoint bash local/agent-dev-env:latest -lc '
+            set -eu
+            command -v node npm go gofmt yq helm docker psql
+            node --version
+            npm --version
+            go version
+            yq --version
+            helm version
+            docker --version
+            docker compose version
+            test -x /usr/lib/postgresql/17/bin/postgres
+          '
 
   compose:
     runs-on: ubuntu-latest
@@ -398,52 +436,26 @@ jobs:
           path: /tmp
       - name: Load the development base
         run: docker load -i /tmp/web-deploy-bases.tar
-      - name: Start disposable PostgreSQL with shared roles
-        run: |
-          python3 web-deploy-env/scripts/lib/compose_state.py emit-initdb . web-deploy-env /tmp/initdb.roles
-          chmod 644 /tmp/initdb.roles
-          docker run -d --name e2e-postgres --network host \
-            -e POSTGRES_PASSWORD=postgres \
-            -e AUTH_DB_PASSWORD=ci-auth-db-password \
-            -e MEDIA_DB_PASSWORD=ci-media-db-password \
-            -e MESSAGE_DB_PASSWORD=ci-message-db-password \
-            -e SPEECH_DB_PASSWORD=ci-speech-db-password \
-            -e APP_DB_PASSWORD=ci-app-db-password \
-            -v "$PWD/web-deploy-env/docker/initdb:/docker-entrypoint-initdb.d:ro" \
-            -v /tmp/initdb.roles:/etc/web-deploy/initdb.roles:ro \
-            postgres:17.6-trixie
-          for _ in $(seq 1 30); do
-            if docker exec e2e-postgres pg_isready -U postgres >/dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs e2e-postgres
-          exit 1
       - name: Run the E2E suite in the development base
-        # The image runs as the non-root developer user and CI checks out files
-        # as the runner user, so run as root (Chromium already launches with
-        # --no-sandbox by default in Playwright) and mount the workspace at the
-        # path the devcontainer contract uses.
+        # The disposable local PostgreSQL cluster must run as the non-root
+        # developer user. Prepare dependencies/browser as root, hand ownership
+        # to developer, then run the suite without root or --network host.
         run: |
           docker run --rm --init \
-            --network host \
             --user root \
             --workdir /workspaces/web-starter-app \
             --volume "$GITHUB_WORKSPACE:/workspaces/web-starter-app" \
             --env CI=1 \
             --env ADMIN_USERNAME \
             --env ADMIN_PASSWORD \
-            --env E2E_ADMIN_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable \
-            --env APP_DATABASE_URL=postgres://app_app:ci-app-db-password@127.0.0.1:5432/app?sslmode=disable \
-            --env AUTH_DATABASE_URL=postgres://auth_app:ci-auth-db-password@127.0.0.1:5432/auth?sslmode=disable \
-            --env MEDIA_DATABASE_URL=postgres://media_app:ci-media-db-password@127.0.0.1:5432/media?sslmode=disable \
-            --env MESSAGE_DATABASE_URL=postgres://message_app:ci-message-db-password@127.0.0.1:5432/message?sslmode=disable \
             --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
             local/web-deploy-dev-base:latest \
             bash -lc '
               set -euo pipefail
-              npm ci
+              install -d -m 0755 -o developer -g developer /ms-playwright
+              chown -R developer:developer /workspaces/web-starter-app
+              runuser -u developer -- env HOME=/home/developer PATH="$PATH" bash -lc "cd /workspaces/web-starter-app && npm ci"
               npx playwright install --with-deps chromium
-              npm run test:e2e
+              chown -R developer:developer /ms-playwright /workspaces/web-starter-app
+              exec runuser -u developer -- env HOME=/home/developer PATH="$PATH" bash -lc "cd /workspaces/web-starter-app && npm run test:e2e"
             '

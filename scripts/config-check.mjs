@@ -212,10 +212,19 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "CI",
   // Test-only process wiring for the disposable E2E stack. These never belong
   // in deployment env files.
-  "E2E",
   "E2E_PORT",
   "E2E_SERVER_PORT",
-  "E2E_SKIP_GO_BUILD",
+  "E2E_MEDIA_PORT",
+  "E2E_AUTH_PORT",
+  "E2E_SPEECH_PORT",
+  "E2E_MESSAGE_PORT",
+  "E2E_SMTP_PORT",
+  "E2E_SMTP_HTTP_PORT",
+  "E2E_POSTGRES_PORT",
+  "E2E_APP_DATABASE_URL",
+  "E2E_AUTH_DATABASE_URL",
+  "E2E_MEDIA_DATABASE_URL",
+  "E2E_MESSAGE_DATABASE_URL",
   "DEV_BIN_DIR",
   "VITE_CACHE_DIR",
   "AUTH_KEY_DIR",
@@ -240,10 +249,10 @@ const GLOBAL_SOURCE_ALLOW = new Set([
   "MESSAGE_DATABASE_URL",
 ]);
 
-// Service-only keys that the local dev runner wires to a backend child process
-// from that service's env file/shell. This exception is limited to
-// scripts/dev.mjs; app code must never read these keys.
-const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY", "AUTH_JWKS_URL"]);
+// Service-only keys that the shared local stack runner wires to a child
+// process from that service's env file/shell. This exception is limited to
+// scripts/local-stack.mjs; app code must never read these keys.
+const DEV_RUNNER_SOURCE_ALLOW = new Set(["MESSAGE_CURSOR_KEY", "AUTH_JWKS_URL", "AUTH_ISSUER"]);
 
 // Values consumed only by host lifecycle scripts, not by a service or by
 // Compose interpolation. Keep this list explicit; an unused documented key is
@@ -977,7 +986,7 @@ function checkGoSource(root, contract, errors) {
 function collectJsSourceKeys(root) {
   const files = [
     ...walkFiles(path.join(root, "client/src"), isProductionJs),
-    path.join(root, "scripts/dev.mjs"),
+    path.join(root, "scripts/local-stack.mjs"),
     path.join(root, "client/vite.config.ts"),
     path.join(root, "playwright.config.ts"),
     path.join(root, "e2e/credentials.ts"),
@@ -991,7 +1000,7 @@ function collectJsSourceKeys(root) {
 
 function checkJsSources(root, allowed, errors) {
   for (const { file, keys } of collectJsSourceKeys(root)) {
-    const isDevRunner = relative(root, file) === "scripts/dev.mjs";
+    const isDevRunner = relative(root, file) === "scripts/local-stack.mjs";
     for (const key of keys) {
       if (
         !allowed.has(key) &&

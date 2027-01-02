@@ -7,4 +7,5 @@ export const LOCAL_DEV_PORTS = Object.freeze({
   media: 8081,
   auth: 8082,
   message: 8084,
+  localPostgres: 55432,
 });
