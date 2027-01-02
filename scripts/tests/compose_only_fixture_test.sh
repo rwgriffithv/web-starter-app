@@ -33,7 +33,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fixture="${tmp}/compose-only"
 cp -a "$FIXTURE_SOURCE" "$fixture"
-ln -s "$WDE_ROOT" "${fixture}/web-deploy-env"
+mkdir -p "${fixture}/web-deploy-env"
+cp -a "${WDE_ROOT}/scripts" "${WDE_ROOT}/deploy" "${WDE_ROOT}/docker" "${fixture}/web-deploy-env/"
+fixture_root="${fixture}/web-deploy-env"
 
 cat >"${fixture}/.env" <<'ENV'
 DOMAIN=compose-only.example.invalid
@@ -64,8 +66,8 @@ EOF
     chmod +x "${fake_bin}/${tool}"
 done
 
-if ! PATH="${fake_bin}:$PATH" bash "${WDE_ROOT}/scripts/checks/deploy-contract.sh" \
-    --root "$WDE_ROOT" --project-dir "$fixture" >"${tmp}/contract.out" 2>"${tmp}/contract.err"; then
+if ! PATH="${fake_bin}:$PATH" bash "${fixture_root}/scripts/checks/deploy-contract.sh" \
+    --root "$fixture_root" --project-dir "$fixture" >"${tmp}/contract.out" 2>"${tmp}/contract.err"; then
     cat "${tmp}/contract.err" >&2
     fail_test "Compose-only fixture failed deploy-contract.sh"
 fi
@@ -77,8 +79,8 @@ grep -Fq 'Compose-only; no canonical k3s-values.yaml declaration' "${tmp}/contra
 # The same fixture has no K3s declaration, so the K3s parity check must refuse
 # it by name before requiring or invoking K3s tools.
 set +e
-PATH="${fake_bin}:$PATH" bash "${WDE_ROOT}/scripts/checks/k3s-parity.sh" \
-    --root "$WDE_ROOT" --project-dir "$fixture" >"${tmp}/parity.out" 2>"${tmp}/parity.err"
+PATH="${fake_bin}:$PATH" bash "${fixture_root}/scripts/checks/k3s-parity.sh" \
+    --root "$fixture_root" --project-dir "$fixture" >"${tmp}/parity.out" 2>"${tmp}/parity.err"
 status=$?
 set -e
 [[ "$status" != 0 ]] || fail_test "K3s parity should reject an undeclared Compose-only fixture"
