@@ -147,10 +147,16 @@ contract/data reset; see
 and [`auth-initialization.md`](auth-initialization.md).
 
 `MESSAGE_CONTENT_KEY` and the optional rotation key ring are app-only `.env`
-values: bootstrapped once, never copied into `.env.app`/`.env.seed`/service env
-files, and forwarded by Compose only to the app container. The owning config
-examples document names/comments, `server/internal/config` and
-`server/internal/messages` own validation and behavior, and
+values: the active key is generated once by bootstrap when missing;
+`MESSAGE_CONTENT_PREVIOUS_KEYS` and `MESSAGE_CONTENT_MAX_KEYS` are optional
+operator-supplied values. They are never copied into
+`.env.app`/`.env.seed`/service env files, and Compose forwards all three only to
+the app container. K3s bootstrap projects the active key and any non-empty
+optional rotation keys into its stable `app-runtime-secrets` Secret (omitting
+empty optional values so the app defaults apply); see
+[`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md#env-initialization).
+The owning config examples document names/comments, `server/internal/config`
+and `server/internal/messages` own validation and behavior, and
 [`messages.md`](../features/messages.md#content-key-and-configuration) owns the
 manual rotation/retirement runbook and user-facing semantics.
 
@@ -399,7 +405,9 @@ Project-specific consequences:
       `IF NOT EXISTS`; required `MESSAGE_API_TOKEN` and `MESSAGE_CURSOR_KEY`
       startup failure, explicit envelope/protection contract, app-only
       `MESSAGE_CONTENT_KEY` and optional rotation key ring (`.env` only,
-      Compose app-only, bootstrap generated, redacted isolation checks),
+      Compose app-only, active key bootstrap-generated and rotation ring
+      operator-supplied, K3s stable Secret projection, redacted isolation
+      checks),
       owner-only broadcast composer/runner workflow,
       and app `site_config` message label/cap/broadcast keys are documented with
       the service settings split and auth/data reset requirements.

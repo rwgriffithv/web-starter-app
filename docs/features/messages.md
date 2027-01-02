@@ -58,7 +58,9 @@ rules, and host verification are owned by
   signal.
 - **Managed** uses app-only `MESSAGE_CONTENT_KEY` plus the optional bounded
   previous-key ring configured only in `.env` and forwarded only to the app
-  container. Variable/default comments and layering are owned by
+  container. Bootstrap generates the active key when missing; the previous-key
+  ring and maximum are optional operator-supplied values. Variable/default
+  comments and layering are owned by
   [`web-deploy-env/deploy/compose/.env.example`](../../web-deploy-env/deploy/compose/.env.example)
   and [`configuration.md`](../architecture/configuration.md); key format, ring
   validation, encrypt/decrypt semantics, and startup failures are owned by
@@ -66,7 +68,11 @@ rules, and host verification are owned by
   placement/isolation/default-drift checks are described in
   [`configuration.md`](../architecture/configuration.md#the-config-checker-validates-the-contract).
   **Manual rotation/retirement runbook:** generate a new active key, move the
-  prior active key into `MESSAGE_CONTENT_PREVIOUS_KEYS`, restart the app,
+  prior active key into `MESSAGE_CONTENT_PREVIOUS_KEYS`, apply the stable
+  `.env` change through the owning deployment lifecycle (Compose redeploys the
+  app; K3s runs its bootstrap-then-deploy lifecycle so the stable
+  `app-runtime-secrets` Secret is refreshed; see
+  [`web-deploy-env/docs/lifecycle-scripts.md`](../../web-deploy-env/docs/lifecycle-scripts.md#env-initialization)),
   verify old/new reads and new writes, then remove an old key only after every
   managed envelope using it is expired/deleted or data is intentionally reset.
   There is no scheduled/automatic rotation, envelope key ID, backfill,
@@ -220,16 +226,19 @@ after GC.
 ## Content Key and Configuration
 
 `MESSAGE_CONTENT_KEY` and the optional rotation key ring are app-only `.env`
-values generated/forwarded/isolated as described in
-[`configuration.md`](../architecture/configuration.md#design-decisions).
-`setup.sh` never copies them into `.env.app`/`.env.seed`, and local
-dev/E2E/seed environments strip app-only content keys from non-app children.
-`npm run config:check` validates the configured `.env` managed content-key and
-key-ring shape, documented default drift, and app-only Compose/example
-isolation; it is a contract check, not a deployment preflight. The manual
-rotation/retirement runbook is above; `MESSAGE_API_TOKEN` remains required by
-message-server and `MESSAGE_CURSOR_KEY` is generated in `.env.message`; neither
-reaches the browser.
+values generated/operator-supplied/forwarded/isolated as described in
+[`configuration.md`](../architecture/configuration.md#design-decisions):
+bootstrap generates the active key when missing, while
+`MESSAGE_CONTENT_PREVIOUS_KEYS` and `MESSAGE_CONTENT_MAX_KEYS` are optional
+operator-supplied values. `setup.sh` never copies them into
+`.env.app`/`.env.seed`, and local dev/E2E/seed environments strip app-only
+content keys from non-app children. `npm run config:check` validates the
+configured `.env` managed content-key and key-ring shape, documented default
+drift, and app-only Compose/example isolation; it is a contract check, not a
+deployment preflight. The manual rotation/retirement runbook is above;
+`MESSAGE_API_TOKEN` remains required by message-server and
+`MESSAGE_CURSOR_KEY` is generated in `.env.message`; neither reaches the
+browser.
 
 ## Breaking Changes and Reset
 
