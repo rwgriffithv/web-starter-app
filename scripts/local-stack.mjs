@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { LOCAL_DEV_PORTS } from "./dev-defaults.mjs";
-import { buildScopedEnv, loadEnv, stripEnvKey } from "./env.mjs";
+import { buildScopedEnv, loadEnv } from "./env.mjs";
 import { prepareLocalPostgres } from "./local-postgres.mjs";
 import { ensureChromium } from "./playwright-browsers.mjs";
 import { assertPortsFree } from "./ports.mjs";
@@ -841,16 +841,17 @@ export async function runLocalStack(options) {
 
   try {
     if (isE2E) {
-      const fakeBaseEnv = stripEnvKey(process.env, "MESSAGE_CONTENT_KEY");
+      const fixtureBaseEnv = buildScopedEnv();
       start(process.execPath, [path.join(root, "e2e", "support", "fake-smtp.mjs")], {
-        ...fakeBaseEnv,
+        ...fixtureBaseEnv,
         E2E_SMTP_PORT: resolvedPorts.smtp,
         E2E_SMTP_HTTP_PORT: resolvedPorts.smtpHttp,
       });
       await waitFor(`http://127.0.0.1:${resolvedPorts.smtpHttp}/healthz`, 30_000, "fake smtp");
 
       start(process.execPath, [path.join(root, "e2e", "support", "fake-speech.mjs")], {
-        ...fakeBaseEnv,
+        ...fixtureBaseEnv,
+        SPEECH_API_TOKEN: speechToken,
         SPEECH_PORT: speechPort,
         SPEECH_SERVICE_URL: speechServiceUrl,
         PUBLIC_ORIGIN: publicOrigin,
