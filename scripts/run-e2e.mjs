@@ -258,6 +258,7 @@ function signalForExit(signal) {
   return 1;
 }
 
+let signalCleanupTimer = null;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     if (
@@ -269,6 +270,23 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
         playwrightChild.kill(signal);
       } catch {
         /* already exited */
+      }
+      if (!signalCleanupTimer) {
+        signalCleanupTimer = setTimeout(() => {
+          if (
+            playwrightChild &&
+            playwrightChild.exitCode === null &&
+            playwrightChild.signalCode === null
+          ) {
+            try {
+              playwrightChild.kill("SIGKILL");
+            } catch {
+              /* already exited */
+            }
+          }
+          cleanup();
+          process.exit(signalForExit(signal) || 1);
+        }, 5000);
       }
       return;
     }
@@ -283,6 +301,7 @@ playwrightChild.on("error", (error) => {
   fail(`failed to start Playwright: ${error.message}`);
 });
 playwrightChild.on("exit", (code, signal) => {
+  if (signalCleanupTimer) clearTimeout(signalCleanupTimer);
   cleanup();
   process.exit(signal ? signalForExit(signal) : (code ?? 1));
 });
