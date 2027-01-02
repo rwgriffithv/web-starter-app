@@ -100,7 +100,7 @@ func (m *MessageClient) mintModeration(ctx context.Context, sessionToken, action
 }
 
 func (m *MessageClient) userRequest(ctx context.Context, method, path string, body any, sessionToken, token string, timeout time.Duration, guard func(any) bool, dst any) error {
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if sessionToken == "" {

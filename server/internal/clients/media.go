@@ -30,7 +30,7 @@ type MediaClient struct {
 }
 
 func NewMediaClient(serviceURL, apiToken string) *MediaClient {
-	return &MediaClient{ServiceURL: strings.TrimRight(serviceURL, "/"), APIToken: apiToken, Namespace: envOr("MEDIA_REF_NAMESPACE", "web-starter-app"), http: NewHTTPClient(serviceURL)}
+	return &MediaClient{ServiceURL: strings.TrimRight(strings.TrimSpace(serviceURL), "/"), APIToken: apiToken, Namespace: envOr("MEDIA_REF_NAMESPACE", "web-starter-app"), http: NewHTTPClient(serviceURL)}
 }
 
 func envOr(key, fallback string) string {
@@ -40,9 +40,23 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+func (m *MediaClient) IsConfigured() bool {
+	return m != nil && strings.TrimSpace(m.ServiceURL) != ""
+}
+
+func (m *MediaClient) requireServiceURL() error {
+	if m == nil || strings.TrimSpace(m.ServiceURL) == "" {
+		return &ServiceError{Source: "media", Status: 0, Code: "not_configured", Message: "MEDIA_SERVICE_URL is not configured"}
+	}
+	return nil
+}
+
 func (m *MediaClient) Do(ctx context.Context, method, path string, body any, timeout time.Duration) (json.RawMessage, error) {
-	if m.APIToken == "" {
-		return nil, &ServiceError{Source: "media", Status: 0, Message: "MEDIA_API_TOKEN is not configured"}
+	if err := m.requireServiceURL(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(m.APIToken) == "" {
+		return nil, &ServiceError{Source: "media", Status: 0, Code: "not_configured", Message: "MEDIA_API_TOKEN is not configured"}
 	}
 	if timeout <= 0 {
 		timeout = MediaMutationTimeout
@@ -57,8 +71,11 @@ func (m *MediaClient) Do(ctx context.Context, method, path string, body any, tim
 }
 
 func (m *MediaClient) DoRaw(ctx context.Context, opts RequestOptions) (json.RawMessage, error) {
-	if m.APIToken == "" {
-		return nil, &ServiceError{Source: "media", Status: 0, Message: "MEDIA_API_TOKEN is not configured"}
+	if err := m.requireServiceURL(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(m.APIToken) == "" {
+		return nil, &ServiceError{Source: "media", Status: 0, Code: "not_configured", Message: "MEDIA_API_TOKEN is not configured"}
 	}
 	opts.Bearer = m.APIToken
 	data, _, err := m.http.Do(ctx, "media", opts)
@@ -145,8 +162,11 @@ func (m *MediaClient) uploadHTTP(
 	headers map[string]string,
 	timeout time.Duration,
 ) ([]byte, int, http.Header, error) {
-	if m.APIToken == "" {
-		return nil, 0, nil, &ServiceError{Source: "media", Status: 0, Message: "MEDIA_API_TOKEN is not configured"}
+	if err := m.requireServiceURL(); err != nil {
+		return nil, 0, nil, err
+	}
+	if strings.TrimSpace(m.APIToken) == "" {
+		return nil, 0, nil, &ServiceError{Source: "media", Status: 0, Code: "not_configured", Message: "MEDIA_API_TOKEN is not configured"}
 	}
 	return m.http.DoResponse(ctx, "media", RequestOptions{
 		Method:      method,
@@ -289,8 +309,11 @@ func (m *MediaClient) UploadMedia(
 	filename, visibility, kind string,
 	timeout time.Duration,
 ) (json.RawMessage, error) {
-	if m.APIToken == "" {
-		return nil, &ServiceError{Source: "media", Status: 0, Message: "MEDIA_API_TOKEN is not configured"}
+	if err := m.requireServiceURL(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(m.APIToken) == "" {
+		return nil, &ServiceError{Source: "media", Status: 0, Code: "not_configured", Message: "MEDIA_API_TOKEN is not configured"}
 	}
 	if timeout <= 0 {
 		return nil, errors.New("media upload timeout must be positive")

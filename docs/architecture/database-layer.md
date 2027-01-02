@@ -28,7 +28,7 @@ there is no SQLite fallback or dual-engine abstraction.
 - There is no migration, versioning, or compatibility layer. Breaking schema
   changes update the DDL and all consumers together; an existing deployment
   resets the affected current-shape logical database through the guarded
-  `deploy.sh --reset-schemas <list>` / `k3s-deploy.sh --reset-schemas <list>`
+  `deploy.sh --reset-schemas <list>` / `k3s/deploy.sh --reset-schemas <list>`
   lifecycle (stopped workloads and explicit confirmation) or restores a
   current-shape backup.
 
@@ -83,8 +83,11 @@ store:
 
 Backups and restores are host lifecycle operations owned by
 [`web-deploy-env/docs/backup-restore.md`](../../web-deploy-env/docs/backup-restore.md).
-Compose uses online per-database `pg_dump` archives with media hold/reconcile
-and auth-key archives; the opt-in K3s path uses PGO + pgBackRest WAL/PITR with
-off-cluster encrypted copies. For a breaking app schema change, stop the stack
+Compose uses online data-only per-database `pg_dump` archives for active DB
+services with media hold/reconcile (when media is selected) and the always-captured
+auth-key archive; the opt-in K3s path uses the same data-only contract with
+PGO + pgBackRest WAL/PITR and off-cluster encrypted copies. Backup policy comes
+from shared project `.env` `BACKUP_*` for both modes; the shared OCI registry is
+not backed up or restored. For a breaking app schema change, stop the stack
 and reset the app logical database through the lifecycle reset owner (or
 restore a same-shape backup), then redeploy; do not add runtime migration code.

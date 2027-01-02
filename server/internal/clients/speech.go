@@ -3,7 +3,6 @@ package clients
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -62,20 +61,23 @@ type SpeechClient struct {
 }
 
 func NewSpeechClient(serviceURL, apiToken string) *SpeechClient {
-	return &SpeechClient{ServiceURL: strings.TrimRight(serviceURL, "/"), APIToken: apiToken, http: NewHTTPClient(serviceURL)}
+	return &SpeechClient{ServiceURL: strings.TrimRight(strings.TrimSpace(serviceURL), "/"), APIToken: apiToken, http: NewHTTPClient(serviceURL)}
 }
 
-func (s *SpeechClient) IsConfigured() bool { return s.ServiceURL != "" }
+func (s *SpeechClient) IsConfigured() bool {
+	return s != nil && strings.TrimSpace(s.ServiceURL) != ""
+}
+
 func (s *SpeechClient) IsManagementConfigured() bool {
-	return s.ServiceURL != "" && s.APIToken != ""
+	return s.IsConfigured() && strings.TrimSpace(s.APIToken) != ""
 }
 
 func (s *SpeechClient) Do(ctx context.Context, method, path string, body any, timeout time.Duration) ([]byte, error) {
-	if s.ServiceURL == "" {
-		return nil, errors.New("SPEECH_SERVICE_URL is not configured")
+	if s == nil || strings.TrimSpace(s.ServiceURL) == "" {
+		return nil, &ServiceError{Source: "speech", Status: 0, Code: "not_configured", Message: "SPEECH_SERVICE_URL is not configured"}
 	}
-	if s.APIToken == "" {
-		return nil, errors.New("SPEECH_API_TOKEN is not configured")
+	if strings.TrimSpace(s.APIToken) == "" {
+		return nil, &ServiceError{Source: "speech", Status: 0, Code: "not_configured", Message: "SPEECH_API_TOKEN is not configured"}
 	}
 	if timeout <= 0 {
 		timeout = SpeechManagementTimeout

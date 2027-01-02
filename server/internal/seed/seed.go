@@ -24,11 +24,6 @@ var (
 	adminDelay     = 2 * time.Second
 )
 
-const (
-	defaultAuthServiceURL  = "http://auth:8082"
-	defaultMediaServiceURL = "http://media:8081"
-)
-
 // Direct helpers keep environment reads visible to the configuration checker,
 // which looks for key literals on lines that call an *env* helper.
 func seedEnv(key string) string { return strings.TrimSpace(os.Getenv(key)) }
@@ -78,7 +73,11 @@ type seedEnvConfig struct {
 	InterruptProfile    string
 }
 
-func readEnvConfig() seedEnvConfig {
+func readEnvConfig() (seedEnvConfig, error) {
+	authServiceURL := strings.TrimRight(seedEnv("AUTH_SERVICE_URL"), "/")
+	if authServiceURL == "" {
+		return seedEnvConfig{}, errors.New("AUTH_SERVICE_URL is required")
+	}
 	clientID := envOrDefault("AUTH_CLIENT_ID", "app")
 	audiences := envList("AUTH_CLIENT_AUDIENCES")
 	if len(audiences) == 0 {
@@ -86,7 +85,7 @@ func readEnvConfig() seedEnvConfig {
 	}
 	return seedEnvConfig{
 		DatabaseURL:         seedEnv("DATABASE_URL"),
-		AuthServiceURL:      strings.TrimRight(envOrDefault("AUTH_SERVICE_URL", defaultAuthServiceURL), "/"),
+		AuthServiceURL:      authServiceURL,
 		AuthAPIToken:        seedEnv("AUTH_API_TOKEN"),
 		AuthClientID:        clientID,
 		AuthClientAudience:  audiences,
@@ -94,7 +93,7 @@ func readEnvConfig() seedEnvConfig {
 		AdminUsername:       seedEnv("ADMIN_USERNAME"),
 		AdminPassword:       envRaw("ADMIN_PASSWORD"),
 		AdminName:           envOrDefault("ADMIN_NAME", "Admin"),
-		MediaServiceURL:     strings.TrimRight(envOrDefault("MEDIA_SERVICE_URL", defaultMediaServiceURL), "/"),
+		MediaServiceURL:     strings.TrimRight(seedEnv("MEDIA_SERVICE_URL"), "/"),
 		MediaAPIToken:       seedEnv("MEDIA_API_TOKEN"),
 		MediaSessionMinters: envList("MEDIA_CAPABILITY_SESSION_MINTERS"),
 		MediaServiceMinters: envList("MEDIA_CAPABILITY_SERVICE_MINTERS"),
@@ -104,7 +103,7 @@ func readEnvConfig() seedEnvConfig {
 		MessageServiceURL:   strings.TrimRight(seedEnv("MESSAGE_SERVICE_URL"), "/"),
 		MessageAPIToken:     seedEnv("MESSAGE_API_TOKEN"),
 		InterruptProfile:    seedEnv("SPEECH_INTERRUPT_PROFILE"),
-	}
+	}, nil
 }
 
 func logLine(format string, args ...any) {
@@ -133,7 +132,10 @@ func sleepContext(ctx context.Context, delay time.Duration) bool {
 // strictly (all stages must succeed); local development runs it with
 // BestEffort, which logs an independent warning per failed stage and continues.
 func Run(ctx context.Context, opts Options) error {
-	cfg := readEnvConfig()
+	cfg, err := readEnvConfig()
+	if err != nil {
+		return err
+	}
 	development := opts.BestEffort
 
 	auth := clients.NewAuthClient(cfg.AuthServiceURL, cfg.AuthAPIToken, cfg.AuthClientID)
@@ -152,10 +154,8 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("%s: %w", stage, err)
 	}
 
-	if err := waitForAuth(ctx, auth); err != nil {
-		return failStage("auth health", err)
-	}
-
+	// Seed always opens and initializes the app database first, then waits
+	// for the core auth service and runs the account/contract stages.
 	st, err := store.Open(ctx, store.Options{DSN: cfg.DatabaseURL})
 	if err != nil {
 		return failStage("app database", err)
@@ -163,6 +163,10 @@ func Run(ctx context.Context, opts Options) error {
 	defer st.Close()
 	if err := st.Startup(ctx, nil); err != nil {
 		return failStage("app database", err)
+	}
+
+	if err := waitForAuth(ctx, auth); err != nil {
+		return failStage("auth health", err)
 	}
 
 	// Stage 1: first-party client.
@@ -190,25 +194,29 @@ func Run(ctx context.Context, opts Options) error {
 		logLine("[seed] %s: %s", string(adminResult.status), adminResult.username)
 	}
 
-	// Stage 3: media capability contract.
-	mediaRegistration, mediaErr := registerContract(ctx, contractRegistration{
-		kind:                 "media",
-		version:              1,
-		expectedAudience:     "media",
-		appClientID:          cfg.AuthClientID,
-		additionalSession:    cfg.MediaSessionMinters,
-		additionalService:    cfg.MediaServiceMinters,
-		verifierClientSecret: cfg.VerifierSecret,
-		requiredPurposes:     []string{"media_read_asset", "media_read_reference", "media_read_namespace", "media_upload"},
-		auth:                 auth,
-		fetch:                mediaContractFetcher(media, cfg),
-	})
-	if mediaErr != nil {
-		if err := failStage("media capability contract", mediaErr); err != nil {
-			return err
-		}
+	// Stage 3: media capability contract (only when media is configured).
+	if cfg.MediaServiceURL == "" {
+		logLine("[seed] media capability contract: skipped (MEDIA_SERVICE_URL is not set)")
 	} else {
-		logLine("[seed] media capability contract: %d created, %d already compatible", len(mediaRegistration.created), len(mediaRegistration.existing))
+		mediaRegistration, mediaErr := registerContract(ctx, contractRegistration{
+			kind:                 "media",
+			version:              1,
+			expectedAudience:     "media",
+			appClientID:          cfg.AuthClientID,
+			additionalSession:    cfg.MediaSessionMinters,
+			additionalService:    cfg.MediaServiceMinters,
+			verifierClientSecret: cfg.VerifierSecret,
+			requiredPurposes:     []string{"media_read_asset", "media_read_reference", "media_read_namespace", "media_upload"},
+			auth:                 auth,
+			fetch:                mediaContractFetcher(media, cfg),
+		})
+		if mediaErr != nil {
+			if err := failStage("media capability contract", mediaErr); err != nil {
+				return err
+			}
+		} else {
+			logLine("[seed] media capability contract: %d created, %d already compatible", len(mediaRegistration.created), len(mediaRegistration.existing))
+		}
 	}
 
 	// Stage 4: speech capability contract and active interrupt profile.

@@ -9,7 +9,7 @@ import (
 
 func (m *MessageClient) ListInbox(ctx context.Context, sessionToken string, opts ListInboxOptions) (InboxList, error) {
 	var out InboxList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "inbox", MessageReadTimeout)
@@ -29,7 +29,7 @@ func (m *MessageClient) ListInbox(ctx context.Context, sessionToken string, opts
 
 func (m *MessageClient) GetInboxItem(ctx context.Context, sessionToken, id string) (InboxDetail, error) {
 	var out InboxDetail
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "inbox", MessageReadTimeout)
@@ -42,7 +42,7 @@ func (m *MessageClient) GetInboxItem(ctx context.Context, sessionToken, id strin
 
 func (m *MessageClient) UpdateInboxState(ctx context.Context, sessionToken, id, state string) (DeliveryUpdate, error) {
 	var out DeliveryUpdate
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "inbox", MessageMutationTimeout)
@@ -56,7 +56,7 @@ func (m *MessageClient) UpdateInboxState(ctx context.Context, sessionToken, id, 
 
 func (m *MessageClient) DeleteInboxItem(ctx context.Context, sessionToken, id string) (SuccessResult, error) {
 	var out SuccessResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "inbox", MessageMutationTimeout)
@@ -69,7 +69,7 @@ func (m *MessageClient) DeleteInboxItem(ctx context.Context, sessionToken, id st
 
 func (m *MessageClient) ListOutbox(ctx context.Context, sessionToken string, opts ListOutboxOptions) (OutboxList, error) {
 	var out OutboxList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "outbox", MessageReadTimeout)
@@ -88,7 +88,7 @@ func (m *MessageClient) ListOutbox(ctx context.Context, sessionToken string, opt
 
 func (m *MessageClient) GetOutboxItem(ctx context.Context, sessionToken, id string, opts OutboxDetailOptions) (OutboxDetail, error) {
 	var out OutboxDetail
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "outbox", MessageReadTimeout)
@@ -109,7 +109,7 @@ func (m *MessageClient) GetOutboxItem(ctx context.Context, sessionToken, id stri
 
 func (m *MessageClient) RetryOutboxFanout(ctx context.Context, sessionToken, messageID string) (FanoutRetryResult, error) {
 	var out FanoutRetryResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintBox(ctx, sessionToken, "outbox", MessageMutationTimeout)
@@ -123,7 +123,7 @@ func (m *MessageClient) RetryOutboxFanout(ctx context.Context, sessionToken, mes
 
 func (m *MessageClient) GetAddress(ctx context.Context, sessionToken string) (AddressState, error) {
 	var out AddressState
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintNotifications(ctx, sessionToken, MessageReadTimeout)
@@ -136,7 +136,7 @@ func (m *MessageClient) GetAddress(ctx context.Context, sessionToken string) (Ad
 
 func (m *MessageClient) PutAddress(ctx context.Context, sessionToken string, input PutAddressInput) (SuccessResult, error) {
 	var out SuccessResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintNotifications(ctx, sessionToken, MessageMutationTimeout)
@@ -151,7 +151,7 @@ func (m *MessageClient) PutAddress(ctx context.Context, sessionToken string, inp
 
 func (m *MessageClient) ConfirmAddress(ctx context.Context, sessionToken, tokenValue string) (SuccessResult, error) {
 	var out SuccessResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintNotifications(ctx, sessionToken, MessageMutationTimeout)
@@ -165,7 +165,7 @@ func (m *MessageClient) ConfirmAddress(ctx context.Context, sessionToken, tokenV
 
 func (m *MessageClient) DeleteAddress(ctx context.Context, sessionToken string) (SuccessResult, error) {
 	var out SuccessResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintNotifications(ctx, sessionToken, MessageMutationTimeout)
@@ -178,7 +178,7 @@ func (m *MessageClient) DeleteAddress(ctx context.Context, sessionToken string) 
 
 func (m *MessageClient) GetPreferences(ctx context.Context, sessionToken string) (PreferencesResult, error) {
 	var out PreferencesResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintNotifications(ctx, sessionToken, MessageReadTimeout)
@@ -191,7 +191,7 @@ func (m *MessageClient) GetPreferences(ctx context.Context, sessionToken string)
 
 func (m *MessageClient) PutPreferences(ctx context.Context, sessionToken string, prefs NotificationPreferences) (PreferencesResult, error) {
 	var out PreferencesResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if !guardPreferences(map[string]any{
@@ -213,7 +213,7 @@ func (m *MessageClient) PutPreferences(ctx context.Context, sessionToken string,
 
 func (m *MessageClient) GetModerationStatus(ctx context.Context, sessionToken string) (ModerationStatus, error) {
 	var out ModerationStatus
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintModeration(ctx, sessionToken, "status", MessageReadTimeout)
@@ -226,7 +226,7 @@ func (m *MessageClient) GetModerationStatus(ctx context.Context, sessionToken st
 
 func (m *MessageClient) AcknowledgeModerationWarning(ctx context.Context, sessionToken, warningID string) (SuccessResult, error) {
 	var out SuccessResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if warningID == "" {

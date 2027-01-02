@@ -41,7 +41,7 @@ if [[ "$fleet_k3s" == true && "$fleet_flag" == true ]]; then
                 ;;
         esac
     done
-    fleet_script="${fleet_project_root}/web-deploy-env/scripts/k3s-fleet.sh"
+    fleet_script="${fleet_project_root}/web-deploy-env/scripts/k3s/fleet.sh"
     if [[ ! -f "$fleet_script" || ! -x "$fleet_script" ]]; then
         printf '✗ K3s fleet commander is not available at %s.\n' "$fleet_script" >&2
         printf '  The web-deploy-env checkout must already be present and executable; initialize submodules separately (for example git submodule update --init web-deploy-env) before using --k3s --fleet. No submodule network/init was attempted.\n' >&2
@@ -130,16 +130,17 @@ Options:
                   (never env files)
   --deploy-only   Only set up host and bootstrap for Compose deployment (skip
                   agent-dev-env initialization and setup)
-  --k3s           Use the deploy-only K3s lifecycle (k3s-setup-host.sh and
-                  k3s-bootstrap.sh in web-deploy-env; skips agent-dev-env)
-  --fleet         With --k3s: exec web-deploy-env/scripts/k3s-fleet.sh with
+  --k3s           Use the deploy-only K3s lifecycle (k3s/setup-host.sh and
+                  k3s/bootstrap.sh in web-deploy-env; skips agent-dev-env)
+  --fleet         With --k3s: exec web-deploy-env/scripts/k3s/fleet.sh with
                   all remaining arguments unchanged (dry-run/local validation
                   only by default; pass --execute to run). Requires an already
                   present executable web-deploy-env checkout: does not
                   initialize submodules or run the parent env append step.
                   Rejects --check and --deploy-only in fleet args.
-  --values FILE   K3s values file passed to --k3s stages (default is the
-                  toolkit starter-values.yaml)
+  --values FILE   K3s values content override passed to --k3s stages
+                  (canonical <project>/k3s-values.yaml is still required as
+                  the K3s-support declaration; default resolves to it)
   --stage STAGE   With --k3s: setup-host, bootstrap, or all (default all).
                   Use setup-host on each fleet host and bootstrap on an admin
                   host after all declared nodes have joined.
@@ -204,11 +205,11 @@ if [[ "$CHECK" == true ]]; then
         fi
 
         if [[ "$K3S" == true && "$path" == "web-deploy-env" ]]; then
-            stages=(k3s-setup-host.sh k3s-bootstrap.sh)
+            stages=(k3s/setup-host.sh k3s/bootstrap.sh)
             if [[ "$K3S_STAGE" == "setup-host" ]]; then
-                stages=(k3s-setup-host.sh)
+                stages=(k3s/setup-host.sh)
             elif [[ "$K3S_STAGE" == "bootstrap" ]]; then
-                stages=(k3s-bootstrap.sh)
+                stages=(k3s/bootstrap.sh)
             fi
         else
             stages=(setup-host.sh bootstrap.sh)
@@ -328,15 +329,15 @@ for entry in "${SUBMODULES[@]}"; do
     if [[ "$K3S" == true && "$path" == "web-deploy-env" ]]; then
         stages=()
         case "$K3S_STAGE" in
-            setup-host) stages=(k3s-setup-host.sh) ;;
-            bootstrap) stages=(k3s-bootstrap.sh) ;;
-            all) stages=(k3s-setup-host.sh k3s-bootstrap.sh) ;;
+            setup-host) stages=(k3s/setup-host.sh) ;;
+            bootstrap) stages=(k3s/bootstrap.sh) ;;
+            all) stages=(k3s/setup-host.sh k3s/bootstrap.sh) ;;
         esac
         values_args=()
         [[ -z "$VALUES_FILE" ]] || values_args=(--values "$VALUES_FILE")
         for stage in "${stages[@]}"; do
             script="$path/scripts/$stage"
-            [[ -f "$script" && -x "$script" ]] || fail "$label: missing or non-executable $script. The K3s stage contract requires executable scripts/k3s-setup-host.sh and scripts/k3s-bootstrap.sh."
+            [[ -f "$script" && -x "$script" ]] || fail "$label: missing or non-executable $script. The K3s stage contract requires executable scripts/k3s/setup-host.sh and scripts/k3s/bootstrap.sh."
             info "Running $stage..."
             bash "$script" "${force_args[@]}" "${values_args[@]}"
         done

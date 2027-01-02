@@ -141,7 +141,7 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` builds and starts the app-server and the present media/auth/
+`npm run dev` builds and starts the app-server and the configured media/auth/
 message services (Go toolchain required), runs the best-effort seed child, and
 starts Vite on `APP_VITE_PORT` proxying `/api` to `APP_SERVER_PORT`; local
 defaults are owned by `scripts/dev-defaults.mjs`. See
@@ -153,9 +153,12 @@ defaults are owned by `scripts/dev-defaults.mjs`. See
 ./deploy.sh
 ```
 
-`deploy.sh` starts PostgreSQL and present backend services, runs the shared
-`docker/initdb` provisioning and one-shot `seed` service before a new app
-release, and starts the stack; the opt-in multi-host K3s + Helm path uses
-`web-deploy-env/scripts/k3s-*.sh` and `web-deploy-env/docs/k3s-fleet.md`. The parent route
-policy is the committed `Caddyfile.app`; shared edge routes live in the
-toolkit `Caddyfile`.
+`deploy.sh` validates bootstrap-owned `.state/compose`, starts PostgreSQL and
+the active backend services, runs the shared `docker/initdb` provisioning and
+standardized one-shot `seed` service before a new app release, starts the
+active stack, and reconciles the host backup timer last; the opt-in multi-host
+K3s + Helm path uses `web-deploy-env/scripts/k3s/*.sh` (declared by canonical
+`k3s-values.yaml`) and `web-deploy-env/docs/k3s-fleet.md`. The parent route
+policy is the committed `Caddyfile.app`; shared source edge routes live in the
+toolkit `Caddyfile` and are filtered to selected services by the shared
+renderer.

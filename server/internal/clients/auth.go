@@ -145,7 +145,8 @@ type AuthClient struct {
 }
 
 func NewAuthClient(serviceURL, apiToken, clientID string) *AuthClient {
-	return &AuthClient{ServiceURL: serviceURL, APIToken: apiToken, ClientID: clientID, http: NewHTTPClient(serviceURL)}
+	trimmedURL := strings.TrimRight(strings.TrimSpace(serviceURL), "/")
+	return &AuthClient{ServiceURL: trimmedURL, APIToken: apiToken, ClientID: clientID, http: NewHTTPClient(serviceURL)}
 }
 
 func (a *AuthClient) serviceBearer() (string, error) {

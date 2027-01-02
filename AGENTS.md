@@ -89,7 +89,7 @@ the details.
   Breaking schema, API, and data changes are normal and encouraged when they
   improve design; record them and update everything to the current shape
   (`agent-dev-env/rules/migration.md`). Schema resets use the guarded
-  `deploy.sh --reset-schemas <list>` / `k3s-deploy.sh --reset-schemas <list>`
+  `deploy.sh --reset-schemas <list>` / `k3s/deploy.sh --reset-schemas <list>`
   owner, never runtime migration code. Idempotent first-account initialization
   from env is a one-shot job governed by `agent-dev-env/rules/seeding.md`, not a
   migration.

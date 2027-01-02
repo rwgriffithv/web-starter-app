@@ -42,7 +42,7 @@ rebuilds them.
 - `npm run check:node` verifies `.nvmrc`, `engines`, `.npmrc`, `@types/node`,
   the ts-base Dockerfile pin, and the running Node version.
 - `npm run check:toolchain` verifies package/lock pins and the root Dockerfile
-  selection, then delegates to `web-deploy-env/scripts/check-image-lineage.sh`
+  selection, then delegates to `web-deploy-env/scripts/checks/image-lineage.sh`
   for toolkit lineage, derived literals, CI pins, and parent/agent derived
   declarations.
 

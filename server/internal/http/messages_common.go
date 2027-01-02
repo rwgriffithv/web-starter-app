@@ -66,7 +66,7 @@ const (
 )
 
 func messageConfigured(s *Server) bool {
-	return s.Message != nil && s.Message.ServiceURL != "" && s.Message.APIToken != ""
+	return s != nil && s.Message != nil && s.Message.IsManagementConfigured()
 }
 
 func rateLimitMessage(retryAfter *int) string {

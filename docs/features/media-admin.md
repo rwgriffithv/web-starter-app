@@ -275,7 +275,7 @@ route.
 ## Development Commands
 
 ```bash
-npm run dev          # Vite + Go app server + present media/auth/message services + best-effort seed
+npm run dev          # Vite + Go app server + configured media/auth/message services + best-effort seed
 npm run dev:app      # Go app server + Vite only
 npm run media:dev    # media service only
 ```

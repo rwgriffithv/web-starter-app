@@ -15,6 +15,7 @@ jobs:
         run: |
           shellcheck -x setup.sh scripts/*.sh scripts/tests/*.sh \
             web-deploy-env/scripts/*.sh web-deploy-env/scripts/lib/*.sh \
+            web-deploy-env/scripts/checks/*.sh web-deploy-env/scripts/k3s/*.sh \
             web-deploy-env/scripts/tests/*.sh \
             web-deploy-env/docker/initdb/01-provision.sh \
             web-deploy-env/services/speech-server/scripts/fetch-models.sh \
@@ -29,6 +30,19 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install pinned Helm and yq tools
+        run: |
+          mkdir -p /tmp/helm
+          curl -fsSL "https://get.helm.sh/helm-v3.16.2-linux-amd64.tar.gz" -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp/helm
+          sudo install -m 0755 /tmp/helm/linux-amd64/helm /usr/local/bin/helm
+          curl -fsSL "https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64" -o /tmp/yq
+          sudo install -m 0755 /tmp/yq /usr/local/bin/yq
+          helm version
+          yq --version
       - name: Verify toolkit stage contract and parent deployment surface
         run: |
           ./setup.sh --check
@@ -52,9 +66,41 @@ jobs:
           bash web-deploy-env/scripts/tests/k3s_fleet_setup_test.sh
           bash web-deploy-env/scripts/tests/template_test.sh
           bash web-deploy-env/scripts/tests/image_lineage_test.sh
-          bash web-deploy-env/scripts/check-image-lineage.sh
-          bash web-deploy-env/scripts/check-caddy-policy.sh --root web-deploy-env
+          bash web-deploy-env/scripts/tests/compose_check_test.sh
+          bash web-deploy-env/scripts/tests/k3s_parity_test.sh
+          bash web-deploy-env/scripts/tests/deploy_contract_test.sh
+          bash web-deploy-env/scripts/tests/chart_subset_test.sh
+          bash web-deploy-env/scripts/checks/image-lineage.sh
+          bash web-deploy-env/scripts/checks/caddy-policy.sh --root web-deploy-env
           bash agent-dev-env/scripts/tests/remote-dev_test.sh
+      - name: Run dual-mode deployment contract check
+        run: |
+          cat > .env <<'ENV'
+          DOMAIN=ci.example.test
+          TUNNEL_TOKEN=ci-tunnel-token
+          DEPLOYMENT_NAME=ci-deployment
+          MEDIA_API_TOKEN=ci-media-token
+          AUTH_API_TOKEN=ci-auth-token
+          SPEECH_API_TOKEN=ci-speech-token
+          MESSAGE_API_TOKEN=ci-message-token
+          MEDIA_MAX_UPLOAD_MB=100
+          POSTGRES_PASSWORD=ci-postgres-password
+          AUTH_DB_PASSWORD=ci-auth-db-password
+          MEDIA_DB_PASSWORD=ci-media-db-password
+          MESSAGE_DB_PASSWORD=ci-message-db-password
+          SPEECH_DB_PASSWORD=ci-speech-db-password
+          APP_DB_PASSWORD=ci-app-db-password
+          AUTH_DATABASE_URL=postgres://auth_app:ci-auth-db-password@postgres:5432/auth?sslmode=disable
+          MEDIA_DATABASE_URL=postgres://media_app:ci-media-db-password@postgres:5432/media?sslmode=disable
+          MESSAGE_DATABASE_URL=postgres://message_app:ci-message-db-password@postgres:5432/message?sslmode=disable
+          SPEECH_DATABASE_URL=postgres://speech_app:ci-speech-db-password@postgres:5432/speech?sslmode=disable
+          APP_DATABASE_URL=postgres://app_app:ci-app-db-password@postgres:5432/app?sslmode=disable
+          ENV
+          for name in app seed media auth speech message; do : >".env.${name}"; done
+          chmod 600 .env .env.app .env.seed .env.media .env.auth .env.speech .env.message
+          npm run check:deploy-contract
+      - name: Run Compose-only fixture contract check without K3s tools
+        run: bash scripts/tests/compose_only_fixture_test.sh
 
   dev-base:
     # Build the shared bases once, verify them, and share them with the image
@@ -193,8 +239,10 @@ jobs:
           for file in .env.app .env.seed .env.media .env.auth .env.speech .env.message; do
             install -m 600 /dev/null "$file"
           done
-          docker compose --env-file /tmp/ci.env -f docker-compose.yml --project-directory . \
-            --profile seed config --format json > /tmp/primary-compose.json
+          python3 web-deploy-env/scripts/lib/compose_state.py emit-selection \
+            . web-deploy-env /tmp/ci-selection.yml
+          docker compose --env-file /tmp/ci.env -f docker-compose.yml -f /tmp/ci-selection.yml \
+            --project-directory . --profile seed config --format json > /tmp/primary-compose.json
           jq -e '.services | keys | sort == ["app","auth","caddy","media","message","postgres","seed","speech","tunnel"]' \
             /tmp/primary-compose.json
           jq -e '.services.postgres.image == "postgres:17.6-trixie" and
@@ -254,6 +302,7 @@ jobs:
             -v /tmp/caddy-config/Caddyfile:/etc/caddy/Caddyfile:ro \
             -v /tmp/caddy-config/Caddyfile.app:/etc/caddy/Caddyfile.app:ro \
             -v "$PWD/web-deploy-env/deploy/compose/caddy/services:/etc/caddy/services:ro" \
+            -v "$PWD/web-deploy-env/deploy/compose/caddy/snippets:/etc/caddy/snippets:ro" \
             -e DOMAIN=example.test \
             -e MEDIA_MAX_UPLOAD_MB=100 \
             caddy:2.11.9-alpine \
@@ -282,6 +331,8 @@ jobs:
           submodules: recursive
       - name: Provision shared database roles
         run: |
+          python3 web-deploy-env/scripts/lib/compose_state.py emit-initdb . web-deploy-env /tmp/initdb.roles
+          chmod 644 /tmp/initdb.roles
           docker run --rm --network host \
             -e PGHOST=127.0.0.1 -e PGUSER=postgres -e PGPASSWORD=postgres \
             -e AUTH_DB_PASSWORD=ci-auth-db-password \
@@ -290,6 +341,7 @@ jobs:
             -e SPEECH_DB_PASSWORD=ci-speech-db-password \
             -e APP_DB_PASSWORD=ci-app-db-password \
             -v "$PWD/web-deploy-env/docker/initdb:/initdb:ro" \
+            -v /tmp/initdb.roles:/etc/web-deploy/initdb.roles:ro \
             postgres:17.6-trixie bash /initdb/01-provision.sh
       - uses: actions/setup-node@v7.2.0
         with:
@@ -348,6 +400,8 @@ jobs:
         run: docker load -i /tmp/web-deploy-bases.tar
       - name: Start disposable PostgreSQL with shared roles
         run: |
+          python3 web-deploy-env/scripts/lib/compose_state.py emit-initdb . web-deploy-env /tmp/initdb.roles
+          chmod 644 /tmp/initdb.roles
           docker run -d --name e2e-postgres --network host \
             -e POSTGRES_PASSWORD=postgres \
             -e AUTH_DB_PASSWORD=ci-auth-db-password \
@@ -356,6 +410,7 @@ jobs:
             -e SPEECH_DB_PASSWORD=ci-speech-db-password \
             -e APP_DB_PASSWORD=ci-app-db-password \
             -v "$PWD/web-deploy-env/docker/initdb:/docker-entrypoint-initdb.d:ro" \
+            -v /tmp/initdb.roles:/etc/web-deploy/initdb.roles:ro \
             postgres:17.6-trixie
           for _ in $(seq 1 30); do
             if docker exec e2e-postgres pg_isready -U postgres >/dev/null 2>&1; then

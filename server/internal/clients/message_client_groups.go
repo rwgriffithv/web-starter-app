@@ -9,7 +9,7 @@ import (
 
 func (m *MessageClient) ListGroups(ctx context.Context, sessionToken string, opts GroupListOptions) (GroupList, error) {
 	var out GroupList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, opts.Scope, MessageReadTimeout)
@@ -30,7 +30,7 @@ func (m *MessageClient) ListGroups(ctx context.Context, sessionToken string, opt
 
 func (m *MessageClient) GetGroup(ctx context.Context, sessionToken, scope, id string) (GroupResult, error) {
 	var out GroupResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, scope, MessageReadTimeout)
@@ -43,7 +43,7 @@ func (m *MessageClient) GetGroup(ctx context.Context, sessionToken, scope, id st
 
 func (m *MessageClient) CreateGroup(ctx context.Context, sessionToken string, grant GroupManageGrant, input GroupCreateInput) (CreateGroupResult, error) {
 	var out CreateGroupResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupManage(ctx, sessionToken, grant.Scope, grant.MaxMembers, MessageMutationTimeout)
@@ -56,7 +56,7 @@ func (m *MessageClient) CreateGroup(ctx context.Context, sessionToken string, gr
 
 func (m *MessageClient) CreateDirectGroup(ctx context.Context, sessionToken string, maxRecipients int, input DirectGroupCreateInput) (CreateGroupResult, error) {
 	var out CreateGroupResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if len(input.Recipients) == 0 {
@@ -72,7 +72,7 @@ func (m *MessageClient) CreateDirectGroup(ctx context.Context, sessionToken stri
 
 func (m *MessageClient) PatchGroup(ctx context.Context, sessionToken string, grant GroupManageGrant, id string, input GroupPatchInput) (GroupResult, error) {
 	var out GroupResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupManage(ctx, sessionToken, grant.Scope, grant.MaxMembers, MessageMutationTimeout)
@@ -85,7 +85,7 @@ func (m *MessageClient) PatchGroup(ctx context.Context, sessionToken string, gra
 
 func (m *MessageClient) DeleteGroup(ctx context.Context, sessionToken string, grant GroupManageGrant, id string) (GroupResult, error) {
 	var out GroupResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupManage(ctx, sessionToken, grant.Scope, grant.MaxMembers, MessageMutationTimeout)
@@ -98,7 +98,7 @@ func (m *MessageClient) DeleteGroup(ctx context.Context, sessionToken string, gr
 
 func (m *MessageClient) ListGroupMembers(ctx context.Context, sessionToken, scope, id string, opts GroupMemberListOptions) (GroupMembersList, error) {
 	var out GroupMembersList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, scope, MessageReadTimeout)
@@ -117,7 +117,7 @@ func (m *MessageClient) ListGroupMembers(ctx context.Context, sessionToken, scop
 
 func (m *MessageClient) BatchGroupMembers(ctx context.Context, sessionToken string, grant GroupManageGrant, id string, input MembershipBatchInput) (MembershipBatchResult, error) {
 	var out MembershipBatchResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupManage(ctx, sessionToken, grant.Scope, grant.MaxMembers, MessageMutationTimeout)
@@ -138,7 +138,7 @@ func (m *MessageClient) BatchGroupMembers(ctx context.Context, sessionToken stri
 
 func (m *MessageClient) UpdateGroupMemberRole(ctx context.Context, sessionToken string, grant GroupManageGrant, id, authSub, role string) (GroupMemberResult, error) {
 	var out GroupMemberResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupManage(ctx, sessionToken, grant.Scope, grant.MaxMembers, MessageMutationTimeout)
@@ -152,7 +152,7 @@ func (m *MessageClient) UpdateGroupMemberRole(ctx context.Context, sessionToken 
 
 func (m *MessageClient) ListGroupMessages(ctx context.Context, sessionToken, scope, id string, opts GroupMessagesOptions) (GroupMessagesList, error) {
 	var out GroupMessagesList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, scope, MessageReadTimeout)
@@ -172,7 +172,7 @@ func (m *MessageClient) ListGroupMessages(ctx context.Context, sessionToken, sco
 
 func (m *MessageClient) GetThread(ctx context.Context, sessionToken, scope, id string) (ThreadResult, error) {
 	var out ThreadResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, scope, MessageReadTimeout)
@@ -185,7 +185,7 @@ func (m *MessageClient) GetThread(ctx context.Context, sessionToken, scope, id s
 
 func (m *MessageClient) ListThreadMessages(ctx context.Context, sessionToken, scope, id string, opts GroupMessagesOptions) (ThreadMessagesList, error) {
 	var out ThreadMessagesList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, scope, MessageReadTimeout)
@@ -205,7 +205,7 @@ func (m *MessageClient) ListThreadMessages(ctx context.Context, sessionToken, sc
 
 func (m *MessageClient) ListThreadParticipants(ctx context.Context, sessionToken, scope, id string, opts GroupMemberListOptions) (ThreadParticipantsList, error) {
 	var out ThreadParticipantsList
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintGroupRead(ctx, sessionToken, scope, MessageReadTimeout)
@@ -224,7 +224,7 @@ func (m *MessageClient) ListThreadParticipants(ctx context.Context, sessionToken
 
 func (m *MessageClient) SendGroupMessage(ctx context.Context, sessionToken string, maxRecipients int, groupID string, input MessageEnvelopeInput) (ConversationResult, error) {
 	var out ConversationResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	body, err := envelopeBody(input, nil)
@@ -242,7 +242,7 @@ func (m *MessageClient) SendGroupMessage(ctx context.Context, sessionToken strin
 
 func (m *MessageClient) CreateThread(ctx context.Context, sessionToken string, maxRecipients int, input CreateThreadInput) (ConversationResult, error) {
 	var out ConversationResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if input.RootMessageID == "" {
@@ -269,7 +269,7 @@ func (m *MessageClient) CreateThread(ctx context.Context, sessionToken string, m
 
 func (m *MessageClient) SendThreadReply(ctx context.Context, sessionToken string, maxRecipients int, threadID string, input SendThreadReplyInput) (ConversationResult, error) {
 	var out ConversationResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	extra := map[string]any{}
@@ -294,7 +294,7 @@ func (m *MessageClient) SendThreadReply(ctx context.Context, sessionToken string
 
 func (m *MessageClient) CreateAudience(ctx context.Context, sessionToken string, maxRecipients int, input AudienceCreateInput) (CreateAudienceResult, error) {
 	var out CreateAudienceResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintSend(ctx, sessionToken, maxRecipients, MessageMutationTimeout)
@@ -311,7 +311,7 @@ func (m *MessageClient) CreateAudience(ctx context.Context, sessionToken string,
 
 func (m *MessageClient) GetAudience(ctx context.Context, sessionToken string, maxRecipients int, audienceID string) (AudienceMetadata, error) {
 	var out AudienceMetadata
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintSend(ctx, sessionToken, maxRecipients, MessageReadTimeout)
@@ -325,7 +325,7 @@ func (m *MessageClient) GetAudience(ctx context.Context, sessionToken string, ma
 
 func (m *MessageClient) AddAudienceEntries(ctx context.Context, sessionToken string, maxRecipients int, audienceID string, add []string) (AudienceEntriesResult, error) {
 	var out AudienceEntriesResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintSend(ctx, sessionToken, maxRecipients, MessageMutationTimeout)
@@ -339,7 +339,7 @@ func (m *MessageClient) AddAudienceEntries(ctx context.Context, sessionToken str
 
 func (m *MessageClient) SealAudience(ctx context.Context, sessionToken string, maxRecipients int, audienceID string) (AudienceMetadata, error) {
 	var out AudienceMetadata
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintSend(ctx, sessionToken, maxRecipients, MessageMutationTimeout)
@@ -353,7 +353,7 @@ func (m *MessageClient) SealAudience(ctx context.Context, sessionToken string, m
 
 func (m *MessageClient) DeleteAudience(ctx context.Context, sessionToken string, maxRecipients int, audienceID string) (SuccessResult, error) {
 	var out SuccessResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	token, err := m.mintSend(ctx, sessionToken, maxRecipients, MessageMutationTimeout)
@@ -367,7 +367,7 @@ func (m *MessageClient) DeleteAudience(ctx context.Context, sessionToken string,
 
 func (m *MessageClient) SendAudienceMessage(ctx context.Context, sessionToken string, maxRecipients int, audienceID string, input MessageEnvelopeInput) (ConversationResult, error) {
 	var out ConversationResult
-	if m.ServiceURL == "" {
+	if !m.hasServiceURL() {
 		return out, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	body, err := envelopeBody(input, nil)

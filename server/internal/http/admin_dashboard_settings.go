@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) messageConfigured() bool {
-	return s.Message != nil && s.Message.ServiceURL != "" && s.Message.APIToken != ""
+	return s != nil && s.Message != nil && s.Message.IsManagementConfigured()
 }
 
 func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {

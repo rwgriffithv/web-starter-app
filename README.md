@@ -224,9 +224,13 @@ npm run seed
 ```
 
 The command exits nonzero on failure; missing `ADMIN_PASSWORD` skips only
-account reconciliation, while a missing `ADMIN_USERNAME` fails closed. Speech
-contract seeding is skipped when `SPEECH_SERVICE_URL` is unset. The Docker path
-runs the same command through the Compose `seed` service (`/app/seed`).
+account reconciliation, while a missing `ADMIN_USERNAME` fails closed. Optional
+media/message/speech contracts (and their URLs) are absent/unconfigured when
+their URL is empty/unset — for example speech contract seeding skips and logs
+when `SPEECH_SERVICE_URL` is unset — while required `AUTH_SERVICE_URL` fails at
+config when empty. The Docker path always runs the standardized one-shot seed
+through the Compose `seed` service (`/app/seed`) during `./deploy.sh`; direct
+Compose seed invocation is not a supported path.
 
 ### Configuration
 
@@ -237,9 +241,12 @@ PostgreSQL passwords/DSNs are generated and owned by toolkit bootstrap in
 Host state lives in `data/postgres` (host-owned mode `0700`), `data/media`
 (`data/` durable, `tmp/` scratch, excluded from backups and cleared on
 schema/protocol cutover or restore), and `data/auth-keys` (mode `0700`,
-read-only in containers). Host backups use `BACKUP_PERIOD`
-(`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`, and
-`BACKUP_MAX_BYTES=107374182400` (no retention-count key).
+read-only in containers). Shared deployment policy lives in `.env` for both Compose and K3s: `DOMAIN`,
+backup retention/period (`BACKUP_PERIOD` `Nh`/`Nd` or `off`, default `24h`,
+`BACKUP_RETENTION_DAYS=7`, `BACKUP_MAX_BYTES=107374182400`, no retention-count
+key), and generated service tokens/DSNs. Backups are data-only (active
+PostgreSQL logical DBs, selected media `data/`, and auth keys); the shared OCI
+registry is never backed up or restored, and restore is same-mode only.
 The `.env*.example` files are the authoritative key lists (required active
 values ship empty; optional/generated secrets and DSNs ship commented with
 explicit generation commands; service-only runtime bounds live in each service
@@ -268,31 +275,31 @@ npm run config:check -- --allow-incomplete   # fresh checkout with empty require
 
 ### Key Commands
 
-| Command                                        | Purpose                                                                                       |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `npm run dev`                                  | Start backends, Go app server, seed child, and Vite dev server                                |
-| `npm run dev:app`                              | Start Go app server + Vite only                                                               |
-| `npm run build`                                | Production Vite build (`dist/`)                                                               |
-| `npm run preview`                              | Preview the built Vite app with `/api` and `/media` proxy                                     |
-| `npm run seed`                                 | Run the Go one-shot seed (`go -C server run ./cmd/app-server seed`)                           |
-| `npm run test:server`                          | Run Go tests with the race detector                                                           |
-| `npm run build:server`                         | Build all Go packages under `server/`                                                         |
-| `npm test`                                     | Run Vitest unit/component tests                                                               |
-| `npm run test:e2e`                             | Run Playwright E2E tests (isolated `.cache/e2e` stack)                                        |
-| `npm run e2e:install`                          | Install the cached Chromium build without running E2E                                         |
-| `npm run typecheck`                            | Vue/TypeScript strict check (browser app)                                                     |
-| `npm run typecheck:test`                       | Type-check tests and E2E helpers                                                              |
-| `npm run typecheck:node`                       | Type-check Vite/Vitest/Playwright configs                                                     |
-| `npm run lint` / `npm run lint:fix`            | Oxlint type-aware lint / autofix                                                              |
-| `npm run format` / `npm run format:check`      | Oxfmt format / check                                                                          |
-| `npm run check:layout` / `npm run test:layout` | Layout convention check / its tests                                                           |
-| `npm run check:node`                           | Verify `.nvmrc`, `engines`, `.npmrc`, `@types/node`, ts-base pin, running Node                |
-| `npm run check:toolchain`                      | Verify package/lock/Vite/Vue/TS7/Oxc, Dockerfile selection, Go, Caddy, and Node pin agreement |
-| `npm run config:check`                         | Validate env-file contracts, Compose interpolation, source readers, and parser agreement      |
-| `./deploy.sh`                                  | Build, run the one-shot seed service, and deploy via Docker                                   |
-| `./down.sh`                                    | Stop all services                                                                             |
-| `./backup.sh`                                  | Online back up PostgreSQL, media `data/`, and auth keys in the Compose model                  |
-| `./restore.sh`                                 | Restore a same-shape backup (services stopped, current-shape targets)                         |
+| Command                                        | Purpose                                                                                                                       |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                                  | Start backends, Go app server, seed child, and Vite dev server                                                                |
+| `npm run dev:app`                              | Start Go app server + Vite only                                                                                               |
+| `npm run build`                                | Production Vite build (`dist/`)                                                                                               |
+| `npm run preview`                              | Preview the built Vite app with `/api` and `/media` proxy                                                                     |
+| `npm run seed`                                 | Run the Go one-shot seed (`go -C server run ./cmd/app-server seed`)                                                           |
+| `npm run test:server`                          | Run Go tests with the race detector                                                                                           |
+| `npm run build:server`                         | Build all Go packages under `server/`                                                                                         |
+| `npm test`                                     | Run Vitest unit/component tests                                                                                               |
+| `npm run test:e2e`                             | Run Playwright E2E tests (isolated `.cache/e2e` stack)                                                                        |
+| `npm run e2e:install`                          | Install the cached Chromium build without running E2E                                                                         |
+| `npm run typecheck`                            | Vue/TypeScript strict check (browser app)                                                                                     |
+| `npm run typecheck:test`                       | Type-check tests and E2E helpers                                                                                              |
+| `npm run typecheck:node`                       | Type-check Vite/Vitest/Playwright configs                                                                                     |
+| `npm run lint` / `npm run lint:fix`            | Oxlint type-aware lint / autofix                                                                                              |
+| `npm run format` / `npm run format:check`      | Oxfmt format / check                                                                                                          |
+| `npm run check:layout` / `npm run test:layout` | Layout convention check / its tests                                                                                           |
+| `npm run check:node`                           | Verify `.nvmrc`, `engines`, `.npmrc`, `@types/node`, ts-base pin, running Node                                                |
+| `npm run check:toolchain`                      | Verify package/lock/Vite/Vue/TS7/Oxc, Dockerfile selection, Go, Caddy, and Node pin agreement                                 |
+| `npm run config:check`                         | Validate env-file contracts, Compose interpolation, source readers, and parser agreement                                      |
+| `./deploy.sh`                                  | Validate `.state/compose`, derive identity, build/start active services, always run standardized seed, reconcile backup timer |
+| `./down.sh`                                    | Stop active services for this deployment (data/backups/timer retained)                                                        |
+| `./backup.sh`                                  | Online data-only backup of active PostgreSQL DBs, selected media `data/`, and auth keys                                       |
+| `./restore.sh`                                 | Offline data-only same-shape restore (target stopped, explicit manifest/ID, no start/seed)                                    |
 
 ---
 
@@ -327,10 +334,12 @@ initializes its current schema itself at startup; see
 
 ### Deployment
 
-The application runs as the `app` service (Go app server) alongside `media`,
-`auth`, `speech`, `message`, `caddy` (Caddy with baked SPA assets), and
-`tunnel`, plus the one-shot `seed` service run by `deploy.sh`, all managed by
-the `web-deploy-env` toolkit. Root `Dockerfile` is a symlink to
+The application runs as the `app` service (Go app server) alongside core
+`auth`, `caddy` (Caddy with baked SPA assets), `tunnel`, `postgres`, and the
+standardized one-shot `seed` service run by `deploy.sh`, all managed by the
+`web-deploy-env` toolkit. Optional `media`, `message`, and `speech` services are
+selected by the parent composition; this starter selects all three, while an
+empty optional selection is a supported core-only deployment. Root `Dockerfile` is a symlink to
 `web-deploy-env/templates/Dockerfile.vite-go`; production `prod` and `caddy`
 images contain no Node runtime. The parent route policy is committed in
 `Caddyfile.app`; shared edge routes and security headers live in the toolkit
@@ -343,15 +352,23 @@ all `auth_sub`-keyed app rows before redeploy; see
 [web-deploy-env/docs/message-server.md](web-deploy-env/docs/message-server.md),
 and [web-deploy-env/README.md](web-deploy-env/README.md).
 
-Each project directory is one deployment; `./deploy.sh` derives and persists a
-deployment-scoped name so one host can run several deployments without
-collisions. See [Deployment identity](web-deploy-env/docs/deployment-identity.md)
-and [Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md).
-For an opt-in multi-host home fleet (N >= 3 Linux servers), the toolkit adds a
-K3s + Helm lifecycle (`k3s-setup-host.sh` through `k3s-restore.sh`) with
-PostgreSQL PGO/pgBackRest, host NFS backup and media exports, a pinned
-framework-hosted OCI registry, and pinned auth-key helper Jobs; see
-[K3s fleet](web-deploy-env/docs/k3s-fleet.md). K3s hosts are deploy-only:
+Each project directory is one deployment; Compose and K3s share one identity
+formula from the physical project-directory basename and effective `.env DOMAIN`.
+Compose `./deploy.sh` derives/persists `DEPLOYMENT_NAME` and reconciles the
+per-deployment host backup timer; see
+[Deployment identity](web-deploy-env/docs/deployment-identity.md) and
+[Multiple deployments on one host](web-deploy-env/docs/host-multi-deployment.md).
+For an opt-in multi-host home fleet (N >= 3 Linux servers), K3s support is
+declared solely by the canonical `<project-root>/k3s-values.yaml` (this starter
+symlinks `web-deploy-env/deploy/k3s/values/starter-values.yaml`) and the toolkit
+adds a K3s + Helm lifecycle (`web-deploy-env/scripts/k3s/{setup-host,bootstrap,deploy,down,backup,restore}.sh`)
+with PostgreSQL PGO/pgBackRest, host NFS backup and media exports, a pinned
+framework-hosted OCI registry, per-deployment host backup timers, and pinned
+auth-key helper Jobs. K3s lifecycle requires the mandatory pinned `yq`
+prerequisite owned by `web-deploy-env/docker/Dockerfile.dev-base`; Compose-only
+projects never need Helm or `yq`. See
+[K3s fleet](web-deploy-env/docs/k3s-fleet.md) and the split checks
+`scripts/checks/{compose-deploy,k3s-parity,deploy-contract}.sh`. K3s hosts are deploy-only:
 `./setup.sh --k3s --values FILE --stage setup-host` runs per host and
 `--stage bootstrap`/`all` after nodes join, without initializing
 `agent-dev-env`. The optional full-lifecycle fleet commander runs the same
@@ -401,8 +418,8 @@ before enabling it on a host with production secrets. The design record is in
 This starter is designed to be forked. To make it your own:
 
 1. **Replace the app** — Edit `client/src/` (Vue UI) and `server/` (Go BFF/store). SPA Vite/Vitest/TypeScript configs live in `client/`.
-2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md).
-3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the one-shot seed job reconciles that account after present backend services are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
+2. **Configure the deployment** — Set `DOMAIN` and `TUNNEL_TOKEN` in `.env`; set the first-admin credentials in `.env.seed`. See [Configuration Architecture](docs/architecture/configuration.md). `DOMAIN` is shared by Compose and K3s; backup policy (`BACKUP_PERIOD`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_BYTES`) also lives in `.env` for both modes.
+3. **Secure auth** — Set `ADMIN_PASSWORD` in `.env.seed`; the standardized one-shot seed job always reconciles that account after active backend services are healthy, and the long-running app never loads `.env.seed`. See [auth initialization](docs/architecture/auth-initialization.md).
 4. **Create a Cloudflare tunnel** — Point it to `http://caddy:80`.
 5. **Deploy** — Run `./deploy.sh` on your host machine.
 
@@ -420,14 +437,14 @@ multi-repository commit/push order, and report-only treatment of external data
 artifacts. This section records parent-specific cadence, owners, and verification
 commands; version values stay in the owning files.
 
-| Pin class                   | Authoritative owner(s)                                                                                                                                                        | Mirrors / references                                                                                                                              |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                                           | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners                       |
-| Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/docker/Dockerfile.ts-base`                                             | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                                        |
-| Go app/server pins          | `web-deploy-env/docker/Dockerfile.go-toolchain` (`GO_VERSION`); derived `server/go.mod`, toolkit Dockerfile templates/build args (`GO_TOOLCHAIN_IMAGE`), and CI Go setup      | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/check-image-lineage.sh` for lineage and derived-declaration checks        |
-| Caddy and base images       | `web-deploy-env/docker/Dockerfile.ts-base` (Node), `Dockerfile.go-base` (Debian runtime), and `web-deploy-env/deploy/service-catalog.json` (external service/base image refs) | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/check-image-lineage.sh`; derived template/Compose refs are checked copies |
-| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml`                                                                                                                | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in workflow files                                          |
-| Submodule gitlinks          | `agent-dev-env`, `web-deploy-env`                                                                                                                                             | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run                    |
+| Pin class                   | Authoritative owner(s)                                                                                                                                                        | Mirrors / references                                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm code/dev dependencies   | `package.json`, `package-lock.json`                                                                                                                                           | `scripts/check-toolchain-pins.mjs`; `README.md`, `AGENTS.md`, and `docs/architecture/node-runtime.md` route to these owners                        |
+| Node host/CI pin            | `.nvmrc`; `package.json` `engines.node` and `@types/node`; `.npmrc` (`engine-strict`); `web-deploy-env/docker/Dockerfile.ts-base`                                             | `scripts/check-node-version.mjs` verifies pin agreement; CI reads `.nvmrc`                                                                         |
+| Go app/server pins          | `web-deploy-env/docker/Dockerfile.go-toolchain` (`GO_VERSION`); derived `server/go.mod`, toolkit Dockerfile templates/build args (`GO_TOOLCHAIN_IMAGE`), and CI Go setup      | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/checks/image-lineage.sh` for lineage and derived-declaration checks        |
+| Caddy and base images       | `web-deploy-env/docker/Dockerfile.ts-base` (Node), `Dockerfile.go-base` (Debian runtime), and `web-deploy-env/deploy/service-catalog.json` (external service/base image refs) | `scripts/check-toolchain-pins.mjs` delegates to `web-deploy-env/scripts/checks/image-lineage.sh`; derived template/Compose refs are checked copies |
+| Parent CI workflows/actions | `.github/workflows/ci.yml`, `.github/workflows/remote-dev.yml`                                                                                                                | Workflows consume `.nvmrc` and `agent-dev-env/remote-dev/go.mod`; action versions stay in workflow files                                           |
+| Submodule gitlinks          | `agent-dev-env`, `web-deploy-env`                                                                                                                                             | Submodule READMEs hold their owner maps; parent records one combined `chore(submodules)` commit at the end of a dependency run                     |
 
 Project-specific cadence: apply security advisories immediately; refresh
 patch/minor updates monthly; evaluate majors quarterly or when required by a

@@ -136,7 +136,7 @@ if (dockerfileStat?.isSymbolicLink()) {
 }
 
 // Node pin agreement: .nvmrc and parent package engines. Toolkit Node/Go
-// owners and derived declarations are verified by check-image-lineage.sh.
+// owners and derived declarations are verified by checks/image-lineage.sh.
 const nvmrc = read(".nvmrc").trim();
 const major = nvmrc.split(".")[0];
 if (!/^\d+$/.test(major)) fail(".nvmrc must pin a Node major version");
@@ -145,9 +145,9 @@ else if (pkg.engines?.node !== `>=${major}.0.0 <${Number(major) + 1}.0.0`) {
 }
 
 // Shared image-lineage/derived-declaration owner check.
-const lineageScript = path.join(ROOT, "web-deploy-env/scripts/check-image-lineage.sh");
+const lineageScript = path.join(ROOT, "web-deploy-env/scripts/checks/image-lineage.sh");
 if (!fs.existsSync(lineageScript)) {
-  fail("missing web-deploy-env/scripts/check-image-lineage.sh");
+  fail("missing web-deploy-env/scripts/checks/image-lineage.sh");
 } else {
   const result = spawnSync(
     "bash",

@@ -9,6 +9,7 @@ import (
 func setValidDatabaseURL(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://app:secret@postgres:5432/app?sslmode=disable")
+	t.Setenv("AUTH_SERVICE_URL", "http://auth:8082")
 }
 
 func TestLoadDefaultsAndOverrides(t *testing.T) {
@@ -25,6 +26,10 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	} {
 		t.Setenv(key, "")
 	}
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AUTH_SERVICE_URL") {
+		t.Fatalf("missing AUTH_SERVICE_URL error = %v", err)
+	}
+	t.Setenv("AUTH_SERVICE_URL", "http://auth:8082")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -37,8 +42,8 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		cfg.AppName != "WebStarter" {
 		t.Fatalf("defaults = %+v", cfg)
 	}
-	if cfg.AuthServiceURL != "http://auth:8082" || cfg.MediaServiceURL != "http://media:8081" ||
-		cfg.MessageServiceURL != "http://message:8084" || cfg.SpeechServiceURL != "" {
+	if cfg.AuthServiceURL != "http://auth:8082" || cfg.MediaServiceURL != "" ||
+		cfg.MessageServiceURL != "" || cfg.SpeechServiceURL != "" {
 		t.Fatalf("service URLs = %q %q %q %q", cfg.AuthServiceURL, cfg.MediaServiceURL, cfg.MessageServiceURL, cfg.SpeechServiceURL)
 	}
 	if cfg.AuthClientID != "app" || cfg.MediaUploadCapabilitiesPerUser != DefaultMediaUploadCapabilitiesPerUser ||
@@ -337,5 +342,58 @@ func TestParsePublicOrigin(t *testing.T) {
 	}
 	if _, err := ParsePublicOrigin("https://" + string(make([]byte, 513))); err == nil {
 		t.Error("oversized origin accepted")
+	}
+}
+
+func TestLoadServiceURLConfiguration(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://app:secret@postgres:5432/app?sslmode=disable")
+	for _, key := range []string{
+		"AUTH_SERVICE_URL", "MEDIA_SERVICE_URL", "SPEECH_SERVICE_URL", "MESSAGE_SERVICE_URL",
+	} {
+		t.Setenv(key, "")
+	}
+	for _, raw := range []string{"", "   ", " / "} {
+		t.Setenv("AUTH_SERVICE_URL", raw)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AUTH_SERVICE_URL") {
+			t.Errorf("AUTH_SERVICE_URL=%q error = %v, want required error", raw, err)
+		}
+	}
+	t.Setenv("AUTH_SERVICE_URL", "  http://auth.test:8082///  ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthServiceURL != "http://auth.test:8082" || cfg.MediaServiceURL != "" ||
+		cfg.MessageServiceURL != "" || cfg.SpeechServiceURL != "" {
+		t.Fatalf("service URLs = %q %q %q %q", cfg.AuthServiceURL, cfg.MediaServiceURL, cfg.MessageServiceURL, cfg.SpeechServiceURL)
+	}
+	for _, tc := range []struct {
+		key   string
+		value func(Config) string
+	}{
+		{"MEDIA_SERVICE_URL", func(c Config) string { return c.MediaServiceURL }},
+		{"SPEECH_SERVICE_URL", func(c Config) string { return c.SpeechServiceURL }},
+		{"MESSAGE_SERVICE_URL", func(c Config) string { return c.MessageServiceURL }},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, raw := range []string{"", "   ", " / "} {
+				t.Setenv(tc.key, raw)
+				cfg, err := Load()
+				if err != nil {
+					t.Fatalf("%s=%q load error = %v", tc.key, raw, err)
+				}
+				if got := tc.value(cfg); got != "" {
+					t.Errorf("%s=%q loaded %q, want empty", tc.key, raw, got)
+				}
+			}
+			t.Setenv(tc.key, "  http://optional.test:9000/  ")
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tc.value(cfg); got != "http://optional.test:9000" {
+				t.Errorf("%s loaded %q, want trimmed URL", tc.key, got)
+			}
+		})
 	}
 }

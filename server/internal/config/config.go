@@ -190,6 +190,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	authServiceURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AUTH_SERVICE_URL")), "/")
+	if authServiceURL == "" {
+		return Config{}, errors.New("AUTH_SERVICE_URL is required")
+	}
 	cfg := Config{
 		DatabaseURL:          databaseURL,
 		DatabaseMaxOpenConns: databaseMaxOpen,
@@ -198,14 +202,14 @@ func Load() (Config, error) {
 		AppServerPort:        port,
 		PublicOrigin:         publicOrigin,
 		AppName:              envOr("APP_NAME", "WebStarter"),
-		AuthServiceURL:       strings.TrimRight(envOr("AUTH_SERVICE_URL", "http://auth:8082"), "/"),
+		AuthServiceURL:       authServiceURL,
 		AuthAPIToken:         strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
 		AuthClientID:         envOr("AUTH_CLIENT_ID", "app"),
-		MediaServiceURL:      strings.TrimRight(envOr("MEDIA_SERVICE_URL", "http://media:8081"), "/"),
+		MediaServiceURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("MEDIA_SERVICE_URL")), "/"),
 		MediaAPIToken:        strings.TrimSpace(os.Getenv("MEDIA_API_TOKEN")),
 		SpeechServiceURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("SPEECH_SERVICE_URL")), "/"),
 		SpeechAPIToken:       strings.TrimSpace(os.Getenv("SPEECH_API_TOKEN")),
-		MessageServiceURL:    strings.TrimRight(envOr("MESSAGE_SERVICE_URL", "http://message:8084"), "/"),
+		MessageServiceURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("MESSAGE_SERVICE_URL")), "/"),
 		MessageAPIToken:      strings.TrimSpace(os.Getenv("MESSAGE_API_TOKEN")),
 		MessageContentKey:    strings.TrimSpace(os.Getenv("MESSAGE_CONTENT_KEY")),
 		LogLevel:             logLevel,

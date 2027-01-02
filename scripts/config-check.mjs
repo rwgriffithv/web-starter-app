@@ -14,6 +14,7 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnvFile } from "./env.mjs";
@@ -47,6 +48,7 @@ const ENV_CONTRACTS = [
   },
   {
     name: ".env.media",
+    optionalService: "media",
     real: ".env.media",
     examples: ["web-deploy-env/deploy/compose/.env.media.example"],
     required: [],
@@ -63,6 +65,7 @@ const ENV_CONTRACTS = [
   },
   {
     name: ".env.speech",
+    optionalService: "speech",
     real: ".env.speech",
     examples: ["web-deploy-env/deploy/compose/.env.speech.example"],
     required: [],
@@ -71,6 +74,7 @@ const ENV_CONTRACTS = [
   },
   {
     name: ".env.message",
+    optionalService: "message",
     real: ".env.message",
     examples: ["web-deploy-env/deploy/compose/.env.message.example"],
     required: [],
@@ -510,7 +514,7 @@ export function checkAppDefaultDrift(root, errors) {
 
 export function composeForwardsOnlyToApp(compose, key) {
   const matches = [
-    ...compose.matchAll(new RegExp(`^[ \\t]*-?[ \\t]*${key}=\\$\\{${key}:-\\}$`, "gm")),
+    ...compose.matchAll(new RegExp(`^[ \\t]*-?[ \\t]*"?${key}=\\$\\{${key}:-\\}"?$`, "gm")),
   ];
   if (matches.length !== 1 || matches[0]?.index === undefined) return false;
   const before = compose.slice(0, matches[0].index);
@@ -535,8 +539,46 @@ export function checkKeyRingConfiguration(root, errors) {
     }
   }
   const compose = readPrimaryComposeBundle(root) ?? "";
+  const catalogPath = path.join(root, "web-deploy-env/deploy/service-catalog.json");
+  let catalog = null;
+  if (fs.existsSync(catalogPath)) {
+    try {
+      catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
+    } catch {
+      catalog = null;
+    }
+  }
+  const selection = catalog ? loadCatalogSelection(root) : null;
+  const renderedSelection =
+    selection && selection.optional !== null ? selectionYamlFor(root, selection) : null;
   for (const key of keys) {
-    if (!composeForwardsOnlyToApp(compose, key)) {
+    if (catalog) {
+      const targets = catalog?.wiring?.[key]?.selectionTargets ?? {};
+      const targetNames = Object.keys(targets).sort();
+      if (targetNames.length !== 1 || targetNames[0] !== "app") {
+        addIssue(errors, `catalog wiring.${key}.selectionTargets must target only the app service`);
+      }
+      const staticState = composeForwardsKeyOnlyToApp(compose, key);
+      if (staticState === "invalid") {
+        addIssue(errors, `primary Compose: ${key} must not be forwarded to a non-app service`);
+      }
+      if (renderedSelection !== null) {
+        const selected = new Set(selection.optional);
+        if (selected.has("message")) {
+          if (composeForwardsKeyOnlyToApp(renderedSelection, key) !== "app") {
+            addIssue(
+              errors,
+              `generated Compose selection: ${key} must be forwarded once to the app service when message is selected`,
+            );
+          }
+        } else if (composeForwardsKeyOnlyToApp(renderedSelection, key) !== "absent") {
+          addIssue(
+            errors,
+            `generated Compose selection: ${key} must not be forwarded when message is not selected`,
+          );
+        }
+      }
+    } else if (!composeForwardsOnlyToApp(compose, key)) {
       addIssue(
         errors,
         `primary Compose: ${key} must be forwarded exactly once and only to the app service`,
@@ -665,6 +707,82 @@ function addIssue(list, message) {
   list.push(message);
 }
 
+function loadCatalogSelection(root) {
+  const catalogPath = path.join(root, "web-deploy-env/deploy/service-catalog.json");
+  if (!fs.existsSync(catalogPath)) {
+    return { catalog: null, optional: null, source: "no catalog" };
+  }
+  let catalog;
+  try {
+    catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
+  } catch (error) {
+    return {
+      catalog: null,
+      optional: null,
+      source: `invalid catalog: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  const helper = path.join(root, "web-deploy-env/scripts/lib/compose_state.py");
+  if (!fs.existsSync(path.join(root, "docker-compose.yml")) || !fs.existsSync(helper)) {
+    const starter = Array.isArray(catalog?.selection?.starter) ? catalog.selection.starter : [];
+    return {
+      catalog,
+      optional: [...starter].sort((a, b) => a.localeCompare(b)),
+      source: "catalog selection.starter (Compose root unavailable)",
+    };
+  }
+  try {
+    const out = execFileSync(
+      "python3",
+      [helper, "selected-optional", root, path.join(root, "web-deploy-env")],
+      { cwd: root, encoding: "utf8" },
+    );
+    const optional = out
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+    return { catalog, optional, source: "Compose root include selection" };
+  } catch (error) {
+    return {
+      catalog,
+      optional: null,
+      source: `Compose root selection invalid: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function selectionYamlFor(root, selection) {
+  if (!selection.catalog || selection.optional === null) return null;
+  const helper = path.join(root, "web-deploy-env/scripts/lib/compose_state.py");
+  if (!fs.existsSync(helper)) return null;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "config-check-selection-"));
+  try {
+    const target = path.join(dir, "selection.yml");
+    execFileSync(
+      "python3",
+      [helper, "emit-selection", root, path.join(root, "web-deploy-env"), target],
+      { cwd: root, encoding: "utf8", stdio: "ignore" },
+    );
+    return fs.readFileSync(target, "utf8");
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function composeForwardsKeyOnlyToApp(compose, key) {
+  const matches = [
+    ...compose.matchAll(new RegExp(`^[ \\t]*-?[ \\t]*"?${key}=\\$\\{${key}:-\\}"?$`, "gm")),
+  ];
+  if (matches.length === 0) return "absent";
+  if (matches.length !== 1 || matches[0]?.index === undefined) return "invalid";
+  const before = compose.slice(0, matches[0].index);
+  const serviceHeaders = [...before.matchAll(/^  ([a-zA-Z0-9_-]+):$/gm)];
+  return serviceHeaders.at(-1)?.[1] === "app" ? "app" : "invalid";
+}
+
 function checkExampleShape(root, contract, errors) {
   const documented = new Set();
   const active = new Set();
@@ -704,10 +822,12 @@ function checkExampleShape(root, contract, errors) {
   return documented;
 }
 
-function checkRealFile(root, contract, documented, allowIncomplete, errors, warnings) {
+function checkRealFile(root, contract, documented, allowIncomplete, errors, warnings, selected) {
   const file = path.join(root, contract.real);
+  const activeOptional =
+    !contract.optionalService || !selected || selected.has(contract.optionalService);
   if (!fs.existsSync(file)) {
-    if (contract.requiredFile && !allowIncomplete) {
+    if (contract.requiredFile && activeOptional && !allowIncomplete) {
       addIssue(
         errors,
         `${contract.name}: missing ${contract.real}; run the bootstrap/init command or pass --allow-incomplete`,
@@ -733,7 +853,7 @@ function checkRealFile(root, contract, documented, allowIncomplete, errors, warn
     );
   }
 
-  if (!allowIncomplete) {
+  if (!allowIncomplete && activeOptional) {
     for (const key of contract.required) {
       if (!Object.hasOwn(parsed, key) || parsed[key] === "") {
         addIssue(
@@ -989,6 +1109,11 @@ export function checkConfiguration(options = {}) {
     documentedByContract.set(contract.name, checkExampleShape(root, contract, errors));
   }
 
+  const selection = loadCatalogSelection(root);
+  if (selection.catalog && selection.optional === null) {
+    addIssue(errors, `Compose selection: ${selection.source}`);
+  }
+  const selectedOptional = selection.optional ? new Set(selection.optional) : null;
   for (const contract of ENV_CONTRACTS) {
     checkRealFile(
       root,
@@ -997,6 +1122,7 @@ export function checkConfiguration(options = {}) {
       allowIncomplete,
       errors,
       warnings,
+      selectedOptional,
     );
   }
 
@@ -1043,18 +1169,43 @@ export function checkConfiguration(options = {}) {
   // inside the app service block. Never prints Compose contents.
   const primaryCompose = readPrimaryComposeBundle(root);
   if (primaryCompose !== null) {
-    const matches = [
-      ...primaryCompose.matchAll(
-        /^[ \t]*-?[ \t]*MESSAGE_CONTENT_KEY=\$\{MESSAGE_CONTENT_KEY:-\}$/gm,
-      ),
-    ];
-    let inApp = false;
-    if (matches.length === 1 && matches[0]?.index !== undefined) {
-      const before = primaryCompose.slice(0, matches[0].index);
-      const serviceHeaders = [...before.matchAll(/^  ([a-zA-Z0-9_-]+):$/gm)];
-      inApp = serviceHeaders.at(-1)?.[1] === "app";
-    }
-    if (!inApp) {
+    const renderedSelection =
+      selection && selection.optional !== null ? selectionYamlFor(root, selection) : null;
+    if (selection.catalog) {
+      const targets = selection.catalog?.wiring?.MESSAGE_CONTENT_KEY?.selectionTargets ?? {};
+      const names = Object.keys(targets).sort();
+      if (names.length !== 1 || names[0] !== "app") {
+        addIssue(
+          errors,
+          "catalog wiring.MESSAGE_CONTENT_KEY.selectionTargets must target only the app service",
+        );
+      }
+      if (composeForwardsKeyOnlyToApp(primaryCompose, "MESSAGE_CONTENT_KEY") === "invalid") {
+        addIssue(
+          errors,
+          "primary Compose: MESSAGE_CONTENT_KEY must not be forwarded to a non-app service",
+        );
+      }
+      if (renderedSelection !== null) {
+        if (selectedOptional?.has("message")) {
+          if (composeForwardsKeyOnlyToApp(renderedSelection, "MESSAGE_CONTENT_KEY") !== "app") {
+            addIssue(
+              errors,
+              "generated Compose selection: MESSAGE_CONTENT_KEY must be forwarded once to the app service when message is selected",
+            );
+          }
+        } else if (
+          composeForwardsKeyOnlyToApp(renderedSelection, "MESSAGE_CONTENT_KEY") !== "absent"
+        ) {
+          addIssue(
+            errors,
+            "generated Compose selection: MESSAGE_CONTENT_KEY must not be forwarded when message is not selected",
+          );
+        }
+      }
+    } else if (composeForwardsOnlyToApp(primaryCompose, "MESSAGE_CONTENT_KEY")) {
+      // Legacy/static root shape accepted by unit tests.
+    } else if (composeForwardsKeyOnlyToApp(primaryCompose, "MESSAGE_CONTENT_KEY") !== "absent") {
       addIssue(
         errors,
         "primary Compose: MESSAGE_CONTENT_KEY must be forwarded exactly once and only to the app service",
@@ -1155,6 +1306,15 @@ export function checkConfiguration(options = {}) {
   for (const { keys } of collectJsSourceKeys(root)) {
     for (const key of keys) consumed.add(key);
   }
+  if (selection.catalog) {
+    for (const key of Object.keys(selection.catalog.wiring ?? {})) {
+      // Wiring selection targets are service names, not env keys; the catalog key itself is consumed.
+      consumed.add(key);
+    }
+    for (const entry of selection.catalog?.env?.generations ?? []) {
+      if (entry?.key) consumed.add(entry.key);
+    }
+  }
 
   const documented = new Set();
   for (const keys of documentedByContract.values()) {
@@ -1169,12 +1329,17 @@ export function checkConfiguration(options = {}) {
     }
   }
 
-  return { errors, warnings };
+  return { errors, warnings, selection };
 }
 
 function main() {
   const allowIncomplete = process.argv.includes("--allow-incomplete");
-  const { errors, warnings } = checkConfiguration({ allowIncomplete });
+  const { errors, warnings, selection } = checkConfiguration({ allowIncomplete });
+  if (selection) {
+    console.log(
+      `Configuration selection: [${(selection.optional ?? []).join(", ")}] (${selection.source})`,
+    );
+  }
   for (const warning of warnings) {
     console.warn(`warning: ${warning}`);
   }

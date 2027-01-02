@@ -68,12 +68,23 @@ compiled into `dist/` because `app-server` owns the seed subcommand.
 
 ### One-shot seed job
 
-`deploy.sh` starts PostgreSQL and the present backend services, waits for
-health checks, runs the Compose `seed` service (`/app/seed` → `/app/server seed`)
-before starting or restarting the stack, and uses `--reset-schemas <list>` for
-guarded current-shape database resets. The opt-in K3s fleet path (`k3s-*.sh`)
-uses the same ordering with Helm releases, PGO/pgBackRest, and host backup
-timers; see [`web-deploy-env/docs/k3s-fleet.md`](../../web-deploy-env/docs/k3s-fleet.md). The seed follows
+`bootstrap.sh` owns stable env/secrets/selection state and `.state/compose`;
+`deploy.sh` validates that state, derives/persists identity, builds/starts the
+active services (optional `media`/`message`/`speech` may be omitted, including
+empty core-only selection), always runs the standardized Compose `seed` service
+(`/app/seed` → `/app/server seed`) after active backend health checks, and
+reconciles the per-deployment host backup timer last. There is no seed-omission
+path. `deploy.sh` also uses `--reset-schemas <list>` for guarded current-shape
+database resets. The opt-in K3s fleet path
+(`web-deploy-env/scripts/k3s/*.sh`, declared solely by canonical
+`<project-root>/k3s-values.yaml`) uses the same bootstrap/deploy ownership,
+active-service selection, standardized seed Job, Helm releases,
+PGO/pgBackRest, per-deployment timers, and shared `.env` backup policy; see
+[`web-deploy-env/docs/k3s-fleet.md`](../../web-deploy-env/docs/k3s-fleet.md).
+URL behavior is owned by `agent-dev-env/rules/env.md`: required
+`AUTH_SERVICE_URL` fails at consumer config when empty; optional
+`MEDIA_SERVICE_URL`/`MESSAGE_SERVICE_URL`/`SPEECH_SERVICE_URL` empty/unset mean
+absent/unconfigured with no hardcoded cluster-host defaults. The seed follows
 [auth-initialization.md](auth-initialization.md): it registers the first-party
 client and present-service capability contracts, reconciles the configured
 admin account, and seeds the active interrupt profile and selection only when
@@ -113,9 +124,10 @@ cd server && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./... && g
 
 Parent CI also builds the root `Dockerfile` `prod` and `caddy` targets, asserts
 the app contract executables and absence of Node in both production images,
-validates the Compose model and service/security settings, validates the
-toolkit `Caddyfile` with the parent `Caddyfile.app`, and runs the isolated E2E
-suite.
+runs `scripts/checks/deploy-contract.sh` (mandatory Compose baseline
+`compose-deploy.sh`; conditional K3s parity `k3s-parity.sh` only when canonical
+`k3s-values.yaml` exists), validates the toolkit `Caddyfile` with the parent
+`Caddyfile.app`, and runs the isolated E2E suite.
 
 After a local dev or seed run, inspect the app database through PostgreSQL
 (for example `psql "$DATABASE_URL" -c '\dt'`). The app database contains

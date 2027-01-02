@@ -112,29 +112,51 @@ type MessageClient struct {
 
 func NewMessageClient(serviceURL, apiToken string, auth *AuthClient) *MessageClient {
 	return &MessageClient{
-		ServiceURL: strings.TrimRight(serviceURL, "/"),
+		ServiceURL: strings.TrimRight(strings.TrimSpace(serviceURL), "/"),
 		APIToken:   apiToken,
 		Auth:       auth,
 		http:       NewHTTPClient(serviceURL),
 	}
 }
 
-func (m *MessageClient) requireService() error {
-	if m.ServiceURL == "" {
+func (m *MessageClient) hasServiceURL() bool {
+	return m != nil && strings.TrimSpace(m.ServiceURL) != ""
+}
+
+func (m *MessageClient) IsConfigured() bool {
+	return m.hasServiceURL()
+}
+
+func (m *MessageClient) IsManagementConfigured() bool {
+	return m.hasServiceURL() && strings.TrimSpace(m.APIToken) != ""
+}
+
+func (m *MessageClient) requireServiceURL() error {
+	if !m.hasServiceURL() {
 		return &MessageError{Source: "config", Code: "not_configured"}
 	}
-	if m.APIToken == "" {
+	return nil
+}
+
+func (m *MessageClient) requireService() error {
+	if err := m.requireServiceURL(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(m.APIToken) == "" {
 		return &MessageError{Source: "config", Code: "not_configured"}
 	}
 	return nil
 }
 
 func (m *MessageClient) Do(ctx context.Context, method, path string, body any, bearer string, timeout time.Duration) (json.RawMessage, error) {
-	if bearer == "" {
+	if err := m.requireServiceURL(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(bearer) == "" {
 		bearer = m.APIToken
 	}
-	if bearer == "" {
-		return nil, &ServiceError{Source: "message", Message: "MESSAGE_API_TOKEN is not configured"}
+	if strings.TrimSpace(bearer) == "" {
+		return nil, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if timeout <= 0 {
 		timeout = MessageMutationTimeout
@@ -187,7 +209,10 @@ func errorCodeFromBody(body []byte, status int) string {
 }
 
 func (m *MessageClient) messageRequest(ctx context.Context, method, path string, body any, authKind, token string, timeout time.Duration, guard func(any) bool) ([]byte, error) {
-	if m.ServiceURL == "" {
+	if err := m.requireServiceURL(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(token) == "" {
 		return nil, &MessageError{Source: "config", Code: "not_configured"}
 	}
 	if timeout <= 0 {
@@ -203,7 +228,8 @@ func (m *MessageClient) messageRequest(ctx context.Context, method, path string,
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(reqCtx, method, m.ServiceURL+path, reader)
+	serviceURL := strings.TrimRight(strings.TrimSpace(m.ServiceURL), "/")
+	req, err := http.NewRequestWithContext(reqCtx, method, serviceURL+path, reader)
 	if err != nil {
 		return nil, &MessageError{Source: "message", Code: "unavailable"}
 	}

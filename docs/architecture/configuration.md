@@ -240,9 +240,11 @@ Project-specific consequences:
   file. A shell export is a per-invocation override, never persisted or
   rejected for differing from the file; lifecycle scripts pass the effective
   value through and consumers validate it (`env.md` §7).
-- `deploy.sh` requires a non-empty `DOMAIN` only to derive `DEPLOYMENT_NAME`;
-  `remote-dev.sh up` requires a non-empty `REMOTE_DEV_DOMAIN` only to derive
-  `REMOTE_DEV_PROJECT_NAME`. Other missing or invalid deployment values are not
+- Compose `deploy.sh` requires a non-empty `DOMAIN` only to derive
+  `DEPLOYMENT_NAME`; K3s reads the same shared `.env DOMAIN` and derives
+  `PUBLIC_ORIGIN`/identity via the shared formula (no values-file
+  `publicOrigin`); `remote-dev.sh up` requires a non-empty `REMOTE_DEV_DOMAIN`
+  only to derive `REMOTE_DEV_PROJECT_NAME`. Other missing or invalid deployment values are not
   preflighted by lifecycle scripts or Compose; the app, seed, services, and
   cloudflared report their own configuration errors.
 - PostgreSQL is the only deployed and local-development database. Each service
@@ -268,14 +270,18 @@ Project-specific consequences:
   restore, not on rollout. Auth keys live in the required mode-`0700` `AUTH_KEY_DIR` (host
   `HOST_AUTH_KEY_DIR`, mounted read-only in containers; provisioned by the
   auth-keys lifecycle, never self-initialized by a serving replica).
-- Host backup defaults are owned by `web-deploy-env/deploy/compose/.env.example`:
-  `BACKUP_PERIOD` (`Nh`/`Nd` or `off`, default `24h`), `BACKUP_RETENTION_DAYS=7`,
-  and `BACKUP_MAX_BYTES=107374182400`; there is no retention-count key.
-  `BACKUP_DIR` and `BACKUP_DRY_RUN` configure host backup scripts only. Auth
-  signing-key archives are plaintext sensitive backup data protected by
-  backup-repository permissions and encrypted off-site copies; backup
-  repository access is accepted as equivalent to signing-key access, and old
-  `.tar.gz.age` archives are unsupported.
+- Backup policy (`BACKUP_PERIOD`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_BYTES`)
+  lives in the shared project `.env` for both Compose and K3s; defaults, bounds,
+  and the plain systemd-intersection `BACKUP_*` grammar are owned by
+  `web-deploy-env/scripts/lib/backup-config.sh` and
+  `web-deploy-env/scripts/lib/env.sh` (documented in
+  `web-deploy-env/docs/backup-restore.md`), and `web-deploy-env/deploy/compose/.env.example`
+  carries the authoritative template comments. There is no retention-count key
+  or K3s values-file backup block. `BACKUP_DIR` and `BACKUP_DRY_RUN` configure
+  host backup scripts only. Auth signing-key archives are plaintext sensitive
+  backup data protected by backup-repository permissions and encrypted off-site
+  copies; backup repository access is accepted as equivalent to signing-key
+  access, and old `.tar.gz.age` archives are unsupported.
 - For local development, `scripts/dev.mjs` scopes each child environment:
   system pass-through keys, then that child's owned env file and dev-only
   defaults, then shell overrides for that child's owned keys (including

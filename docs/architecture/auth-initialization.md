@@ -7,7 +7,7 @@
 ## Context
 
 The demo app initializes accounts with a one-shot `app-server seed` job with
-fail-closed ordering, after the present backend services are healthy and before
+fail-closed ordering, after all active backend services are healthy and before
 the new app release serves. The long-running `app-server serve` process never
 loads `.env.seed` or receives `ADMIN_PASSWORD`; a seed failure stops the new
 release.
@@ -32,10 +32,11 @@ and storage documentation; see
    health. An empty current-shape database is valid. Auth loads provisioned
    read-only keys and never self-initializes keys at replica startup.
 3. **Initialize the account and resource contracts (one-shot seed job):** after
-   the present backend services are healthy and before the new app release
+   all active backend services are healthy and before the new app release
    serves, create the app's first-party client if it is absent, reconcile only
    the env-configured account through the auth management API, then register
-   the present services' capability contracts and add this app as a minter.
+   the active optional services' capability contracts and add this app as a
+   minter.
    The seed also writes its app-owned `admin` role, ensures the default
    `interrupt` profile when needed, and seeds the active interrupt-profile
    selection when the app database has no selection yet. An existing client,
@@ -48,9 +49,12 @@ and storage documentation; see
 ### One-shot init job, same image
 
 The app uses the Compose `seed` service from the same app image, with
-`entrypoint: ["/app/seed"]` (wrapping `app-server seed`). `deploy.sh` starts the
-present backend services, waits for their health, runs the seed when the seed
-service is present, and only then starts or restarts the app. A failed seed
+`entrypoint: ["/app/seed"]` (wrapping `app-server seed`). `deploy.sh` always
+runs the standardized seed stage: it starts the active backend services, waits
+for their health, runs the `seed` service, and only then starts or restarts the
+app. Every Compose root includes `services/seed.yml`, `.env.seed` is always
+created/used, and there is no seed-omission path (direct `docker compose run seed`
+is unsupported; seed execution is deploy-managed only). A failed seed
 stops the new release; a previously running release keeps serving. No stopped
 seed container remains for the health wait.
 
@@ -58,13 +62,16 @@ The seed stages are independent on purpose:
 
 1. Register the first-party client (also when `ADMIN_PASSWORD` is empty).
 2. Reconcile the configured account; a missing password skips only this stage.
-3. Fetch the media contract, fail closed on media-owned drift, create absent
-   purposes, and union in this app plus any configured session/service minters.
-4. Fetch the speech contract, fail closed on speech-owned drift, create absent
-   purposes (including `speech_phrases` on the release image), and union in this
-   app. Profile work is interrupt-only; no phrases profile is seeded or
-   selected, and the existing `speech_interrupt_profile` key remains
-   interrupt-only.
+3. When `MEDIA_SERVICE_URL` is configured, fetch the media contract, fail closed
+   on media-owned drift, create absent purposes, and union in this app plus any
+   configured session/service minters. Empty/unset optional URL means media is
+   absent/unconfigured and this stage skips and logs.
+4. When `SPEECH_SERVICE_URL` is configured, fetch the speech contract, fail
+   closed on speech-owned drift, create absent purposes (including
+   `speech_phrases` on the release image), and union in this app. Profile work is
+   interrupt-only; no phrases profile is seeded or selected, and the existing
+   `speech_interrupt_profile` key remains interrupt-only. Empty/unset optional
+   URL means speech is absent/unconfigured and this stage skips and logs.
 5. When speech is configured and `site_config.speech_interrupt_profile` is
    absent, ensure the first-boot interrupt profile and selection:
    - An unset or empty `SPEECH_INTERRUPT_PROFILE` (or explicit `interrupt`)
@@ -81,11 +88,12 @@ The seed stages are independent on purpose:
      absent-only selection. An existing selection, including an admin's
      explicit **None** (empty value), is never read from the env, overwritten,
      or followed by profile creation.
-6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it for production),
-   fetch the message contract, require `message_box`, `message_send`,
+6. When `MESSAGE_SERVICE_URL` is configured (Compose sets it when message is
+   selected), fetch the message contract, require `message_box`, `message_send`,
    `message_notifications`, `message_group_manage`, and `message_moderation`,
    fail closed on message-owned drift, create absent purposes, and union in
-   this app. An unset URL skips message registration cleanly.
+   this app. An empty/unset optional URL means message is absent/unconfigured;
+   message registration skips and logs.
 
 Any stage failure fails the production seed. Local development runs the same
 binary with `app-server seed --best-effort` as a separate child of
@@ -108,10 +116,13 @@ the app container, never to the seed, message, or other services, and the
 message server never holds it. There is no entrypoint filter and no credential
 marker. `AUTH_API_TOKEN` remains in the app because its admin UI and session
 mediation use the management API; that is an app capability, not a seed
-credential. The seed job also receives `MEDIA_SERVICE_URL`/`MEDIA_API_TOKEN`,
-`SPEECH_SERVICE_URL`/`SPEECH_API_TOKEN`, and
-`MESSAGE_SERVICE_URL`/`MESSAGE_API_TOKEN` so it can read their contracts
-through the management APIs; those service tokens stay server-side. Optional
+credential. When their optional services are selected, the seed job receives
+that service's URL/token (`MEDIA_SERVICE_URL`/`MEDIA_API_TOKEN`,
+`SPEECH_SERVICE_URL`/`SPEECH_API_TOKEN`, `MESSAGE_SERVICE_URL`/`MESSAGE_API_TOKEN`)
+so it can read contracts through the management APIs; those service tokens stay
+server-side. Required `AUTH_SERVICE_URL` fails at consumer config when empty;
+optional URLs empty/unset mean absent/unconfigured with no hardcoded cluster-host
+defaults. Optional
 `MEDIA_CAPABILITY_SESSION_MINTERS` and `MEDIA_CAPABILITY_SERVICE_MINTERS`
 entries are additional clients to authorize, never a replacement for the app's
 own minter. If a media purpose requires introspection, the seed also needs to
@@ -253,7 +264,7 @@ lifecycle (`agent-dev-env/rules/migration.md`).
 | `server/internal/store/`                           | App PostgreSQL roles/site config/crypto state, coordination tables, and auth-keyed wipe.                   |
 | `web-deploy-env/templates/Dockerfile.vite-go`      | Builds `/app/seed` wrapping `app-server seed`; app runtime has no Node.                                    |
 | `web-deploy-env/deploy/compose/docker-compose.yml` | One-shot `seed` service loading `.env.app` + `.env.seed`; app loads only `.env.app`; backend health gates. |
-| `web-deploy-env/scripts/deploy.sh`                 | Auth/media/speech/message healthy → seed → app; fails closed.                                              |
+| `web-deploy-env/scripts/deploy.sh`                 | Active backends healthy (selected optional services only) → always seed → app; fails closed.               |
 | `scripts/dev.mjs`                                  | Starts separate best-effort seed child with `.env.seed` + dev defaults.                                    |
 | `agent-dev-env/rules/seeding.md`                   | General initialization rule; service docs own concrete interfaces.                                         |
 
@@ -272,7 +283,7 @@ lifecycle (`agent-dev-env/rules/migration.md`).
       account.
 - [x] Bans and tombstones fail with instructions; inactive accounts enforce the
       password, then reactivate; password is enforced before role.
-- [x] Seed runs after the present backend services are healthy and before the
+- [x] Seed runs after all active backend services are healthy and before the
       new app release; failure stops the new release and leaves any previous
       release running.
 - [x] Long-running app loads only `.env.app`; the seed job also loads

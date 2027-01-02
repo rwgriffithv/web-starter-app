@@ -803,6 +803,76 @@ func TestSeedRunStrictFailsAndBestEffortContinues(t *testing.T) {
 	})
 }
 
+func TestSeedRunRequiresAuthURLAndSkipsAbsentOptionalServices(t *testing.T) {
+	resetSeedTiming(t)
+	ctx := context.Background()
+
+	t.Run("missing auth url", func(t *testing.T) {
+		state := newFakeSeedState()
+		server := newFakeSeedUpstream(t, state)
+		_, databaseURL := newSeedTestStore(t)
+		setSeedEnv(t, server.URL, databaseURL)
+		t.Setenv("AUTH_SERVICE_URL", "")
+		if err := Run(ctx, Options{}); err == nil || !strings.Contains(err.Error(), "AUTH_SERVICE_URL") {
+			t.Fatalf("missing auth URL error = %v", err)
+		}
+	})
+
+	t.Run("core only skips optional contracts and profile", func(t *testing.T) {
+		state := newFakeSeedState()
+		server := newFakeSeedUpstream(t, state)
+		_, databaseURL := newSeedTestStore(t)
+		setSeedEnv(t, server.URL, databaseURL)
+		for _, key := range []string{"MEDIA_SERVICE_URL", "SPEECH_SERVICE_URL", "MESSAGE_SERVICE_URL"} {
+			t.Setenv(key, "")
+		}
+		if err := Run(ctx, Options{}); err != nil {
+			t.Fatalf("core-only Run = %v", err)
+		}
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		if len(state.purposes) != 0 {
+			t.Fatalf("optional purposes registered without optional services: %+v", state.purposes)
+		}
+		if len(state.profileInputs) != 0 || len(state.profileCalls) != 0 {
+			t.Fatalf("speech profile touched without speech: inputs=%+v calls=%v", state.profileInputs, state.profileCalls)
+		}
+		if _, ok := state.users["sub-admin"]; !ok {
+			t.Fatal("core admin was not seeded")
+		}
+	})
+
+	t.Run("each optional service registers independently", func(t *testing.T) {
+		for _, configured := range []string{"MEDIA_SERVICE_URL", "SPEECH_SERVICE_URL", "MESSAGE_SERVICE_URL"} {
+			t.Run(configured, func(t *testing.T) {
+				state := newFakeSeedState()
+				server := newFakeSeedUpstream(t, state)
+				_, databaseURL := newSeedTestStore(t)
+				setSeedEnv(t, server.URL, databaseURL)
+				for _, key := range []string{"MEDIA_SERVICE_URL", "SPEECH_SERVICE_URL", "MESSAGE_SERVICE_URL"} {
+					if key != configured {
+						t.Setenv(key, "")
+					}
+				}
+				if err := Run(ctx, Options{}); err != nil {
+					t.Fatalf("Run with only %s = %v", configured, err)
+				}
+				state.mu.Lock()
+				defer state.mu.Unlock()
+				if len(state.purposes) == 0 {
+					t.Fatalf("%s configured but no contract registered", configured)
+				}
+				if configured == "SPEECH_SERVICE_URL" && len(state.profileInputs) == 0 {
+					t.Fatal("speech configured but interrupt profile was not seeded")
+				}
+				if configured != "SPEECH_SERVICE_URL" && len(state.profileCalls) != 0 {
+					t.Fatalf("speech profile touched without speech: %v", state.profileCalls)
+				}
+			})
+		}
+	})
+}
+
 func TestRegisterContractRequiresVerifierSecretForIntrospection(t *testing.T) {
 	resetSeedTiming(t)
 	state := newFakeSeedState()
@@ -825,5 +895,47 @@ func TestRegisterContractRequiresVerifierSecretForIntrospection(t *testing.T) {
 	opts.verifierClientSecret = "verifier-secret"
 	if _, err := registerContract(ctx, opts); err != nil {
 		t.Fatalf("introspection with verifier secret = %v", err)
+	}
+}
+
+func TestSeedRunOptionalContractFailureStrictVsBestEffort(t *testing.T) {
+	resetSeedTiming(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		kind string
+		path string
+	}{
+		{"media", "/media/api/v1/capability-contract"},
+		{"speech", "/speech/api/v1/capability-contract"},
+		{"message", "/message/api/v1/capability-contract"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			t.Run("strict fails", func(t *testing.T) {
+				state := newFakeSeedState()
+				server := newFakeSeedUpstream(t, state)
+				_, databaseURL := newSeedTestStore(t)
+				setSeedEnv(t, server.URL, databaseURL)
+				state.contracts[tc.path] = `{"version":999}`
+				err := Run(ctx, Options{})
+				if err == nil || !strings.Contains(err.Error(), tc.kind+" capability contract") {
+					t.Fatalf("strict %s contract failure = %v", tc.kind, err)
+				}
+			})
+			t.Run("best effort continues", func(t *testing.T) {
+				state := newFakeSeedState()
+				server := newFakeSeedUpstream(t, state)
+				_, databaseURL := newSeedTestStore(t)
+				setSeedEnv(t, server.URL, databaseURL)
+				state.contracts[tc.path] = `{"version":999}`
+				if err := Run(ctx, Options{BestEffort: true}); err != nil {
+					t.Fatalf("best-effort %s contract failure = %v", tc.kind, err)
+				}
+				state.mu.Lock()
+				defer state.mu.Unlock()
+				if _, ok := state.users["sub-admin"]; !ok {
+					t.Fatal("core admin was not seeded")
+				}
+			})
+		})
 	}
 }

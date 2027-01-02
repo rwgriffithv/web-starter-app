@@ -45,7 +45,7 @@ type HTTPClient struct {
 }
 
 func NewHTTPClient(baseURL string) *HTTPClient {
-	return &HTTPClient{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{}}
+	return &HTTPClient{baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"), client: &http.Client{}}
 }
 
 type RequestOptions struct {
@@ -72,6 +72,9 @@ func (c *HTTPClient) Do(ctx context.Context, source string, opts RequestOptions)
 // DoResponse is Do with the response headers exposed to callers that need
 // protocol metadata such as Retry-After on accepted responses.
 func (c *HTTPClient) DoResponse(ctx context.Context, source string, opts RequestOptions) ([]byte, int, http.Header, error) {
+	if c == nil || strings.TrimSpace(c.baseURL) == "" {
+		return nil, 0, nil, &ServiceError{Source: source, Status: 0, Code: "not_configured", Message: source + " service URL is not configured"}
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
