@@ -313,7 +313,7 @@ jobs:
           jq -e '.services.caddy.volumes | map(.target) | index("/etc/caddy/Caddyfile.app") != null' \
             /tmp/primary-compose.json
           if jq -e '.. | strings | select(test("\\.next"))' /tmp/primary-compose.json >/dev/null; then
-            echo 'Compose must not contain legacy framework build paths.' >&2
+            echo 'Compose must not contain .next build paths.' >&2
             exit 1
           fi
           if jq -e '.services.app.environment | has("PORT") or has("APP_PORT") or has("POSTGRES_PASSWORD")' /tmp/primary-compose.json >/dev/null; then
