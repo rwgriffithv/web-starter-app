@@ -124,7 +124,7 @@ cd server && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./... && g
 
 Parent CI also builds the root `Dockerfile` `prod` and `caddy` targets, asserts
 the app contract executables and absence of Node in both production images,
-runs `scripts/checks/deploy-contract.sh` (mandatory Compose baseline
+runs `scripts/validators/deploy-contract.sh` (mandatory Compose baseline
 `compose-deploy.sh`; conditional K3s parity `k3s-parity.sh` only when canonical
 `k3s-values.yaml` exists), validates the toolkit `Caddyfile` with the parent
 `Caddyfile.app`, and runs the isolated E2E suite.

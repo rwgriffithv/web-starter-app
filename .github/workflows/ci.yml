@@ -15,7 +15,7 @@ jobs:
         run: |
           shellcheck -x setup.sh scripts/*.sh scripts/tests/*.sh \
             web-deploy-env/scripts/*.sh web-deploy-env/scripts/lib/*.sh \
-            web-deploy-env/scripts/checks/*.sh web-deploy-env/scripts/k3s/*.sh \
+            web-deploy-env/scripts/validators/*.sh web-deploy-env/scripts/k3s/*.sh \
             web-deploy-env/scripts/tests/*.sh \
             web-deploy-env/docker/initdb/01-provision.sh \
             web-deploy-env/services/speech-server/scripts/fetch-models.sh \
@@ -70,8 +70,8 @@ jobs:
           bash web-deploy-env/scripts/tests/k3s_parity_test.sh
           bash web-deploy-env/scripts/tests/deploy_contract_test.sh
           bash web-deploy-env/scripts/tests/chart_subset_test.sh
-          bash web-deploy-env/scripts/checks/image-lineage.sh
-          bash web-deploy-env/scripts/checks/caddy-policy.sh --root web-deploy-env
+          bash web-deploy-env/scripts/validators/image-lineage.sh
+          bash web-deploy-env/scripts/validators/caddy-policy.sh --root web-deploy-env
           bash agent-dev-env/scripts/tests/remote-dev_test.sh
       - name: Run dual-mode deployment contract check
         run: |

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Framework Compose-only fixture contract test. Verifies the mandatory Compose
-# baseline passes checks/deploy-contract.sh with no canonical k3s-values.yaml
+# baseline passes validators/deploy-contract.sh with no canonical k3s-values.yaml
 # declaration and with Helm/yq intentionally unavailable/uninvoked.
 #
 set -euo pipefail
@@ -24,8 +24,8 @@ skip_or_fail() {
     exit 0
 }
 
-[[ -f "${WDE_ROOT}/scripts/checks/deploy-contract.sh" ]] ||
-    fail_test "missing web-deploy-env checks/deploy-contract.sh"
+[[ -f "${WDE_ROOT}/scripts/validators/deploy-contract.sh" ]] ||
+    fail_test "missing web-deploy-env validators/deploy-contract.sh"
 command -v docker >/dev/null 2>&1 || skip_or_fail "Docker unavailable"
 docker compose version >/dev/null 2>&1 || skip_or_fail "Docker Compose plugin unavailable"
 
@@ -66,7 +66,7 @@ EOF
     chmod +x "${fake_bin}/${tool}"
 done
 
-if ! PATH="${fake_bin}:$PATH" bash "${fixture_root}/scripts/checks/deploy-contract.sh" \
+if ! PATH="${fake_bin}:$PATH" bash "${fixture_root}/scripts/validators/deploy-contract.sh" \
     --root "$fixture_root" --project-dir "$fixture" >"${tmp}/contract.out" 2>"${tmp}/contract.err"; then
     cat "${tmp}/contract.err" >&2
     fail_test "Compose-only fixture failed deploy-contract.sh"
@@ -79,7 +79,7 @@ grep -Fq 'Compose-only; no canonical k3s-values.yaml declaration' "${tmp}/contra
 # The same fixture has no K3s declaration, so the K3s parity check must refuse
 # it by name before requiring or invoking K3s tools.
 set +e
-PATH="${fake_bin}:$PATH" bash "${fixture_root}/scripts/checks/k3s-parity.sh" \
+PATH="${fake_bin}:$PATH" bash "${fixture_root}/scripts/validators/k3s-parity.sh" \
     --root "$fixture_root" --project-dir "$fixture" >"${tmp}/parity.out" 2>"${tmp}/parity.err"
 status=$?
 set -e
